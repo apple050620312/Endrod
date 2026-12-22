@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 18:46:12 +0800
+Subject: [PATCH] Use more cores for region ticking by default
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+原本的自動值在 16 緒上只開 2 條。改為保留四分之一的核心給網路、區塊載入與垃圾回收，其餘都用來執行區域。
+在 paper-global.yml 指定 threaded-regions.threads 時不受影響。
+
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index a6ab9cb01f4f49f5f44b6ed324fa6d51139aabb6..e49c1df38f67f913c59652191ca4ad7f30b69371 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -44,12 +44,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+     private static int getTickThreads(final GlobalConfiguration.ThreadedRegions config) {
+         int tickThreads;
+         if (config.threads <= 0) {
+-            tickThreads = OSNuma.getNativeInstance().getTotalCores() / 2;
+-            if (tickThreads <= 4) {
+-                tickThreads = 1;
+-            } else {
+-                tickThreads =  tickThreads / 4;
+-            }
++            tickThreads = endrod.schedule.ThreadBudget.tickThreads(OSNuma.getNativeInstance().getTotalCores()); // Endrod - 預設用更多核心執行區域
+         } else {
+             tickThreads = config.threads;
+         }

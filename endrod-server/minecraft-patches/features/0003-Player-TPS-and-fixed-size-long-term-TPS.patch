@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 18:46:13 +0800
+Subject: [PATCH] Player TPS and fixed size long term TPS
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+每個區域原本保留 5 分鐘與 15 分鐘的逐 tick 紀錄，但只用來計算平均 TPS。改成固定格數的彙總，記憶體不再隨執行時間增加。
+
+另外記錄每位玩家實際得到的 tick 數，作為全伺服器 TPS 的依據。
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 2cd24e12a545781acfae24c980d8e56fb7576a0a..21552d86f7254e557b2d65f470246da32e48a348 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -267,6 +267,7 @@ public final class RegionizedServer {
+ 
+         // player list
+         MinecraftServer.getServer().getPlayerList().tick();
++        endrod.metrics.Metrics.globalTick(MinecraftServer.getServer()); // Endrod - 全伺服器 TPS
+     }
+ 
+     private void tickPlayerSample() {
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index 5a72fa0d72bfdb927293abe921c57f6ae964a6ec..9b0a43b05b7110b3c0a76e522afdc28ad1734044 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -303,8 +303,10 @@ public final class TickRegionScheduler {
+         protected final TickData tickTimes5s;
+         protected final TickData tickTimes15s;
+         protected final TickData tickTimes1m;
+-        protected final TickData tickTimes5m;
+-        protected final TickData tickTimes15m;
++        // Endrod start - 固定記憶體的長時間 TPS
++        protected final endrod.metrics.TickRateWindow tickRate5m;
++        protected final endrod.metrics.TickRateWindow tickRate15m;
++        // Endrod end - 固定記憶體的長時間 TPS
+         protected TickTime currentTickData;
+         protected long intermediateTaskTime = 0L;
+         protected long intermediateTaskTimeCPU = 0L;
+@@ -323,8 +325,10 @@ public final class TickRegionScheduler {
+             this.tickTimes5s = new TickData(TimeUnit.SECONDS.toNanos(5L));
+             this.tickTimes15s = new TickData(TimeUnit.SECONDS.toNanos(15L));
+             this.tickTimes1m = new TickData(TimeUnit.MINUTES.toNanos(1L));
+-            this.tickTimes5m = new TickData(TimeUnit.MINUTES.toNanos(5L));
+-            this.tickTimes15m = new TickData(TimeUnit.MINUTES.toNanos(15L));
++            // Endrod start - 固定記憶體的長時間 TPS
++            this.tickRate5m = new endrod.metrics.TickRateWindow(TimeUnit.MINUTES.toNanos(5L), 30);
++            this.tickRate15m = new endrod.metrics.TickRateWindow(TimeUnit.MINUTES.toNanos(15L), 90);
++            // Endrod end - 固定記憶體的長時間 TPS
+             this.region = region;
+ 
+             this.setScheduledStart(firstStart);
+@@ -521,8 +525,10 @@ public final class TickRegionScheduler {
+                 this.tickTimes5s.addDataFrom(time);
+                 this.tickTimes15s.addDataFrom(time);
+                 this.tickTimes1m.addDataFrom(time);
+-                this.tickTimes5m.addDataFrom(time);
+-                this.tickTimes15m.addDataFrom(time);
++                // Endrod start - 固定記憶體的長時間 TPS
++                this.tickRate5m.add(time.tickStart(), time.differenceFromLastTick(TIME_BETWEEN_TICKS));
++                this.tickRate15m.add(time.tickStart(), time.differenceFromLastTick(TIME_BETWEEN_TICKS));
++                // Endrod end - 固定記憶體的長時間 TPS
+             }
+         }
+ 
+@@ -560,17 +566,19 @@ public final class TickRegionScheduler {
+             }
+         }
+ 
+-        public final TickData.TickReportData getTickReport5m(final long currTime) {
++        // Endrod start - 固定記憶體的長時間 TPS
++        public final double getAverageTPS5m(final long currTime) {
+             synchronized (this) {
+-                return this.tickTimes5m.generateTickReport(this.adjustCurrentTickData(currTime), currTime, TIME_BETWEEN_TICKS);
++                return this.tickRate5m.averageTps(currTime, TICK_RATE);
+             }
+         }
+ 
+-        public final TickData.TickReportData getTickReport15m(final long currTime) {
++        public final double getAverageTPS15m(final long currTime) {
+             synchronized (this) {
+-                return this.tickTimes15m.generateTickReport(this.adjustCurrentTickData(currTime), currTime, TIME_BETWEEN_TICKS);
++                return this.tickRate15m.averageTps(currTime, TICK_RATE);
+             }
+         }
++        // Endrod end - 固定記憶體的長時間 TPS
+ 
+         /**
+          * Only safe to call if this tick data matches the current ticking region.
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 2c6430edf2f112e1cfa19e510f640ad590d588c7..ba0bc5e5b28e42ac78f185441f438b6cd5389bca 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -343,6 +343,8 @@ public class ServerGamePacketListenerImpl
+     public final Long disconnectTicketId = Long.valueOf(DISCONNECT_TICKET_ID_GENERATOR.getAndIncrement());
+     // Folia end - region threading
+ 
++    public final endrod.metrics.TickMeter endrod$tickMeter = new endrod.metrics.TickMeter(System.nanoTime()); // Endrod - 玩家 TPS
++
+     public ServerGamePacketListenerImpl(final MinecraftServer server, final Connection connection, final ServerPlayer player, final CommonListenerCookie cookie) {
+         super(server, connection, cookie);
+         this.commandSpamThrottler = new TickThrottler(20, 20 * server.getCommandSpamThresholdSeconds());
+@@ -373,6 +375,7 @@ public class ServerGamePacketListenerImpl
+ 
+     @Override
+     public void tick() {
++        this.endrod$tickMeter.tick(System.nanoTime()); // Endrod - 玩家 TPS
+         // Folia start - region threading
+         this.keepConnectionAlive();
+         if (this.player.wonGame) {

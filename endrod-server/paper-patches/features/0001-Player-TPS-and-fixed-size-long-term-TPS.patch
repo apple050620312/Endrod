@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 18:46:14 +0800
+Subject: [PATCH] Player TPS and fixed size long term TPS
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+getTPS() 不在任何區域時回傳全伺服器 TPS，不再丟例外；5 分鐘與 15 分鐘的數值改讀固定格數的彙總。
+新增 /endrod 指令。
+
+diff --git a/src/main/java/io/papermc/paper/command/PaperCommands.java b/src/main/java/io/papermc/paper/command/PaperCommands.java
+index 6216147f4d4c04ba616375430a91232d5ebe838a..50c2df8c69ced6091f60f562684d4e718327a75d 100644
+--- a/src/main/java/io/papermc/paper/command/PaperCommands.java
++++ b/src/main/java/io/papermc/paper/command/PaperCommands.java
+@@ -25,6 +25,7 @@ public final class PaperCommands {
+         COMMANDS.put("paper", new PaperCommand("paper"));
+         COMMANDS.put("tps", new io.papermc.paper.threadedregions.commands.CommandServerHealth()); // Folia - region threading
+         COMMANDS.put("profiler", new io.papermc.paper.threadedregions.commands.CommandProfiler()); // Folia - region threading - profiler
++        COMMANDS.put("endrod", new endrod.command.EndrodCommand()); // Endrod - 狀態指令
+ 
+         COMMANDS.forEach((s, command) -> {
+             server.server.getCommandMap().register(s, "Paper", command);
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 25fb3d3fd8626ae6a5f24b2ff334e0100b629e9a..61a6daccac934524760dcb657e0ab2aa7669f3be 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -2827,16 +2827,18 @@ public final class CraftServer implements Server {
+                 task = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegion().getData().getRegionSchedulingHandle();
+             }
+         }
+-        if (!(task instanceof io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle tickHandle)) {
+-            throw new UnsupportedOperationException("Not on any region");
++        // Endrod start - 不在任何區域時回傳全伺服器 TPS
++        if (!(task instanceof io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle tickHandle) || tickHandle.region == null) {
++            return endrod.metrics.Metrics.serverTps();
+         }
++        // Endrod end - 不在任何區域時回傳全伺服器 TPS
+ 
+         // 1m, 5m, 15m
+         long currTime = System.nanoTime();
+         return new double[] {
+                 tickHandle.getTickReport1m(currTime).tpsData().segmentAll().average(),
+-                tickHandle.getTickReport5m(currTime).tpsData().segmentAll().average(),
+-                tickHandle.getTickReport15m(currTime).tpsData().segmentAll().average(),
++                tickHandle.getAverageTPS5m(currTime), // Endrod - 固定記憶體的長時間 TPS
++                tickHandle.getAverageTPS15m(currTime), // Endrod - 固定記憶體的長時間 TPS
+         };
+         // Folia end - region threading
+     }
+@@ -3101,8 +3103,8 @@ public final class CraftServer implements Server {
+                     regionScheduleHandle.getTickReport5s(currTime).tpsData().segmentAll().average(),
+                     regionScheduleHandle.getTickReport15s(currTime).tpsData().segmentAll().average(),
+                     regionScheduleHandle.getTickReport1m(currTime).tpsData().segmentAll().average(),
+-                    regionScheduleHandle.getTickReport5m(currTime).tpsData().segmentAll().average(),
+-                    regionScheduleHandle.getTickReport15m(currTime).tpsData().segmentAll().average(),
++                    regionScheduleHandle.getAverageTPS5m(currTime), // Endrod - 固定記憶體的長時間 TPS
++                    regionScheduleHandle.getAverageTPS15m(currTime), // Endrod - 固定記憶體的長時間 TPS
+             };
+         }
+     }
