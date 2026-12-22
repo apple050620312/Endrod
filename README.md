@@ -11,8 +11,16 @@
 - 建置、啟動、連線與正常關閉。
 - `/endrod` 顯示全伺服器 TPS 與每位玩家實際得到的 TPS。
 - 預設用四分之三的處理器執行區域。
+- 區域比 Folia 小：只有完整載入的區塊才影響區域大小。視距 7 時，兩名玩家相距約 36 個區塊就能分開執行，關閉這項功能時約要 91 個。
+- 同一個區域內，平行找出哪些玩家看得到哪些實體。事件順序與送出的封包不變。
 
-設定檔 `config/endrod.yml` 的 `regions`、`plugins`、`parallel` 已經可以讀取，但對應的功能還在開發，目前改了沒有效果。
+設定檔是 `config/endrod.yml`。`regions.compact` 與 `parallel.entity-tracker` 可以分別關閉上面兩項功能。`plugins` 已經可以讀取，但對應的功能還在開發，目前改了沒有效果。
+
+## 目前的限制
+
+- 只能載入標示支援區域執行緒的外掛（`folia-supported: true`）。一般 Paper 外掛的相容層還在開發。
+- Folia 停用的原版指令與資料包函式還不能用，例如 `scoreboard`、`team`、`data`、`function`、`schedule`。
+- 還沒有在 Linux 上驗證，也還沒有正式的效能數字。
 
 ## 目標
 

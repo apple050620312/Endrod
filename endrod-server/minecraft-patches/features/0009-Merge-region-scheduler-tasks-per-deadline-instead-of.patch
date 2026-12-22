@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:43:29 +0800
+Subject: [PATCH] Merge region scheduler tasks per deadline instead of
+ overwriting
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+分割時找不到歸屬的排程會交給別的區域，之後合併就可能兩邊都有同一個 section，原本會直接覆蓋而遺失工作。
+改成逐期限合併，多出來的工作參照在排程清空時一起放掉。不屬於這個區域的排程送回原本的位置執行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index 49d6cd04eede0fed3aaf13e05ecbf900c30d8fc9..60daf14b12e5811394544188cfe967b959289769 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -149,25 +149,9 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+         private static final RegionizedData.RegioniserCallback<Scheduler> REGIONISER_CALLBACK = new RegionizedData.RegioniserCallback<>() {
+             @Override
+             public void merge(final Scheduler from, final Scheduler into, final long fromTickOffset) {
+-                for (final Iterator<Long2ObjectMap.Entry<Long2ObjectOpenHashMap<List<LocationScheduledTask>>>> sectionIterator = from.tasksByDeadlineBySection.long2ObjectEntrySet().fastIterator();
+-                     sectionIterator.hasNext();) {
+-                    final Long2ObjectMap.Entry<Long2ObjectOpenHashMap<List<LocationScheduledTask>>> entry = sectionIterator.next();
+-                    final long sectionKey = entry.getLongKey();
+-                    final Long2ObjectOpenHashMap<List<LocationScheduledTask>> section = entry.getValue();
+-
+-                    final Long2ObjectOpenHashMap<List<LocationScheduledTask>> sectionAdjusted = new Long2ObjectOpenHashMap<>(section.size());
+-
+-                    for (final Iterator<Long2ObjectMap.Entry<List<LocationScheduledTask>>> iterator = section.long2ObjectEntrySet().fastIterator();
+-                         iterator.hasNext();) {
+-                        final Long2ObjectMap.Entry<List<LocationScheduledTask>> e = iterator.next();
+-                        final long newTick = e.getLongKey() + fromTickOffset;
+-                        final List<LocationScheduledTask> tasks = e.getValue();
+-
+-                        sectionAdjusted.put(newTick, tasks);
+-                    }
+-
+-                    into.tasksByDeadlineBySection.put(sectionKey, sectionAdjusted);
+-                }
++                // Endrod start - 兩邊都有同一個 section 時不可以互相覆蓋
++                endrod.region.SectionTasks.merge(from.tasksByDeadlineBySection, into.tasksByDeadlineBySection, fromTickOffset, from.extraHolds, into.extraHolds);
++                // Endrod end - 兩邊都有同一個 section 時不可以互相覆蓋
+             }
+ 
+             @Override
+@@ -186,6 +170,12 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+                     final Scheduler into = endrod.region.SplitFallback.forSection(regionToData, sectionKey, "外掛的區域排程"); // Endrod - 找不到歸屬時不可以拋例外
+ 
+                     into.tasksByDeadlineBySection.put(sectionKey, section);
++                    // Endrod start - 兩邊都有同一個 section 時不可以互相覆蓋
++                    final int extraHolds = from.extraHolds.get(sectionKey);
++                    if (extraHolds != 0) {
++                        into.extraHolds.put(sectionKey, extraHolds);
++                    }
++                    // Endrod end - 兩邊都有同一個 section 時不可以互相覆蓋
+                 }
+             }
+         };
+@@ -193,6 +183,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+         private long tickCount = 0L;
+         // map of region section -> map of deadline -> list of tasks
+         private final Long2ObjectOpenHashMap<Long2ObjectOpenHashMap<List<LocationScheduledTask>>> tasksByDeadlineBySection = new Long2ObjectOpenHashMap<>();
++        private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap extraHolds = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap(); // Endrod - 合併時多出來的工作參照，排程清空時一起放掉
+ 
+         private void addTicket(final int sectionX, final int sectionZ) {
+             final ServerLevel world = TickRegionScheduler.getCurrentRegionizedWorldData().world;
+@@ -262,6 +253,10 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+             ++this.tickCount;
+ 
+             final List<LocationScheduledTask> run = new ArrayList<>();
++            // Endrod start - 分割時找不到歸屬的排程要送回原本的位置執行
++            final ServerLevel world = TickRegionScheduler.getCurrentRegionizedWorldData().world;
++            final int shift = world.moonrise$getRegionChunkShift();
++            // Endrod end - 分割時找不到歸屬的排程要送回原本的位置執行
+ 
+             for (final Iterator<Long2ObjectMap.Entry<Long2ObjectOpenHashMap<List<LocationScheduledTask>>>> sectionIterator = this.tasksByDeadlineBySection.long2ObjectEntrySet().fastIterator();
+                  sectionIterator.hasNext();) {
+@@ -275,9 +270,21 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+                     continue;
+                 }
+ 
++                // Endrod start - 分割時找不到歸屬的排程要送回原本的位置執行
++                if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, CoordinateUtils.getChunkX(sectionKey) << shift, CoordinateUtils.getChunkZ(sectionKey) << shift)) {
++                    for (final LocationScheduledTask task : tasks) {
++                        scheduleInternalOffRegion(task, 1L);
++                    }
++                } else
++                // Endrod end - 分割時找不到歸屬的排程要送回原本的位置執行
+                 run.addAll(tasks);
+ 
+                 if (section.isEmpty()) {
++                    // Endrod start - 合併時多出來的工作參照也要放掉
++                    for (int extra = this.extraHolds.remove(sectionKey); extra > 0; --extra) {
++                        this.removeTicket(sectionKey);
++                    }
++                    // Endrod end - 合併時多出來的工作參照也要放掉
+                     this.removeTicket(sectionKey);
+                     sectionIterator.remove();
+                 }

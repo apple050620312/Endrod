@@ -1,0 +1,263 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:43:32 +0800
+Subject: [PATCH] Find entity tracker changes in parallel
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+平行找出看得到的狀態和目前記錄不同的玩家與實體，再由區域執行緒依原本的順序，只對這些配對執行原本的判斷與更新。
+封包以連線為單位整批寫入，順序不變。執行外掛之前先送出目前的批次並放棄篩選結果，因為外掛可能改變可見性或傳送玩家。
+用 parallel.entity-tracker 關閉。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 91b90c367ca07920f186de28279290a5ab583b05..3ba6562de2c668c6b62cd01477c99c9fe4bf01c2 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -362,6 +362,7 @@ public final class RegionizedWorldData {
+     private final IteratorSafeOrderedReferenceSet<Mob> navigatingMobs = new IteratorSafeOrderedReferenceSet<>();
+     public ReferenceList<Entity> trackerEntities = new ReferenceList<>(EMPTY_ENTITY_ARRAY); // Moonrise - entity tracker
+     public boolean iteratingTrackerEntities;
++    public final endrod.tracker.TrackerPass endrod$tracker = new endrod.tracker.TrackerPass(this); // Endrod - 平行計算實體追蹤
+ 
+     // block ticking
+     private final ObjectLinkedOpenHashSet<BlockEventData> blockEvents = new ObjectLinkedOpenHashSet<>();
+diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
+index 2cd70b595e828db9b03ec038dba76007c938b98e..2c2a3f016f4c78eb1d9ccf8fb547ff27b9217ca5 100644
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -443,7 +443,70 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+         this.send(packet, listener, true);
+     }
+ 
++    // Endrod start - 實體追蹤的封包一次送出
++    private endrod.tracker.@Nullable PacketBatch endrod$batch;
++
++    /**
++     * 之後由目前執行緒送出的封包先收集起來，直到 {@link #endrod$closeBatch()}。
++     *
++     * <p>玩家可能剛從別的區域過來。那邊的執行緒還在收集時不可以蓋掉，這次就直接送出。
++     */
++    public void endrod$openBatch() {
++        final endrod.tracker.PacketBatch previous = this.endrod$batch;
++        if (previous != null) {
++            if (!previous.isOwner()) {
++                return;
++            }
++            this.endrod$closeBatch();
++        }
++        this.endrod$batch = new endrod.tracker.PacketBatch();
++    }
++
++    /** 只處理目前執行緒開啟的批次：玩家換區域後，批次可能屬於新區域的執行緒。 */
++    public void endrod$closeBatch() {
++        final endrod.tracker.PacketBatch batch = this.endrod$batch;
++        if (batch == null || !batch.isOwner()) {
++            return;
++        }
++        this.endrod$batch = null;
++        if (batch.size() == 0 || !this.isConnected() && !this.preparing) {
++            return;
++        }
++        if (batch.needsSeparateSends()) {
++            for (int i = 0, len = batch.size(); i < len; ++i) {
++                this.send(batch.packet(i), batch.listener(i), true);
++            }
++            return;
++        }
++        final net.minecraft.server.level.ServerPlayer player = this.getPlayer();
++        for (int i = 0, len = batch.size(); i < len; ++i) {
++            batch.packet(i).onPacketDispatch(player);
++        }
++        this.pendingActions.add(new WrappedConsumer(connection -> {
++            connection.sentPackets += batch.size();
++            if (connection.channel.eventLoop().inEventLoop()) {
++                connection.endrod$writeBatch(batch);
++            } else {
++                connection.channel.eventLoop().execute(() -> connection.endrod$writeBatch(batch));
++            }
++        }));
++        this.flushQueue();
++    }
++
++    private void endrod$writeBatch(final endrod.tracker.PacketBatch batch) {
++        for (int i = 0, last = batch.size() - 1; i <= last; ++i) {
++            this.doSendPacket(batch.packet(i), batch.listener(i), i == last);
++        }
++    }
++    // Endrod end - 實體追蹤的封包一次送出
++
+     public void send(final Packet<?> packet, final @Nullable ChannelFutureListener listener, final boolean flush) {
++        // Endrod start - 實體追蹤的封包一次送出
++        final endrod.tracker.PacketBatch batch = this.endrod$batch;
++        if (batch != null && batch.add(packet, listener)) {
++            return;
++        }
++        // Endrod end - 實體追蹤的封包一次送出
+         // Paper start - Optimize network: Handle oversized packets better
+         final boolean connected = this.isConnected();
+         if (!connected && !this.preparing) {
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index 8555ddeeb70de584c0a818ce4d2a8038166061b5..e9935d5015a1d82d241efc6ef0e628ac0095e990 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1108,23 +1108,30 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+         final ca.spottedleaf.moonrise.common.misc.NearbyPlayers nearbyPlayers = this.level.moonrise$getNearbyPlayers(); // Folia - region threading
+ 
+         worldData.iteratingTrackerEntities = true; // Folia - region threading
++        final endrod.tracker.TrackerPass endrodPass = endrod.tracker.TrackerPass.isEnabled() ? worldData.endrod$tracker : null; // Endrod - 平行計算實體追蹤
+         try {
+             final ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.world.entity.Entity> trackerEntities = worldData.trackerEntities; // Folia - region threading
+             final Entity[] trackerEntitiesRaw = trackerEntities.getRawDataUnchecked();
++            if (endrodPass != null) endrodPass.begin(trackerEntitiesRaw, trackerEntities.size(), worldData.getLocalPlayers(), nearbyPlayers); // Endrod - 平行計算實體追蹤
+             for (int i = 0, len = totalEntities = trackerEntities.size(); i < len; ++i) { // Folia - region profiler
+                 final Entity entity = trackerEntitiesRaw[i];
+                 final ChunkMap.TrackedEntity tracker = ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerEntity)entity).moonrise$getTrackedEntity();
+                 if (tracker == null) {
+                     continue;
+                 }
++                if (endrodPass != null && endrodPass.hasLeft(entity, worldData.trackerEntities)) continue; // Endrod - 平行計算實體追蹤
++                if (endrodPass == null || !endrodPass.update(i, tracker)) // Endrod - 平行計算實體追蹤
+                 ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$tick(nearbyPlayers.getChunk(entity.chunkPosition())); // Folia - region threading
++                if (endrodPass != null && endrodPass.hasLeft(entity, worldData.trackerEntities)) continue; // Endrod - 平行計算實體追蹤
+                 if (((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$hasPlayers()
+                     || ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$getChunkStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
++                    if (endrodPass != null) endrodPass.beforeSendChanges(entity); // Endrod - 平行計算實體追蹤
+                     tracker.serverEntity.sendChanges();
+                 }
+             }
+         } finally {
+             worldData.iteratingTrackerEntities = false; // Folia - region threading
++            if (endrodPass != null) endrodPass.end(); // Endrod - 平行計算實體追蹤
+         }
+         profiler.addCounter(ca.spottedleaf.leafprofiler.LProfilerRegistry.TRACKED_ENTITY_COUNTS, (long)totalEntities); // Folia - profiler
+         } finally { profiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.ENTITY_TRACKER_TICK); } // Folia - profiler
+@@ -1293,6 +1300,106 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             }
+         }
+ 
++        // Endrod start - 平行計算實體追蹤
++        /** 外掛自訂的實體或追蹤器可能覆寫可見性判斷，不能在平行階段呼叫。 */
++        private final boolean endrod$ownClass;
++
++        /**
++         * 找出需要更新的玩家，順序和 {@link #moonrise$tick} 相同。平行階段呼叫，不可以寫入，也不可以呼叫會檢查執行緒的方法。
++         *
++         * @return {@code null} 代表沒有變化；也可能是 {@link endrod.tracker.TrackerPass} 定義的特殊值
++         */
++        public final ServerPlayer @Nullable [] endrod$findChanges(final ca.spottedleaf.moonrise.common.misc.NearbyPlayers.TrackedChunk chunk) {
++            final ca.spottedleaf.moonrise.common.list.ReferenceList<ServerPlayer> players = chunk == null ? null : chunk.getPlayers(ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.VIEW_DISTANCE);
++            if (!this.endrod$ownClass) {
++                return endrod.tracker.TrackerPass.PLUGIN_CLASS;
++            }
++            if (players == null) {
++                return this.seenBy.isEmpty() ? endrod.tracker.TrackerPass.NOBODY_NEARBY : endrod.tracker.TrackerPass.RECHECK_ALL;
++            }
++            final Entity entity = this.entity;
++            final Set<ServerPlayerConnection> seenBy = this.seenBy;
++            final int range = this.getEffectiveRange();
++            final io.papermc.paper.configuration.WorldConfiguration.Entities.TrackingRangeY configY = ChunkMap.this.level.paperConfig().entities.trackingRangeY;
++            final double rangeY = configY.enabled ? configY.get(entity, -1) : -1;
++            final ServerPlayer[] playersRaw = players.getRawDataUnchecked();
++            final int len = players.size();
++            ServerPlayer[] changes = null;
++            int changed = 0;
++            int stillNearby = 0;
++            for (int i = 0; i < len; ++i) {
++                final ServerPlayer player = playersRaw[i];
++                if (player == entity) {
++                    continue;
++                }
++                final endrod.tracker.Viewer viewer = player.endrod$viewer;
++                if (viewer == null || !viewer.usable) {
++                    return endrod.tracker.TrackerPass.RECHECK_ALL;
++                }
++                final boolean seen = seenBy.contains(viewer.connection);
++                if (seen) {
++                    ++stillNearby;
++                }
++                if (seen != viewer.sees(ChunkMap.this, entity, range, rangeY)) {
++                    if (changes == null) {
++                        changes = new ServerPlayer[len - i];
++                    }
++                    changes[changed++] = player;
++                }
++            }
++            if (stillNearby != seenBy.size() && (this.lastTrackedChunk != chunk || this.lastChunkUpdate != chunk.getUpdateCount())) {
++                return endrod.tracker.TrackerPass.RECHECK_ALL;
++            }
++            return changes == null ? null : java.util.Arrays.copyOf(changes, changed);
++        }
++
++        /**
++         * 對 {@link #endrod$findChanges} 找到的玩家重新確認並更新。
++         *
++         * @param updateCount 篩選時區塊的更新次數；必須和目前相同，否則呼叫者要改用 {@link #moonrise$tick}
++         */
++        public final void endrod$applyChanges(final endrod.tracker.TrackerPass pass, final ca.spottedleaf.moonrise.common.misc.NearbyPlayers.TrackedChunk chunk,
++                                              final long updateCount, final ServerPlayer[] changes) {
++            final boolean purge = this.lastChunkUpdate != updateCount || this.lastTrackedChunk != chunk;
++            this.lastChunkUpdate = updateCount;
++            this.lastTrackedChunk = chunk;
++            for (final ServerPlayer player : changes) {
++                this.updatePlayer(player);
++                if (!pass.isFiltered()) {
++                    this.endrod$finishAfter(player, chunk, updateCount, purge);
++                    return;
++                }
++            }
++        }
++
++        /** 更新途中執行了外掛：剩下的玩家不能再依篩選結果略過，從下一位開始用原本的方式做完。 */
++        private void endrod$finishAfter(final ServerPlayer last, final ca.spottedleaf.moonrise.common.misc.NearbyPlayers.TrackedChunk chunk,
++                                        final long updateCount, final boolean purge) {
++            final ca.spottedleaf.moonrise.common.list.ReferenceList<ServerPlayer> players = chunk.getPlayers(ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.VIEW_DISTANCE);
++            if (chunk.getUpdateCount() != updateCount) {
++                this.moonrise$tick(chunk);
++                return;
++            }
++            final ServerPlayer[] playersRaw = players.getRawDataUnchecked();
++            int next = 0;
++            while (playersRaw[next++] != last);
++            for (final int len = players.size(); next < len; ++next) {
++                this.updatePlayer(playersRaw[next]);
++                if (chunk.getUpdateCount() != updateCount) {
++                    this.moonrise$tick(chunk);
++                    return;
++                }
++            }
++            if (purge) {
++                for (final ServerPlayerConnection conn : new java.util.ArrayList<>(this.seenBy)) {
++                    if (!players.contains(conn.getPlayer())) {
++                        this.removePlayer(conn.getPlayer());
++                    }
++                }
++            }
++        }
++        // Endrod end - 平行計算實體追蹤
++
+         @Override
+         public final void moonrise$removeNonTickThreadPlayers() {
+             boolean foundToRemove = false;
+@@ -1339,6 +1446,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             this.entity = entity;
+             this.range = range;
+             this.lastSectionPos = SectionPos.of(entity);
++            this.endrod$ownClass = this.getClass() == TrackedEntity.class && entity.getClass().getClassLoader() == ChunkMap.class.getClassLoader(); // Endrod - 平行計算實體追蹤
+         }
+ 
+         @Override
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index feb1a72f3d2765dacb354f34723ababec458a27e..b282b0c9b42c682ca5138872db0a6b7637b5f644 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -235,6 +235,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     private static final boolean DEFAULT_SEEN_CREDITS = false;
+     private static final boolean DEFAULT_SPAWN_EXTRA_PARTICLES_ON_FALL = false;
+     public ServerGamePacketListenerImpl connection;
++    public endrod.tracker.@Nullable Viewer endrod$viewer; // Endrod - 平行計算實體追蹤；只在追蹤期間有值
+     private final MinecraftServer server;
+     public final ServerPlayerGameMode gameMode;
+     private final PlayerAdvancements advancements;
