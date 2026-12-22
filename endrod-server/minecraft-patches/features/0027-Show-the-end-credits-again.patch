@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:28:59 +0800
+Subject: [PATCH] Show the end credits again
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+第一次離開終界時原本會跳過片尾。現在玩家看片尾時會先離開世界，連線仍由
+原本的區域處理，並用票券留住區域，看完後再重生。設定 disable-end-credits
+可以停用。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index e072be97909fdf4590cfd99f9a8804dc7273907f..abadffb872ad9595e1e500236ee626b690dd1e30 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -511,6 +511,14 @@ public final class RegionizedWorldData {
+         player.connection.resumeFlushing();
+     }
+ 
++    public int endrod$savedForPause; // Endrod - 沒有玩家時暫停
++
++    // Endrod start - 恢復終界片尾
++    public List<Connection> endrod$connections() {
++        return Arrays.asList(Arrays.copyOf(this.connections.getRawDataUnchecked(), this.connections.size()));
++    }
++    // Endrod end - 恢復終界片尾
++
+     public boolean hasConnection(final Connection conn) {
+         return this.connections.contains(conn);
+     }
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 8e2e05fc8a5d413c7342d3e6392438ef60815fbb..41e1cd003438edc75d05c2e3aab230be47f478db 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1694,6 +1694,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                 PacketProcessor packetProcessor = ((org.bukkit.craftbukkit.entity.CraftPlayer)player.getBukkitEntity()).packetProcessor;
+                 while (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) && packetProcessor.executeSinglePacket());
+             }
++            endrod.world.EndCredits.handlePackets(region.world.getCurrentWorldData()); // Endrod - 恢復終界片尾
+             } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.PLAYER_PACKET_PROCESSING); } // Folia - profiler
+             foliaProfiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.PLUGIN_TICK_TASKS); try { // Folia - profiler
+             ((io.papermc.paper.threadedregions.scheduler.FoliaRegionScheduler)org.bukkit.Bukkit.getRegionScheduler()).tick();
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index dca54ff040a575c22cc11226ef82b0712c9dba2e..a1ad2a444c692dd3f774bd978939cdfd24d7b1ed 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1678,8 +1678,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+     }
+ 
++    public net.minecraft.world.level.@Nullable ChunkPos endrod$creditsPos; // Endrod - 恢復終界片尾
+     public void showEndCredits() {
+         this.unRide();
++        endrod.world.EndCredits.begin(this); // Endrod - 恢復終界片尾
+         this.level().removePlayerImmediately(this, Entity.RemovalReason.CHANGED_DIMENSION);
+         if (!this.wonGame) {
+             this.wonGame = true;
+@@ -1716,7 +1718,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+         this.getBukkitEntity(); // force bukkit entity to be created before TPing
+ 
+-        if (alive != this.isAlive()) {
++        final boolean credits = this.endrod$creditsPos != null; // Endrod - 播放片尾時已經離開世界
++        if (!credits && alive != this.isAlive()) { // Endrod - 播放片尾時已經離開世界
+             throw new IllegalStateException("isAlive expected = " + alive);
+         }
+ 
+@@ -1737,13 +1740,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         EntityTreeNode passengerTree = this.makePassengerTree();
+ 
+         this.isChangingDimension = true;
+-        origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);
++        if (!credits) origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION); // Endrod - 播放片尾時已經離開世界
+         // reset player if needed, only after removal from world
+         if (!alive) {
+             ServerPlayer.this.reset();
+         }
+         // must be manually removed from connections, delay until after reset() so that we do not trip any thread checks
+         this.level().getCurrentWorldData().removeConnection(this);
++        endrod.world.EndCredits.end(this); // Endrod - 恢復終界片尾
+ 
+         ca.spottedleaf.concurrentutil.completable.CallbackCompletable<org.bukkit.Location> spawnPosComplete =
+             new ca.spottedleaf.concurrentutil.completable.CallbackCompletable<>();
+@@ -1980,11 +1984,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                 return false;
+             }
+             this.wonGame = true;
+-            // TODO is there a better solution to this that DOESN'T skip the credits?
+-            this.seenCredits = true;
+-            if (!this.seenCredits) {
+-                this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.WIN_GAME, 0.0F));
+-            }
++            // Endrod - 還沒看過片尾的玩家在 EndPortalBlock 就已經處理，到這裡的都看過了
+             this.exitEndCredits();
+             return true;
+         } else {
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 20e1769f37f1e66de439e49a70a0ab289041c813..3b781ed4deec56c8127b59440a2b842e2087e7a2 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2437,6 +2437,7 @@ public class ServerGamePacketListenerImpl
+         quitMessage = this.server.getPlayerList().remove(this.player, quitMessage); // Paper - pass in quitMessage to fix kick message not being used
+         if (!this.hackSwitchingConfig) this.disconnectPos = this.player.chunkPosition(); // Folia - region threading - note: only set after removing, since it can tick the player
+         if (!this.hackSwitchingConfig) this.player.level().moonrise$getChunkTaskScheduler().chunkHolderManager.addTicketAtLevel(DISCONNECT_TICKET, this.disconnectPos, ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.MAX_TICKET_LEVEL, this.disconnectTicketId); // Folia - region threading - force chunk to be loaded so that the region is not lost
++        endrod.world.EndCredits.end(this.player); // Endrod - 恢復終界片尾
+         if ((quitMessage != null) && !quitMessage.equals(net.kyori.adventure.text.Component.empty())) {
+             this.server.getPlayerList().broadcastSystemMessage(PaperAdventure.asVanilla(quitMessage), false);
+             // Paper end - Adventure
+diff --git a/net/minecraft/world/level/block/EndPortalBlock.java b/net/minecraft/world/level/block/EndPortalBlock.java
+index a0aaacdb40ce2e9d305f9f234aa398ad8ecd1b65..4b4d555758bf3299f3cf57fdef460a0f1031a7ca 100644
+--- a/net/minecraft/world/level/block/EndPortalBlock.java
++++ b/net/minecraft/world/level/block/EndPortalBlock.java
+@@ -65,7 +65,7 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+             org.bukkit.event.entity.EntityPortalEnterEvent event = new org.bukkit.event.entity.EntityPortalEnterEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level), org.bukkit.PortalType.ENDER); // Paper - add portal type
+             if (!event.callEvent()) return; // Paper - make cancellable
+             // CraftBukkit end
+-            if (false && !level.isClientSide() && level.dimension() == Level.END && entity instanceof ServerPlayer player && !player.seenCredits) { // Folia - region threading - do not show credits
++            if (!level.isClientSide() && level.dimension() == Level.END && entity instanceof ServerPlayer player && !player.seenCredits) { // Endrod - 恢復終界片尾
+                 if (level.paperConfig().misc.disableEndCredits) {player.seenCredits = true; return;} // Paper - Option to disable end credits
+                 player.showEndCredits();
+             } else {

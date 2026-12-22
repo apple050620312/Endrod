@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:22:19 +0800
+Subject: [PATCH] Advance day clocks together with game time
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+全域 tick 落後時，遊戲時間會一次補上經過的刻數，日夜時鐘卻只前進一刻，
+兩者會越差越多。現在時鐘會前進相同的刻數，每一刻仍各自檢查時間標記。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 5c619c102149f1f7c4d63005459f8953409bc5e9..4574ae031d4d1f61a7afe358d39809438179cdf2 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -241,7 +241,11 @@ public final class RegionizedServer {
+         ((FoliaGlobalRegionScheduler)Bukkit.getGlobalRegionScheduler()).tick();
+ 
+         // clock tick
+-        this.tickClocks();
++        // Endrod start - 落後時和遊戲時間補上相同的刻數
++        for (long i = 0L; i < tickCount; ++i) {
++            this.tickClocks();
++        }
++        // Endrod end - 落後時和遊戲時間補上相同的刻數
+ 
+         // commands
+         ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();

@@ -4,6 +4,7 @@ import com.mojang.logging.LogUtils;
 import io.papermc.paper.threadedregions.ThreadedRegionizer;
 import io.papermc.paper.threadedregions.TickRegions;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
@@ -17,7 +18,7 @@ import org.slf4j.Logger;
 public final class RiderRegions {
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final LogLimiter LOGS = new LogLimiter(20, 10_000_000_000L);
+    private static final RateLimitedLog LOGS = new RateLimitedLog(10L, TimeUnit.SECONDS);
 
     private RiderRegions() {}
 
@@ -99,8 +100,10 @@ public final class RiderRegions {
             }
             passenger.unlinkVehicle();
             RegionCounters.SEPARATED_RIDERS.increment();
-            if (LOGS.tryAcquire()) {
-                LOGGER.warn("乘客與載具相距太遠，區域分割時已解除乘坐。乘客：{}。載具：{}", SplitFallback.describe(passenger), SplitFallback.describe(vehicle));
+            final long skipped = LOGS.acquire("riders");
+            if (skipped >= 0L) {
+                LOGGER.warn("乘客與載具相距太遠，區域分割時已解除乘坐。乘客：{}。載具：{}（同類訊息先前略過 {} 次）",
+                    SplitFallback.describe(passenger), SplitFallback.describe(vehicle), skipped);
             }
         }
     }

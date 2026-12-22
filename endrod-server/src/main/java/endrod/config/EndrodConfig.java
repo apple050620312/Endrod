@@ -51,17 +51,28 @@ public final class EndrodConfig {
      */
     public record Parallel(boolean enabled, int maxHelpers, boolean entityTracker) {}
 
+    /**
+     * 移動中的實體跨過區域邊界。
+     *
+     * @param enabled 關閉時與 Folia 相同：高速移動會停在邊界
+     * @param chunkLoadsPerEntity 一個實體每個 tick 最多要求載入幾個區塊
+     * @param chunkLoadsPerWorld 一個世界每個 tick 最多為移動中的實體載入幾個區塊
+     * @param maxChunksPerMove 投射物一個 tick 內最多前進幾個區塊，其餘留到下一個 tick
+     */
+    public record Handoff(boolean enabled, int chunkLoadsPerEntity, int chunkLoadsPerWorld, int maxChunksPerMove) {}
+
     private static volatile EndrodConfig instance = new EndrodConfig(new YamlConfiguration());
 
     public final Regions regions;
     public final Plugins plugins;
     public final Parallel parallel;
+    public final Handoff handoff;
 
     private EndrodConfig(final YamlConfiguration yaml) {
         this.regions = new Regions(
             bool(yaml, "regions.compact", true, "只有完整載入的區塊才影響區域大小。關閉時與 Folia 相同。"),
             integer(yaml, "regions.section-exponent", 1, 0, 8, "section 邊長是 2 的幾次方個區塊。"),
-            integer(yaml, "regions.buffer-sections", 4, 1, 16, "完整載入的範圍外，保留幾個 section 當緩衝。越小越容易分開，太小會影響跨區的遊戲機制。"),
+            integer(yaml, "regions.buffer-sections", 4, 1, 16, "完整載入的範圍外，保留幾個 section 當緩衝。越小越容易分開，太小會影響跨區的遊戲機制。換算後不到 5 個區塊時會自動提高，否則實體會在區域邊界撞上不存在的牆。"),
             integer(yaml, "regions.merge-radius", 1, 1, 16, "兩個區域的 section 相距多少以內要合併。"),
             integer(yaml, "regions.release-delay-ticks", 60, 0, 12_000, "區塊離開範圍後，等幾個 tick 才卸下。太短會反覆分合。")
         );
@@ -75,6 +86,12 @@ public final class EndrodConfig {
             bool(yaml, "parallel.enabled", true, "把單一區域內的唯讀計算分給閒置的執行緒。"),
             integer(yaml, "parallel.max-helpers", -1, -1, 256, "輔助執行緒上限。-1 代表依核心數決定。"),
             bool(yaml, "parallel.entity-tracker", true, "平行計算實體追蹤（決定哪些玩家看得到哪些實體）。")
+        );
+        this.handoff = new Handoff(
+            bool(yaml, "handoff.enabled", true, "高速移動的實體可以跨過區域邊界。關閉時與 Folia 相同，會停在邊界。"),
+            integer(yaml, "handoff.chunk-loads-per-entity", 8, 1, 1024, "一個實體每個 tick 最多要求載入幾個區塊。"),
+            integer(yaml, "handoff.chunk-loads-per-world", 64, 1, 65_536, "一個世界每個 tick 最多為移動中的實體載入幾個區塊。額度用完時，實體會晚一點到。"),
+            integer(yaml, "handoff.max-chunks-per-move", 1024, 16, 65_536, "投射物一個 tick 內最多前進幾個區塊，其餘留到下一個 tick。")
         );
     }
 

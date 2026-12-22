@@ -13,26 +13,29 @@
 - 預設用四分之三的處理器執行區域。
 - 區域比 Folia 小：只有完整載入的區塊才影響區域大小。視距 7 時，兩名玩家相距約 36 個區塊就能分開執行，關閉這項功能時約要 91 個。
 - 同一個區域內，平行找出哪些玩家看得到哪些實體。事件順序與送出的封包不變。
+- 投射物、落下的方塊等移動很快的實體可以跨過區域邊界。Folia 會讓它們停在邊界。
+- 區域合併與分割不會打亂機關的執行順序與計時，[190 項原版機制測試](compat/mechanics/README.md)全部通過。
+- Folia 停用的片尾、獎勵箱與「沒有玩家時暫停」可以使用。流浪商人、巡邏隊與夜魅改由整個世界一起計算，不會因為玩家分散而生成更多。
+- 記分板、天氣、襲擊等全世界共用的資料，依自動存檔的週期儲存。
 
-設定檔是 `config/endrod.yml`。`regions.compact` 與 `parallel.entity-tracker` 可以分別關閉上面兩項功能。`plugins` 已經可以讀取，但對應的功能還在開發，目前改了沒有效果。
+設定檔是 `config/endrod.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`plugins` 已經可以讀取，但對應的功能還在開發，目前改了沒有效果。
 
 ## 目前的限制
 
 - 只能載入標示支援區域執行緒的外掛（`folia-supported: true`）。一般 Paper 外掛的相容層還在開發。
 - Folia 停用的原版指令與資料包函式還不能用，例如 `scoreboard`、`team`、`data`、`function`、`schedule`。
 - 隊伍的遊戲效果（隊友傷害、碰撞、發光顏色）和指令方塊沒有作用。
-- 記分板、天氣、襲擊等全世界共用的資料只在正常關機時存檔。當機或強制關閉後，會退回上次正常關機時的狀態。
 - 部分 Bukkit 事件不會觸發，例如重生事件和多數傳送事件。
 - 還沒有在 Linux 上驗證，也還沒有正式的效能數字。
 
-前五項都是 Folia 的現況，會逐項補回。
+前四項都是 Folia 的現況，會逐項補回。
 
 ## 目標
 
 - 依區域平行運算，充分使用多核心。
 - 縮小玩家活動的影響範圍，避免高負載區域拖慢鄰近玩家。
 - 沒有標示支援區域執行緒的 Paper 外掛也能執行。
-- 每項功能都能單獨關閉，關閉後的行為和 Folia 相同。
+- 切區與平行化等功能都能單獨關閉。補回原版行為的修正不提供開關。
 - 用可重現的 benchmark 衡量每項改動。
 
 設計內容見 [docs/design.md](docs/design.md)，開發順序見 [docs/plan.md](docs/plan.md)。
@@ -57,6 +60,8 @@
 ```
 
 執行檔會放在 `endrod-server/build/libs/`。Windows 要先執行 `git config --global core.longpaths true`。
+
+外掛看到的版本是 `26.3.build.<編號>-alpha`，編號用環境變數 `BUILD_NUMBER` 指定，沒有指定時是 0。
 
 第一次啟動伺服器前，需要自行閱讀並同意 [Minecraft EULA](https://aka.ms/MinecraftEULA)。
 

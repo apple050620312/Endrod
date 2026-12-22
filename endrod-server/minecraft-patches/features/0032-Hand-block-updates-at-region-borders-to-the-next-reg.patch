@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:19:47 +0800
+Subject: [PATCH] Hand block updates at region borders to the next region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+方塊更新、比較器、鐵軌、紅石粉與絆線走到區域邊緣或沒有載入的位置時，原本直接
+丟棄，紅石可能從此卡住。
+
+- 範圍屬於自己時當場執行，沒有載入就同步載入，和原版相同。
+- 否則把這一筆更新排成目標位置的區域工作，等區域合併後執行，每一筆只執行一次。
+- 動力鐵軌看不到遠處時先不改變狀態，等看得到再重算。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 958f45361900e08cafbaa40fc83c5547a35f05ce..3628b99f6a8ff0604f935bba65ba1ea83ac7c0a4 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -437,6 +437,7 @@ public final class RegionizedWorldData {
+     @VisibleForDebug
+     public NaturalSpawner.SpawnState lastSpawnState;
+     public boolean shouldSignal = true;
++    public BlockPos endrod$missedRail; // Endrod - 邊界的更新交給下一個區域
+     public final Map<ServerExplosion.CacheKey, Float> explosionDensityCache = new HashMap<>(64, 0.25f);
+     public final PathTypeCache pathTypesByPosCache = new PathTypeCache();
+     public final List<LevelChunk> temporaryChunkTickList = new java.util.ArrayList<>();
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index b2d679fe1f6b6ee6ccdb84fff72ead37fa2e4480..df8dd3f02558ebfd3803a7c58fa4126cca265169 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -2155,7 +2155,21 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public void updateNeighbourForOutputSignal(final BlockPos pos, final Block changedBlock) {
+         for (Direction direction : Direction.Plane.HORIZONTAL) {
+             BlockPos relativePos = pos.relative(direction);
+-            if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this, relativePos, 25) && this.hasChunkAt(relativePos)) { // Folia - block updates in unloaded chunks
++            // Endrod start - 邊界的更新交給下一個區域
++            if (!this.hasChunkAt(relativePos)) continue;
++            if (!endrod.region.BoundaryUpdates.canRun(this, relativePos, endrod.region.BoundaryUpdates.UPDATE_REACH)) {
++                final BlockPos target = relativePos;
++                endrod.region.BoundaryUpdates.defer(this, target, endrod.region.BoundaryUpdates.UPDATE_REACH, () -> this.endrod$updateOutputSignal(target, direction, changedBlock));
++                continue;
++            }
++            this.endrod$updateOutputSignal(relativePos, direction, changedBlock);
++        }
++    }
++
++    private void endrod$updateOutputSignal(BlockPos relativePos, final Direction direction, final Block changedBlock) {
++        {
++            if (this.hasChunkAt(relativePos)) { // Folia - block updates in unloaded chunks
++            // Endrod end - 邊界的更新交給下一個區域
+                 BlockState state = this.getBlockState(relativePos);
+                 if (state.is(Blocks.COMPARATOR)) {
+                     this.neighborChanged(state, relativePos, changedBlock, null, false);
+diff --git a/net/minecraft/world/level/block/DetectorRailBlock.java b/net/minecraft/world/level/block/DetectorRailBlock.java
+index 5c0c90cf9184c71564a0213445401f27ff919af5..665fd2aaf4d79fa18c6f27b30e6614f53ca02946 100644
+--- a/net/minecraft/world/level/block/DetectorRailBlock.java
++++ b/net/minecraft/world/level/block/DetectorRailBlock.java
+@@ -126,8 +126,9 @@ public class DetectorRailBlock extends BaseRailBlock {
+         RailState rail = new RailState(level, pos, state);
+ 
+         for (BlockPos connectionPos : rail.getConnections()) {
+-            BlockState connectionState = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, connectionPos, 25) ? null : level.getBlockStateIfLoaded(connectionPos); // Folia - block updates in unloaded chunks
++            BlockState connectionState = endrod.region.BoundaryUpdates.stateFor(level, connectionPos); // Folia - block updates in unloaded chunks // Endrod - 邊界的更新交給下一個區域
+             if (connectionState != null) level.neighborChanged(connectionState, connectionPos, connectionState.getBlock(), null, false); // Folia - block updates in unloaded chunks
++            else endrod.region.BoundaryUpdates.defer(level, connectionPos, endrod.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(connectionPos, level.getBlockState(connectionPos).getBlock(), null)); // Endrod - 邊界的更新交給下一個區域
+         }
+     }
+ 
+diff --git a/net/minecraft/world/level/block/PoweredRailBlock.java b/net/minecraft/world/level/block/PoweredRailBlock.java
+index 61057af9e60b1d3ef926c01c90b03dfcf765a0e1..e372ee58594bffd7adb0ea22febc9fb225051f47 100644
+--- a/net/minecraft/world/level/block/PoweredRailBlock.java
++++ b/net/minecraft/world/level/block/PoweredRailBlock.java
+@@ -95,7 +95,8 @@ public class PoweredRailBlock extends BaseRailBlock {
+     }
+ 
+     protected boolean isSameRailWithPower(final Level level, final BlockPos pos, final boolean forward, final int searchDepth, final RailShape dir) {
+-        BlockState state = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, pos, 25) ? null : level.getBlockStateIfLoaded(pos);
++        BlockState state = endrod.region.BoundaryUpdates.stateFor(level, pos); // Endrod - 邊界的更新交給下一個區域
++        if (state == null) level.getCurrentWorldData().endrod$missedRail = pos; // Endrod - 邊界的更新交給下一個區域
+         if (state == null || !state.is(this)) { // Folia - block updates in unloaded chunks
+             return false;
+         }
+@@ -110,9 +111,20 @@ public class PoweredRailBlock extends BaseRailBlock {
+     @Override
+     protected void updateState(final BlockState state, final Level level, final BlockPos pos, final Block block) {
+         boolean isPowered = state.getValue(POWERED);
++        final io.papermc.paper.threadedregions.RegionizedWorldData endrod$data = level.getCurrentWorldData(); // Endrod - 邊界的更新交給下一個區域
++        endrod$data.endrod$missedRail = null; // Endrod - 邊界的更新交給下一個區域
+         boolean shouldPower = level.hasNeighborSignal(pos)
+             || this.findPoweredRailSignal(level, pos, state, true, 0)
+             || this.findPoweredRailSignal(level, pos, state, false, 0);
++        // Endrod start - 看不到的那一段可能有電，先不改變狀態，等看得到再重算
++        final BlockPos missed = endrod$data.endrod$missedRail;
++        if (!shouldPower && missed != null) {
++            endrod$data.endrod$missedRail = null;
++            final BlockPos self = pos.immutable();
++            endrod.region.BoundaryUpdates.defer(level, missed, endrod.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(self, block, null));
++            return;
++        }
++        // Endrod end - 看不到的那一段可能有電，先不改變狀態，等看得到再重算
+         if (shouldPower != isPowered) {
+             // Paper start - Call BlockRedstoneEvent
+             if (!org.bukkit.craftbukkit.event.CraftEventFactory.callBinaryRedstoneChange(level, pos, shouldPower)) {
+diff --git a/net/minecraft/world/level/block/RedstoneWireBlock.java b/net/minecraft/world/level/block/RedstoneWireBlock.java
+index 92a174eb11521a68a1d2d65f6786ea4eea7438e5..ff67a69a6a9bc9474b26a558bb55d3a87e4d216f 100644
+--- a/net/minecraft/world/level/block/RedstoneWireBlock.java
++++ b/net/minecraft/world/level/block/RedstoneWireBlock.java
+@@ -208,9 +208,24 @@ public class RedstoneWireBlock extends Block {
+         BlockPos.MutableBlockPos blockPos = new BlockPos.MutableBlockPos();
+ 
+         for (Direction direction : Direction.Plane.HORIZONTAL) {
+-            BlockState currState; blockPos.setWithOffset(pos, direction); // Folia - block updates in unloaded chunks
+-            RedstoneSide value = state.getValue(PROPERTY_BY_DIRECTION.get(direction));
+-            if (value != RedstoneSide.NONE && (currState = (level instanceof net.minecraft.server.level.ServerLevel serverLevel && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(serverLevel, blockPos, 25) ? null : level.getBlockStateIfLoaded(blockPos))) != null && !currState.is(this)) { // Folia - block updates in unloaded chunks
++            // Endrod start - 邊界的更新交給下一個區域
++            if (state.getValue(PROPERTY_BY_DIRECTION.get(direction)) == RedstoneSide.NONE) continue;
++            blockPos.setWithOffset(pos, direction);
++            if (level instanceof net.minecraft.server.level.ServerLevel serverLevel && !endrod.region.BoundaryUpdates.canRun(serverLevel, blockPos, endrod.region.BoundaryUpdates.UPDATE_REACH)) {
++                final BlockPos self = pos.immutable();
++                endrod.region.BoundaryUpdates.defer(serverLevel, blockPos, endrod.region.BoundaryUpdates.UPDATE_REACH, () -> this.endrod$updateDiagonal(serverLevel, self, direction, new BlockPos.MutableBlockPos(), updateFlags, updateLimit));
++                continue;
++            }
++            this.endrod$updateDiagonal(level, pos, direction, blockPos, updateFlags, updateLimit);
++        }
++    }
++
++    private void endrod$updateDiagonal(final LevelAccessor level, final BlockPos pos, final Direction direction, final BlockPos.MutableBlockPos blockPos, final @Block.UpdateFlags int updateFlags, final int updateLimit) {
++        {
++            blockPos.setWithOffset(pos, direction);
++            final BlockState currState = endrod.region.BoundaryUpdates.stateFor(level, blockPos);
++            if (currState != null && !currState.is(this)) { // Folia - block updates in unloaded chunks
++            // Endrod end - 邊界的更新交給下一個區域
+                 blockPos.move(Direction.DOWN);
+                 BlockState blockStateDown = level.getBlockState(blockPos);
+                 if (blockStateDown.is(this)) {
+diff --git a/net/minecraft/world/level/block/TripWireBlock.java b/net/minecraft/world/level/block/TripWireBlock.java
+index c900efadb938e6d19d1d5c03b73adac82081c347..9ec391c53b4d9abb2f92b742acc422b293c98be6 100644
+--- a/net/minecraft/world/level/block/TripWireBlock.java
++++ b/net/minecraft/world/level/block/TripWireBlock.java
+@@ -118,9 +118,22 @@ public class TripWireBlock extends Block {
+     private void updateSource(final Level level, final BlockPos pos, final BlockState state) {
+         if (io.papermc.paper.configuration.GlobalConfiguration.get().blockUpdates.disableTripwireUpdates) return; // Paper - prevent adjacent tripwires from updating
+         for (Direction direction : new Direction[]{Direction.SOUTH, Direction.WEST}) {
+-            for (int i = 1; i < 42; i++) {
++            // Endrod start - 邊界的更新交給下一個區域
++            this.endrod$updateSource(level, pos, state, direction, 1);
++        }
++    }
++
++    private void endrod$updateSource(final Level level, final BlockPos pos, final BlockState state, final Direction direction, final int from) {
++        {
++            for (int i = from; i < 42; i++) {
+                 BlockPos testPos = pos.relative(direction, i);
+-                if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, testPos, 4)) break; // Folia - region threading
++                if (!endrod.region.BoundaryUpdates.canRun(level, testPos, endrod.region.BoundaryUpdates.TRIPWIRE_REACH)) {
++                    final BlockPos self = pos.immutable();
++                    final int next = i;
++                    endrod.region.BoundaryUpdates.defer(level, testPos, endrod.region.BoundaryUpdates.TRIPWIRE_REACH, () -> this.endrod$updateSource(level, self, state, direction, next));
++                    break; // Folia - region threading
++                }
++                // Endrod end - 邊界的更新交給下一個區域
+                 BlockState block = level.getBlockState(testPos);
+                 if (block.is(this.hook)) {
+                     if (block.getValue(TripWireHookBlock.FACING) == direction.getOpposite()) {
+diff --git a/net/minecraft/world/level/block/TripWireHookBlock.java b/net/minecraft/world/level/block/TripWireHookBlock.java
+index 4448724198e08a528f1e5a5c45136dc331c36384..05d2d1f135166e6ff162d0346f7b3ead6e04ea51 100644
+--- a/net/minecraft/world/level/block/TripWireHookBlock.java
++++ b/net/minecraft/world/level/block/TripWireHookBlock.java
+@@ -121,7 +121,20 @@ public class TripWireHookBlock extends Block {
+ 
+             for (int i = 1; i < 42; i++) {
+                 BlockPos testPos = pos.relative(direction, i);
+-                if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, testPos, 4)) return; // Folia - region threading
++                // Endrod start - 邊界的更新交給下一個區域
++                if (!endrod.region.BoundaryUpdates.canRun(level, testPos, endrod.region.BoundaryUpdates.TRIPWIRE_REACH)) {
++                    final BlockPos self = pos.immutable();
++                    endrod.region.BoundaryUpdates.defer(level, testPos, endrod.region.BoundaryUpdates.TRIPWIRE_REACH, () -> {
++                        final BlockState current = level.getBlockState(self);
++                        if (isBeingDestroyed) {
++                            calculateState(level, self, state, true, canUpdate, wireSource, wireSourceState);
++                        } else if (current.is(state.getBlock())) {
++                            calculateState(level, self, current, false, canUpdate, wireSource, wireSourceState);
++                        }
++                    });
++                    return; // Folia - region threading
++                }
++                // Endrod end - 邊界的更新交給下一個區域
+                 BlockState wireState = level.getBlockState(testPos);
+                 if (wireState.is(Blocks.TRIPWIRE_HOOK)) {
+                     if (wireState.getValue(FACING) == direction.getOpposite()) {
+diff --git a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
+index 16a0a789b930ec4fb92a03bc8f25e98053f0773a..e64aecd2aad6ae7177a1714f9f72ab00f427bd73 100644
+--- a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
++++ b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
+@@ -149,7 +149,7 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+         public boolean runNext(final Level level) {
+             Direction direction = NeighborUpdater.UPDATE_ORDER[this.idx++];
+             BlockPos neighborPos = this.sourcePos.relative(direction);
+-            BlockState state = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, neighborPos, 25) ? null : level.getBlockStateIfLoaded(neighborPos); // Folia - block updates in unloaded chunks
++            BlockState state = endrod.region.BoundaryUpdates.stateFor(level, neighborPos); // Folia - block updates in unloaded chunks // Endrod - 邊界的更新交給下一個區域
+             if (state != null) { // Folia - block updates in unloaded chunks
+             Orientation orientation = null;
+             if (level.enabledFeatures().contains(FeatureFlags.REDSTONE_EXPERIMENTS)) {
+@@ -163,7 +163,7 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+             }
+ 
+             NeighborUpdater.executeUpdate(level, state, neighborPos, this.sourceBlock, orientation, false, this.sourcePos); // Paper - Add source block to BlockPhysicsEvent
+-            } // Folia - block updates in unloaded chunks
++            } else { final Block source = this.sourceBlock; endrod.region.BoundaryUpdates.defer(level, neighborPos, endrod.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(neighborPos, source, null)); } // Folia - block updates in unloaded chunks // Endrod - 邊界的更新交給下一個區域
+             if (this.idx < NeighborUpdater.UPDATE_ORDER.length && NeighborUpdater.UPDATE_ORDER[this.idx] == this.skipDirection) {
+                 this.idx++;
+             }
+@@ -193,9 +193,9 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+     ) implements CollectingNeighborUpdater.NeighborUpdates {
+         @Override
+         public boolean runNext(final Level level) {
+-            if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, this.pos, 25) && level.getChunkIfLoaded(this.pos) != null) { // Folia - block updates in unloaded chunks
++            if (endrod.region.BoundaryUpdates.stateFor(level, this.pos) != null) { // Folia - block updates in unloaded chunks // Endrod - 邊界的更新交給下一個區域
+             NeighborUpdater.executeShapeUpdate(level, this.direction, this.pos, this.neighborPos, this.neighborState, this.updateFlags, this.updateLimit);
+-            } // Folia - block updates in unloaded chunks
++            } else { endrod.region.BoundaryUpdates.defer(level, this.pos, endrod.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborShapeChanged(this.direction, this.pos, this.neighborPos, level.getBlockState(this.neighborPos), this.updateFlags, this.updateLimit)); } // Folia - block updates in unloaded chunks // Endrod - 邊界的更新交給下一個區域
+             return false;
+         }
+ 
+@@ -208,8 +208,9 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+     private record SimpleNeighborUpdate(BlockPos pos, Block block, @Nullable Orientation orientation) implements CollectingNeighborUpdater.NeighborUpdates {
+         @Override
+         public boolean runNext(final Level level) {
+-            BlockState state = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, this.pos, 25) ? null : level.getBlockStateIfLoaded(this.pos); // Folia - block updates in unloaded chunks
++            BlockState state = endrod.region.BoundaryUpdates.stateFor(level, this.pos); // Folia - block updates in unloaded chunks // Endrod - 邊界的更新交給下一個區域
+             if (state != null) NeighborUpdater.executeUpdate(level, state, this.pos, this.block, this.orientation, false); // Folia - block updates in unloaded chunks
++            else { final BlockPos target = this.pos.immutable(); endrod.region.BoundaryUpdates.defer(level, target, endrod.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(target, this.block, this.orientation)); } // Endrod - 邊界的更新交給下一個區域
+             return false;
+         }
+ 

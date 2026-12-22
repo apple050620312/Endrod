@@ -17,7 +17,7 @@ public final class CompactRegions {
     /** 空的 section 超過這個比例才檢查分割。設為 0：累積到一定比例才檢查，會讓大區域很晚才分開。 */
     public static final double MAX_DEAD_SECTION_FRACTION = 0.0;
 
-    private static final int MIN_BUFFER_CHUNKS = 2;
+    private static final int MIN_BUFFER_CHUNKS = 5;
 
     private CompactRegions() {}
 
@@ -31,8 +31,8 @@ public final class CompactRegions {
     }
 
     /**
-     * 緩衝的 section 數。載入到實體 tick 等級時，要求周圍 2 個區塊都屬於同一個區域，
-     * 緩衝更小的話，載入工作會一直重新排隊而無法完成。
+     * 緩衝的 section 數。碰撞檢查會把 4 個區塊內的其他區域當成牆，移動時還要多看相鄰的 1 個區塊，
+     * 緩衝更小的話，實體會在區域邊界撞上不存在的牆。小於 2 個區塊時，連載入都無法完成。
      */
     public static int bufferSections() {
         final EndrodConfig.Regions config = EndrodConfig.get().regions;

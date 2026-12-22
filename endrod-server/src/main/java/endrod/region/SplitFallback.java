@@ -3,6 +3,7 @@ package endrod.region;
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import org.slf4j.Logger;
@@ -16,7 +17,7 @@ import org.slf4j.Logger;
 public final class SplitFallback {
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final LogLimiter LOGS = new LogLimiter(20, 10_000_000_000L);
+    private static final RateLimitedLog LOGS = new RateLimitedLog(10L, TimeUnit.SECONDS);
 
     private SplitFallback() {}
 
@@ -81,8 +82,10 @@ public final class SplitFallback {
 
     private static <T> T report(final T result, final String what, final int x, final int z, final Entity entity) {
         RegionCounters.SPLIT_FALLBACKS.increment();
-        if (LOGS.tryAcquire()) {
-            LOGGER.error("區域分割時找不到{}的歸屬，已移到其他區域。座標 {},{}{}", what, x, z, entity == null ? "" : "，實體 " + describe(entity));
+        final long skipped = LOGS.acquire(what);
+        if (skipped >= 0L) {
+            LOGGER.error("區域分割時找不到{}的歸屬，已移到其他區域。座標 {},{}{}（同類訊息先前略過 {} 次）",
+                what, x, z, entity == null ? "" : "，實體 " + describe(entity), skipped);
         }
         return result;
     }

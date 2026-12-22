@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:58:10 +0800
+Subject: [PATCH] Retry block interactions and teleport confirmations at region
+ borders
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 挖放位置周圍還不屬於目前區域時，原本默默拒絕。現在等區域合併後依序處理。
+- 等待傳送確認時區域分割，原本會踢出玩家。現在改用跨區傳送送到同一個位置。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 3b781ed4deec56c8127b59440a2b842e2087e7a2..ee6124754a3ae3a89a37aefe4539ae322aa9d54d 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -353,6 +353,7 @@ public class ServerGamePacketListenerImpl
+         this.chunkSender = new PlayerChunkSender(connection.isMemoryConnection());
+         this.player = player;
+         player.connection = this;
++        this.endrod$interactions = new endrod.region.DeferredInteractions(player); // Endrod - 等區域合併後再處理
+         player.getTextFilter().join();
+         this.signedMessageDecoder = SignedMessageChain.Decoder.unsigned(player.getUUID(), server::enforceSecureProfile);
+         this.chatMessageChain = new FutureChain(server.chatExecutor); // CraftBukkit - async chat
+@@ -846,9 +847,15 @@ public class ServerGamePacketListenerImpl
+                     ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkCoordinate(this.awaitingPositionFromClient.z),
+                     1)
+             ) {
+-                LOGGER.warn("Disconnecting '" + this.player.getScoreboardName() + "' for out of region teleport accept");
+-                this.disconnect(Component.translatable("multiplayer.disconnect.invalid_player_movement"), org.bukkit.event.player.PlayerKickEvent.Cause.INVALID_PLAYER_MOVEMENT);
++                // Endrod start - 等待確認時區域分割了，改用跨區傳送送到同一個位置
++                final Vec3 destination = this.awaitingPositionFromClient;
++                this.awaitingPositionFromClient = null;
++                if (!this.player.teleportAsync(this.player.level(), destination, this.player.getYRot(), this.player.getXRot(), null, PlayerTeleportEvent.TeleportCause.UNKNOWN,
++                    net.minecraft.world.entity.Entity.TELEPORT_FLAG_LOAD_CHUNK | net.minecraft.world.entity.Entity.TELEPORT_FLAG_UNMOUNT, null)) {
++                    this.internalTeleport(PositionMoveRotation.of(this.player), Collections.emptySet());
++                }
+                 return;
++                // Endrod end - 等待確認時區域分割了，改用跨區傳送送到同一個位置
+             }
+             // Folia end - do not allow out of region teleport accept
+ 
+@@ -2150,8 +2157,9 @@ public class ServerGamePacketListenerImpl
+                 case CHANGE_DESTROY_DIRECTION:
+                 case ABORT_DESTROY_BLOCK:
+                 case STOP_DESTROY_BLOCK:
++                    if (this.endrod$interactions.defer(pos, () -> this.handlePlayerAction(packet))) return; // Endrod - 等區域合併後再處理
+                     // Paper start - Don't allow digging into unloaded chunks
+-                    if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.player.level(), pos.getX() >> 4, pos.getZ() >> 4, 8) || this.player.level().getChunkIfLoadedImmediately(pos.getX() >> 4, pos.getZ() >> 4) == null || !this.player.isWithinBlockInteractionRange(pos, 1.0)) { // Folia - region threading - don't destroy blocks not owned
++                    if (!endrod.region.DeferredInteractions.canInteract(this.player.level(), pos) || this.player.level().getChunkIfLoadedImmediately(pos.getX() >> 4, pos.getZ() >> 4) == null || !this.player.isWithinBlockInteractionRange(pos, 1.0)) { // Folia - region threading - don't destroy blocks not owned
+                         this.player.connection.ackBlockChangesUpTo(packet.getSequence());
+                         return;
+                     }
+@@ -2196,6 +2204,8 @@ public class ServerGamePacketListenerImpl
+             && !player.getCooldowns().isOnCooldown(itemStack);
+     }
+ 
++    private final endrod.region.DeferredInteractions endrod$interactions; // Endrod - 等區域合併後再處理
++
+     // Paper start - limit place/interactions
+     private int limitedPackets;
+     private long lastLimitedPacket = -1;
+@@ -2225,6 +2235,7 @@ public class ServerGamePacketListenerImpl
+     public void handleUseItemOn(final ServerboundUseItemOnPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+         if (this.player.isImmobile()) return; // CraftBukkit
++        if (this.endrod$interactions.defer(packet.hitResult().getBlockPos(), () -> this.handleUseItemOn(packet))) return; // Endrod - 等區域合併後再處理
+         if (!this.checkLimit(packet.timestamp())) return; // Spigot - check limit
+         if (this.hasClientLoaded()) {
+             this.ackBlockChangesUpTo(packet.sequence());
+@@ -2240,7 +2251,7 @@ public class ServerGamePacketListenerImpl
+                 }
+                 // Paper end - improve distance check
+                 BlockPos pos = blockHit.getBlockPos();
+-                if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.player.level(), pos.getX() >> 4, pos.getZ() >> 4, 8) &&  this.player.isWithinBlockInteractionRange(pos, 1.0)) { // Folia - do not allow players to interact with blocks outside the current region
++                if (endrod.region.DeferredInteractions.canInteract(level, pos) && this.player.isWithinBlockInteractionRange(pos, 1.0)) { // Folia - do not allow players to interact with blocks outside the current region
+                     Vec3 distance = location.subtract(Vec3.atCenterOf(pos));
+                     double limit = 1.0000001;
+                     if (Math.abs(distance.x()) < 1.0000001 && Math.abs(distance.y()) < 1.0000001 && Math.abs(distance.z()) < 1.0000001) {

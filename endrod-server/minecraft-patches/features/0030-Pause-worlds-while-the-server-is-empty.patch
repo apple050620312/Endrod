@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:29:02 +0800
+Subject: [PATCH] Pause worlds while the server is empty
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+pause-when-empty-seconds 原本沒有作用。現在由全域 tick 決定是否暫停，暫停時各
+區域只處理已送達的工作、區塊卸載與連線。設為 0 或負數就不會暫停，預設不暫停。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 13c87d1caf209f5f0d455ecd2be00cc38d060097..377d9c84de0be3f3da19c14c2cb39a3de103a7fc 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -232,6 +232,20 @@ public final class RegionizedServer {
+     private long tickCount;
+ 
+     private void globalTick(final long tickCount) {
++        // Endrod start - 沒有玩家時暫停，只保留登入、主控台與區塊系統
++        if (endrod.world.EmptyServerPause.update(MinecraftServer.getServer(), tickCount)) {
++            ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
++            this.tickPlayerSample();
++            for (final ServerLevel world : this.worlds) {
++                world.taskQueueRegionData.drainGlobalChunkTasks();
++                world.transits.tickGlobal(); // 途中的實體不屬於任何區塊，走完才存得到檔
++                world.moonrise$getChunkTaskScheduler().chunkHolderManager.processUnownedSections();
++                world.moonrise$getChunkTaskScheduler().chunkHolderManager.processTicketUpdates();
++            }
++            this.tickConnections();
++            return;
++        }
++        // Endrod end - 沒有玩家時暫停，只保留登入、主控台與區塊系統
+         ++this.tickCount;
+         // expire invalid click command callbacks
+         io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.ADVENTURE_CLICK_MANAGER.handleQueue((int)this.tickCount); // Paper // Folia - region threading - moved to global tick
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index ed1b54fc65e49e2d811ed9ce9814d4d1272a8aec..d182b32a8abcf17c091345620f6a8d60157b1ff3 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1639,7 +1639,12 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         org.spigotmc.WatchdogThread.tick(); // Spigot
+         long nano = startTime; // Folia - region threading
+         int emptyTickThreshold = this.pauseWhenEmptySeconds() * 20;
+-        this.removeDisabledPluginsBlockingSleep(); // Paper - API to allow/disallow tick sleeping
++        // Endrod start - 沒有玩家時暫停，由全域 tick 決定
++        if (endrod.world.EmptyServerPause.isPaused()) {
++            endrod.world.EmptyServerPause.tickRegion(region);
++            return;
++        }
++        // Endrod end - 沒有玩家時暫停，由全域 tick 決定
+         if (false && emptyTickThreshold > 0) { // Folia - region threading - this is complicated to implement, and even if done correctly is messy
+             if (this.playerList.getPlayerCount() == 0 && !this.tickRateManager.isSprinting() && this.pluginsBlockingSleep.isEmpty()) { // Paper - API to allow/disallow tick sleeping
+                 this.emptyTicks++;
+@@ -3284,15 +3289,17 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+     // Paper start - API to check if the server is sleeping
+     public boolean isTickPaused() {
+-        return false; // Folia - region threading
++        return endrod.world.EmptyServerPause.isPaused(); // Endrod - 沒有玩家時暫停
+     }
+ 
+     public void addPluginAllowingSleep(final String pluginName, final boolean value) {
+-        // Folia - region threading
++        endrod.world.EmptyServerPause.setAllowedBy(pluginName, value); // Endrod - 沒有玩家時暫停
+     }
+ 
+-    private void removeDisabledPluginsBlockingSleep() {
+-        // Folia - region threading
++    // Endrod start - 沒有玩家時暫停
++    public final int endrod$pauseWhenEmptySeconds() {
++        return this.pauseWhenEmptySeconds();
+     }
++    // Endrod end - 沒有玩家時暫停
+     // Paper end - API to check if the server is sleeping
+ }
