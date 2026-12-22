@@ -39,7 +39,7 @@
 | `examples/run-dir/` | 一次小型 S3 測試的完整輸出，各檔案彼此一致。數字是人造的 |
 | `examples/server-log.txt` | 從伺服器 log 擷取 `BENCH` 事件的例子 |
 | `metrics-cases/` | 手算的輸入與期望輸出，說明在 [METRICS.md](METRICS.md) 第 8 節 |
-| `contract_checks.py` | schema 表達不了的跨欄位規則（錯誤代碼 `C01`～`C35`） |
+| `contract_checks.py` | schema 表達不了的跨欄位規則（錯誤代碼 `C01`～`C36`） |
 | `reference_metrics.py` | 指標公式的參考實作，只用來核對手算案例。報表工具要自行實作 |
 
 ## 一次比較的輸出目錄

@@ -1,0 +1,9 @@
+name: bench-metrics
+version: '${version}'
+main: io.github.apple050620312.endrod.benchmark.metrics.server.BenchMetricsPlugin
+api-version: '26.3'
+folia-supported: true
+description: 記錄玩家 tick 數、region 的 tick 耗時與狀態
+commands:
+  bench-metrics:
+    description: 只接受 console 送出的單行 JSON 指令

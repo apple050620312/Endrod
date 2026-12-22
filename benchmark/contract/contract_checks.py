@@ -272,6 +272,21 @@ def _in_window(line: dict, steps: dict) -> str | None:
     return None
 
 
+def mspt_fields_error(row: dict) -> str | None:
+    """regions.ndjson 的統計欄位必須由同一行的 msptSamples 算出。"""
+    ordered = sorted(row["msptSamples"] or [])
+    want = dict.fromkeys(("msptP50", "msptP95", "msptMax", "util"))
+    if ordered:
+        want |= {f"msptP{p}": ordered[-(-p * len(ordered) // 100) - 1] for p in (50, 95)}
+        want["msptMax"] = ordered[-1]
+        if row["seconds"] > 0:
+            want["util"] = min(1.0, sum(ordered) / (row["seconds"] * 1000))
+    for key, value in want.items():
+        if (row[key] is None) != (value is None) or (value is not None and abs(row[key] - value) > 1e-6):
+            return f"{key} 是 {row[key]}，由 msptSamples 算出的是 {value}"
+    return None
+
+
 def run_dir_errors(run_dir: Path) -> list[str]:
     run_dir = Path(run_dir)
     errors: list[str] = []
@@ -334,6 +349,8 @@ def run_dir_errors(run_dir: Path) -> list[str]:
                 errors.append(f"C34 {where}: regions.ndjson 沒有對應的 region")
             if name == "regions" and row["msptSamples"] is not None and len(row["msptSamples"]) > row["ticks"] + 1:
                 errors.append(f"C35 {where}: msptSamples 比 ticks 多")
+            if name == "regions" and (problem := mspt_fields_error(row)):
+                errors.append(f"C36 {where}: {problem}")
             if name == "regions" and row["regionId"] != "server" and int(re.match(r"w(\d+)", row["regionId"])[1]) >= len(run["server"]["worlds"]):
                 errors.append(f"C35 {where}: 世界編號超出 server.worlds")
     if "control" in lines:

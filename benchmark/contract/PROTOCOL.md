@@ -81,9 +81,10 @@ loadgen：
 | `close` | 除了 `BOOT` 與 `CLOSED` | `CLOSING` | `closed` → `CLOSED` | 30 秒 |
 
 - `watch`：從回覆 `watching` 起，每 `windowSeconds` 秒送一個 `sample`，`window` 從 0 遞增。送出 `measuring` 之後就不再送 `sample`。
-- `sample` 的 `regionCount` 與 `chunks` 是該段結束時的 region 數與區塊總數；`msptMedianMax` 是該段內每個有玩家的 region 各自的 MSPT 中位數中最大的一個，沒有資料時為 `null`。
+- `sample` 的 `regionCount` 與 `chunks` 是該段結束時的 region 數與區塊總數；`msptMedianMax` 是該段內每個有玩家的 region 各自的 `msptP50`（nearest-rank）中最大的一個，沒有資料時為 `null`。
 - `measured`：所有行都寫進磁碟後才送出，`lines` 是這個 step 寫入的行數。
 - 量測與回覆必須在獨立執行緒進行。伺服器卡住時，仍然要準時取樣並送出 `measured`。
+- 只記錄名稱是 `b0000` 格式的玩家，其他人略過並在 log 警告一次。`ready` 之後才建立的世界不在 `server.worlds` 內，讀到它的 region 時回 `region_source_failed`。
 
 ### `loadgen`
 
@@ -172,7 +173,7 @@ runner 看最近三個 `sample`，全部成立才算穩定：
 | `bad_request` | JSON 不符合 schema |
 | `bad_state` | 目前狀態不接受這個指令 |
 | `busy` | 前一個指令還沒結束 |
-| `scenario_mismatch` | `scenario.json` 不存在、不合格，step 不存在，或伺服器的視距、模擬距離與 `profile` 不符 |
+| `scenario_mismatch` | `scenario.json` 不存在、不合格，step 不存在，或伺服器的視距、模擬距離與 `profile` 不符（由 `scenario` 元件檢查） |
 | `structure_mismatch` | 結構雜湊不符 |
 | `start_in_past` | 量測開始時間太近或已過 |
 | `spawn_failed`、`teleport_failed`、`join_failed` | 生成生物、傳送、連線失敗 |

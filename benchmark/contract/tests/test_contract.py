@@ -142,6 +142,16 @@ class RunTest(unittest.TestCase):
                 change(doc)
                 self.assertTrue(any(e.startswith(code) for e in checks.run_rules(doc)))
 
+    def test_mspt_fields_must_match_the_samples(self):
+        row = {"msptSamples": [30, 10, 40, 20], "seconds": 0.2, "msptP50": 20, "msptP95": 40, "msptMax": 40, "util": 0.5}
+        empty = dict.fromkeys(("msptP50", "msptP95", "msptMax", "util"))
+        for good in ({}, {"seconds": 0.05, "util": 1.0}, {"seconds": 0, "util": None}, {"msptSamples": [], **empty}, {"msptSamples": None, **empty}):
+            with self.subTest(good=good):
+                self.assertIsNone(checks.mspt_fields_error(row | good))
+        for bad in ({"msptP50": 25}, {"msptP95": 30}, {"msptMax": None}, {"util": 0.4}, {"util": None}, {"seconds": 0}, {"msptSamples": []}, {"msptSamples": [], **empty, "util": 0}):
+            with self.subTest(bad=bad):
+                self.assertIsNotNone(checks.mspt_fields_error(row | bad))
+
     def test_comparison_rules(self):
         base = checks.load_json(EXAMPLES / "comparison" / "valid-full-s2.json")
         self.assertEqual(checks.comparison_rules(base), [])
@@ -208,6 +218,8 @@ class MetricsCaseTest(unittest.TestCase):
                     rows[name] = checks.load_ndjson(file) if file.exists() else []
                     for row in rows[name]:
                         self.assertEqual(checks.leaf_errors(checks.schema_errors(f"{name}-line", row)), [])
+                        if name == "regions":
+                            self.assertIsNone(checks.mspt_fields_error(row))
                 actual = reference_metrics.summarize(case["scenarioId"], case["steps"], case["groups"], *rows.values())
                 self.assertEqual(list(differences(checks.load_json(path / "expected.json"), actual)), [])
 

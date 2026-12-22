@@ -31,8 +31,10 @@
 - `ticks`：這兩次快照之間 tick 計數的差。
 - `isNew`：格內第一次快照時不存在。`isGone`：格內最後一次快照時不存在。
 - `players`：各次快照的最大值。`entities`、`chunks`：最後一次看到的值。
-- `msptSamples`：這一格內結束的每個 tick 的耗時，不要求順序，數量不超過 `ticks + 1`。跨越多格的長 tick 記在結束的那一格。`msptP50`、`msptP95`、`msptMax` 由它算出；空陣列時三者都是 `null`。
-- `util`：`min(1, msptSamples 總和 ÷ (seconds × 1000))`；`seconds` 為 0 或沒有樣本來源時是 `null`。
+- `msptSamples`：在 `seconds` 涵蓋的期間（格內第一次到最後一次看到它）結束的每個 tick 的耗時，不要求順序，數量不超過 `ticks + 1`。跨越多格的長 tick 記在結束的那一格。`msptP50`、`msptP95`、`msptMax` 由它算出；空陣列或 `null` 時三者都是 `null`。
+  - 耗時只算 tick 本身，不含兩個 tick 之間執行的工作，例如區塊任務。
+  - 格中才出現或消失的 region，在這段期間以外結束的 tick 不寫進檔案，元件要在 log 記下沒計入的數量。
+- `util`：`min(1, msptSamples 總和 ÷ (seconds × 1000))`；`seconds` 為 0，或 `msptSamples` 是空陣列或 `null` 時是 `null`。它是 tick 本身佔用的時間比例，會低於執行緒的實際使用率。
 
 | 情況 | 處理 |
 | --- | --- |
@@ -43,7 +45,7 @@
 | 沒有 region 的伺服器 | 每格一行，`regionId` 為 `server`，`ticks` 是伺服器 tick 數 |
 | 處理全域工作的特殊排程單位 | 不寫 |
 
-region id 在同一次啟動內不可以重複使用。玩家的 `regionId` 必須出現在同一格的 `regions.ndjson`；快照漏掉存在不到 500 毫秒的 region 時，由玩家計數器補寫一行，`seconds` 與 `ticks` 為 0。
+region id 在同一次啟動內不可以重複使用。玩家的 `regionId` 必須出現在同一格的 `regions.ndjson`；快照漏掉存在不到 500 毫秒的 region 時，由玩家計數器補寫一行，`seconds` 與 `ticks` 為 0，`msptSamples` 是空陣列，`isNew` 與 `isGone` 都是 `false`，不算進出現與消失的次數。
 
 `players` 是最大值，所以各 region 的 `players` 加總可能超過在線人數，不可以拿來算人數。
 
