@@ -256,7 +256,7 @@ class Server:
                     regions.append({
                         "t": t, "step": step, "bucket": bucket, "regionId": region, "ticks": 100, "seconds": 5.0,
                         "players": group["players"], "entities": 10, "chunks": 500, "msptP50": 1.0,
-                        "msptP95": 1.0, "msptMax": 1.0, "msptSamples": [1.0], "util": 0.02,
+                        "msptP95": 1.0, "msptMax": 1.0, "msptSamples": [1.0], "util": 0.0002,
                         "isNew": False, "isGone": False,
                     })
                     for _ in range(group["players"]):

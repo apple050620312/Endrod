@@ -162,10 +162,10 @@ def _write_run(folder, comparison_name, scenario, order, entry, arm, factor, eff
                 regions.append({"t": t, "step": index, "bucket": bucket, "regionId": f"w0:{number + 1}",
                                 "ticks": count, "seconds": 5.0, "players": sum(g["count"] for g in members),
                                 "entities": step_params.get("entityCount", 200), "chunks": 289,
-                                "msptP50": ordered[len(ordered) // 2] if ordered else None,
+                                "msptP50": ordered[(len(ordered) + 1) // 2 - 1] if ordered else None,
                                 "msptP95": ordered[-1] if ordered else None,
                                 "msptMax": ordered[-1] if ordered else None, "msptSamples": samples,
-                                "util": round(min(1.0, sum(samples) / 5000), 4), "isNew": False, "isGone": False})
+                                "util": min(1.0, sum(samples) / 5000) if samples else None, "isNew": False, "isGone": False})
         for second in range(measure):
             os_rows.append({"t": begin + second * 1000, "cpuTotalPct": 40.0, "serverCpuCores": 4.0,
                             "loadgenCpuCores": 0.5, "harnessCpuCores": 0.1, "availableMb": 9000.0,
