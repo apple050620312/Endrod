@@ -1,0 +1,2 @@
+# 種類 | 被寫入的欄位 | 堆疊中必須出現的方法 | 理由
+沒有擁有權、區域正由別的執行緒執行、同時寫入 | net.minecraft.server.level.ServerPlayer#quitReason | net.minecraft.network.Connection.exceptionCaught | 上游的寫法。網路執行緒先記下斷線原因再關閉連線，區域看到連線已關閉後才讀。只影響 PlayerQuitEvent 的原因標籤；同時被踢出時，標籤可能是兩者之一。

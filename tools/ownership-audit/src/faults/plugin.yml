@@ -1,0 +1,5 @@
+name: AuditFaults
+version: 1
+main: auditfaults.AuditFaults
+api-version: '26.3'
+folia-supported: true
