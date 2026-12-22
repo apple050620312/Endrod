@@ -79,12 +79,16 @@ def check_server_config(config_dir: Path, distance: dict) -> int:
         "online-mode": "false",
         "network-compression-threshold": "-1",
         "level-name": "world",
+        "level-type": "minecraft:flat",
+        "generate-structures": "false",
         "view-distance": str(distance["viewDistance"]),
         "simulation-distance": str(distance["simulationDistance"]),
     }
     for key, expected in required.items():
         if values.get(key) != expected:
             problems.append(f"{key} 必須是 {expected}，目前是 {values.get(key, '（未設定）')}")
+    if values.get("generator-settings", "{}") not in ("", "{}"):
+        problems.append("generator-settings 必須是預設值")
     for key in ("enable-rcon", "enable-query", "management-server-enabled"):
         if values.get(key, "false").lower() != "false":
             problems.append(f"{key} 必須關閉")

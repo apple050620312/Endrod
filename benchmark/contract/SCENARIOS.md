@@ -16,7 +16,7 @@
 
 ### 座標
 
-- 世界是平坦地形，沿 X 軸配置。第一組玩家的中心區塊是 `(offsetChunks, 0)`，第二組是 `(offsetChunks + 距離, 0)`。「距離」依情境取 `separationChunks` 或 `controlSeparationChunks`。
+- 世界是原版預設的超平坦地形，草地在 y = −61，不生成結構；不符合時 `build` 失敗。兩組玩家沿 X 軸配置。第一組玩家的中心區塊是 `(offsetChunks, 0)`，第二組是 `(offsetChunks + 距離, 0)`。「距離」依情境取 `separationChunks` 或 `controlSeparationChunks`。
 - `offsetChunks` 改變玩家相對於 16 區塊格線的位置。同樣的距離在不同位移下可能得到不同結果，所以要分開測。
 - 組內第 i 位玩家站在中心區塊內的 `x = 區塊起點 + 4 + 2 × (i mod 4)`、`z = 區塊起點 + 4 + 2 × ⌊i ÷ 4⌋`，站在地面上。
 - 玩家依 `groups` 的順序連續編號。例如 S3 的 `machine` 是 `b0000`～`b0003`，`neighbor` 是 `b0004`～`b0011`。
@@ -33,7 +33,7 @@
 
 `entityMix` 的每一種先取 `⌊總數 × weightPct ÷ 100⌋`，剩下的全部加到第一種。生物均勻分散在以該組為中心、邊長 `spreadChunks` 的正方形區塊範圍，外圍有生物無法越過的牆。
 
-`villagersPerPoiSet` 為 n 時，每 n 名村民放一組床與工作站；0 代表不放。黃金世界依所有 step 中最大的村民數放置。
+`villagersPerPoiSet` 為 n 時，每 n 名村民放一組床與工作站，除不盡時無條件進位；0 代表不放。黃金世界依所有 step 中最大的村民數放置。
 
 ### 伺服器設定
 
@@ -59,7 +59,7 @@ region tick 執行緒數記在 `run.json` 的 `server.tickThreads`，必須明�
 | --- | --- | --- | --- |
 | `structure_hash` | 雜湊字串 | 全部 | — |
 | `player_count` | 人數 | 全部 | 全部 |
-| `positions` | 離預定位置 2 格以內的人數 | 全部 | — |
+| `positions` | 離預定位置 2 格以內的人數。移動方式是 `square` 時，以方形路徑上最近的一點為準 | 全部 | — |
 | `entity_count` | 生物數。S2、S3 容許 `entityCountTolerance` 的比例誤差，S8 必須相等 | S2、S3、S8 | S2、S3 |
 | `groups_separate` | `true`／兩組是否分屬不同 region | S2、S8 | — |
 | `rigs_running` | 裝置數／已經開始運作的裝置數 | S3、S8 | — |
@@ -109,7 +109,7 @@ region tick 執行緒數記在 `run.json` 的 `server.tickThreads`，必須明�
 - `siteA`、`siteB` 各 4 人，相隔 `separationChunks`，整段時間站著不動。兩地各有一套計數裝置與 `trackedMobs.perSite` 隻生物，生物用圍牆限制在 5×5 區塊內。
 - `shuttle` 的第 i 人輪流出現在兩個位置：分開階段站在 `siteA` 中心；橋接階段傳送到 `siteA` 往 `siteB` 方向 `bridgeOffsetsChunks[i]` 個區塊處，讓兩地合併。
 - 從 `measureStartT` 開始，重複「分開 `apartSeconds` 秒 → 橋接 `bridgeSeconds` 秒」，直到窗口結束。
-- 每位 `shuttle` 一開始有 `stacksPerPlayer` 疊 `itemDrop.item`，每疊 `stackCount` 個。每 `everySeconds` 秒丟出一整疊，之後自然撿回。身上沒有物品時略過。
+- 每位 `shuttle` 一開始有 `stacksPerPlayer` 疊 `itemDrop.item`，每疊 `stackCount` 個。每 `everySeconds` 秒丟出一整疊，之後自然撿回。`shuttle` 在分開階段會和 `siteA` 的玩家站在一起，所以丟出的物品只有原主人能撿。身上沒有物品時略過。
 - 傳送由外掛執行，不靠 bot 走路。
 - 量測後停止丟物品，再正常停服。
 
@@ -123,7 +123,7 @@ region tick 執行緒數記在 `run.json` 的 `server.tickThreads`，必須明�
 
 - **位置**：該組中心往另一組方向 `towardOtherChunks` 個區塊，放在同一個區塊內，高度比地面高 `offsetYBlocks` 格，生物碰不到。用意是放在面向另一組、但仍在模擬距離內的地方。
 - **時鐘**：每 `clockPeriodTicks` 個 tick 剛好產生一次上升緣。建議用中繼器迴圈。`count` 是指定輸出點由沒有訊號變成有訊號的次數。
-- **漏斗迴圈**：兩個容器以兩個漏斗互相搬運，不會搬完。開始時放入 `hopperItemsPerRig` 個 `hopperItem`。`count` 是其中一個指定漏斗搬出的物品數，正常時每 8 tick 搬 1 個。
+- **漏斗迴圈**：兩個漏斗互相面對，物品在兩者之間來回，不會搬完。開始時放入 `hopperItemsPerRig` 個 `hopperItem`；兩個漏斗共 10 格，要留 1 格空位才搬得動，所以上限是 9 疊（一疊 64 個時是 576 個）。`count` 是其中一個指定漏斗搬出的物品數，正常時每 8 tick 搬 1 個。
 - **`ticks`**：在裝置所在位置以 region 排程每 tick 加 1。region 合併或分割後必須繼續累加，不可以歸零。
 - 計數從第一個 `t ≥ measureStartT` 的 tick 開始，到第一個 `t ≥` 窗口結束的 tick 為止。
 - `rigId` 是 `<種類>-<組名>-<兩位數編號>`，例如 `clock-siteA-03`。每個 step 每個裝置寫一行，沒有動也要寫。

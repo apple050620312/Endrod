@@ -126,6 +126,7 @@ class Sandbox:
         values = {
             "server-ip": "127.0.0.1", "server-port": self.port, "online-mode": "false",
             "network-compression-threshold": -1, "level-name": "world",
+            "level-type": "minecraft:flat", "generate-structures": "false",
             "view-distance": distance["viewDistance"], "simulation-distance": distance["simulationDistance"],
         }
         values.update({k.replace("_", "-"): v for k, v in overrides.items()})

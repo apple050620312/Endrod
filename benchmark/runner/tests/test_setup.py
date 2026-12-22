@@ -74,6 +74,7 @@ class ServerConfigTest(SetupCase):
         cases = {
             "server_ip": "0.0.0.0", "online_mode": "true", "enable_rcon": "true", "view_distance": 10,
             "network_compression_threshold": 256, "level_name": "other",
+            "level_type": "minecraft:normal", "generate_structures": "true", "generator_settings": '{"layers":[]}',
         }
         for key, value in cases.items():
             with self.subTest(key):

@@ -26,7 +26,7 @@ bench-scenario {"seq":3,"cmd":"check","step":0}
 
 伺服器要關閉終端機色碼，避免控制字元混進 JSON。範例見 `examples/server-log.txt`。
 
-**loadgen**：stdout 只能有事件 JSON，一般訊息寫到 stderr，每行輸出後立刻 flush。stdin 關閉時視同收到 `quit`。
+**loadgen**：stdout 只能有事件 JSON，一般訊息寫到 stderr，每行輸出後立刻 flush。stdin 關閉時視同收到 `quit`，這時 `bye` 的 `seq` 是上一個 `seq` 加 1。
 
 ## 2. 啟動參數
 
@@ -38,7 +38,7 @@ loadgen：
 --host 127.0.0.1 --port <port> --run-dir <run 目錄> --run-id <runId> --t0-unix-ms <毫秒>
 ```
 
-`--host` 不是 loopback 位址時，loadgen 必須拒絕啟動。bot 名稱是 `b0000`、`b0001`……依編號連線。結束代碼：0 是送出 `bye` 後正常結束，2 是 `fatal`。
+`--host` 不是 loopback 位址時，loadgen 必須拒絕啟動。bot 名稱是 `b0000`、`b0001`……依編號連線。結束代碼：0 是送出 `bye` 後正常結束，2 是 `fatal`。啟動失敗的 `fatal` 送出後立刻結束；執行中的 `fatal` 停在 `FAILED`，等 `quit` 才結束。
 
 ## 3. 指令與回覆
 
@@ -50,6 +50,7 @@ loadgen：
 6. 沒有 `seq` 的是主動通知：`ready`、`sample`、`joined`、`player_left`、`fatal`。
 7. `error.recoverable` 為 `true` 時，元件回到收到指令前的狀態，沒有留下副作用；為 `false` 時進入 `FAILED`。
 8. `fatal` 表示元件無法繼續，直接進入 `FAILED`。在 `FAILED` 只接受 `abort`、`close`、`quit`。
+9. 讀不到 `seq` 時：外掛回 `error`（`bad_request`），`seq` 填上一個加 1；`loadgen` 送 `fatal`。runner 對兩者的處理相同，都是 `harness_error`。
 
 ### `scenario`
 
@@ -68,7 +69,7 @@ loadgen：
 - `step`：把玩家傳送到這個 step 的位置，並補足或移除生物。`step` 是執行順序，`scenarioStep` 是 `scenario.steps` 的索引。S8 在這裡寫出 `manifest.json`。
 - `check`：檢查前提。`pass` 是所有 `pass` 不為 `null` 的項目都成立。`pass` 為 `false` 仍然是成功回覆，由 runner 決定中止。
 - `measure`：在窗口內執行該情境的動作與計數；窗口結束後寫完 `rigs.ndjson` 再回 `measured`。S3、S8 以外的情境 `lines.rigs` 為 0。
-- `finish`：停止所有由外掛觸發的動作，等掉落物落地。
+- `finish`：停止所有由外掛觸發的動作，等掉落物落地。不清除生物與物品，停服後的檢查要用；下一次 run 會還原黃金世界。
 - `abort`：盡快停止，不保證留下可用的資料。
 
 ### `metrics`
@@ -94,12 +95,12 @@ loadgen：
 | `leave` | `JOINED` | `LEAVING` | `left` → `LEFT` | 30 秒 |
 | `quit` | 除了 `BOOT` 與 `EXITED` | `QUITTING` | `bye` → `EXITED` | 30 秒 |
 
-- `join`：從編號 0 開始，每 `intervalMs` 毫秒連線一個，共 `count` 個。全部進入遊戲並回覆過第一次位置同步後送 `bots_ready`。任何一個 bot 連不上就回 `error`（`join_failed`，`recoverable` 為 `false`）。
-- `path`：設定所有 bot 的移動方式。錨點是伺服器最近一次同步給該 bot 的位置，所以傳送之後會自動以新位置為準。`square` 從錨點開始，依 +X、+Z、−X、−Z 各走 `sideBlocks` 格，每 50 毫秒前進 `blocksPerTick` 格，位置只由步數決定。沒有收到 `path` 時為 `stand`。
+- `join`：從編號 0 開始，每 `intervalMs` 毫秒連線一個，共 `count` 個。全部進入遊戲並回覆過第一次位置同步後送 `bots_ready`。任何一個 bot 連不上就回 `error`（`join_failed`，`recoverable` 為 `false`）；單一 bot 超過 55 秒沒有進入遊戲就算連不上。進入遊戲前斷線只回 `join_failed`，不另外送 `player_left`。
+- `path`：設定所有 bot 的移動方式。錨點是伺服器最近一次同步給該 bot 的位置，所以傳送之後會自動以新位置為準。`square` 從錨點開始，依 +X、+Z、−X、−Z 各走 `sideBlocks` 格，每 50 毫秒前進 `blocksPerTick` 格，位置只由步數決定，沒有亂數，所以不需要種子。沒有收到 `path` 時為 `stand`。
 - 每個 bot 每 50 毫秒送一次位置，站著不動也要送。`loadgen.ndjson` 的 `moves` 是該格內送出的位置封包數。
 - `measured.minMovesPerSec` 是每個 bot 在整個窗口的 `moves` 總和除以 `seconds` 總和，取最小值。
 - 不自動重連。非預期斷線時送 `player_left`，並在 `loadgen.ndjson` 寫一行 `leave`。`measure` 仍繼續到窗口結束。
-- `loadgen.ndjson` 的 `rate` 每格、每個 bot 一行，只在量測窗口內寫。
+- `loadgen.ndjson` 的 `rate` 每格、每個 bot 一行，只在量測窗口內寫。bot 離線後仍然每格寫一行，`seconds` 只算在線的時間。
 
 ## 4. `measure` 的時間對齊
 
@@ -171,7 +172,7 @@ runner 看最近三個 `sample`，全部成立才算穩定：
 | `bad_request` | JSON 不符合 schema |
 | `bad_state` | 目前狀態不接受這個指令 |
 | `busy` | 前一個指令還沒結束 |
-| `scenario_mismatch` | `scenario.json` 不存在、不合格，或 step 不存在 |
+| `scenario_mismatch` | `scenario.json` 不存在、不合格，step 不存在，或伺服器的視距、模擬距離與 `profile` 不符 |
 | `structure_mismatch` | 結構雜湊不符 |
 | `start_in_past` | 量測開始時間太近或已過 |
 | `spawn_failed`、`teleport_failed`、`join_failed` | 生成生物、傳送、連線失敗 |
