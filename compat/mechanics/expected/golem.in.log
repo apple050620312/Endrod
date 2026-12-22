@@ -1,0 +1,16 @@
+# scene golem EXACT
+0 b[5,0,4] iron_block
+0 b[6,0,9] snow_block
+0 b[4,1,4] iron_block
+0 b[5,1,4] iron_block
+0 b[6,1,4] iron_block
+0 b[6,1,9] snow_block
+0 golems 0,0
+6 b[5,0,4] air
+6 b[6,0,9] snow[layers=1]
+6 b[4,1,4] air
+6 b[5,1,4] air
+6 b[6,1,4] air
+6 b[6,1,9] air
+6 golems 1,1
+# end 40

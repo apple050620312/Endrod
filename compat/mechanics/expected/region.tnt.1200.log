@@ -1,0 +1,26 @@
+# scene tnt REGION
+70 pushed 20:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+90 left 20:false
+170 pushed 120:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+190 left 120:false
+270 pushed 220:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+290 left 220:false
+370 pushed 320:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+390 left 320:false
+470 pushed 420:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+490 left 420:false
+570 pushed 520:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+590 left 520:false
+670 pushed 620:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+690 left 620:false
+770 pushed 720:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+790 left 720:false
+870 pushed 820:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+890 left 820:false
+970 pushed 920:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+990 left 920:false
+1070 pushed 1020:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+1090 left 1020:false
+1170 pushed 1120:pos=9.23667,0.0,10.93998;vel=0.00928,0.0,0.02091;ground=true;fuse=10
+1190 left 1120:false
+# end 1200

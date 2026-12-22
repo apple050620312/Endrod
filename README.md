@@ -37,6 +37,8 @@
 
 設計內容見 [docs/design.md](docs/design.md)，開發順序見 [docs/plan.md](docs/plan.md)。
 
+和 Paper 是否相同，用實際執行的結果比對：[原版機制](compat/mechanics/README.md)、[外掛 API](compat/plugin-api/README.md)。
+
 ## 衡量指標
 
 | 指標 | 定義 |

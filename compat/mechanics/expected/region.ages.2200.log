@@ -1,0 +1,18 @@
+# scene ages REGION
+0 cow_lived 0
+0 cow_growth 0
+0 effect 0
+0 cart_lived 0
+0 alive true:0
+200 alive true:200
+400 alive true:400
+600 alive true:600
+800 alive true:800
+1000 alive true:1000
+1200 alive true:1200
+1400 alive true:1400
+1600 alive true:1600
+1800 alive true:1800
+2000 alive true:2000
+2200 alive true:2200
+# end 2200

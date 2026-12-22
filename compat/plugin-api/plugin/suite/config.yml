@@ -1,0 +1,6 @@
+greeting: 哈囉
+limits:
+  homes: 3
+  ratio: 0.25
+enabled: true
+worlds: [world, nether]

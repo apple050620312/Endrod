@@ -12,6 +12,8 @@ __pycache__/
 run/
 *.jar
 *.log
+# 原版機制測試的標準答案
+!/compat/mechanics/expected/*.log
 
 # 只留在本機的研究資料
 /BRIEF.md

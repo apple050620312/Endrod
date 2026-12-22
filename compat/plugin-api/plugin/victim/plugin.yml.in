@@ -1,0 +1,8 @@
+name: @NAME@
+version: '1'
+main: endrod.compat.victim.VictimPlugin
+api-version: '26.3'
+description: 測試執行期啟用與停用
+commands:
+  @LOWER@:
+    description: 回報自己的名稱

@@ -1,0 +1,2050 @@
+{
+ "format": 1,
+ "suite": "49ea2fa72da5c16d",
+ "server": "Paper",
+ "version": "26.3-276-017191b (MC: 26.3)",
+ "runs": 3,
+ "scenarios": {
+  "sched.run-task-order": {
+   "values": {
+    "log": [
+     "登記完",
+     "0@0",
+     "1@0",
+     "2@0",
+     "3@0",
+     "4@0",
+     "5@0"
+    ]
+   },
+   "invariants": []
+  },
+  "sched.later-delays": {
+   "values": {
+    "log": [
+     "0@0",
+     "1@1",
+     "2@2",
+     "5@5",
+     "10@10"
+    ]
+   },
+   "invariants": []
+  },
+  "sched.timer-interval": {
+   "values": {
+    "ticks": [
+     2,
+     5,
+     8,
+     11,
+     14,
+     17,
+     20,
+     23
+    ]
+   },
+   "invariants": []
+  },
+  "sched.mixed-order": {
+   "values": {
+    "log": [
+     "D@1",
+     "A@2",
+     "B@2",
+     "D@2",
+     "D@3",
+     "B@4",
+     "C@4",
+     "D@4",
+     "D@5",
+     "B@6",
+     "D@6",
+     "E@6"
+    ]
+   },
+   "invariants": []
+  },
+  "sched.cancel-self": {
+   "values": {
+    "runs": [
+     3,
+     3,
+     3
+    ],
+    "cancelled": [
+     true,
+     true
+    ]
+   },
+   "invariants": []
+  },
+  "sched.cancel-other-same-tick": {
+   "values": {
+    "log": [
+     "first",
+     "last"
+    ]
+   },
+   "invariants": []
+  },
+  "sched.cancel-from-async": {
+   "values": {
+    "extra_runs": 0,
+    "cancelled": true
+   },
+   "invariants": [
+    "ran_before_cancel"
+   ]
+  },
+  "sched.call-sync-method": {
+   "values": {
+    "result": [
+     190,
+     true,
+     true,
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "sched.call-sync-method-exception": {
+   "values": {
+    "thrown": "ExecutionException<IllegalArgumentException>"
+   },
+   "invariants": []
+  },
+  "sched.call-sync-method-on-main": {
+   "values": {
+    "value": 7,
+    "log": [
+     "done=false",
+     "called"
+    ]
+   },
+   "invariants": []
+  },
+  "sched.primary-thread": {
+   "values": {
+    "run_task": true,
+    "async_task": false,
+    "own_thread": false,
+    "natural_event": true,
+    "move_event": true,
+    "later": true,
+    "timer": true,
+    "command": true,
+    "chunk_callback": true,
+    "main_executor": true
+   },
+   "invariants": []
+  },
+  "sched.current-tick": {
+   "values": {
+    "wrong_steps": 0,
+    "same_in_both": true
+   },
+   "invariants": []
+  },
+  "sched.current-tick-in-events": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "went_back": 0,
+    "differs_from_task": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "sched.disable-plugin": {
+   "values": {
+    "ran_before": true,
+    "enabled": false,
+    "pending": 0,
+    "extra_sync": 0,
+    "later": 0,
+    "schedule_after": "IllegalPluginAccessException",
+    "log": [
+     "load primary=true enabled=false",
+     "enable primary=true enabled=true",
+     "disable primary=true enabled=false schedule=IllegalPluginAccessException"
+    ]
+   },
+   "invariants": [
+    "async_stopped"
+   ]
+  },
+  "sched.query-state": {
+   "values": {
+    "log": [
+     "before running=false queued=true pending=true",
+     "inside running=true queued=true",
+     "after running=false queued=false"
+    ]
+   },
+   "invariants": []
+  },
+  "sched.async-then-sync": {
+   "values": {
+    "log": [
+     "1 true",
+     "2 false",
+     "3 true",
+     "4 false"
+    ]
+   },
+   "invariants": []
+  },
+  "sched.exception-in-timer": {
+   "values": {
+    "runs": 5,
+    "other": 5
+   },
+   "invariants": []
+  },
+  "sched.nested-run-task": {
+   "values": {
+    "ticks": [
+     0,
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "invariants": []
+  },
+  "sched.run-task-from-event": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "missing": 0,
+    "same_order": true,
+    "off_thread": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "sched.legacy-methods": {
+   "values": {
+    "valid_ids": true,
+    "delayed": 2,
+    "extra": 0
+   },
+   "invariants": [
+    "repeated"
+   ]
+  },
+  "sched.async-timer": {
+   "values": {
+    "sync": false,
+    "enough": true,
+    "on_primary": 0,
+    "extra": 0
+   },
+   "invariants": []
+  },
+  "sched.thread-local": {
+   "values": {
+    "task": "shared",
+    "events": [
+     "shared",
+     "shared",
+     "shared",
+     "shared",
+     "shared",
+     "shared",
+     "shared",
+     "shared"
+    ]
+   },
+   "invariants": []
+  },
+  "event.priority-order": {
+   "values": {
+    "order": [
+     "LOWEST",
+     "LOW",
+     "NORMAL",
+     "HIGH",
+     "HIGHEST",
+     "MONITOR"
+    ],
+    "in_event": [
+     "LOWEST",
+     "LOW",
+     "NORMAL",
+     "HIGH",
+     "HIGHEST",
+     "MONITOR"
+    ]
+   },
+   "invariants": []
+  },
+  "event.same-priority-order": {
+   "values": {
+    "order": [
+     "c",
+     "a",
+     "d",
+     "b"
+    ]
+   },
+   "invariants": []
+  },
+  "event.cancel-and-ignore": {
+   "values": {
+    "order": [
+     "cancel",
+     "sees true",
+     "restore",
+     "highest",
+     "monitor false"
+    ],
+    "call_event_result": true
+   },
+   "invariants": []
+  },
+  "event.nested": {
+   "values": {
+    "order": [
+     "outer-low",
+     "inner-low",
+     "inner-high",
+     "outer-low-end",
+     "outer-high"
+    ]
+   },
+   "invariants": []
+  },
+  "event.recursive": {
+   "values": {
+    "order": [
+     "in0",
+     "in1",
+     "in2",
+     "in3",
+     "out3",
+     "high3",
+     "out2",
+     "high2",
+     "out1",
+     "high1",
+     "out0",
+     "high0"
+    ]
+   },
+   "invariants": []
+  },
+  "event.handler-exception": {
+   "values": {
+    "order": [
+     "throwing",
+     "after"
+    ],
+    "thrown": "none"
+   },
+   "invariants": []
+  },
+  "event.custom-result": {
+   "values": {
+    "value": 21
+   },
+   "invariants": []
+  },
+  "event.register-during-event": {
+   "values": {
+    "orders": [
+     [
+      "first"
+     ],
+     [
+      "first",
+      "late"
+     ]
+    ]
+   },
+   "invariants": []
+  },
+  "event.unregister-during-event": {
+   "values": {
+    "orders": [
+     [
+      "first",
+      "second",
+      "third"
+     ],
+     [
+      "third"
+     ]
+    ]
+   },
+   "invariants": []
+  },
+  "event.async-event": {
+   "values": {
+    "result": [
+     true,
+     true,
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "event.wrong-thread": {
+   "values": {
+    "async_on_main": "IllegalStateException",
+    "sync_on_async": "IllegalStateException",
+    "handled": 0
+   },
+   "invariants": []
+  },
+  "event.block-break": {
+   "values": {
+    "cancelled": "false STONE",
+    "allowed": "true AIR",
+    "seen": [
+     "b0000 STONE primary=true",
+     "b0000 STONE primary=true"
+    ]
+   },
+   "invariants": []
+  },
+  "event.water-flow": {
+   "values": {
+    "blocked": "AIR",
+    "events": 4,
+    "off_thread": 0,
+    "flowed": "WATER"
+   },
+   "invariants": []
+  },
+  "event.creature-spawn-cancel": {
+   "values": {
+    "cancelled": "false 0 false",
+    "allowed": "true 1 true",
+    "reasons": [
+     "CUSTOM",
+     "CUSTOM"
+    ]
+   },
+   "invariants": []
+  },
+  "event.damage-modify": {
+   "values": {
+    "health": [
+     "10.000",
+     "9.000",
+     "9.000",
+     "6.000"
+    ],
+    "seen": [
+     "CUSTOM 4.0",
+     "CUSTOM 5.0",
+     "CUSTOM 3.0"
+    ]
+   },
+   "invariants": []
+  },
+  "event.death-drops": {
+   "values": {
+    "dead": true,
+    "items": [
+     "DIAMONDx3",
+     "GOLD_INGOTx2"
+    ],
+    "deaths": 1
+   },
+   "invariants": []
+  },
+  "event.hopper-cancel": {
+   "values": {
+    "while_cancelled": "5/0",
+    "after": "0/5"
+   },
+   "invariants": [
+    "cancelled_some"
+   ]
+  },
+  "event.player-move": {
+   "values": {
+    "event": [
+     "90.000",
+     "0.000",
+     "0.000",
+     true,
+     "world 4008.50 -60.00 4008.50",
+     true,
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "event.no-interleave": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "interleaved": 0,
+    "final_depth": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "event.chunk-load": {
+   "values": {
+    "during_call": 1,
+    "seen": [
+     "new=true primary=true"
+    ]
+   },
+   "invariants": []
+  },
+  "event.item-spawn-cancel": {
+   "values": {
+    "result": "false true 1"
+   },
+   "invariants": []
+  },
+  "event.command-preprocess": {
+   "values": {
+    "ran": [
+     "b0001 plain",
+     "b0001 rewritten"
+    ]
+   },
+   "invariants": []
+  },
+  "event.chat": {
+   "values": {
+    "chat": [
+     "hello compat",
+     true
+    ]
+   },
+   "invariants": []
+  },
+  "event.explosion": {
+   "values": {
+    "cleared": "true 4",
+    "allowed": "true 0",
+    "events": 2
+   },
+   "invariants": []
+  },
+  "event.handler-list": {
+   "values": {
+    "counts": [
+     2,
+     1,
+     0
+    ]
+   },
+   "invariants": []
+  },
+  "shared.hashmap-counter": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.hashmap-growth": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0,
+    "missing": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.economy-transfer": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "total": 2000,
+    "negative": false
+   },
+   "invariants": [
+    "enough_events",
+    "enough_transfers"
+   ]
+  },
+  "shared.two-plugins-one-service": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "total": 2000,
+    "negative": false
+   },
+   "invariants": [
+    "enough_events",
+    "other_plugin_worked"
+   ]
+  },
+  "shared.pay-with-event": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "wrong_view": 0,
+    "total": 8000
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.claim-once": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "granted_twice": 0,
+    "missing": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.cooldown": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "too_soon": 0
+   },
+   "invariants": [
+    "enough_events",
+    "enough_grants"
+   ]
+  },
+  "shared.per-tick-limit": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "over_limit": 0
+   },
+   "invariants": [
+    "enough_events",
+    "limit_reached"
+   ]
+  },
+  "shared.arraylist-append": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0,
+    "nulls": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.iterate-while-modify": {
+   "values": {
+    "sites": 8,
+    "errors": []
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.lru-cache": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "size": 50,
+    "iterated": 50,
+    "wrong_value": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.single-thread-illusion": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "overlaps": 0
+   },
+   "invariants": [
+    "commands",
+    "enough_events",
+    "moves",
+    "tasks"
+   ]
+  },
+  "shared.atomic-across-remote-read": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.virtual-inventory": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "total": 1280
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.scoreboard-score": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "shared.config-statistics": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0,
+    "lost_total": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "cross.task-all-players-blocks": {
+   "values": {
+    "result": "16 144",
+    "still_there": 144
+   },
+   "invariants": []
+  },
+  "cross.event-writes-remote-block": {
+   "values": {
+    "writer": "DIAMOND_BLOCK",
+    "owner": "DIAMOND_BLOCK",
+    "task": "DIAMOND_BLOCK"
+   },
+   "invariants": []
+  },
+  "cross.event-reads-all-sites": {
+   "values": {
+    "seen": [
+     "GRASS_BLOCK 1 0.0",
+     "GRASS_BLOCK 1 0.0",
+     "GRASS_BLOCK 1 0.0",
+     "GRASS_BLOCK 1 0.0",
+     "GRASS_BLOCK 1 0.0",
+     "GRASS_BLOCK 1 0.0",
+     "GRASS_BLOCK 1 0.0",
+     "GRASS_BLOCK 1 0.0"
+    ]
+   },
+   "invariants": []
+  },
+  "cross.remote-chest": {
+   "values": {
+    "after_put": 40,
+    "left_over": 10,
+    "after_take": 0
+   },
+   "invariants": []
+  },
+  "cross.chest-transfer-conservation": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "total": 2048
+   },
+   "invariants": [
+    "enough_events",
+    "enough_moves"
+   ]
+  },
+  "cross.remote-counter": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "cross.player-item-exchange": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "total": 2048
+   },
+   "invariants": [
+    "enough_events",
+    "enough_moves"
+   ]
+  },
+  "cross.give-all-players": {
+   "values": {
+    "leftovers": 0,
+    "total": 48
+   },
+   "invariants": []
+  },
+  "cross.spawn-and-remove": {
+   "values": {
+    "spawned": "24 24",
+    "removed": "24 0",
+    "lookup_after": 0
+   },
+   "invariants": []
+  },
+  "cross.spawn-remote-from-event": {
+   "values": {
+    "owner_sees": "true 1",
+    "removed_by_other": "false 0"
+   },
+   "invariants": []
+  },
+  "cross.world-entity-list": {
+   "values": {
+    "in_task": "16 16 players=16",
+    "in_event": "16 16 players=16",
+    "clear_all": "0 0 players=16"
+   },
+   "invariants": []
+  },
+  "cross.nearby-entities": {
+   "values": {
+    "task": [
+     2,
+     3,
+     3,
+     4,
+     2
+    ],
+    "event": [
+     2,
+     3,
+     3,
+     4,
+     2
+    ]
+   },
+   "invariants": []
+  },
+  "cross.remote-entity-state": {
+   "values": {
+    "owner_sees": [
+     "compat",
+     "7.000",
+     "from-1",
+     true
+    ]
+   },
+   "invariants": []
+  },
+  "cross.unloaded-chunk": {
+   "values": {
+    "in_task": [
+     false,
+     true,
+     true,
+     "GRASS_BLOCK",
+     true,
+     0
+    ],
+    "in_event": [
+     false,
+     true,
+     true,
+     "GRASS_BLOCK",
+     true,
+     0
+    ]
+   },
+   "invariants": []
+  },
+  "cross.unloaded-highest-block": {
+   "values": {
+    "in_task": [
+     -61,
+     "GRASS_BLOCK",
+     -61
+    ],
+    "in_event": [
+     -61,
+     "GRASS_BLOCK",
+     -61
+    ]
+   },
+   "invariants": []
+  },
+  "cross.unloaded-block-write": {
+   "values": {
+    "in_event": "EMERALD_BLOCK",
+    "in_task": "EMERALD_BLOCK"
+   },
+   "invariants": []
+  },
+  "cross.break-and-drops": {
+   "values": {
+    "in_task": 8,
+    "in_event": "true AIR",
+    "drops": [
+     1,
+     1,
+     1,
+     1,
+     1,
+     1,
+     2,
+     1
+    ]
+   },
+   "invariants": []
+  },
+  "cross.dropped-item-conservation": {
+   "values": {
+    "amounts": [
+     70,
+     70,
+     70,
+     70,
+     70,
+     70,
+     70,
+     70
+    ]
+   },
+   "invariants": []
+  },
+  "cross.remote-sign": {
+   "values": {
+    "update": true,
+    "lines": [
+     "第一行",
+     "",
+     "compat",
+     ""
+    ]
+   },
+   "invariants": []
+  },
+  "cross.remote-physics": {
+   "values": {
+    "on": true,
+    "off_at_once": false,
+    "off_later": true
+   },
+   "invariants": []
+  },
+  "cross.fill-area": {
+   "values": {
+    "changed": 4096,
+    "counted": 4096
+   },
+   "invariants": []
+  },
+  "cross.loaded-chunks": {
+   "values": {
+    "result": "{0=44, 1=44, 2=44, 3=44, 4=44, 5=44, 6=44, 7=44} chests=1"
+   },
+   "invariants": []
+  },
+  "cross.chunk-async-callback": {
+   "values": {
+    "callback": [
+     true,
+     true,
+     "GRASS_BLOCK"
+    ],
+    "requested_off_thread": true
+   },
+   "invariants": []
+  },
+  "cross.chunk-ticket": {
+   "values": {
+    "add": [
+     true,
+     false,
+     true
+    ],
+    "kept": [
+     true,
+     true
+    ],
+    "remove": [
+     true,
+     false,
+     0
+    ]
+   },
+   "invariants": []
+  },
+  "cross.chunk-snapshot-async": {
+   "values": {
+    "types": [
+     "LAPIS_BLOCK",
+     "GRASS_BLOCK"
+    ]
+   },
+   "invariants": []
+  },
+  "cross.off-thread-access": {
+   "values": {
+    "spawn": "IllegalStateException",
+    "command": "IllegalStateException",
+    "teleport": "IllegalStateException",
+    "effect": "IllegalStateException",
+    "unload_world": "none",
+    "create_explosion": "IllegalStateException"
+   },
+   "invariants": []
+  },
+  "cross.world-frozen-in-task": {
+   "values": {
+    "moved_during_task": 0
+   },
+   "invariants": [
+    "clocks_are_running"
+   ]
+  },
+  "cross.world-frozen-in-event": {
+   "values": {
+    "moved_during_event": 0
+   },
+   "invariants": []
+  },
+  "cross.remote-explosion": {
+   "values": {
+    "result": "true AIR"
+   },
+   "invariants": []
+  },
+  "tp.sync-in-task": {
+   "values": {
+    "result": "true there true world",
+    "later": "there true"
+   },
+   "invariants": []
+  },
+  "tp.self-in-move-event": {
+   "values": {
+    "result": "true there",
+    "later": "there true"
+   },
+   "invariants": []
+  },
+  "tp.other-in-event": {
+   "values": {
+    "result": "true there near=true gone=true",
+    "later": "there true"
+   },
+   "invariants": []
+  },
+  "tp.event-fields": {
+   "values": {
+    "seen": [
+     "PLUGIN from=there to=true primary=true",
+     "COMMAND from=there to=true primary=true"
+    ]
+   },
+   "invariants": []
+  },
+  "tp.event-cancel": {
+   "values": {
+    "result": "false there",
+    "later": "there"
+   },
+   "invariants": []
+  },
+  "tp.event-redirect": {
+   "values": {
+    "result": "true there"
+   },
+   "invariants": []
+  },
+  "tp.move-event-set-to": {
+   "values": {
+    "arrived": "there",
+    "causes": [
+     "PLUGIN"
+    ]
+   },
+   "invariants": []
+  },
+  "tp.move-event-cancel": {
+   "values": {
+    "yaw_kept": true,
+    "place": "there"
+   },
+   "invariants": []
+  },
+  "tp.death-and-respawn": {
+   "values": {
+    "dead": true,
+    "respawned": true,
+    "place": "there health=20.0 same=true",
+    "log": [
+     "death primary=true dead=true",
+     "respawn primary=true"
+    ]
+   },
+   "invariants": []
+  },
+  "tp.respawn-now": {
+   "values": {
+    "result": "true false there"
+   },
+   "invariants": []
+  },
+  "tp.respawn-point": {
+   "values": {
+    "result": "true true"
+   },
+   "invariants": []
+  },
+  "tp.cross-world": {
+   "values": {
+    "go": "true there true false",
+    "stay": "there",
+    "back": "true there",
+    "log": [
+     "NORMAL->NETHER",
+     "NETHER->NORMAL"
+    ]
+   },
+   "invariants": []
+  },
+  "tp.cross-world-from-event": {
+   "values": {
+    "result": "true there",
+    "later": "there true"
+   },
+   "invariants": []
+  },
+  "tp.entity-between-sites": {
+   "values": {
+    "in_task": "true there valid=true same=true near=true",
+    "in_event": "true there valid=true same=true near=true",
+    "later": "there valid=true same=true near=true",
+    "events": 2
+   },
+   "invariants": []
+  },
+  "tp.entity-to-unloaded": {
+   "values": {
+    "result": "true there valid=false same=false near=false",
+    "again": "false elsewhere valid=false same=false near=false"
+   },
+   "invariants": []
+  },
+  "tp.entity-cross-world": {
+   "values": {
+    "ready": true,
+    "go": "true found=true same=true valid=true there count=1",
+    "back": "true found=true same=true valid=true there count=1"
+   },
+   "invariants": []
+  },
+  "tp.vehicle-with-passenger": {
+   "values": {
+    "result": [
+     true,
+     true,
+     "riding=true",
+     "chicken near=true",
+     true,
+     "riding=true",
+     "chicken near=true"
+    ]
+   },
+   "invariants": []
+  },
+  "tp.riding-player": {
+   "values": {
+    "player": "true true riding=false there",
+    "vehicle": "true true riding=true with=true there"
+   },
+   "invariants": []
+  },
+  "tp.gather-all": {
+   "values": {
+    "gathered": "7 7",
+    "sent_back": "7 0"
+   },
+   "invariants": []
+  },
+  "tp.swap": {
+   "values": {
+    "result": "true there there"
+   },
+   "invariants": []
+  },
+  "tp.chain": {
+   "values": {
+    "steps": [
+     "true there",
+     "true there",
+     "true there"
+    ],
+    "final": "there",
+    "events": 3
+   },
+   "invariants": []
+  },
+  "tp.async-api": {
+   "values": {
+    "callback": [
+     true,
+     true,
+     "there"
+    ]
+   },
+   "invariants": []
+  },
+  "tp.velocity-and-state": {
+   "values": {
+    "result": [
+     7,
+     "11.000",
+     9,
+     "90.000",
+     "30.000"
+    ]
+   },
+   "invariants": []
+  },
+  "tp.many-players-many-rounds": {
+   "values": {
+    "arrived": 200,
+    "errors": [],
+    "online": 16
+   },
+   "invariants": []
+  },
+  "cmd.plugin-command": {
+   "values": {
+    "returned": [
+     true,
+     true,
+     true
+    ],
+    "log": [
+     "compatecho [a, b] console=true primary=true",
+     "cecho [] console=true primary=true",
+     "compatsuite:compatecho [x] console=true primary=true"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.returns-false": {
+   "values": {
+    "returned": [
+     true,
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.throws": {
+   "values": {
+    "thrown": "CommandException<IllegalArgumentException>"
+   },
+   "invariants": []
+  },
+  "cmd.from-player": {
+   "values": {
+    "returned": "true true",
+    "log": [
+     "true true"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.permission": {
+   "values": {
+    "returned": [
+     false,
+     true,
+     false,
+     false
+    ],
+    "log": [
+     "ran allowed"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.tab-complete": {
+   "values": {
+    "plugin": [
+     "alpha1",
+     "alpine1"
+    ],
+    "second_argument": [
+     "alpha2",
+     "alpine2",
+     "beta2"
+    ],
+    "vanilla": [
+     "creative"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.nested": {
+   "values": {
+    "returned": "true GOLD_BLOCK",
+    "log": [
+     "begin",
+     "inner=true",
+     "vanilla=true",
+     "block=AIR",
+     "echo one"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.from-event": {
+   "values": {
+    "vanilla": "true DIAMOND_BLOCK",
+    "plugin": "true EMERALD_BLOCK"
+   },
+   "invariants": []
+  },
+  "cmd.dynamic-register": {
+   "values": {
+    "registered": [
+     true,
+     true,
+     true,
+     true
+    ],
+    "log": [
+     "compatdynamic [1, 2]",
+     "compat:compatdynamic [3]"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.brigadier": {
+   "values": {
+    "valid": true,
+    "added": 5,
+    "out_of_range": "CommandException<CommandSyntaxException>",
+    "added_after": 5
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-blocks": {
+   "values": {
+    "setblock": "true STONE",
+    "fill": "true 18",
+    "clone": "true 24"
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-entities": {
+   "values": {
+    "summon": "true 1",
+    "selector": 1,
+    "data": "true true",
+    "tag": "true true",
+    "kill": true,
+    "left": 0
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-player": {
+   "values": {
+    "give": "true true",
+    "clear": "true true",
+    "effect": "true 1",
+    "experience": "true 4",
+    "gamemode": "true SURVIVAL",
+    "enchant": "true 3"
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-teleport": {
+   "values": {
+    "player": "true true",
+    "to_player": "true true",
+    "entity": "true true"
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-scoreboard": {
+   "values": {
+    "objective": "true true",
+    "score": [
+     true,
+     true,
+     "8"
+    ],
+    "team": [
+     true,
+     true,
+     "[b0000]"
+    ],
+    "remove": "true true"
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-execute": {
+   "values": {
+    "result": [
+     true,
+     true,
+     "GLASS",
+     "-60"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-world": {
+   "values": {
+    "time": "true 1000",
+    "weather": "true true",
+    "gamerule": "true true",
+    "difficulty": "true HARD",
+    "forceload": "true true",
+    "worldborder": "true 5000000.0"
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-bossbar": {
+   "values": {
+    "result": [
+     true,
+     true,
+     true,
+     "0.4000000059604645 1"
+    ],
+    "removed": "true true"
+   },
+   "invariants": []
+  },
+  "cmd.vanilla-eventually": {
+   "values": {
+    "returned": [
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "block": "STONE",
+    "summoned": 1,
+    "player": [
+     true,
+     "1",
+     4
+    ],
+    "moved": true,
+    "score": "5",
+    "bossbar": "0.4000000059604645",
+    "world": [
+     1000,
+     true,
+     "5000000.000"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.player-as-operator": {
+   "values": {
+    "result": [
+     "a=AIR",
+     "b=BRICKS",
+     "c=BRICKS"
+    ]
+   },
+   "invariants": []
+  },
+  "cmd.all-sites": {
+   "values": {
+    "result": "true 8"
+   },
+   "invariants": []
+  },
+  "life.enable-order": {
+   "values": {
+    "log": [
+     "load primary=true worlds=0",
+     "enable primary=true worlds>0=true helper=true",
+     "server-load STARTUP primary=true"
+    ]
+   },
+   "invariants": []
+  },
+  "life.join-event": {
+   "values": {
+    "joins": 16,
+    "seen": "{primary=true lookup=true online=true valid=true=16}",
+    "online": 16
+   },
+   "invariants": []
+  },
+  "api.player-lookup": {
+   "values": {
+    "result": [
+     true,
+     true,
+     true,
+     10,
+     true,
+     true,
+     true,
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "api.scoreboard-own": {
+   "values": {
+    "result": [
+     true,
+     "side",
+     9,
+     [
+      "乙"
+     ],
+     false
+    ],
+    "duplicate": "IllegalArgumentException",
+    "from_event": 10
+   },
+   "invariants": []
+  },
+  "api.scoreboard-team": {
+   "values": {
+    "result": [
+     [
+      "b0000"
+     ],
+     [
+      "b0004"
+     ],
+     "compat_blue",
+     "[紅]",
+     false,
+     true,
+     "IllegalStateException"
+    ]
+   },
+   "invariants": []
+  },
+  "api.boss-bar": {
+   "values": {
+    "result": [
+     16,
+     "0.250",
+     true,
+     "IllegalArgumentException",
+     15,
+     0
+    ]
+   },
+   "invariants": []
+  },
+  "api.permission-attachment": {
+   "values": {
+    "result": [
+     "false/false",
+     "true true false",
+     true,
+     false,
+     true,
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "api.permission-timed": {
+   "values": {
+    "at_first": true,
+    "later": false
+   },
+   "invariants": []
+  },
+  "api.services": {
+   "values": {
+    "result": [
+     "high",
+     "CompatHelper",
+     2,
+     "low",
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "api.plugin-messaging": {
+   "values": {
+    "result": [
+     "ChannelNotRegisteredException",
+     "none",
+     "IllegalArgumentException",
+     true,
+     true
+    ],
+    "received": [
+     "compat:main b0004 payload"
+    ]
+   },
+   "invariants": []
+  },
+  "api.metadata": {
+   "values": {
+    "read": [
+     11,
+     "cow",
+     true,
+     true
+    ],
+    "removed": "false true"
+   },
+   "invariants": []
+  },
+  "api.pdc": {
+   "values": {
+    "result": [
+     77,
+     false,
+     77,
+     false,
+     77,
+     false,
+     77,
+     false,
+     false,
+     "box",
+     3
+    ]
+   },
+   "invariants": []
+  },
+  "api.item-meta": {
+   "values": {
+    "result": [
+     true,
+     true,
+     true,
+     [
+      "第一行",
+      "第二行"
+     ],
+     7,
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "api.player-inventory": {
+   "values": {
+    "result": [
+     10,
+     -1,
+     0,
+     true,
+     false,
+     true,
+     "IRON_HELMET",
+     "SHIELD"
+    ]
+   },
+   "invariants": []
+  },
+  "api.menu": {
+   "values": {
+    "open": [
+     true,
+     true,
+     1,
+     "選單"
+    ],
+    "close": "0 CREATIVE",
+    "log": [
+     "open b0006 true",
+     "close b0006 PLUGIN"
+    ]
+   },
+   "invariants": []
+  },
+  "api.menu-shared": {
+   "values": {
+    "viewers": 2,
+    "other_sees": 2
+   },
+   "invariants": []
+  },
+  "api.chest-menu": {
+   "values": {
+    "open": 1,
+    "close": 0
+   },
+   "invariants": []
+  },
+  "api.config": {
+   "values": {
+    "result": [
+     "哈囉 3 [world, nether]",
+     true,
+     9,
+     "0.250",
+     "compat-resource"
+    ]
+   },
+   "invariants": []
+  },
+  "api.plugin-cycle": {
+   "values": {
+    "events_while_disabled": 0,
+    "service_while_disabled": 0,
+    "enabled_again": "true 1",
+    "log": [
+     "disable VictimCycle",
+     "enable VictimCycle"
+    ],
+    "victim_log": [
+     "load primary=true enabled=false",
+     "enable primary=true enabled=true",
+     "disable primary=true enabled=false schedule=IllegalPluginAccessException",
+     "enable primary=true enabled=true"
+    ]
+   },
+   "invariants": [
+    "listening_after",
+    "listening_before"
+   ]
+  },
+  "api.plugin-load": {
+   "values": {
+    "exists": true,
+    "state": [
+     "VictimLate",
+     true,
+     true
+    ],
+    "disabled": false,
+    "log": [
+     "load primary=true enabled=false",
+     "load primary=true enabled=false",
+     "enable primary=true enabled=true",
+     "disable primary=true enabled=false schedule=IllegalPluginAccessException"
+    ]
+   },
+   "invariants": [
+    "listening"
+   ]
+  },
+  "api.world-create-unload": {
+   "values": {
+    "created": [
+     true,
+     true,
+     "GRASS_BLOCK"
+    ],
+    "enter": "true compat_flat 1",
+    "unload_with_player": false,
+    "leave": "true 0",
+    "unload": "true true false",
+    "log": [
+     "init compat_flat",
+     "load compat_flat",
+     "unload compat_flat"
+    ]
+   },
+   "invariants": []
+  },
+  "api.world-save-reload": {
+   "values": {
+    "unload": true,
+    "again": "CHEST 33"
+   },
+   "invariants": []
+  },
+  "api.world-from-event": {
+   "values": {
+    "result": "GRASS_BLOCK true true"
+   },
+   "invariants": []
+  },
+  "api.custom-generator": {
+   "values": {
+    "result": [
+     64,
+     "STONE",
+     "AIR",
+     true
+    ]
+   },
+   "invariants": []
+  },
+  "api.recipe": {
+   "values": {
+    "result": [
+     true,
+     "DIAMONDx2",
+     true,
+     true,
+     true
+    ]
+   },
+   "invariants": []
+  },
+  "api.world-settings": {
+   "values": {
+    "in_task": [
+     true,
+     true,
+     13000,
+     true,
+     "EASY",
+     "1000000.000",
+     false
+    ],
+    "in_event": [
+     true,
+     true,
+     13000,
+     true,
+     "EASY",
+     "1000000.000",
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "api.player-state": {
+   "values": {
+    "result": 16
+   },
+   "invariants": []
+  },
+  "api.visibility": {
+   "values": {
+    "result": [
+     true,
+     false,
+     true,
+     true
+    ]
+   },
+   "invariants": []
+  },
+  "api.block-data": {
+   "values": {
+    "result": "true minecraft:oak_stairs[facing=west,half=top,shape=straight,waterlogged=false]"
+   },
+   "invariants": []
+  },
+  "api.structure": {
+   "values": {
+    "result": "2.0,1.0,2.0 GOLD_BLOCK DIAMOND_BLOCK"
+   },
+   "invariants": []
+  },
+  "api.advancement": {
+   "values": {
+    "result": "false true false",
+    "events": 1
+   },
+   "invariants": []
+  },
+  "api.broadcast": {
+   "values": {
+    "result": [
+     17,
+     0
+    ]
+   },
+   "invariants": []
+  },
+  "api.server-info": {
+   "values": {
+    "result": [
+     3,
+     true,
+     true,
+     false,
+     [
+      "NORMAL",
+      "NETHER",
+      "THE_END"
+     ],
+     true
+    ]
+   },
+   "invariants": []
+  },
+  "api.entity-in-event-map": {
+   "values": {
+    "found": [
+     "player",
+     "cow"
+    ]
+   },
+   "invariants": []
+  },
+  "lock.fire-event-while-locked": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "lock.remote-write-while-locked": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "wrong": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "lock.try-lock-never-fails": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "failed": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "lock.shared-with-async": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "async_ended": true,
+    "lost": 0
+   },
+   "invariants": [
+    "async_worked",
+    "enough_events"
+   ]
+  },
+  "lock.async-waits-for-sync": {
+   "values": {
+    "sum": 1275
+   },
+   "invariants": []
+  },
+  "lock.event-waits-for-async": {
+   "values": {
+    "events": [
+     "42 0",
+     "42 0",
+     "42 0",
+     "42 0",
+     "42 0",
+     "42 0",
+     "42 0",
+     "42 0"
+    ],
+    "task": 7
+   },
+   "invariants": []
+  },
+  "lock.event-waits-for-async-task": {
+   "values": {
+    "started": true,
+    "on_primary": [
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false,
+     false
+    ]
+   },
+   "invariants": []
+  },
+  "lock.event-waits-for-async-event": {
+   "values": {
+    "in_event": true,
+    "in_task": true,
+    "handled": 2
+   },
+   "invariants": []
+  },
+  "lock.many-events-wait": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "unfinished": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "lock.semaphore-handover": {
+   "values": {
+    "ok": true,
+    "steps": 40,
+    "alternating": true
+   },
+   "invariants": []
+  },
+  "lock.two-locks": {
+   "values": {
+    "sites": 8,
+    "errors": [],
+    "lost": 0
+   },
+   "invariants": [
+    "enough_events"
+   ]
+  },
+  "life.quit-event": {
+   "values": {
+    "quits": 16,
+    "seen": "{primary=true lookup=true online=true valid=true slots=43=16}"
+   },
+   "invariants": []
+  },
+  "life.disable": {
+   "values": {
+    "primary": true,
+    "enabled": false,
+    "schedule": "IllegalPluginAccessException",
+    "world_readable": "GRASS_BLOCK"
+   },
+   "invariants": []
+  },
+  "cmd.console-stdin": {
+   "values": {
+    "args": [
+     "one",
+     "two"
+    ],
+    "primary": true,
+    "console": true
+   },
+   "invariants": []
+  }
+ }
+}

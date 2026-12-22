@@ -1,0 +1,24 @@
+# scene note_target EXACT
+0 b[5,0,5] note_block[instrument=harp,note=3,powered=false]
+0 b[7,0,9] redstone_wire[east=side,north=none,power=0,south=none,west=side]
+0 b[8,0,9] target[power=0]
+5 note 5:PIANO:3
+6 b[4,0,5] redstone_block
+6 b[5,0,5] note_block[instrument=harp,note=3,powered=true]
+11 b[4,0,5] air
+11 b[5,0,5] note_block[instrument=harp,note=3,powered=false]
+20 note 20:PIANO:3
+21 b[4,0,5] redstone_block
+21 b[5,0,5] note_block[instrument=harp,note=3,powered=true]
+22 b[4,0,5] air
+22 b[5,0,5] note_block[instrument=harp,note=3,powered=false]
+31 e.arrow#1 pos=8.5,4.5,9.5;vel=0.0,-1.0400000095367432,0.0;ground=false
+32 e.arrow#1 pos=8.5,3.4599999904632597,9.5;vel=0.0,-1.0796000193595887,0.0;ground=false
+33 e.arrow#1 pos=8.5,2.380399971103671,9.5;vel=0.0,-1.118804029461861,0.0;ground=false
+34 e.arrow#1 pos=8.5,1.261595941641815,9.5;vel=0.0,-1.1576159998369893,0.0;ground=false
+35 b[7,0,9] redstone_wire[east=side,north=none,power=15,south=none,west=side]
+35 b[8,0,9] target[power=15]
+35 e.arrow#1 pos=8.5,1.050000000745058,9.5;vel=0.0,0.0,0.0;ground=true
+55 b[7,0,9] redstone_wire[east=side,north=none,power=0,south=none,west=side]
+55 b[8,0,9] target[power=0]
+# end 80

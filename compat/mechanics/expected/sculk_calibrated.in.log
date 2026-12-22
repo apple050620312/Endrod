@@ -1,0 +1,9 @@
+# scene sculk_calibrated EXACT
+0 b[3,0,5] calibrated_sculk_sensor[facing=east,power=0,sculk_sensor_phase=inactive,waterlogged=false]
+12 b[3,0,5] calibrated_sculk_sensor[facing=east,power=9,sculk_sensor_phase=active,waterlogged=false]
+22 b[3,0,5] calibrated_sculk_sensor[facing=east,power=0,sculk_sensor_phase=cooldown,waterlogged=false]
+32 b[3,0,5] calibrated_sculk_sensor[facing=east,power=0,sculk_sensor_phase=inactive,waterlogged=false]
+76 b[3,0,5] calibrated_sculk_sensor[facing=east,power=1,sculk_sensor_phase=active,waterlogged=false]
+86 b[3,0,5] calibrated_sculk_sensor[facing=east,power=0,sculk_sensor_phase=cooldown,waterlogged=false]
+96 b[3,0,5] calibrated_sculk_sensor[facing=east,power=0,sculk_sensor_phase=inactive,waterlogged=false]
+# end 160

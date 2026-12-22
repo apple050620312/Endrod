@@ -1,0 +1,6 @@
+name: EndrodMechanics
+version: '1'
+main: io.github.apple050620312.endrod.compat.mechanics.MechanicsPlugin
+api-version: '26.3'
+folia-supported: true
+description: 蓋出固定的機關並逐 tick 記錄，用來比對不同伺服器的遊戲機制

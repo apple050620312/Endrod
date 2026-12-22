@@ -1,0 +1,17 @@
+# scene observer REGION
+0 on 0
+5 period 5:5
+11 period 11:6
+100 on 32
+200 on 66
+300 on 100
+400 on 132
+500 on 166
+600 on 200
+700 on 232
+800 on 266
+900 on 300
+1000 on 332
+1100 on 366
+1200 on 400
+# end 1200

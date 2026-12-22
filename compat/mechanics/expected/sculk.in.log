@@ -1,0 +1,14 @@
+# scene sculk EXACT
+0 b[4,0,5] redstone_wire[east=side,north=none,power=0,south=none,west=side]
+0 b[5,0,5] sculk_sensor[power=0,sculk_sensor_phase=inactive,waterlogged=false]
+12 b[4,0,5] redstone_wire[east=side,north=none,power=2,south=none,west=side]
+12 b[5,0,5] sculk_sensor[power=2,sculk_sensor_phase=active,waterlogged=false]
+42 b[4,0,5] redstone_wire[east=side,north=none,power=0,south=none,west=side]
+42 b[5,0,5] sculk_sensor[power=0,sculk_sensor_phase=cooldown,waterlogged=false]
+52 b[5,0,5] sculk_sensor[power=0,sculk_sensor_phase=inactive,waterlogged=false]
+68 b[4,0,5] redstone_wire[east=side,north=none,power=1,south=none,west=side]
+68 b[5,0,5] sculk_sensor[power=1,sculk_sensor_phase=active,waterlogged=false]
+98 b[4,0,5] redstone_wire[east=side,north=none,power=0,south=none,west=side]
+98 b[5,0,5] sculk_sensor[power=0,sculk_sensor_phase=cooldown,waterlogged=false]
+108 b[5,0,5] sculk_sensor[power=0,sculk_sensor_phase=inactive,waterlogged=false]
+# end 160

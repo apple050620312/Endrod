@@ -1,0 +1,32 @@
+name: CompatSuite
+version: '1'
+main: endrod.compat.SuitePlugin
+api-version: '26.3'
+description: 外掛相容性差異測試的情境
+depend: [CompatHelper]
+commands:
+  compatecho:
+    description: 回報收到的參數
+    aliases: [cecho]
+  compatfalse:
+    description: 固定回傳 false
+    usage: compatfalse-usage
+  compatthrow:
+    description: 固定丟出例外
+  compatperm:
+    description: 需要權限
+    permission: compat.special
+  compatact:
+    description: 執行測試指定的動作
+  compatnest:
+    description: 在指令內再執行指令
+  compatmark:
+    description: 由主控台標準輸入送出的記號
+permissions:
+  compat.special:
+    default: false
+  compat.parent:
+    default: false
+    children:
+      compat.child.a: true
+      compat.child.b: false

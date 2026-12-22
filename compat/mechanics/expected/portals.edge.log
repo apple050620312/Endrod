@@ -1,0 +1,4 @@
+# scene portals OUTCOME
+= left_behind 0
+= arrived {end|diamond*4|THE_END=1,end|emerald*4|THE_END=1,end|gold_ingot*4|THE_END=1,end|iron_ingot*4|THE_END=1,nether|diamond*3|NETHER=1,nether|emerald*3|NETHER=1,nether|gold_ingot*3|NETHER=1,nether|iron_ingot*3|NETHER=1}
+# end 600
