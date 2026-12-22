@@ -1,0 +1,27 @@
+# 影片、音訊、截圖只留本機研究用
+media/
+research/**/*.png
+research/**/*.jpg
+references/*.png
+# 工具與第三方原始碼
+.venv/
+.cache/
+vendor/
+__pycache__/
+# 測試伺服器
+run/
+*.jar
+*.log
+
+# 只留在本機的研究資料
+/BRIEF.md
+/references/
+/research/
+/media/
+/.venv/
+/.claude/
+
+# 伺服器執行檔與測試產物
+*.jar
+/run/
+/cache/
