@@ -1,0 +1,47 @@
+{
+  "name": "folia-aa",
+  "level": "aa",
+  "seed": 7,
+  "scenario": "../contract/scenarios/S2.default.json",
+  "pairs": 8,
+  "ordering": "abba",
+  "primaryMetrics": ["perceivedTps", "laggedPlayerRatio", "worstRegionTps.withPlayers.rank.1"],
+  "outputDir": "../../bench-results",
+  "serverDir": "../../bench-results/server",
+  "worldDir": "../../bench-results/worlds",
+  "scenarioPlugin": "../../bench-results/bin/bench-scenario.jar",
+  "metricsPlugin": "../../bench-results/bin/bench-metrics.jar",
+  "loadgen": {
+    "command": ["java", "-XX:+UseSerialGC", "-Xmx64m", "-jar", "{configDir}/../loadgen/build/libs/loadgen-1.jar"],
+    "artifact": "../loadgen/build/libs/loadgen-1.jar",
+    "protocol": 777,
+    "joinIntervalMs": 100
+  },
+  "mcVersion": "26.3",
+  "arms": [
+    {
+      "arm": "A",
+      "label": "folia-a",
+      "serverKind": "folia",
+      "commit": "0000000000000000000000000000000000000000",
+      "jar": "../../bench-results/bin/server.jar",
+      "configDir": "../../bench-results/server-config",
+      "java": "java",
+      "tickThreads": 4,
+      "gc": "G1",
+      "heapMaxMb": 4096
+    },
+    {
+      "arm": "B",
+      "label": "folia-b",
+      "serverKind": "folia",
+      "commit": "0000000000000000000000000000000000000000",
+      "jar": "../../bench-results/bin/server.jar",
+      "configDir": "../../bench-results/server-config",
+      "java": "java",
+      "tickThreads": 4,
+      "gc": "G1",
+      "heapMaxMb": 4096
+    }
+  ]
+}

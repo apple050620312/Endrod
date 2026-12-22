@@ -1,0 +1,13 @@
+[project]
+name = "endrod-benchmark-verifier"
+version = "1.0.0"
+description = "離線檢查 Endrod benchmark 的存檔與計數裝置"
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+# 只有測試用來呼叫契約的 validate.py。授權：MIT。
+dev = ["jsonschema>=4.26,<5"]
+
+[tool.uv]
+package = false
