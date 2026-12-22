@@ -99,7 +99,7 @@ def with_unit(value, unit: str, signed: bool = False) -> str:
 def fmt_p(value) -> str:
     if value is None:
         return "—"
-    return "&lt;0.001" if value < 0.001 else f"{value:.3f}"
+    return "<0.001" if value < 0.001 else f"{value:.3f}"
 
 
 def _short(text: str, limit: int = 22) -> str:
@@ -369,7 +369,7 @@ def _test_line(entry: dict) -> str:
     parts.append(f"{entry['n']} 對")
     if entry["pHolm"] is not None:
         parts.append(f"p={fmt_p(entry['p'])}，Holm 校正後 {fmt_p(entry['pHolm'])}")
-    return "　·　".join(parts)
+    return escape("　·　".join(parts))
 
 
 def _extra_counts(entry: dict) -> str:
@@ -416,7 +416,7 @@ def _answers_section(report: dict, slots: dict, names: dict) -> str:
     out = [f"<h3>{escape(report['scenario']['question'])}</h3>"]
     for block in report["answers"]:
         if len(report["answers"]) > 1:
-            out.append(f"<p><b>位移 {block['offsetChunks']} 區塊</b></p>")
+            out.append(f"<p><b>位移 {escape(str(block['offsetChunks']))} 區塊</b></p>")
         cards = []
         for arm in block["arms"]:
             items = [(r["label"], r["text"]) for r in arm["results"]]
@@ -443,13 +443,13 @@ def _ladder_section(report: dict, slots: dict, names: dict) -> str:
         return ""
     out: list = []
     for block in report["answers"]:
-        suffix = f"（位移 {block['offsetChunks']} 區塊）" if len(report["answers"]) > 1 else ""
+        suffix = f"（位移 {escape(str(block['offsetChunks']))} 區塊）" if len(report["answers"]) > 1 else ""
         arms = [a["arm"] for a in block["arms"]]
         if sid == "S1b":
             rows = []
             for step in sorted(block["ladder"], key=lambda s: (s["params"]["direction"], -s["params"]["separationChunks"])):
                 direction = "靠近" if step["params"]["direction"] == "approach" else "遠離"
-                row = [_td(direction), _td(step["params"]["separationChunks"])]
+                row = [_td(direction), _td(escape(str(step["params"]["separationChunks"])))]
                 for cell in step["arms"]:
                     states = "、".join(f"{STATE_TEXT[k]} {v}" for k, v in cell["states"].items()) or "—"
                     row.append(_td(states))
@@ -492,7 +492,7 @@ def _charts_section(report: dict, slots: dict, names: dict) -> str:
         cards.append(
             f'<div class="card"><h4>{title}</h4><p class="muted">{direction}{unit}</p>'
             f'{strip_chart(entry, slots, names)}'
-            f'<p class="muted">配對差（{entry["arm"]} − {entry["baseline"]}）：虛線是 0，下方線段是 95% 信賴區間</p>'
+            f'<p class="muted">配對差（{escape(entry["arm"])} − {escape(entry["baseline"])}）：虛線是 0，下方線段是 95% 信賴區間</p>'
             f'{difference_chart(entry, slots)}</div>'
         )
     body = f'{_legend(slots, names)}<div class="grid">{"".join(cards)}</div>'
@@ -560,10 +560,12 @@ def render(report: dict) -> str:
     out = [
         '<!DOCTYPE html>\n<html lang="zh-Hant-TW"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',
+        # 報表不需要腳本，也不載入任何外部資源
+        """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">""",
         f"<title>{escape(title)}</title><style>{CSS}</style></head><body><main>",
         f"<h1>{escape(title)}</h1>",
         f'<p class="muted">{escape(report["comparisonId"])}　·　{LEVEL_TEXT.get(report["level"], "")}　·　'
-        f'預定 {report["pairsPlanned"]} 對　·　情境版本 {report["scenario"]["version"]}</p>',
+        f'預定 {escape(str(report["pairsPlanned"]))} 對　·　情境版本 {escape(str(report["scenario"]["version"]))}</p>',
     ]
     if report["synthetic"]:
         out.append('<div class="banner">合成資料，不是量測結果</div>')

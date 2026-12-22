@@ -99,6 +99,11 @@ class NormalTest(RunCase):
         run_dir = self.box.run(config_extra={"postRun": [command]})[2]
         self.assertTrue((run_dir / "after.txt").is_file())
 
+    def test_post_run_log_has_no_local_paths(self):
+        command = [os.sys.executable, "-c", "import sys; print(sys.argv[1]); print(sys.argv[1], file=sys.stderr)", "{runDir}"]
+        run_dir = self.box.run(config_extra={"postRun": [command]})[2]
+        self.assertEqual((run_dir / "postrun.log").read_text(encoding="utf-8").split(), ["<RUN_DIR>"] * 2)
+
     def test_build_world_then_run_with_it(self):
         path = self.box.write_config()
         self.assertTrue(compare.build_worlds(self.box.context(path)), self.box.messages)

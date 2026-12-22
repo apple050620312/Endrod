@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import contract, guard, platforms, workspace
 from .config import Arm, Config
-from .output import TextLog, sha256_file, sha256_json, sha256_tree, write_json
+from .output import Sanitizer, TextLog, sha256_file, sha256_json, sha256_tree, write_json
 from .process import Child
 from .runflow import Context, Options, Run, RunSpec, preflight, resolve_scenario
 
@@ -242,7 +242,7 @@ def post_run(context: Context, run_dir: Path, comparison_dir: Path) -> None:
         argv = command
         for key, value in places.items():
             argv = [a.replace(key, value) for a in argv]
-        log = TextLog(run_dir / "postrun.log")
+        log = TextLog(run_dir / "postrun.log", Sanitizer(run_dir))
         child = None
         try:
             tree = context.platform.spawn(argv, str(run_dir), guard.child_environment(), None)

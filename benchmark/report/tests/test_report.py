@@ -26,6 +26,7 @@ import analysis  # noqa: E402
 import build_report  # noqa: E402
 import load  # noqa: E402
 import metrics  # noqa: E402
+import render  # noqa: E402
 import stats  # noqa: E402
 import synth  # noqa: E402
 
@@ -313,6 +314,24 @@ class Synthetic(unittest.TestCase):
         self.assertIn("合成資料，不是量測結果", page)
         self.assertLess(page.index("<h2>結論</h2>"), page.index("<h2>數據</h2>"))
         self.assertLess(page.index("<h2>數據</h2>"), page.index("<h2>限制</h2>"))
+        self.assertIn("default-src 'none'", page)
+
+    def test_text_from_input_files_cannot_inject_html(self):
+        def taint(value, key=None):
+            if isinstance(value, dict):
+                return {taint(k): taint(v, k) for k, v in value.items()}
+            if isinstance(value, list):
+                return [taint(v) for v in value]
+            if value in ("A", "B") or key in ("label", "version", "pairsPlanned", "offsetChunks", "comparisonId"):
+                return f"<i>{value}"
+            return value
+
+        for scenario in ("S1b", "S2", "S3", "S8"):
+            with self.subTest(scenario=scenario):
+                report = self.report(self.make(f"inject-{scenario}", scenario, effect=0.3, pairs=8))
+                page = render.render(taint(report))
+                self.assertIn("&lt;i&gt;B", page)
+                self.assertNotIn("<i>", page)
 
 
 @unittest.skipUnless(contract_checks, "需要 jsonschema 才能用契約驗證器檢查輸出")
