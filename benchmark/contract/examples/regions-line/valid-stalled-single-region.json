@@ -1,0 +1,18 @@
+{
+  "t": 100002,
+  "step": 0,
+  "bucket": 0,
+  "regionId": "server",
+  "ticks": 0,
+  "seconds": 5.0,
+  "players": 1,
+  "entities": 200,
+  "chunks": 1681,
+  "msptP50": null,
+  "msptP95": null,
+  "msptMax": null,
+  "msptSamples": [],
+  "util": null,
+  "isNew": false,
+  "isGone": false
+}

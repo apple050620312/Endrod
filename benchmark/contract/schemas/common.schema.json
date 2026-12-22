@@ -1,0 +1,583 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/common.schema.json",
+  "title": "共用定義",
+  "$defs": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "scenarioId": {
+      "enum": [
+        "S1a",
+        "S1b",
+        "S2",
+        "S3",
+        "S3b",
+        "S4",
+        "S5",
+        "S6",
+        "S7",
+        "S8"
+      ],
+      "description": "全部保留的情境代號。"
+    },
+    "definedScenarioId": {
+      "enum": [
+        "S1b",
+        "S2",
+        "S3",
+        "S8"
+      ],
+      "description": "這一版有定義參數、可以執行的情境。"
+    },
+    "runId": {
+      "type": "string",
+      "pattern": "^[0-9]{3}_[A-Z]_[A-Za-z0-9]+(-[A-Za-z0-9]+)*$",
+      "description": "<流水號>_<arm>_<標籤>，在同一個 comparison 內不重複。"
+    },
+    "comparisonId": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}_[a-z0-9]+(-[a-z0-9]+)*_S[0-9]+[ab]?$"
+    },
+    "arm": {
+      "type": "string",
+      "pattern": "^[A-Z]$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "utc": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z$",
+      "description": "UTC，固定三位毫秒。"
+    },
+    "t": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "相對於 timing.t0UnixMs 的毫秒數。"
+    },
+    "step": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "從 0 起算的 step 編號，等於實際執行順序。"
+    },
+    "bucket": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "step 量測窗口內從 0 起算的 5 秒格編號。"
+    },
+    "player": {
+      "type": "string",
+      "pattern": "^b[0-9]{4}$",
+      "description": "bot 名稱：b 加上四位數的 bot 編號。"
+    },
+    "regionId": {
+      "type": "string",
+      "pattern": "^(w[0-9]+:[0-9]+|server)$",
+      "description": "w<世界編號>:<region 編號>；沒有 region 的伺服器固定為 server。"
+    },
+    "groupName": {
+      "enum": [
+        "groupA",
+        "groupB",
+        "hotspot",
+        "control",
+        "machine",
+        "neighbor",
+        "siteA",
+        "siteB",
+        "shuttle"
+      ]
+    },
+    "mcId": {
+      "type": "string",
+      "pattern": "^minecraft:[a-z0-9_]+$"
+    },
+    "uuid": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "tps": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 20
+    },
+    "tpsOrNull": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 20
+    },
+    "ratioOrNull": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+    },
+    "nonNegOrNull": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "serverKind": {
+      "enum": [
+        "paper",
+        "folia",
+        "canvas",
+        "endrod"
+      ]
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647,
+      "description": "runner 指派的指令編號，每個元件各自從 1 遞增。"
+    },
+    "rigId": {
+      "type": "string",
+      "pattern": "^(clock|hopper)-(machine|neighbor|siteA|siteB)-[0-9]{2}$"
+    },
+    "separationState": {
+      "enum": [
+        "separated",
+        "merged",
+        "mixed"
+      ],
+      "description": "前兩組玩家在整個 step 內是否分屬不同 region。"
+    },
+    "status3": {
+      "enum": [
+        "pass",
+        "fail",
+        "inconclusive"
+      ]
+    },
+    "check": {
+      "description": "前提檢查或量測後檢查的一項結果。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "expected",
+        "actual",
+        "pass"
+      ],
+      "properties": {
+        "name": {
+          "enum": [
+            "structure_hash",
+            "player_count",
+            "positions",
+            "entity_count",
+            "groups_separate",
+            "rigs_running"
+          ]
+        },
+        "expected": {
+          "type": [
+            "number",
+            "string",
+            "boolean",
+            "null"
+          ]
+        },
+        "actual": {
+          "type": [
+            "number",
+            "string",
+            "boolean",
+            "null"
+          ]
+        },
+        "pass": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "null 代表這種伺服器不適用。"
+        }
+      }
+    },
+    "distance": {
+      "description": "視距與模擬距離設定組。D7-4 是主要設定。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "profile",
+        "viewDistance",
+        "simulationDistance"
+      ],
+      "properties": {
+        "profile": {
+          "enum": [
+            "D7-4",
+            "D7-3",
+            "D10-4"
+          ]
+        },
+        "viewDistance": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 32
+        },
+        "simulationDistance": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 32
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "D7-4"
+              }
+            },
+            "required": [
+              "profile"
+            ]
+          },
+          "then": {
+            "properties": {
+              "viewDistance": {
+                "const": 7
+              },
+              "simulationDistance": {
+                "const": 4
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "D7-3"
+              }
+            },
+            "required": [
+              "profile"
+            ]
+          },
+          "then": {
+            "properties": {
+              "viewDistance": {
+                "const": 7
+              },
+              "simulationDistance": {
+                "const": 3
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "profile": {
+                "const": "D10-4"
+              }
+            },
+            "required": [
+              "profile"
+            ]
+          },
+          "then": {
+            "properties": {
+              "viewDistance": {
+                "const": 10
+              },
+              "simulationDistance": {
+                "const": 4
+              }
+            }
+          }
+        }
+      ]
+    },
+    "movement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode"
+          ],
+          "properties": {
+            "mode": {
+              "const": "stand"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "mode",
+            "sideBlocks",
+            "blocksPerTick"
+          ],
+          "properties": {
+            "mode": {
+              "const": "square"
+            },
+            "sideBlocks": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 256
+            },
+            "blocksPerTick": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 0.28
+            }
+          }
+        }
+      ],
+      "description": "stand：停在錨點。square：從錨點依 +X、+Z、-X、-Z 走方形。"
+    },
+    "world": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "timeOfDay",
+        "weather",
+        "difficulty"
+      ],
+      "properties": {
+        "timeOfDay": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 23999
+        },
+        "weather": {
+          "enum": [
+            "clear"
+          ]
+        },
+        "difficulty": {
+          "enum": [
+            "easy",
+            "normal",
+            "hard"
+          ]
+        }
+      }
+    },
+    "gameMode": {
+      "enum": [
+        "creative",
+        "survival"
+      ]
+    },
+    "offsetChunks": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 15,
+      "description": "第一組中心相對於 16 區塊格線的位移。"
+    },
+    "entityMix": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "weightPct"
+        ],
+        "properties": {
+          "type": {
+            "$ref": "common.schema.json#/$defs/mcId"
+          },
+          "weightPct": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 8,
+      "description": "weightPct 加總必須是 100。數量分配規則見 SCENARIOS.md。"
+    },
+    "mobLoad": {
+      "description": "集中生物負載。spreadChunks 是正方形邊長；villagersPerPoiSet 為 0 代表不放床與工作站。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entityMix",
+        "spreadChunks",
+        "villagersPerPoiSet",
+        "maxEntityCramming"
+      ],
+      "properties": {
+        "entityMix": {
+          "$ref": "common.schema.json#/$defs/entityMix"
+        },
+        "spreadChunks": {
+          "enum": [
+            1,
+            3,
+            5,
+            7,
+            9,
+            11
+          ]
+        },
+        "villagersPerPoiSet": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 64
+        },
+        "maxEntityCramming": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
+    },
+    "rigs": {
+      "description": "紅石時鐘與漏斗計數裝置。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "clocksPerSite",
+        "clockPeriodTicks",
+        "hoppersPerSite",
+        "hopperPeriodTicks",
+        "hopperItem",
+        "hopperItemsPerRig",
+        "towardOtherChunks",
+        "offsetYBlocks"
+      ],
+      "properties": {
+        "clocksPerSite": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "clockPeriodTicks": {
+          "type": "integer",
+          "minimum": 8,
+          "maximum": 200,
+          "multipleOf": 2
+        },
+        "hoppersPerSite": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "hopperPeriodTicks": {
+          "const": 8
+        },
+        "hopperItem": {
+          "$ref": "common.schema.json#/$defs/mcId"
+        },
+        "hopperItemsPerRig": {
+          "type": "integer",
+          "minimum": 16,
+          "maximum": 1728
+        },
+        "towardOtherChunks": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        },
+        "offsetYBlocks": {
+          "type": "integer",
+          "minimum": 4,
+          "maximum": 64
+        }
+      }
+    },
+    "timing": {
+      "description": "warmup 用在 step 0，settle 用在之後的每個 step。",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "warmup",
+        "settle",
+        "measureSeconds",
+        "bucketSeconds"
+      ],
+      "properties": {
+        "warmup": {
+          "$ref": "common.schema.json#/$defs/stability"
+        },
+        "settle": {
+          "$ref": "common.schema.json#/$defs/stability"
+        },
+        "measureSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 14400,
+          "multipleOf": 5
+        },
+        "bucketSeconds": {
+          "const": 5
+        }
+      }
+    },
+    "stability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minSeconds",
+        "maxSeconds",
+        "windowSeconds"
+      ],
+      "properties": {
+        "minSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600
+        },
+        "maxSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        },
+        "windowSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 60
+        }
+      }
+    },
+    "separationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "minSeparatedChunks",
+        "maxMergedChunks"
+      ],
+      "properties": {
+        "minSeparatedChunks": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "maxMergedChunks": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

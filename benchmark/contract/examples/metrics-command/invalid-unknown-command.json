@@ -1,0 +1,8 @@
+{
+  "seq": 2,
+  "cmd": "restart",
+  "step": 0,
+  "measureStartT": 95000,
+  "buckets": 2,
+  "bucketMs": 5000
+}

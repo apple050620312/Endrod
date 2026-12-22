@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/regions-line.schema.json",
+  "title": "regions.ndjson 的一行",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "t",
+    "step",
+    "bucket",
+    "regionId",
+    "ticks",
+    "seconds",
+    "players",
+    "entities",
+    "chunks",
+    "msptP50",
+    "msptP95",
+    "msptMax",
+    "msptSamples",
+    "util",
+    "isNew",
+    "isGone"
+  ],
+  "properties": {
+    "t": {
+      "$ref": "common.schema.json#/$defs/t"
+    },
+    "step": {
+      "$ref": "common.schema.json#/$defs/step"
+    },
+    "bucket": {
+      "$ref": "common.schema.json#/$defs/bucket"
+    },
+    "regionId": {
+      "$ref": "common.schema.json#/$defs/regionId"
+    },
+    "ticks": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "seconds": {
+      "type": "number",
+      "minimum": 0,
+      "description": "這一格內第一次到最後一次觀測到這個 region 的間隔。"
+    },
+    "players": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "這一格各次快照的最大值。"
+    },
+    "entities": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "最後一次快照的值。"
+    },
+    "chunks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "最後一次快照的值。"
+    },
+    "msptP50": {
+      "$ref": "common.schema.json#/$defs/nonNegOrNull"
+    },
+    "msptP95": {
+      "$ref": "common.schema.json#/$defs/nonNegOrNull"
+    },
+    "msptMax": {
+      "$ref": "common.schema.json#/$defs/nonNegOrNull"
+    },
+    "msptSamples": {
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "number",
+        "minimum": 0
+      },
+      "description": "這一格內結束的每個 tick 的耗時（毫秒）。資料來源給不出來才填 null。"
+    },
+    "util": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1
+    },
+    "isNew": {
+      "type": "boolean",
+      "description": "格內第一次快照時還不存在。"
+    },
+    "isGone": {
+      "type": "boolean",
+      "description": "格內最後一次快照時已經不存在。"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "msptSamples": {
+            "type": "array",
+            "maxItems": 0
+          }
+        },
+        "required": [
+          "msptSamples"
+        ]
+      },
+      "then": {
+        "properties": {
+          "msptP50": {
+            "type": "null"
+          },
+          "msptP95": {
+            "type": "null"
+          },
+          "msptMax": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "msptSamples": {
+            "type": "array",
+            "minItems": 1
+          }
+        },
+        "required": [
+          "msptSamples"
+        ]
+      },
+      "then": {
+        "properties": {
+          "msptP50": {
+            "type": "number"
+          },
+          "msptP95": {
+            "type": "number"
+          },
+          "msptMax": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  ]
+}

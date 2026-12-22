@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "id": "S2",
+  "version": 1,
+  "seed": 26032026,
+  "params": {
+    "distance": {
+      "profile": "D7-4",
+      "viewDistance": 7,
+      "simulationDistance": 4
+    },
+    "groups": [
+      {
+        "name": "hotspot",
+        "players": 4
+      },
+      {
+        "name": "control",
+        "players": 4
+      }
+    ],
+    "gameMode": "creative",
+    "movement": {
+      "mode": "stand"
+    },
+    "world": {
+      "timeOfDay": 6000,
+      "weather": "clear",
+      "difficulty": "normal"
+    },
+    "offsetChunks": 0,
+    "controlSeparationChunks": 128,
+    "mobLoad": {
+      "entityMix": [
+        {
+          "type": "minecraft:villager",
+          "weightPct": 40
+        },
+        {
+          "type": "minecraft:iron_golem",
+          "weightPct": 10
+        },
+        {
+          "type": "minecraft:husk",
+          "weightPct": 50
+        }
+      ],
+      "spreadChunks": 9,
+      "villagersPerPoiSet": 4,
+      "maxEntityCramming": 0
+    },
+    "entityCountTolerance": 0.01
+  },
+  "variants": [
+    {}
+  ],
+  "stepOrder": "listed",
+  "steps": [
+    {
+      "entityCount": 1000
+    },
+    {
+      "entityCount": 2000
+    },
+    {
+      "entityCount": 5000
+    },
+    {
+      "entityCount": 10000
+    },
+    {
+      "entityCount": 20000
+    },
+    {
+      "entityCount": 25000
+    }
+  ],
+  "timing": {
+    "warmup": {
+      "minSeconds": 240,
+      "maxSeconds": 480,
+      "windowSeconds": 30
+    },
+    "settle": {
+      "minSeconds": 60,
+      "maxSeconds": 240,
+      "windowSeconds": 20
+    },
+    "measureSeconds": 120,
+    "bucketSeconds": 5
+  }
+}

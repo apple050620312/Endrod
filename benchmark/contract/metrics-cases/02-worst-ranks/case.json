@@ -1,0 +1,25 @@
+{
+  "description": "最差第 k 名與最差 k 名平均，含 region 數不足 k 的格",
+  "scenarioId": "S2",
+  "groups": [
+    {
+      "name": "hotspot",
+      "firstBot": 0,
+      "count": 3
+    },
+    {
+      "name": "control",
+      "firstBot": 3,
+      "count": 3
+    }
+  ],
+  "steps": [
+    {
+      "step": 0,
+      "buckets": 3,
+      "params": {
+        "entityCount": 1000
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "src": "loadgen",
+  "event": "player_left",
+  "t": 97000,
+  "player": "b0001",
+  "cause": "connection_lost",
+  "detail": "timeout"
+}

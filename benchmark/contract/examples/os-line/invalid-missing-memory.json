@@ -1,0 +1,10 @@
+{
+  "t": 95000,
+  "cpuTotalPct": 24.0,
+  "serverCpuCores": 3.0,
+  "loadgenCpuCores": 0.4,
+  "harnessCpuCores": 0.1,
+  "commitAvailableMb": 12000.0,
+  "pagesInputPerSec": 0,
+  "cpuPerfPct": null
+}

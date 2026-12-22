@@ -1,0 +1,14 @@
+{
+  "t": 40000,
+  "ch": "scenario",
+  "dir": "evt",
+  "msg": {
+    "src": "scenario",
+    "event": "ready",
+    "t": 40000,
+    "pluginVersion": "0.1.0",
+    "scenarioId": "S3",
+    "scenarioVersion": 1,
+    "serverKind": "folia"
+  }
+}

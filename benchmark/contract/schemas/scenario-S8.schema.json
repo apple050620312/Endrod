@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/scenario-S8.schema.json",
+  "title": "情境 S8：正確性",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "id",
+    "version",
+    "seed",
+    "params",
+    "variants",
+    "stepOrder",
+    "steps",
+    "timing"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "$ref": "common.schema.json#/$defs/schemaVersion"
+    },
+    "id": {
+      "const": "S8"
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "params": {
+      "$ref": "#/$defs/params"
+    },
+    "variants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "description": "覆寫 params 頂層欄位；第 pairIndex 對使用 variants[pairIndex mod 長度]。"
+      },
+      "minItems": 1,
+      "maxItems": 16
+    },
+    "stepOrder": {
+      "const": "listed"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/step"
+      },
+      "minItems": 1,
+      "maxItems": 1
+    },
+    "timing": {
+      "$ref": "common.schema.json#/$defs/timing"
+    }
+  },
+  "$defs": {
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "distance",
+        "groups",
+        "gameMode",
+        "movement",
+        "world",
+        "offsetChunks",
+        "separationChunks",
+        "rigs",
+        "trackedMobs",
+        "itemDrop",
+        "churn"
+      ],
+      "properties": {
+        "distance": {
+          "$ref": "common.schema.json#/$defs/distance"
+        },
+        "groups": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "prefixItems": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "players"
+              ],
+              "properties": {
+                "name": {
+                  "const": "siteA"
+                },
+                "players": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "players"
+              ],
+              "properties": {
+                "name": {
+                  "const": "siteB"
+                },
+                "players": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "players"
+              ],
+              "properties": {
+                "name": {
+                  "const": "shuttle"
+                },
+                "players": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 16
+                }
+              }
+            }
+          ],
+          "description": "順序固定。bot 依此順序連續編號。"
+        },
+        "gameMode": {
+          "$ref": "common.schema.json#/$defs/gameMode"
+        },
+        "movement": {
+          "$ref": "common.schema.json#/$defs/movement"
+        },
+        "world": {
+          "$ref": "common.schema.json#/$defs/world"
+        },
+        "offsetChunks": {
+          "$ref": "common.schema.json#/$defs/offsetChunks"
+        },
+        "separationChunks": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 256
+        },
+        "rigs": {
+          "$ref": "common.schema.json#/$defs/rigs"
+        },
+        "trackedMobs": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "perSite"
+          ],
+          "properties": {
+            "type": {
+              "$ref": "common.schema.json#/$defs/mcId"
+            },
+            "perSite": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2000
+            }
+          }
+        },
+        "itemDrop": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "item",
+            "stackCount",
+            "stacksPerPlayer",
+            "everySeconds"
+          ],
+          "properties": {
+            "item": {
+              "$ref": "common.schema.json#/$defs/mcId"
+            },
+            "stackCount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "stacksPerPlayer": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 27
+            },
+            "everySeconds": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 600
+            }
+          }
+        },
+        "churn": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "apartSeconds",
+            "bridgeSeconds",
+            "bridgeOffsetsChunks",
+            "minMerges",
+            "minSplits"
+          ],
+          "properties": {
+            "apartSeconds": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 600
+            },
+            "bridgeSeconds": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 600
+            },
+            "bridgeOffsetsChunks": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 255
+              },
+              "minItems": 1,
+              "maxItems": 16,
+              "uniqueItems": true
+            },
+            "minMerges": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "minSplits": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {}
+    }
+  }
+}

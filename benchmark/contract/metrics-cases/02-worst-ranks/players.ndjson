@@ -1,0 +1,16 @@
+{"t":105000,"step":0,"bucket":0,"player":"b0000","ticks":10,"seconds":5.0,"regionId":"w0:1","regionChanges":0,"x":0,"z":8}
+{"t":105000,"step":0,"bucket":0,"player":"b0001","ticks":20,"seconds":5.0,"regionId":"w0:2","regionChanges":0,"x":2048,"z":8}
+{"t":105000,"step":0,"bucket":0,"player":"b0002","ticks":30,"seconds":5.0,"regionId":"w0:3","regionChanges":0,"x":4096,"z":8}
+{"t":105000,"step":0,"bucket":0,"player":"b0003","ticks":40,"seconds":5.0,"regionId":"w0:4","regionChanges":0,"x":6144,"z":8}
+{"t":105000,"step":0,"bucket":0,"player":"b0004","ticks":50,"seconds":5.0,"regionId":"w0:5","regionChanges":0,"x":8192,"z":8}
+{"t":105000,"step":0,"bucket":0,"player":"b0005","ticks":100,"seconds":5.0,"regionId":"w0:6","regionChanges":0,"x":10240,"z":8}
+{"t":110000,"step":0,"bucket":1,"player":"b0000","ticks":20,"seconds":5.0,"regionId":"w0:1","regionChanges":0,"x":0,"z":8}
+{"t":110000,"step":0,"bucket":1,"player":"b0001","ticks":30,"seconds":5.0,"regionId":"w0:2","regionChanges":0,"x":2048,"z":8}
+{"t":110000,"step":0,"bucket":1,"player":"b0002","ticks":40,"seconds":5.0,"regionId":"w0:3","regionChanges":0,"x":4096,"z":8}
+{"t":110000,"step":0,"bucket":1,"player":"b0003","ticks":50,"seconds":5.0,"regionId":"w0:4","regionChanges":0,"x":6144,"z":8}
+{"t":110000,"step":0,"bucket":1,"player":"b0004","ticks":60,"seconds":5.0,"regionId":"w0:5","regionChanges":0,"x":8192,"z":8}
+{"t":110000,"step":0,"bucket":1,"player":"b0005","ticks":100,"seconds":5.0,"regionId":"w0:6","regionChanges":0,"x":10240,"z":8}
+{"t":115000,"step":0,"bucket":2,"player":"b0000","ticks":25,"seconds":5.0,"regionId":"w0:1","regionChanges":0,"x":0,"z":8}
+{"t":115000,"step":0,"bucket":2,"player":"b0001","ticks":50,"seconds":5.0,"regionId":"w0:2","regionChanges":0,"x":2048,"z":8}
+{"t":115000,"step":0,"bucket":2,"player":"b0002","ticks":75,"seconds":5.0,"regionId":"w0:3","regionChanges":0,"x":4096,"z":8}
+{"t":115000,"step":0,"bucket":2,"player":"b0003","ticks":100,"seconds":5.0,"regionId":"w0:4","regionChanges":0,"x":6144,"z":8}

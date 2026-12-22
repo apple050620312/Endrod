@@ -1,0 +1,10 @@
+{
+  "src": "metrics",
+  "event": "sample",
+  "t": 66700,
+  "step": 0,
+  "window": 0,
+  "regionCount": 2,
+  "chunks": 3362,
+  "msptMedianMax": 62.5
+}

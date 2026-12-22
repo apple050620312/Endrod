@@ -1,0 +1,5 @@
+{
+  "transcripts/invalid-measure-without-check.ndjson": "不可送出 measure",
+  "transcripts/invalid-no-reply.ndjson": "結束時仍有指令沒有回覆",
+  "transcripts/invalid-busy.ndjson": "前一個指令尚未結束就送出 check"
+}

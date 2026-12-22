@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/manifest.schema.json",
+  "title": "manifest.json：S8 開始量測前的守恆清單",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runId",
+    "t",
+    "trackedItems",
+    "trackedEntities"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "$ref": "common.schema.json#/$defs/schemaVersion"
+    },
+    "runId": {
+      "$ref": "common.schema.json#/$defs/runId"
+    },
+    "t": {
+      "$ref": "common.schema.json#/$defs/t"
+    },
+    "trackedItems": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item",
+          "count"
+        ],
+        "properties": {
+          "item": {
+            "$ref": "common.schema.json#/$defs/mcId"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "trackedEntities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "uuid",
+          "type",
+          "site"
+        ],
+        "properties": {
+          "uuid": {
+            "$ref": "common.schema.json#/$defs/uuid"
+          },
+          "type": {
+            "$ref": "common.schema.json#/$defs/mcId"
+          },
+          "site": {
+            "enum": [
+              "siteA",
+              "siteB"
+            ]
+          }
+        }
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  }
+}

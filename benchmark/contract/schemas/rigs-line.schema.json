@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/rigs-line.schema.json",
+  "title": "rigs.ndjson 的一行",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "t",
+    "step",
+    "rigId",
+    "kind",
+    "site",
+    "ticks",
+    "count",
+    "periodTicks"
+  ],
+  "properties": {
+    "t": {
+      "$ref": "common.schema.json#/$defs/t"
+    },
+    "step": {
+      "$ref": "common.schema.json#/$defs/step"
+    },
+    "rigId": {
+      "$ref": "common.schema.json#/$defs/rigId"
+    },
+    "kind": {
+      "enum": [
+        "clock",
+        "hopper"
+      ]
+    },
+    "site": {
+      "enum": [
+        "machine",
+        "neighbor",
+        "siteA",
+        "siteB"
+      ]
+    },
+    "ticks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "量測窗口內裝置所在 region 的 tick 數。"
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "clock 是上升緣次數，hopper 是搬運的物品數。"
+    },
+    "periodTicks": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

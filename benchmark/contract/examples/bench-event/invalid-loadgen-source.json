@@ -1,0 +1,7 @@
+{
+  "src": "loadgen",
+  "event": "ready",
+  "t": 55000,
+  "version": "0.1.0",
+  "protocol": 777
+}

@@ -1,0 +1,26 @@
+{
+  "description": "region 分割、停住、沒有玩家，以及玩家換 region、中途離線",
+  "scenarioId": "S1b",
+  "groups": [
+    {
+      "name": "groupA",
+      "firstBot": 0,
+      "count": 2
+    },
+    {
+      "name": "groupB",
+      "firstBot": 2,
+      "count": 2
+    }
+  ],
+  "steps": [
+    {
+      "step": 0,
+      "buckets": 3,
+      "params": {
+        "separationChunks": 128,
+        "direction": "approach"
+      }
+    }
+  ]
+}

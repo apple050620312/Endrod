@@ -1,0 +1,8 @@
+{
+  "src": "loadgen",
+  "event": "error",
+  "t": 1000,
+  "code": "bad_state",
+  "message": "not allowed now",
+  "recoverable": true
+}

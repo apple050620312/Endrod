@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/control-line.schema.json",
+  "title": "control.ndjson 的一行：runner 收發的每則訊息",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "t",
+    "ch",
+    "dir",
+    "msg"
+  ],
+  "properties": {
+    "t": {
+      "$ref": "common.schema.json#/$defs/t"
+    },
+    "ch": {
+      "enum": [
+        "scenario",
+        "metrics",
+        "loadgen"
+      ]
+    },
+    "dir": {
+      "enum": [
+        "cmd",
+        "evt"
+      ]
+    },
+    "msg": {
+      "type": "object"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "ch": {
+            "const": "scenario"
+          },
+          "dir": {
+            "const": "cmd"
+          }
+        },
+        "required": [
+          "ch",
+          "dir"
+        ]
+      },
+      "then": {
+        "properties": {
+          "msg": {
+            "$ref": "scenario-command.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ch": {
+            "const": "scenario"
+          },
+          "dir": {
+            "const": "evt"
+          }
+        },
+        "required": [
+          "ch",
+          "dir"
+        ]
+      },
+      "then": {
+        "properties": {
+          "msg": {
+            "$ref": "scenario-event.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ch": {
+            "const": "metrics"
+          },
+          "dir": {
+            "const": "cmd"
+          }
+        },
+        "required": [
+          "ch",
+          "dir"
+        ]
+      },
+      "then": {
+        "properties": {
+          "msg": {
+            "$ref": "metrics-command.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ch": {
+            "const": "metrics"
+          },
+          "dir": {
+            "const": "evt"
+          }
+        },
+        "required": [
+          "ch",
+          "dir"
+        ]
+      },
+      "then": {
+        "properties": {
+          "msg": {
+            "$ref": "metrics-event.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ch": {
+            "const": "loadgen"
+          },
+          "dir": {
+            "const": "cmd"
+          }
+        },
+        "required": [
+          "ch",
+          "dir"
+        ]
+      },
+      "then": {
+        "properties": {
+          "msg": {
+            "$ref": "loadgen-command.schema.json"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ch": {
+            "const": "loadgen"
+          },
+          "dir": {
+            "const": "evt"
+          }
+        },
+        "required": [
+          "ch",
+          "dir"
+        ]
+      },
+      "then": {
+        "properties": {
+          "msg": {
+            "$ref": "loadgen-event.schema.json"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+{
+  "src": "scenario",
+  "event": "measured",
+  "t": 105100,
+  "seq": 4,
+  "step": 0,
+  "checks": [
+    {
+      "name": "player_count",
+      "expected": 2,
+      "actual": 2,
+      "pass": true
+    },
+    {
+      "name": "entity_count",
+      "expected": 200,
+      "actual": 200,
+      "pass": true
+    }
+  ],
+  "lines": {
+    "rigs": 4
+  },
+  "pass": true
+}

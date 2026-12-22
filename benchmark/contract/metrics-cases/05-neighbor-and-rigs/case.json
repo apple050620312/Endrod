@@ -1,0 +1,46 @@
+{
+  "description": "鄰居全速的最短距離；計數錯誤或裝置停住都不算通過",
+  "scenarioId": "S3",
+  "groups": [
+    {
+      "name": "machine",
+      "firstBot": 0,
+      "count": 1
+    },
+    {
+      "name": "neighbor",
+      "firstBot": 1,
+      "count": 1
+    }
+  ],
+  "steps": [
+    {
+      "step": 0,
+      "buckets": 1,
+      "params": {
+        "separationChunks": 80
+      }
+    },
+    {
+      "step": 1,
+      "buckets": 1,
+      "params": {
+        "separationChunks": 128
+      }
+    },
+    {
+      "step": 2,
+      "buckets": 1,
+      "params": {
+        "separationChunks": 48
+      }
+    },
+    {
+      "step": 3,
+      "buckets": 1,
+      "params": {
+        "separationChunks": 96
+      }
+    }
+  ]
+}

@@ -1,0 +1,961 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/run.schema.json",
+  "title": "run.json：單次測試的環境、參數與有效性",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runId",
+    "comparisonId",
+    "arm",
+    "pairIndex",
+    "orderInPair",
+    "attempt",
+    "startedAtUtc",
+    "scenario",
+    "server",
+    "jvm",
+    "load",
+    "harness",
+    "hardware",
+    "os",
+    "timing",
+    "steps",
+    "validity"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "$ref": "common.schema.json#/$defs/schemaVersion"
+    },
+    "runId": {
+      "$ref": "common.schema.json#/$defs/runId"
+    },
+    "comparisonId": {
+      "$ref": "common.schema.json#/$defs/comparisonId"
+    },
+    "arm": {
+      "$ref": "common.schema.json#/$defs/arm"
+    },
+    "pairIndex": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "第幾對；超過兩個 arm 時代表第幾個區塊。"
+    },
+    "orderInPair": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "這一對第幾次執行。整對重跑時加 1。"
+    },
+    "startedAtUtc": {
+      "$ref": "common.schema.json#/$defs/utc"
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "version",
+        "seed",
+        "variantIndex",
+        "params",
+        "worldSha256"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.schema.json#/$defs/definedScenarioId"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "seed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "variantIndex": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "params": {
+          "type": "object",
+          "description": "已套用 variant 的完整參數。"
+        },
+        "worldSha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "const": "S1b"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "scenario-S1b.schema.json#/$defs/params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "const": "S2"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "scenario-S2.schema.json#/$defs/params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "const": "S3"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "scenario-S3.schema.json#/$defs/params"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "id": {
+                "const": "S8"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "scenario-S8.schema.json#/$defs/params"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "server": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "mcVersion",
+        "commit",
+        "dirty",
+        "jarSha256",
+        "viewDistance",
+        "simulationDistance",
+        "tickThreads",
+        "scheduler",
+        "gridExponent",
+        "configSha256",
+        "worlds"
+      ],
+      "properties": {
+        "kind": {
+          "$ref": "common.schema.json#/$defs/serverKind"
+        },
+        "mcVersion": {
+          "type": "string",
+          "pattern": "^[0-9]+(\\.[0-9]+)+$"
+        },
+        "commit": {
+          "$ref": "common.schema.json#/$defs/commit"
+        },
+        "dirty": {
+          "type": "boolean"
+        },
+        "jarSha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "viewDistance": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 32
+        },
+        "simulationDistance": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 32
+        },
+        "tickThreads": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "scheduler": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1
+        },
+        "gridExponent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 31
+        },
+        "configSha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "worlds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$"
+          },
+          "minItems": 1,
+          "uniqueItems": true,
+          "description": "索引就是 regionId 裡的世界編號。"
+        }
+      },
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "paper"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "tickThreads": {
+            "type": "null"
+          },
+          "scheduler": {
+            "type": "null"
+          },
+          "gridExponent": {
+            "type": "null"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "tickThreads": {
+            "type": "integer"
+          },
+          "scheduler": {
+            "type": "string"
+          },
+          "gridExponent": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "jvm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vendor",
+        "version",
+        "args",
+        "gc",
+        "heapMaxMb"
+      ],
+      "properties": {
+        "vendor": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "not": {
+              "pattern": "([A-Za-z]:[\\\\/]+[Uu]sers[\\\\/])|(/home/)|(/Users/)"
+            }
+          }
+        },
+        "gc": {
+          "enum": [
+            "G1",
+            "ZGC"
+          ]
+        },
+        "heapMaxMb": {
+          "type": "integer",
+          "minimum": 256
+        }
+      }
+    },
+    "load": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "version",
+        "bots",
+        "protocol",
+        "groups"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "protocol-client",
+            "server-fake-player",
+            "soulfire"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "bots": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "protocol": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
+              "firstBot",
+              "count"
+            ],
+            "properties": {
+              "name": {
+                "$ref": "common.schema.json#/$defs/groupName"
+              },
+              "firstBot": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9999
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runnerVersion",
+        "scenarioPluginSha256",
+        "metricsPluginSha256",
+        "loadgenSha256"
+      ],
+      "properties": {
+        "runnerVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "scenarioPluginSha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "metricsPluginSha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "loadgenSha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "hardware": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cpu",
+        "physicalCores",
+        "logicalCores",
+        "ramMb",
+        "serverAffinityMask",
+        "loadgenAffinityMask"
+      ],
+      "properties": {
+        "cpu": {
+          "type": "string",
+          "minLength": 1
+        },
+        "physicalCores": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "logicalCores": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "ramMb": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "serverAffinityMask": {
+          "type": "string",
+          "pattern": "^[0-9A-F]+$"
+        },
+        "loadgenAffinityMask": {
+          "type": "string",
+          "pattern": "^[0-9A-F]+$"
+        }
+      }
+    },
+    "os": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "build",
+        "powerPlan",
+        "defenderExcluded"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "build": {
+          "type": "string",
+          "minLength": 1
+        },
+        "powerPlan": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "defenderExcluded": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "非 Windows 填 null。"
+        }
+      }
+    },
+    "timing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "t0UnixMs",
+        "warmupSeconds",
+        "measureSeconds",
+        "bucketSeconds"
+      ],
+      "properties": {
+        "t0UnixMs": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "warmupSeconds": {
+          "$ref": "common.schema.json#/$defs/nonNegOrNull",
+          "description": "step 0 實際的安定時間；沒有走到量測就填 null。"
+        },
+        "measureSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "multipleOf": 5
+        },
+        "bucketSeconds": {
+          "const": 5
+        }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/step"
+      },
+      "minItems": 1
+    },
+    "validity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "reasons",
+        "checks"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "valid",
+            "invalid",
+            "failed"
+          ]
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "background_cpu",
+              "canary_drift",
+              "low_memory",
+              "hard_faults",
+              "cpu_frequency_drift",
+              "loadgen_rate",
+              "bot_disconnect_client",
+              "precheck_failed",
+              "postcheck_failed",
+              "warmup_unstable",
+              "harness_error",
+              "harness_timeout",
+              "server_crash",
+              "server_hang",
+              "server_exception",
+              "bot_kicked"
+            ]
+          },
+          "uniqueItems": true
+        },
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "backgroundCpuMedianPct",
+            "backgroundCpuP95Pct",
+            "canaryDriftPct",
+            "availableMemoryMinMb",
+            "hardFaultSeconds",
+            "cpuFrequencyDriftPct",
+            "loadgenMinMovesPerSec",
+            "clientDisconnects"
+          ],
+          "properties": {
+            "backgroundCpuMedianPct": {
+              "$ref": "#/$defs/envCheck"
+            },
+            "backgroundCpuP95Pct": {
+              "$ref": "#/$defs/envCheck"
+            },
+            "canaryDriftPct": {
+              "$ref": "#/$defs/envCheck"
+            },
+            "availableMemoryMinMb": {
+              "$ref": "#/$defs/envCheck"
+            },
+            "hardFaultSeconds": {
+              "$ref": "#/$defs/envCheck"
+            },
+            "cpuFrequencyDriftPct": {
+              "$ref": "#/$defs/envCheck"
+            },
+            "loadgenMinMovesPerSec": {
+              "$ref": "#/$defs/envCheck"
+            },
+            "clientDisconnects": {
+              "$ref": "#/$defs/envCheck"
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "valid"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reasons": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "invalid"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reasons": {
+                "minItems": 1,
+                "items": {
+                  "enum": [
+                    "background_cpu",
+                    "canary_drift",
+                    "low_memory",
+                    "hard_faults",
+                    "cpu_frequency_drift",
+                    "loadgen_rate",
+                    "bot_disconnect_client",
+                    "precheck_failed",
+                    "postcheck_failed",
+                    "warmup_unstable",
+                    "harness_error",
+                    "harness_timeout"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reasons": {
+                "contains": {
+                  "enum": [
+                    "server_crash",
+                    "server_hang",
+                    "server_exception",
+                    "bot_kicked"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "properties": {
+              "id": {
+                "const": "S1b"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "steps": {
+            "items": {
+              "properties": {
+                "params": {
+                  "$ref": "scenario-S1b.schema.json#/$defs/step"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "properties": {
+              "id": {
+                "const": "S2"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "steps": {
+            "items": {
+              "properties": {
+                "params": {
+                  "$ref": "scenario-S2.schema.json#/$defs/step"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "properties": {
+              "id": {
+                "const": "S3"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "steps": {
+            "items": {
+              "properties": {
+                "params": {
+                  "$ref": "scenario-S3.schema.json#/$defs/step"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenario": {
+            "properties": {
+              "id": {
+                "const": "S8"
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "required": [
+          "scenario"
+        ]
+      },
+      "then": {
+        "properties": {
+          "steps": {
+            "items": {
+              "properties": {
+                "params": {
+                  "$ref": "scenario-S8.schema.json#/$defs/step"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "params",
+        "status",
+        "settled",
+        "settleSeconds",
+        "measureStartT",
+        "measureEndT",
+        "precheck",
+        "postcheck"
+      ],
+      "properties": {
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "params": {
+          "type": "object"
+        },
+        "status": {
+          "enum": [
+            "measured",
+            "aborted",
+            "skipped"
+          ]
+        },
+        "settled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "settleSeconds": {
+          "$ref": "common.schema.json#/$defs/nonNegOrNull"
+        },
+        "measureStartT": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "measureEndT": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "precheck": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/check"
+          }
+        },
+        "postcheck": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/check"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "measured"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "settled": {
+                "type": "boolean"
+              },
+              "settleSeconds": {
+                "type": "number"
+              },
+              "measureStartT": {
+                "type": "integer"
+              },
+              "measureEndT": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "skipped"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "measureStartT": {
+                "type": "null"
+              },
+              "measureEndT": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "envCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "limit",
+        "pass"
+      ],
+      "properties": {
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": "number"
+        },
+        "pass": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "null 代表沒有量到或不適用。"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "steps": [
+    {
+      "step": 0,
+      "buckets": {
+        "expected": 3,
+        "players": 3,
+        "regionsWithPlayers": 3,
+        "regionsAll": 3
+      },
+      "metrics": {
+        "perceivedTps": 14.75,
+        "perceivedTpsByRegion": 14.916666666666666,
+        "laggedPlayerRatio": 0.3611111111111111,
+        "worstRegionTps": {
+          "withPlayers": {
+            "rank": {
+              "1": 12,
+              "5": null,
+              "10": null,
+              "20": null
+            },
+            "meanOfWorst": {
+              "1": 12,
+              "5": null,
+              "10": null,
+              "20": null
+            },
+            "min": 0
+          },
+          "all": {
+            "rank": {
+              "1": 0,
+              "5": null,
+              "10": null,
+              "20": null
+            },
+            "meanOfWorst": {
+              "1": 0,
+              "5": null,
+              "10": null,
+              "20": null
+            },
+            "min": 0
+          }
+        }
+      },
+      "groups": {
+        "groupA": {
+          "perceivedTps": 13.333333333333334,
+          "perceivedTpsMedian": 20,
+          "laggedPlayerRatio": 0.3333333333333333,
+          "msptP50": null,
+          "msptP95": null,
+          "msptP99": null,
+          "msptMax": null
+        },
+        "groupB": {
+          "perceivedTps": 14.333333333333334,
+          "perceivedTpsMedian": 14.5,
+          "laggedPlayerRatio": 0.5,
+          "msptP50": null,
+          "msptP95": null,
+          "msptP99": null,
+          "msptMax": null
+        }
+      },
+      "aux": {
+        "msptP50": null,
+        "msptP95": null,
+        "msptP99": null,
+        "msptMax": null,
+        "regionCountMedian": 4,
+        "regionsCreated": 2,
+        "regionsGone": 1
+      },
+      "outcome": {
+        "separationState": "separated",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": null
+      }
+    }
+  ],
+  "derived": {
+    "separation": {
+      "approach": {
+        "minSeparatedChunks": 128,
+        "maxMergedChunks": null
+      },
+      "retreat": {
+        "minSeparatedChunks": null,
+        "maxMergedChunks": null
+      }
+    },
+    "maxEntityCount": null,
+    "fullSpeedDistanceChunks": null
+  }
+}

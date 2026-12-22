@@ -1,0 +1,7 @@
+{
+  "seq": 1,
+  "cmd": "join",
+  "count": 2,
+  "intervalMs": 100,
+  "viewDistance": 7
+}

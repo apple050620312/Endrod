@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "id": "S3",
+  "version": 1,
+  "seed": 26032026,
+  "params": {
+    "distance": {
+      "profile": "D7-4",
+      "viewDistance": 7,
+      "simulationDistance": 4
+    },
+    "groups": [
+      {
+        "name": "neighbor",
+        "players": 8
+      },
+      {
+        "name": "machine",
+        "players": 4
+      }
+    ],
+    "gameMode": "creative",
+    "movement": {
+      "mode": "stand"
+    },
+    "world": {
+      "timeOfDay": 6000,
+      "weather": "clear",
+      "difficulty": "normal"
+    },
+    "offsetChunks": 0,
+    "machineEntityCount": 10000,
+    "machineCalibrated": false,
+    "mobLoad": {
+      "entityMix": [
+        {
+          "type": "minecraft:villager",
+          "weightPct": 40
+        },
+        {
+          "type": "minecraft:iron_golem",
+          "weightPct": 10
+        },
+        {
+          "type": "minecraft:husk",
+          "weightPct": 50
+        }
+      ],
+      "spreadChunks": 9,
+      "villagersPerPoiSet": 4,
+      "maxEntityCramming": 0
+    },
+    "entityCountTolerance": 0.01,
+    "rigs": {
+      "clocksPerSite": 8,
+      "clockPeriodTicks": 20,
+      "hoppersPerSite": 8,
+      "hopperPeriodTicks": 8,
+      "hopperItem": "minecraft:iron_ingot",
+      "hopperItemsPerRig": 128,
+      "towardOtherChunks": 3,
+      "offsetYBlocks": 16
+    }
+  },
+  "variants": [
+    {
+      "offsetChunks": 0
+    },
+    {
+      "offsetChunks": 5
+    },
+    {
+      "offsetChunks": 10
+    }
+  ],
+  "stepOrder": "shuffled",
+  "steps": [
+    {
+      "separationChunks": 128
+    },
+    {
+      "separationChunks": 110
+    },
+    {
+      "separationChunks": 96
+    },
+    {
+      "separationChunks": 80
+    },
+    {
+      "separationChunks": 64
+    },
+    {
+      "separationChunks": 48
+    },
+    {
+      "separationChunks": 32
+    },
+    {
+      "separationChunks": 20
+    },
+    {
+      "separationChunks": 10
+    }
+  ],
+  "timing": {
+    "warmup": {
+      "minSeconds": 240,
+      "maxSeconds": 480,
+      "windowSeconds": 30
+    },
+    "settle": {
+      "minSeconds": 60,
+      "maxSeconds": 240,
+      "windowSeconds": 20
+    },
+    "measureSeconds": 120,
+    "bucketSeconds": 5
+  }
+}

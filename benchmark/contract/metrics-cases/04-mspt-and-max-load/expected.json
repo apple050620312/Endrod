@@ -1,0 +1,88 @@
+{
+  "steps": [
+    {
+      "step": 0,
+      "groups": {
+        "hotspot": {
+          "perceivedTps": 20,
+          "perceivedTpsMedian": 20,
+          "laggedPlayerRatio": 0,
+          "msptP50": null,
+          "msptP95": null,
+          "msptP99": null,
+          "msptMax": null
+        },
+        "control": {
+          "perceivedTps": 20,
+          "perceivedTpsMedian": 20,
+          "laggedPlayerRatio": 0,
+          "msptP50": null,
+          "msptP95": null,
+          "msptP99": null,
+          "msptMax": null
+        }
+      }
+    },
+    {
+      "step": 1,
+      "groups": {
+        "hotspot": {
+          "perceivedTps": 16,
+          "perceivedTpsMedian": 16,
+          "laggedPlayerRatio": 0,
+          "msptP50": null,
+          "msptP95": null,
+          "msptP99": null,
+          "msptMax": null
+        },
+        "control": {
+          "perceivedTps": 20,
+          "perceivedTpsMedian": 20,
+          "laggedPlayerRatio": 0,
+          "msptP50": null,
+          "msptP95": null,
+          "msptP99": null,
+          "msptMax": null
+        }
+      }
+    },
+    {
+      "step": 2,
+      "groups": {
+        "hotspot": {
+          "perceivedTps": 10,
+          "perceivedTpsMedian": 10,
+          "laggedPlayerRatio": 1,
+          "msptP50": 200,
+          "msptP95": 400,
+          "msptP99": 400,
+          "msptMax": 400
+        },
+        "control": {
+          "perceivedTps": 20,
+          "perceivedTpsMedian": 20,
+          "laggedPlayerRatio": 0,
+          "msptP50": 20,
+          "msptP95": 40,
+          "msptP99": 40,
+          "msptMax": 40
+        }
+      },
+      "aux": {
+        "msptP50": 100,
+        "msptP95": 400,
+        "msptP99": 400,
+        "msptMax": 400,
+        "regionCountMedian": 3
+      }
+    }
+  ],
+  "derived": {
+    "separation": null,
+    "maxEntityCount": {
+      "15": 2000,
+      "19.5": 1000
+    },
+    "fullSpeedDistanceChunks": null
+  }
+}

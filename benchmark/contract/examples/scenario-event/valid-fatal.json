@@ -1,0 +1,7 @@
+{
+  "src": "scenario",
+  "event": "fatal",
+  "t": 1000,
+  "code": "internal",
+  "message": "unexpected failure"
+}

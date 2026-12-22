@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "runId": "001_A_S3-example",
+  "scenarioId": "S3",
+  "status": "pass",
+  "checks": {
+    "items": null,
+    "entities": null,
+    "clocks": {
+      "status": "pass",
+      "rigs": 2,
+      "failedRigs": []
+    },
+    "hoppers": {
+      "status": "pass",
+      "rigs": 2,
+      "failedRigs": []
+    },
+    "churn": null
+  }
+}

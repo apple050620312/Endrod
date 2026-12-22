@@ -1,0 +1,242 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/comparison.schema.json",
+  "title": "comparison.json：比較設定與執行順序",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "comparisonId",
+    "createdAtUtc",
+    "level",
+    "seed",
+    "scenario",
+    "stepOrder",
+    "arms",
+    "pairs",
+    "ordering",
+    "primaryMetrics",
+    "runs"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "$ref": "common.schema.json#/$defs/schemaVersion"
+    },
+    "comparisonId": {
+      "$ref": "common.schema.json#/$defs/comparisonId"
+    },
+    "createdAtUtc": {
+      "$ref": "common.schema.json#/$defs/utc"
+    },
+    "level": {
+      "enum": [
+        "aa",
+        "smoke",
+        "quick",
+        "full",
+        "sweep"
+      ]
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "scenario": {
+      "$ref": "scenario.schema.json"
+    },
+    "stepOrder": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "minItems": 1,
+      "uniqueItems": true,
+      "description": "實際執行順序：第 i 個執行的是 scenario.steps[stepOrder[i]]。全部 run 共用。"
+    },
+    "arms": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "arm",
+          "label",
+          "serverKind",
+          "commit",
+          "jarSha256",
+          "configSha256"
+        ],
+        "properties": {
+          "arm": {
+            "$ref": "common.schema.json#/$defs/arm"
+          },
+          "label": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+          },
+          "serverKind": {
+            "$ref": "common.schema.json#/$defs/serverKind"
+          },
+          "commit": {
+            "$ref": "common.schema.json#/$defs/commit"
+          },
+          "jarSha256": {
+            "$ref": "common.schema.json#/$defs/sha256"
+          },
+          "configSha256": {
+            "$ref": "common.schema.json#/$defs/sha256"
+          }
+        }
+      },
+      "minItems": 1,
+      "maxItems": 6
+    },
+    "pairs": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100
+    },
+    "ordering": {
+      "enum": [
+        "abba",
+        "randomized",
+        "single"
+      ]
+    },
+    "primaryMetrics": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "perceivedTps",
+          "laggedPlayerRatio",
+          "worstRegionTps.withPlayers.rank.1",
+          "derived.separation.approach.minSeparatedChunks",
+          "derived.separation.retreat.minSeparatedChunks",
+          "derived.maxEntityCount.15",
+          "derived.maxEntityCount.19.5",
+          "derived.fullSpeedDistanceChunks",
+          "correctness.status"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "runs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "runId",
+          "arm",
+          "pairIndex",
+          "orderInPair",
+          "attempt",
+          "variantIndex",
+          "status"
+        ],
+        "properties": {
+          "runId": {
+            "$ref": "common.schema.json#/$defs/runId"
+          },
+          "arm": {
+            "$ref": "common.schema.json#/$defs/arm"
+          },
+          "pairIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "orderInPair": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "variantIndex": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "enum": [
+              "planned",
+              "running",
+              "valid",
+              "invalid",
+              "failed",
+              "skipped"
+            ]
+          }
+        }
+      },
+      "minItems": 1
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "level": {
+            "enum": [
+              "aa",
+              "quick",
+              "full"
+            ]
+          }
+        },
+        "required": [
+          "level"
+        ]
+      },
+      "then": {
+        "properties": {
+          "arms": {
+            "minItems": 2
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "level": {
+            "const": "full"
+          }
+        },
+        "required": [
+          "level"
+        ]
+      },
+      "then": {
+        "properties": {
+          "pairs": {
+            "minimum": 7
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ordering": {
+            "const": "abba"
+          }
+        },
+        "required": [
+          "ordering"
+        ]
+      },
+      "then": {
+        "properties": {
+          "arms": {
+            "minItems": 2,
+            "maxItems": 2
+          }
+        }
+      }
+    }
+  ]
+}

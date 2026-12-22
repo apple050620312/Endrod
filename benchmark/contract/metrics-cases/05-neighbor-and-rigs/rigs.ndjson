@@ -1,0 +1,12 @@
+{"t":105500,"step":0,"rigId":"clock-machine-00","kind":"clock","site":"machine","ticks":50,"count":2,"periodTicks":20}
+{"t":105500,"step":0,"rigId":"clock-neighbor-00","kind":"clock","site":"neighbor","ticks":100,"count":3,"periodTicks":20}
+{"t":105500,"step":0,"rigId":"hopper-neighbor-00","kind":"hopper","site":"neighbor","ticks":100,"count":12,"periodTicks":8}
+{"t":205500,"step":1,"rigId":"clock-machine-00","kind":"clock","site":"machine","ticks":50,"count":3,"periodTicks":20}
+{"t":205500,"step":1,"rigId":"clock-neighbor-00","kind":"clock","site":"neighbor","ticks":100,"count":5,"periodTicks":20}
+{"t":205500,"step":1,"rigId":"hopper-neighbor-00","kind":"hopper","site":"neighbor","ticks":100,"count":13,"periodTicks":8}
+{"t":305500,"step":2,"rigId":"clock-machine-00","kind":"clock","site":"machine","ticks":50,"count":2,"periodTicks":20}
+{"t":305500,"step":2,"rigId":"clock-neighbor-00","kind":"clock","site":"neighbor","ticks":0,"count":0,"periodTicks":20}
+{"t":305500,"step":2,"rigId":"hopper-neighbor-00","kind":"hopper","site":"neighbor","ticks":50,"count":6,"periodTicks":8}
+{"t":405500,"step":3,"rigId":"clock-machine-00","kind":"clock","site":"machine","ticks":50,"count":2,"periodTicks":20}
+{"t":405500,"step":3,"rigId":"clock-neighbor-00","kind":"clock","site":"neighbor","ticks":98,"count":4,"periodTicks":20}
+{"t":405500,"step":3,"rigId":"hopper-neighbor-00","kind":"hopper","site":"neighbor","ticks":98,"count":12,"periodTicks":8}

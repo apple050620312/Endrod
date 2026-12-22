@@ -1,0 +1,249 @@
+{
+  "schemaVersion": 1,
+  "runId": "001_A_S3-example",
+  "comparisonId": "2026-12-28_folia-vs-endrod_S3",
+  "arm": "A",
+  "pairIndex": 0,
+  "orderInPair": 0,
+  "attempt": 1,
+  "startedAtUtc": "2026-12-28T10:00:00.000Z",
+  "scenario": {
+    "id": "S3",
+    "version": 1,
+    "seed": 26032026,
+    "variantIndex": 0,
+    "params": {
+      "distance": {
+        "profile": "D7-4",
+        "viewDistance": 7,
+        "simulationDistance": 4
+      },
+      "groups": [
+        {
+          "name": "machine",
+          "players": 1
+        },
+        {
+          "name": "neighbor",
+          "players": 1
+        }
+      ],
+      "gameMode": "creative",
+      "movement": {
+        "mode": "stand"
+      },
+      "world": {
+        "timeOfDay": 6000,
+        "weather": "clear",
+        "difficulty": "normal"
+      },
+      "offsetChunks": 0,
+      "machineEntityCount": 200,
+      "machineCalibrated": false,
+      "mobLoad": {
+        "entityMix": [
+          {
+            "type": "minecraft:villager",
+            "weightPct": 40
+          },
+          {
+            "type": "minecraft:iron_golem",
+            "weightPct": 10
+          },
+          {
+            "type": "minecraft:husk",
+            "weightPct": 50
+          }
+        ],
+        "spreadChunks": 9,
+        "villagersPerPoiSet": 4,
+        "maxEntityCramming": 0
+      },
+      "entityCountTolerance": 0.01,
+      "rigs": {
+        "clocksPerSite": 1,
+        "clockPeriodTicks": 20,
+        "hoppersPerSite": 1,
+        "hopperPeriodTicks": 8,
+        "hopperItem": "minecraft:iron_ingot",
+        "hopperItemsPerRig": 128,
+        "towardOtherChunks": 3,
+        "offsetYBlocks": 16
+      }
+    },
+    "worldSha256": "486ea46224d1bb4fb680f34f7c9ad96a8f24ec88be73ea8e5a6c65260e9cb8a7"
+  },
+  "server": {
+    "kind": "folia",
+    "mcVersion": "26.3",
+    "commit": "4015b57a143aec5156fd1444a017a32137a3fd0f",
+    "dirty": false,
+    "jarSha256": "0163f1eea7894350060624d315234d40c508ab251ba121714e234503045faadd",
+    "viewDistance": 7,
+    "simulationDistance": 4,
+    "tickThreads": 4,
+    "scheduler": "default",
+    "gridExponent": 4,
+    "configSha256": "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910",
+    "worlds": [
+      "minecraft:overworld"
+    ]
+  },
+  "jvm": {
+    "vendor": "Example Vendor",
+    "version": "25.0.1",
+    "args": [
+      "-Xms4G",
+      "-Xmx4G",
+      "-XX:+UseG1GC",
+      "-Dbench.runDir=<RUN_DIR>"
+    ],
+    "gc": "G1",
+    "heapMaxMb": 4096
+  },
+  "load": {
+    "kind": "protocol-client",
+    "version": "0.1.0",
+    "bots": 2,
+    "protocol": 777,
+    "groups": [
+      {
+        "name": "machine",
+        "firstBot": 0,
+        "count": 1
+      },
+      {
+        "name": "neighbor",
+        "firstBot": 1,
+        "count": 1
+      }
+    ]
+  },
+  "harness": {
+    "runnerVersion": "0.1.0",
+    "scenarioPluginSha256": "be18b85f77fc024db379acf19e8a1ce62307ab7bb1bca395389ecfc2dafaf741",
+    "metricsPluginSha256": "68dbf73d03d3a5107edad3b05676eee240e68c280296e52b6986873c54cef3cb",
+    "loadgenSha256": "0e6ba33f8bc8f41515b9d77c0e27c07ad66f2ae9b09dd7561729d6cd4d27c292"
+  },
+  "hardware": {
+    "cpu": "Example CPU",
+    "physicalCores": 8,
+    "logicalCores": 16,
+    "ramMb": 32768,
+    "serverAffinityMask": "FFF",
+    "loadgenAffinityMask": "F000"
+  },
+  "os": {
+    "name": "Example OS",
+    "build": "1",
+    "powerPlan": "high-performance",
+    "defenderExcluded": null
+  },
+  "timing": {
+    "t0UnixMs": 1798452000000,
+    "warmupSeconds": 18.0,
+    "measureSeconds": 10,
+    "bucketSeconds": 5
+  },
+  "steps": [
+    {
+      "step": 0,
+      "params": {
+        "separationChunks": 128
+      },
+      "status": "measured",
+      "settled": true,
+      "settleSeconds": 18.0,
+      "measureStartT": 95000,
+      "measureEndT": 105000,
+      "precheck": [
+        {
+          "name": "structure_hash",
+          "expected": "520cdb563bf80b193aab6aad62781a9647c75dbf76748117299c7dac0ae63a87",
+          "actual": "520cdb563bf80b193aab6aad62781a9647c75dbf76748117299c7dac0ae63a87",
+          "pass": true
+        },
+        {
+          "name": "player_count",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        },
+        {
+          "name": "entity_count",
+          "expected": 200,
+          "actual": 200,
+          "pass": true
+        },
+        {
+          "name": "rigs_running",
+          "expected": 4,
+          "actual": 4,
+          "pass": true
+        }
+      ],
+      "postcheck": [
+        {
+          "name": "player_count",
+          "expected": 2,
+          "actual": 2,
+          "pass": true
+        },
+        {
+          "name": "entity_count",
+          "expected": 200,
+          "actual": 200,
+          "pass": true
+        }
+      ]
+    }
+  ],
+  "validity": {
+    "status": "valid",
+    "reasons": [
+      "background_cpu"
+    ],
+    "checks": {
+      "backgroundCpuMedianPct": {
+        "value": 3.1,
+        "limit": 10,
+        "pass": true
+      },
+      "backgroundCpuP95Pct": {
+        "value": 6.0,
+        "limit": 25,
+        "pass": true
+      },
+      "canaryDriftPct": {
+        "value": 0.8,
+        "limit": 5,
+        "pass": true
+      },
+      "availableMemoryMinMb": {
+        "value": 9000,
+        "limit": 1536,
+        "pass": true
+      },
+      "hardFaultSeconds": {
+        "value": 0,
+        "limit": 10,
+        "pass": true
+      },
+      "cpuFrequencyDriftPct": {
+        "value": null,
+        "limit": 5,
+        "pass": null
+      },
+      "loadgenMinMovesPerSec": {
+        "value": 19.98,
+        "limit": 19.5,
+        "pass": true
+      },
+      "clientDisconnects": {
+        "value": 0,
+        "limit": 0,
+        "pass": true
+      }
+    }
+  }
+}

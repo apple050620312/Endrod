@@ -1,0 +1,202 @@
+{
+  "bench-event/invalid-loadgen-source.json": {
+    "path": "/src",
+    "keyword": "enum"
+  },
+  "bench-event/invalid-wrong-source-event.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "comparison/invalid-full-with-too-few-pairs.json": {
+    "path": "/pairs",
+    "keyword": "minimum"
+  },
+  "comparison/invalid-single-arm-abba.json": {
+    "path": "/arms",
+    "keyword": "minItems"
+  },
+  "control-line/invalid-command-to-wrong-component.json": {
+    "path": "/msg/cmd",
+    "keyword": "enum"
+  },
+  "control-line/invalid-unknown-channel.json": {
+    "path": "/ch",
+    "keyword": "enum"
+  },
+  "correctness/invalid-s8-without-items.json": {
+    "path": "/checks/items",
+    "keyword": "type"
+  },
+  "correctness/invalid-unknown-status.json": {
+    "path": "/status",
+    "keyword": "enum"
+  },
+  "loadgen-command/invalid-measure-without-start.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "loadgen-command/invalid-unknown-command.json": {
+    "path": "/cmd",
+    "keyword": "enum"
+  },
+  "loadgen-event/invalid-error-without-seq.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "loadgen-event/invalid-unknown-error-code.json": {
+    "path": "/code",
+    "keyword": "enum"
+  },
+  "loadgen-line/invalid-rate-without-bucket.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "loadgen-line/invalid-unknown-type.json": {
+    "path": "/type",
+    "keyword": "enum"
+  },
+  "manifest/invalid-uppercase-uuid.json": {
+    "path": "/trackedEntities/0/uuid",
+    "keyword": "pattern"
+  },
+  "manifest/invalid-zero-count.json": {
+    "path": "/trackedItems/0/count",
+    "keyword": "minimum"
+  },
+  "metrics-command/invalid-measure-without-start.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "metrics-command/invalid-unknown-command.json": {
+    "path": "/cmd",
+    "keyword": "enum"
+  },
+  "metrics-event/invalid-error-without-seq.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "metrics-event/invalid-unknown-error-code.json": {
+    "path": "/code",
+    "keyword": "enum"
+  },
+  "os-line/invalid-missing-memory.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "os-line/invalid-percent-above-100.json": {
+    "path": "/cpuTotalPct",
+    "keyword": "maximum"
+  },
+  "players-line/invalid-bad-player-name.json": {
+    "path": "/player",
+    "keyword": "pattern"
+  },
+  "players-line/invalid-missing-region.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "players-line/invalid-unknown-field.json": {
+    "path": "/",
+    "keyword": "additionalProperties"
+  },
+  "regions-line/invalid-samples-without-percentile.json": {
+    "path": "/msptP50",
+    "keyword": "type"
+  },
+  "regions-line/invalid-util-above-one.json": {
+    "path": "/util",
+    "keyword": "maximum"
+  },
+  "rigs-line/invalid-bad-kind.json": {
+    "path": "/kind",
+    "keyword": "enum"
+  },
+  "rigs-line/invalid-zero-period.json": {
+    "path": "/periodTicks",
+    "keyword": "minimum"
+  },
+  "run/invalid-home-path-in-args.json": {
+    "path": "/jvm/args/3",
+    "keyword": "not"
+  },
+  "run/invalid-region-server-without-threads.json": {
+    "path": "/server/tickThreads",
+    "keyword": "type"
+  },
+  "run/invalid-reserved-scenario.json": {
+    "path": "/scenario/id",
+    "keyword": "enum"
+  },
+  "run/invalid-valid-with-reasons.json": {
+    "path": "/validity/reasons",
+    "keyword": "maxItems"
+  },
+  "run/invalid-wrong-step-params.json": {
+    "path": "/steps/0/params",
+    "keyword": "required"
+  },
+  "scenario-S1b/invalid-wrong-distance.json": {
+    "path": "/params/distance/viewDistance",
+    "keyword": "const"
+  },
+  "scenario-S1b/invalid-wrong-group-order.json": {
+    "path": "/params/groups/0/name",
+    "keyword": "const"
+  },
+  "scenario-S2/invalid-wrong-distance.json": {
+    "path": "/params/distance/viewDistance",
+    "keyword": "const"
+  },
+  "scenario-S2/invalid-wrong-group-order.json": {
+    "path": "/params/groups/0/name",
+    "keyword": "const"
+  },
+  "scenario-S3/invalid-wrong-distance.json": {
+    "path": "/params/distance/viewDistance",
+    "keyword": "const"
+  },
+  "scenario-S3/invalid-wrong-group-order.json": {
+    "path": "/params/groups/0/name",
+    "keyword": "const"
+  },
+  "scenario-S8/invalid-wrong-distance.json": {
+    "path": "/params/distance/viewDistance",
+    "keyword": "const"
+  },
+  "scenario-S8/invalid-wrong-group-order.json": {
+    "path": "/params/groups/0/name",
+    "keyword": "const"
+  },
+  "scenario-command/invalid-measure-without-start.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "scenario-command/invalid-unknown-command.json": {
+    "path": "/cmd",
+    "keyword": "enum"
+  },
+  "scenario-event/invalid-error-without-seq.json": {
+    "path": "/",
+    "keyword": "required"
+  },
+  "scenario-event/invalid-unknown-error-code.json": {
+    "path": "/code",
+    "keyword": "enum"
+  },
+  "scenario/invalid-missing-direction.json": {
+    "path": "/steps/0",
+    "keyword": "required"
+  },
+  "scenario/invalid-reserved-id.json": {
+    "path": "/id",
+    "keyword": "enum"
+  },
+  "summary/invalid-missing-rank-20.json": {
+    "path": "/steps/0/metrics/worstRegionTps/all/rank",
+    "keyword": "required"
+  },
+  "summary/invalid-tps-above-20.json": {
+    "path": "/steps/0/metrics/perceivedTps",
+    "keyword": "maximum"
+  }
+}

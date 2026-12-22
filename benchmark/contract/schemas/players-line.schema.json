@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/players-line.schema.json",
+  "title": "players.ndjson 的一行",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "t",
+    "step",
+    "bucket",
+    "player",
+    "ticks",
+    "seconds",
+    "regionId",
+    "regionChanges",
+    "x",
+    "z"
+  ],
+  "properties": {
+    "t": {
+      "$ref": "common.schema.json#/$defs/t"
+    },
+    "step": {
+      "$ref": "common.schema.json#/$defs/step"
+    },
+    "bucket": {
+      "$ref": "common.schema.json#/$defs/bucket"
+    },
+    "player": {
+      "$ref": "common.schema.json#/$defs/player"
+    },
+    "ticks": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "觀測期間這位玩家實際經歷的 tick 數。"
+    },
+    "seconds": {
+      "type": "number",
+      "minimum": 0,
+      "description": "這一格內觀測到玩家在線的實際秒數。"
+    },
+    "regionId": {
+      "$ref": "common.schema.json#/$defs/regionId",
+      "description": "玩家最後一次 tick 所在的 region。"
+    },
+    "regionChanges": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "x": {
+      "type": "integer"
+    },
+    "z": {
+      "type": "integer"
+    }
+  }
+}

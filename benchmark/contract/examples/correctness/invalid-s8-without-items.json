@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "runId": "004_A_S8-example",
+  "scenarioId": "S8",
+  "status": "fail",
+  "checks": {
+    "items": null,
+    "entities": {
+      "status": "pass",
+      "expected": 2,
+      "found": 2,
+      "missing": [],
+      "duplicated": [],
+      "unexpected": []
+    },
+    "clocks": {
+      "status": "pass",
+      "rigs": 16,
+      "failedRigs": []
+    },
+    "hoppers": {
+      "status": "pass",
+      "rigs": 16,
+      "failedRigs": []
+    },
+    "churn": {
+      "status": "pass",
+      "merges": 19,
+      "splits": 19,
+      "minMerges": 10,
+      "minSplits": 10
+    }
+  }
+}

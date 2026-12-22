@@ -1,0 +1,331 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/correctness.schema.json",
+  "title": "correctness.json：正確性檢查結果",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runId",
+    "scenarioId",
+    "status",
+    "checks"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "$ref": "common.schema.json#/$defs/schemaVersion"
+    },
+    "runId": {
+      "$ref": "common.schema.json#/$defs/runId"
+    },
+    "scenarioId": {
+      "enum": [
+        "S3",
+        "S8"
+      ]
+    },
+    "status": {
+      "$ref": "common.schema.json#/$defs/status3"
+    },
+    "checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "entities",
+        "clocks",
+        "hoppers",
+        "churn"
+      ],
+      "properties": {
+        "items": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/items"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "entities": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/entities"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clocks": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rigCheck"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hoppers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/rigCheck"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "churn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/churn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "scenarioId": {
+            "const": "S8"
+          }
+        },
+        "required": [
+          "scenarioId"
+        ]
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "items": {
+                "type": "object"
+              },
+              "entities": {
+                "type": "object"
+              },
+              "clocks": {
+                "type": "object"
+              },
+              "hoppers": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "scenarioId": {
+            "const": "S3"
+          }
+        },
+        "required": [
+          "scenarioId"
+        ]
+      },
+      "then": {
+        "properties": {
+          "checks": {
+            "properties": {
+              "items": {
+                "type": "null"
+              },
+              "entities": {
+                "type": "null"
+              },
+              "churn": {
+                "type": "null"
+              },
+              "clocks": {
+                "type": "object"
+              },
+              "hoppers": {
+                "type": "object"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "items": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "byItem"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "common.schema.json#/$defs/status3"
+        },
+        "byItem": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "item",
+              "expected",
+              "actual"
+            ],
+            "properties": {
+              "item": {
+                "$ref": "common.schema.json#/$defs/mcId"
+              },
+              "expected": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "actual": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            }
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "entities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "expected",
+        "found",
+        "missing",
+        "duplicated",
+        "unexpected"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "common.schema.json#/$defs/status3"
+        },
+        "expected": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "found": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/uuid"
+          }
+        },
+        "duplicated": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/uuid"
+          }
+        },
+        "unexpected": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/uuid"
+          }
+        }
+      }
+    },
+    "rigCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "rigs",
+        "failedRigs"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "common.schema.json#/$defs/status3"
+        },
+        "rigs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "檢查的 rigs.ndjson 行數。"
+        },
+        "failedRigs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "step",
+              "rigId",
+              "cause"
+            ],
+            "properties": {
+              "step": {
+                "$ref": "common.schema.json#/$defs/step"
+              },
+              "rigId": {
+                "$ref": "common.schema.json#/$defs/rigId"
+              },
+              "cause": {
+                "enum": [
+                  "count_mismatch",
+                  "frozen",
+                  "missing"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "churn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "merges",
+        "splits",
+        "minMerges",
+        "minSplits"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "common.schema.json#/$defs/status3"
+        },
+        "merges": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "splits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "minMerges": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minSplits": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    }
+  }
+}

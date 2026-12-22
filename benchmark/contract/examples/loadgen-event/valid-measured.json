@@ -1,0 +1,11 @@
+{
+  "src": "loadgen",
+  "event": "measured",
+  "t": 105080,
+  "seq": 3,
+  "step": 0,
+  "lines": {
+    "rate": 4
+  },
+  "minMovesPerSec": 19.98
+}

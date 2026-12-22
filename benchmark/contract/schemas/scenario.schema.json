@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/scenario.schema.json",
+  "title": "情境參數檔",
+  "type": "object",
+  "required": [
+    "id"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "common.schema.json#/$defs/definedScenarioId"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "id": {
+            "const": "S1b"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "then": {
+        "$ref": "scenario-S1b.schema.json"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "id": {
+            "const": "S2"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "then": {
+        "$ref": "scenario-S2.schema.json"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "id": {
+            "const": "S3"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "then": {
+        "$ref": "scenario-S3.schema.json"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "id": {
+            "const": "S8"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "then": {
+        "$ref": "scenario-S8.schema.json"
+      }
+    }
+  ]
+}

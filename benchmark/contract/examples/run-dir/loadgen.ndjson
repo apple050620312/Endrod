@@ -1,0 +1,8 @@
+{"t":60000,"type":"join","player":"b0000","joinMs":240.5}
+{"t":60100,"type":"join","player":"b0001","joinMs":240.5}
+{"t":100002,"type":"rate","step":0,"bucket":0,"player":"b0000","moves":100,"seconds":5.002,"packetsIn":900,"bytesIn":52000,"bytesOut":4100}
+{"t":100002,"type":"rate","step":0,"bucket":0,"player":"b0001","moves":100,"seconds":5.002,"packetsIn":900,"bytesIn":52000,"bytesOut":4100}
+{"t":105002,"type":"rate","step":0,"bucket":1,"player":"b0000","moves":100,"seconds":5.002,"packetsIn":900,"bytesIn":52000,"bytesOut":4100}
+{"t":105002,"type":"rate","step":0,"bucket":1,"player":"b0001","moves":100,"seconds":5.002,"packetsIn":900,"bytesIn":52000,"bytesOut":4100}
+{"t":109000,"type":"leave","player":"b0000","cause":"command","detail":null}
+{"t":109000,"type":"leave","player":"b0001","cause":"command","detail":null}

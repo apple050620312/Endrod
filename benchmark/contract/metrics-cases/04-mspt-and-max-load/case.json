@@ -1,0 +1,39 @@
+{
+  "description": "MSPT 百分位數與達到門檻的最大實體數",
+  "scenarioId": "S2",
+  "groups": [
+    {
+      "name": "hotspot",
+      "firstBot": 0,
+      "count": 1
+    },
+    {
+      "name": "control",
+      "firstBot": 1,
+      "count": 1
+    }
+  ],
+  "steps": [
+    {
+      "step": 0,
+      "buckets": 1,
+      "params": {
+        "entityCount": 1000
+      }
+    },
+    {
+      "step": 1,
+      "buckets": 1,
+      "params": {
+        "entityCount": 2000
+      }
+    },
+    {
+      "step": 2,
+      "buckets": 2,
+      "params": {
+        "entityCount": 5000
+      }
+    }
+  ]
+}

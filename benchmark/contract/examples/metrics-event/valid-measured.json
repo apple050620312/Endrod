@@ -1,0 +1,11 @@
+{
+  "src": "metrics",
+  "event": "measured",
+  "t": 105060,
+  "seq": 2,
+  "step": 0,
+  "lines": {
+    "players": 4,
+    "regions": 4
+  }
+}

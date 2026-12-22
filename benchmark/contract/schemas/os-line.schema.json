@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/os-line.schema.json",
+  "title": "os.ndjson 的一行",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "t",
+    "cpuTotalPct",
+    "serverCpuCores",
+    "loadgenCpuCores",
+    "harnessCpuCores",
+    "availableMb",
+    "commitAvailableMb",
+    "pagesInputPerSec",
+    "cpuPerfPct"
+  ],
+  "properties": {
+    "t": {
+      "$ref": "common.schema.json#/$defs/t"
+    },
+    "cpuTotalPct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100,
+      "description": "整台機器的 CPU 使用率，100 代表全部邏輯處理器都滿載。"
+    },
+    "serverCpuCores": {
+      "$ref": "common.schema.json#/$defs/nonNegOrNull"
+    },
+    "loadgenCpuCores": {
+      "$ref": "common.schema.json#/$defs/nonNegOrNull"
+    },
+    "harnessCpuCores": {
+      "type": "number",
+      "minimum": 0,
+      "description": "runner 自己與取樣工具。"
+    },
+    "availableMb": {
+      "type": "number",
+      "minimum": 0
+    },
+    "commitAvailableMb": {
+      "$ref": "common.schema.json#/$defs/nonNegOrNull"
+    },
+    "pagesInputPerSec": {
+      "$ref": "common.schema.json#/$defs/nonNegOrNull"
+    },
+    "cpuPerfPct": {
+      "$ref": "common.schema.json#/$defs/nonNegOrNull"
+    }
+  }
+}

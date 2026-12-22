@@ -1,0 +1,250 @@
+{
+  "schemaVersion": 1,
+  "comparisonId": "2026-12-28_folia-vs-endrod_S2",
+  "createdAtUtc": "2026-12-28T10:00:00.000Z",
+  "level": "sweep",
+  "seed": 7,
+  "scenario": {
+    "schemaVersion": 1,
+    "id": "S2",
+    "version": 1,
+    "seed": 26032026,
+    "params": {
+      "distance": {
+        "profile": "D7-4",
+        "viewDistance": 7,
+        "simulationDistance": 4
+      },
+      "groups": [
+        {
+          "name": "hotspot",
+          "players": 4
+        },
+        {
+          "name": "control",
+          "players": 4
+        }
+      ],
+      "gameMode": "creative",
+      "movement": {
+        "mode": "stand"
+      },
+      "world": {
+        "timeOfDay": 6000,
+        "weather": "clear",
+        "difficulty": "normal"
+      },
+      "offsetChunks": 0,
+      "controlSeparationChunks": 128,
+      "mobLoad": {
+        "entityMix": [
+          {
+            "type": "minecraft:villager",
+            "weightPct": 40
+          },
+          {
+            "type": "minecraft:iron_golem",
+            "weightPct": 10
+          },
+          {
+            "type": "minecraft:husk",
+            "weightPct": 50
+          }
+        ],
+        "spreadChunks": 9,
+        "villagersPerPoiSet": 4,
+        "maxEntityCramming": 0
+      },
+      "entityCountTolerance": 0.01
+    },
+    "variants": [
+      {}
+    ],
+    "stepOrder": "listed",
+    "steps": [
+      {
+        "entityCount": 10000
+      }
+    ],
+    "timing": {
+      "warmup": {
+        "minSeconds": 240,
+        "maxSeconds": 480,
+        "windowSeconds": 30
+      },
+      "settle": {
+        "minSeconds": 60,
+        "maxSeconds": 240,
+        "windowSeconds": 20
+      },
+      "measureSeconds": 300,
+      "bucketSeconds": 5
+    }
+  },
+  "stepOrder": [
+    0
+  ],
+  "arms": [
+    {
+      "arm": "A",
+      "label": "folia",
+      "serverKind": "folia",
+      "commit": "c5c256faa637fc5f0fe74ef65f5d6a455cd1fa0f",
+      "jarSha256": "6714c28bf5b8105e75da007bb8bb3947b7df5ca4048b7de0f8eea064f00fffc4",
+      "configSha256": "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910"
+    }
+  ],
+  "pairs": 8,
+  "ordering": "abba",
+  "primaryMetrics": [
+    "perceivedTps",
+    "laggedPlayerRatio",
+    "worstRegionTps.withPlayers.rank.1"
+  ],
+  "runs": [
+    {
+      "runId": "001_A_S2-10k",
+      "arm": "A",
+      "pairIndex": 0,
+      "orderInPair": 0,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "002_B_S2-10k",
+      "arm": "B",
+      "pairIndex": 0,
+      "orderInPair": 1,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "003_B_S2-10k",
+      "arm": "B",
+      "pairIndex": 1,
+      "orderInPair": 0,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "004_A_S2-10k",
+      "arm": "A",
+      "pairIndex": 1,
+      "orderInPair": 1,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "005_A_S2-10k",
+      "arm": "A",
+      "pairIndex": 2,
+      "orderInPair": 0,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "006_B_S2-10k",
+      "arm": "B",
+      "pairIndex": 2,
+      "orderInPair": 1,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "007_B_S2-10k",
+      "arm": "B",
+      "pairIndex": 3,
+      "orderInPair": 0,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "008_A_S2-10k",
+      "arm": "A",
+      "pairIndex": 3,
+      "orderInPair": 1,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "009_A_S2-10k",
+      "arm": "A",
+      "pairIndex": 4,
+      "orderInPair": 0,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "010_B_S2-10k",
+      "arm": "B",
+      "pairIndex": 4,
+      "orderInPair": 1,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "011_B_S2-10k",
+      "arm": "B",
+      "pairIndex": 5,
+      "orderInPair": 0,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "012_A_S2-10k",
+      "arm": "A",
+      "pairIndex": 5,
+      "orderInPair": 1,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "013_A_S2-10k",
+      "arm": "A",
+      "pairIndex": 6,
+      "orderInPair": 0,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "014_B_S2-10k",
+      "arm": "B",
+      "pairIndex": 6,
+      "orderInPair": 1,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "015_B_S2-10k",
+      "arm": "B",
+      "pairIndex": 7,
+      "orderInPair": 0,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    },
+    {
+      "runId": "016_A_S2-10k",
+      "arm": "A",
+      "pairIndex": 7,
+      "orderInPair": 1,
+      "attempt": 1,
+      "variantIndex": 0,
+      "status": "planned"
+    }
+  ]
+}

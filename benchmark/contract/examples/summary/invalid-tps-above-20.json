@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "runId": "001_A_S3-example",
+  "scenarioId": "S3",
+  "steps": [
+    {
+      "step": 0,
+      "buckets": {
+        "expected": 2,
+        "players": 2,
+        "regionsWithPlayers": 2,
+        "regionsAll": 2
+      },
+      "metrics": {
+        "perceivedTps": 20.4,
+        "perceivedTpsByRegion": 18.0,
+        "laggedPlayerRatio": 0.0,
+        "worstRegionTps": {
+          "withPlayers": {
+            "rank": {
+              "1": 16.0,
+              "5": null,
+              "10": null,
+              "20": null
+            },
+            "meanOfWorst": {
+              "1": 16.0,
+              "5": null,
+              "10": null,
+              "20": null
+            },
+            "min": 16.0
+          },
+          "all": {
+            "rank": {
+              "1": 16.0,
+              "5": null,
+              "10": null,
+              "20": null
+            },
+            "meanOfWorst": {
+              "1": 16.0,
+              "5": null,
+              "10": null,
+              "20": null
+            },
+            "min": 16.0
+          }
+        }
+      },
+      "groups": {
+        "machine": {
+          "perceivedTps": 16.0,
+          "perceivedTpsMedian": 16.0,
+          "laggedPlayerRatio": 0.0,
+          "msptP50": 65.0,
+          "msptP95": 75.0,
+          "msptP99": 75.0,
+          "msptMax": 75.0
+        },
+        "neighbor": {
+          "perceivedTps": 20.0,
+          "perceivedTpsMedian": 20.0,
+          "laggedPlayerRatio": 0.0,
+          "msptP50": 2.0,
+          "msptP95": 2.5,
+          "msptP99": 2.5,
+          "msptMax": 2.5
+        }
+      },
+      "aux": {
+        "msptP50": 62.0,
+        "msptP95": 75.0,
+        "msptP99": 75.0,
+        "msptMax": 75.0,
+        "gcPauseP99Ms": 12.0,
+        "gcPauseTotalMs": 24.0,
+        "allocationMbPerSec": 150.0,
+        "heapAfterGcMb": 900.0,
+        "serverCpuCores": 3.0,
+        "loadgenCpuCores": 0.4,
+        "regionCountMedian": 2.0,
+        "regionsCreated": 0,
+        "regionsGone": 0
+      },
+      "outcome": {
+        "separationState": "separated",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": true
+      }
+    }
+  ],
+  "derived": {
+    "separation": null,
+    "maxEntityCount": null,
+    "fullSpeedDistanceChunks": 128
+  },
+  "correctness": {
+    "status": "pass",
+    "failedChecks": []
+  }
+}

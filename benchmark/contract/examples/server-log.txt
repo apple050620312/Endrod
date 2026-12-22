@@ -1,0 +1,4 @@
+[10:00:40 INFO]: Done (12.345s)! For help, type "help"
+[10:00:40 INFO]: [bench-scenario] BENCH {"src":"scenario","event":"ready","t":40000,"pluginVersion":"0.1.0","scenarioId":"S3","scenarioVersion":1,"serverKind":"folia"}
+[10:00:41 INFO]: [other] BENCHMARK is not an event
+[10:00:42 INFO]: [bench-metrics] BENCH {"src":"metrics","event":"ready","t":40010,"pluginVersion":"0.1.0","regionSource":"folia","worlds":["minecraft:overworld"]}

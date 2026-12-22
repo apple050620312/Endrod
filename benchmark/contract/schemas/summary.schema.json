@@ -1,0 +1,412 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/summary.schema.json",
+  "title": "summary.json：單次測試的指標",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runId",
+    "scenarioId",
+    "steps",
+    "derived",
+    "correctness"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "$ref": "common.schema.json#/$defs/schemaVersion"
+    },
+    "runId": {
+      "$ref": "common.schema.json#/$defs/runId"
+    },
+    "scenarioId": {
+      "$ref": "common.schema.json#/$defs/definedScenarioId"
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    "derived": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "separation",
+        "maxEntityCount",
+        "fullSpeedDistanceChunks"
+      ],
+      "properties": {
+        "separation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/separation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "maxEntityCount": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/maxEntityCount"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fullSpeedDistanceChunks": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "correctness": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "failedChecks"
+      ],
+      "properties": {
+        "status": {
+          "$ref": "common.schema.json#/$defs/status3"
+        },
+        "failedChecks": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "items",
+              "entities",
+              "clocks",
+              "hoppers",
+              "churn"
+            ]
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  },
+  "$defs": {
+    "byRank": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "1",
+        "5",
+        "10",
+        "20"
+      ],
+      "properties": {
+        "1": {
+          "$ref": "common.schema.json#/$defs/tpsOrNull"
+        },
+        "5": {
+          "$ref": "common.schema.json#/$defs/tpsOrNull"
+        },
+        "10": {
+          "$ref": "common.schema.json#/$defs/tpsOrNull"
+        },
+        "20": {
+          "$ref": "common.schema.json#/$defs/tpsOrNull"
+        }
+      }
+    },
+    "worstGroup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "rank",
+        "meanOfWorst",
+        "min"
+      ],
+      "properties": {
+        "rank": {
+          "$ref": "#/$defs/byRank"
+        },
+        "meanOfWorst": {
+          "$ref": "#/$defs/byRank"
+        },
+        "min": {
+          "$ref": "common.schema.json#/$defs/tpsOrNull"
+        }
+      }
+    },
+    "separation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "approach",
+        "retreat"
+      ],
+      "properties": {
+        "approach": {
+          "$ref": "common.schema.json#/$defs/separationResult"
+        },
+        "retreat": {
+          "$ref": "common.schema.json#/$defs/separationResult"
+        }
+      }
+    },
+    "maxEntityCount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "15",
+        "19.5"
+      ],
+      "properties": {
+        "15": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "19.5": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        }
+      }
+    },
+    "groupMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "perceivedTps",
+        "perceivedTpsMedian",
+        "laggedPlayerRatio",
+        "msptP50",
+        "msptP95",
+        "msptP99",
+        "msptMax"
+      ],
+      "properties": {
+        "perceivedTps": {
+          "$ref": "common.schema.json#/$defs/tpsOrNull"
+        },
+        "perceivedTpsMedian": {
+          "$ref": "common.schema.json#/$defs/tpsOrNull"
+        },
+        "laggedPlayerRatio": {
+          "$ref": "common.schema.json#/$defs/ratioOrNull"
+        },
+        "msptP50": {
+          "$ref": "common.schema.json#/$defs/nonNegOrNull"
+        },
+        "msptP95": {
+          "$ref": "common.schema.json#/$defs/nonNegOrNull"
+        },
+        "msptP99": {
+          "$ref": "common.schema.json#/$defs/nonNegOrNull"
+        },
+        "msptMax": {
+          "$ref": "common.schema.json#/$defs/nonNegOrNull"
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "step",
+        "buckets",
+        "metrics",
+        "groups",
+        "aux",
+        "outcome"
+      ],
+      "properties": {
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "buckets": {
+          "description": "expected 是窗口應有的格數，其餘是有合格資料的格數。",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "expected",
+            "players",
+            "regionsWithPlayers",
+            "regionsAll"
+          ],
+          "properties": {
+            "expected": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "players": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "regionsWithPlayers": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "regionsAll": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "perceivedTps",
+            "perceivedTpsByRegion",
+            "laggedPlayerRatio",
+            "worstRegionTps"
+          ],
+          "properties": {
+            "perceivedTps": {
+              "$ref": "common.schema.json#/$defs/tpsOrNull"
+            },
+            "perceivedTpsByRegion": {
+              "$ref": "common.schema.json#/$defs/tpsOrNull"
+            },
+            "laggedPlayerRatio": {
+              "$ref": "common.schema.json#/$defs/ratioOrNull"
+            },
+            "worstRegionTps": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "withPlayers",
+                "all"
+              ],
+              "properties": {
+                "withPlayers": {
+                  "$ref": "#/$defs/worstGroup"
+                },
+                "all": {
+                  "$ref": "#/$defs/worstGroup"
+                }
+              }
+            }
+          }
+        },
+        "groups": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {
+            "$ref": "common.schema.json#/$defs/groupName"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/groupMetrics"
+          }
+        },
+        "aux": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "msptP50",
+            "msptP95",
+            "msptP99",
+            "msptMax",
+            "gcPauseP99Ms",
+            "gcPauseTotalMs",
+            "allocationMbPerSec",
+            "heapAfterGcMb",
+            "serverCpuCores",
+            "loadgenCpuCores",
+            "regionCountMedian",
+            "regionsCreated",
+            "regionsGone"
+          ],
+          "properties": {
+            "msptP50": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "msptP95": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "msptP99": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "msptMax": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "gcPauseP99Ms": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "gcPauseTotalMs": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "allocationMbPerSec": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "heapAfterGcMb": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "serverCpuCores": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "loadgenCpuCores": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "regionCountMedian": {
+              "$ref": "common.schema.json#/$defs/nonNegOrNull"
+            },
+            "regionsCreated": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "regionsGone": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "outcome": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "separationState",
+            "merges",
+            "splits",
+            "rigsPass"
+          ],
+          "properties": {
+            "separationState": {
+              "anyOf": [
+                {
+                  "$ref": "common.schema.json#/$defs/separationState"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "merges": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "splits": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "rigsPass": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        }
+      }
+    }
+  }
+}

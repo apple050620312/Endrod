@@ -1,0 +1,6 @@
+{
+  "src": "loadgen",
+  "event": "joined",
+  "t": 60000,
+  "player": "b0000"
+}

@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "S8",
+  "version": 1,
+  "seed": 26032026,
+  "params": {
+    "distance": {
+      "profile": "D7-4",
+      "viewDistance": 10,
+      "simulationDistance": 4
+    },
+    "groups": [
+      {
+        "name": "siteA",
+        "players": 4
+      },
+      {
+        "name": "siteB",
+        "players": 4
+      },
+      {
+        "name": "shuttle",
+        "players": 3
+      }
+    ],
+    "gameMode": "survival",
+    "movement": {
+      "mode": "stand"
+    },
+    "world": {
+      "timeOfDay": 6000,
+      "weather": "clear",
+      "difficulty": "normal"
+    },
+    "offsetChunks": 0,
+    "separationChunks": 128,
+    "rigs": {
+      "clocksPerSite": 8,
+      "clockPeriodTicks": 20,
+      "hoppersPerSite": 8,
+      "hopperPeriodTicks": 8,
+      "hopperItem": "minecraft:iron_ingot",
+      "hopperItemsPerRig": 128,
+      "towardOtherChunks": 3,
+      "offsetYBlocks": 16
+    },
+    "trackedMobs": {
+      "type": "minecraft:cow",
+      "perSite": 100
+    },
+    "itemDrop": {
+      "item": "minecraft:gold_ingot",
+      "stackCount": 64,
+      "stacksPerPlayer": 8,
+      "everySeconds": 10
+    },
+    "churn": {
+      "apartSeconds": 60,
+      "bridgeSeconds": 30,
+      "bridgeOffsetsChunks": [
+        32,
+        64,
+        96
+      ],
+      "minMerges": 10,
+      "minSplits": 10
+    }
+  },
+  "variants": [
+    {}
+  ],
+  "stepOrder": "listed",
+  "steps": [
+    {}
+  ],
+  "timing": {
+    "warmup": {
+      "minSeconds": 240,
+      "maxSeconds": 480,
+      "windowSeconds": 30
+    },
+    "settle": {
+      "minSeconds": 60,
+      "maxSeconds": 240,
+      "windowSeconds": 20
+    },
+    "measureSeconds": 1800,
+    "bucketSeconds": 5
+  }
+}

@@ -1,0 +1,10 @@
+{"t":40000,"ch":"scenario","dir":"evt","msg":{"src":"scenario","event":"ready","t":40000,"pluginVersion":"0.1.0","scenarioId":"S3","scenarioVersion":1,"serverKind":"folia"}}
+{"t":40010,"ch":"metrics","dir":"evt","msg":{"src":"metrics","event":"ready","t":40010,"pluginVersion":"0.1.0","regionSource":"folia","worlds":["minecraft:overworld"]}}
+{"t":40100,"ch":"scenario","dir":"cmd","msg":{"seq":1,"cmd":"build"}}
+{"t":41000,"ch":"scenario","dir":"evt","msg":{"src":"scenario","event":"progress","t":41000,"seq":1,"done":1,"total":3}}
+{"t":90000,"ch":"scenario","dir":"evt","msg":{"src":"scenario","event":"built","t":90000,"seq":1,"structureSha256":"520cdb563bf80b193aab6aad62781a9647c75dbf76748117299c7dac0ae63a87"}}
+{"t":90100,"ch":"metrics","dir":"cmd","msg":{"seq":1,"cmd":"close"}}
+{"t":90200,"ch":"metrics","dir":"evt","msg":{"src":"metrics","event":"closed","t":90200,"seq":1}}
+{"t":90300,"ch":"loadgen","dir":"evt","msg":{"src":"loadgen","event":"ready","t":90300,"version":"0.1.0","protocol":777}}
+{"t":90400,"ch":"loadgen","dir":"cmd","msg":{"seq":1,"cmd":"quit"}}
+{"t":90500,"ch":"loadgen","dir":"evt","msg":{"src":"loadgen","event":"bye","t":90500,"seq":1}}

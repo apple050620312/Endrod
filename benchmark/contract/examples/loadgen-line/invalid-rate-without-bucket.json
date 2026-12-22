@@ -1,0 +1,11 @@
+{
+  "t": 100002,
+  "type": "rate",
+  "step": 0,
+  "player": "b0000",
+  "moves": 100,
+  "seconds": 5.002,
+  "packetsIn": 900,
+  "bytesIn": 52000,
+  "bytesOut": 4100
+}

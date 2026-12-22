@@ -1,0 +1,72 @@
+{
+  "steps": [
+    {
+      "step": 0,
+      "outcome": {
+        "separationState": "separated",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": null
+      }
+    },
+    {
+      "step": 1,
+      "outcome": {
+        "separationState": "mixed",
+        "merges": 1,
+        "splits": 0,
+        "rigsPass": null
+      }
+    },
+    {
+      "step": 2,
+      "outcome": {
+        "separationState": "merged",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": null
+      }
+    },
+    {
+      "step": 3,
+      "outcome": {
+        "separationState": "merged",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": null
+      }
+    },
+    {
+      "step": 4,
+      "outcome": {
+        "separationState": "separated",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": null
+      }
+    },
+    {
+      "step": 5,
+      "outcome": {
+        "separationState": "separated",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": null
+      }
+    }
+  ],
+  "derived": {
+    "separation": {
+      "approach": {
+        "minSeparatedChunks": 128,
+        "maxMergedChunks": 96
+      },
+      "retreat": {
+        "minSeparatedChunks": 112,
+        "maxMergedChunks": 96
+      }
+    },
+    "maxEntityCount": null,
+    "fullSpeedDistanceChunks": null
+  }
+}

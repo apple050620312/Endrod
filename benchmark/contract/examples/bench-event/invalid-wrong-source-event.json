@@ -1,0 +1,10 @@
+{
+  "src": "scenario",
+  "event": "ready",
+  "t": 40010,
+  "pluginVersion": "0.1.0",
+  "regionSource": "folia",
+  "worlds": [
+    "minecraft:overworld"
+  ]
+}

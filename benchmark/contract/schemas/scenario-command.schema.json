@@ -1,0 +1,279 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/scenario-command.schema.json",
+  "title": "bench-scenario 的 console 指令內容",
+  "type": "object",
+  "required": [
+    "cmd"
+  ],
+  "properties": {
+    "cmd": {
+      "enum": [
+        "build",
+        "prepare",
+        "step",
+        "check",
+        "measure",
+        "finish",
+        "abort"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "build"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/build"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "prepare"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/prepare"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "step"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/step"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "check"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/check"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "measure"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/measure"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "finish"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/finish"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "abort"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/abort"
+      }
+    }
+  ],
+  "$defs": {
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "build"
+        }
+      }
+    },
+    "prepare": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "structureSha256"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "prepare"
+        },
+        "structureSha256": {
+          "$ref": "common.schema.json#/$defs/sha256"
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "step",
+        "scenarioStep"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "step"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "scenarioStep": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "scenario.steps 的索引。"
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "step"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "check"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        }
+      }
+    },
+    "measure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "step",
+        "measureStartT",
+        "buckets",
+        "bucketMs"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "measure"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "measureStartT": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "buckets": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2880
+        },
+        "bucketMs": {
+          "const": 5000
+        }
+      }
+    },
+    "finish": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "finish"
+        }
+      }
+    },
+    "abort": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "abort"
+        }
+      }
+    }
+  }
+}

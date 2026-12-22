@@ -1,0 +1,456 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/metrics-event.schema.json",
+  "title": "bench-metrics 的 BENCH 事件",
+  "type": "object",
+  "required": [
+    "event"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "ready",
+        "watching",
+        "sample",
+        "measuring",
+        "measured",
+        "closed",
+        "error",
+        "fatal"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "ready"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/ready"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "watching"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/watching"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "sample"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/sample"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "measuring"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/measuring"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "measured"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/measured"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "closed"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/closed"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "error"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/error"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "fatal"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/fatal"
+      }
+    }
+  ],
+  "$defs": {
+    "ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "pluginVersion",
+        "regionSource",
+        "worlds"
+      ],
+      "properties": {
+        "src": {
+          "const": "metrics"
+        },
+        "event": {
+          "const": "ready"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "pluginVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "regionSource": {
+          "enum": [
+            "paper",
+            "folia",
+            "canvas",
+            "endrod"
+          ]
+        },
+        "worlds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$"
+          },
+          "minItems": 1
+        }
+      }
+    },
+    "watching": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "step"
+      ],
+      "properties": {
+        "src": {
+          "const": "metrics"
+        },
+        "event": {
+          "const": "watching"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        }
+      }
+    },
+    "sample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "step",
+        "window",
+        "regionCount",
+        "chunks",
+        "msptMedianMax"
+      ],
+      "properties": {
+        "src": {
+          "const": "metrics"
+        },
+        "event": {
+          "const": "sample"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "window": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "regionCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "chunks": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "msptMedianMax": {
+          "$ref": "common.schema.json#/$defs/nonNegOrNull"
+        }
+      }
+    },
+    "measuring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "step"
+      ],
+      "properties": {
+        "src": {
+          "const": "metrics"
+        },
+        "event": {
+          "const": "measuring"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        }
+      }
+    },
+    "measured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "step",
+        "lines"
+      ],
+      "properties": {
+        "src": {
+          "const": "metrics"
+        },
+        "event": {
+          "const": "measured"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "lines": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "players",
+            "regions"
+          ],
+          "properties": {
+            "players": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "regions": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    },
+    "closed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq"
+      ],
+      "properties": {
+        "src": {
+          "const": "metrics"
+        },
+        "event": {
+          "const": "closed"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "code",
+        "message",
+        "recoverable"
+      ],
+      "properties": {
+        "src": {
+          "const": "metrics"
+        },
+        "event": {
+          "const": "error"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "code": {
+          "enum": [
+            "bad_request",
+            "bad_state",
+            "busy",
+            "scenario_mismatch",
+            "structure_mismatch",
+            "start_in_past",
+            "spawn_failed",
+            "teleport_failed",
+            "join_failed",
+            "region_source_failed",
+            "io_error",
+            "timeout",
+            "aborted",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "recoverable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fatal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "code",
+        "message"
+      ],
+      "properties": {
+        "src": {
+          "const": "metrics"
+        },
+        "event": {
+          "const": "fatal"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "code": {
+          "enum": [
+            "bad_request",
+            "bad_state",
+            "busy",
+            "scenario_mismatch",
+            "structure_mismatch",
+            "start_in_past",
+            "spawn_failed",
+            "teleport_failed",
+            "join_failed",
+            "region_source_failed",
+            "io_error",
+            "timeout",
+            "aborted",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    }
+  }
+}

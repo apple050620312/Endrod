@@ -1,0 +1,10 @@
+{
+  "t": 105040,
+  "step": 0,
+  "rigId": "clock-machine-00",
+  "kind": "clock",
+  "site": "machine",
+  "ticks": 160,
+  "count": 8,
+  "periodTicks": 0
+}

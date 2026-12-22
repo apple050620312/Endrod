@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/bench-event.schema.json",
+  "title": "伺服器 log 中 BENCH 之後的 JSON",
+  "type": "object",
+  "required": [
+    "src"
+  ],
+  "properties": {
+    "src": {
+      "enum": [
+        "scenario",
+        "metrics"
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "src": {
+        "const": "scenario"
+      }
+    },
+    "required": [
+      "src"
+    ]
+  },
+  "then": {
+    "$ref": "scenario-event.schema.json"
+  },
+  "else": {
+    "$ref": "metrics-event.schema.json"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "description": "由遠到近與由近到遠的分離距離不同",
+  "scenarioId": "S1b",
+  "groups": [
+    {
+      "name": "groupA",
+      "firstBot": 0,
+      "count": 1
+    },
+    {
+      "name": "groupB",
+      "firstBot": 1,
+      "count": 1
+    }
+  ],
+  "steps": [
+    {
+      "step": 0,
+      "buckets": 2,
+      "params": {
+        "separationChunks": 128,
+        "direction": "approach"
+      }
+    },
+    {
+      "step": 1,
+      "buckets": 2,
+      "params": {
+        "separationChunks": 96,
+        "direction": "approach"
+      }
+    },
+    {
+      "step": 2,
+      "buckets": 2,
+      "params": {
+        "separationChunks": 80,
+        "direction": "approach"
+      }
+    },
+    {
+      "step": 3,
+      "buckets": 2,
+      "params": {
+        "separationChunks": 96,
+        "direction": "retreat"
+      }
+    },
+    {
+      "step": 4,
+      "buckets": 2,
+      "params": {
+        "separationChunks": 112,
+        "direction": "retreat"
+      }
+    },
+    {
+      "step": 5,
+      "buckets": 2,
+      "params": {
+        "separationChunks": 128,
+        "direction": "retreat"
+      }
+    }
+  ]
+}

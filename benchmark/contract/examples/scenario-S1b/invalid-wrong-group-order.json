@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "id": "S1b",
+  "version": 1,
+  "seed": 26032026,
+  "params": {
+    "distance": {
+      "profile": "D7-4",
+      "viewDistance": 7,
+      "simulationDistance": 4
+    },
+    "groups": [
+      {
+        "name": "groupB",
+        "players": 4
+      },
+      {
+        "name": "groupA",
+        "players": 4
+      }
+    ],
+    "gameMode": "creative",
+    "movement": {
+      "mode": "stand"
+    },
+    "world": {
+      "timeOfDay": 6000,
+      "weather": "clear",
+      "difficulty": "normal"
+    },
+    "offsetChunks": 0,
+    "entitiesPerGroup": 100,
+    "entityMix": [
+      {
+        "type": "minecraft:cow",
+        "weightPct": 100
+      }
+    ]
+  },
+  "variants": [
+    {
+      "offsetChunks": 0
+    },
+    {
+      "offsetChunks": 5
+    },
+    {
+      "offsetChunks": 10
+    }
+  ],
+  "stepOrder": "listed",
+  "steps": [
+    {
+      "separationChunks": 128,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 112,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 104,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 96,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 88,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 80,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 72,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 64,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 48,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 32,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 16,
+      "direction": "approach"
+    },
+    {
+      "separationChunks": 32,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 48,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 64,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 72,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 80,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 88,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 96,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 104,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 112,
+      "direction": "retreat"
+    },
+    {
+      "separationChunks": 128,
+      "direction": "retreat"
+    }
+  ],
+  "timing": {
+    "warmup": {
+      "minSeconds": 240,
+      "maxSeconds": 480,
+      "windowSeconds": 30
+    },
+    "settle": {
+      "minSeconds": 60,
+      "maxSeconds": 180,
+      "windowSeconds": 10
+    },
+    "measureSeconds": 30,
+    "bucketSeconds": 5
+  }
+}

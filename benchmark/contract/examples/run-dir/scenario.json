@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "id": "S3",
+  "version": 1,
+  "seed": 26032026,
+  "params": {
+    "distance": {
+      "profile": "D7-4",
+      "viewDistance": 7,
+      "simulationDistance": 4
+    },
+    "groups": [
+      {
+        "name": "machine",
+        "players": 1
+      },
+      {
+        "name": "neighbor",
+        "players": 1
+      }
+    ],
+    "gameMode": "creative",
+    "movement": {
+      "mode": "stand"
+    },
+    "world": {
+      "timeOfDay": 6000,
+      "weather": "clear",
+      "difficulty": "normal"
+    },
+    "offsetChunks": 0,
+    "machineEntityCount": 200,
+    "machineCalibrated": false,
+    "mobLoad": {
+      "entityMix": [
+        {
+          "type": "minecraft:villager",
+          "weightPct": 40
+        },
+        {
+          "type": "minecraft:iron_golem",
+          "weightPct": 10
+        },
+        {
+          "type": "minecraft:husk",
+          "weightPct": 50
+        }
+      ],
+      "spreadChunks": 9,
+      "villagersPerPoiSet": 4,
+      "maxEntityCramming": 0
+    },
+    "entityCountTolerance": 0.01,
+    "rigs": {
+      "clocksPerSite": 1,
+      "clockPeriodTicks": 20,
+      "hoppersPerSite": 1,
+      "hopperPeriodTicks": 8,
+      "hopperItem": "minecraft:iron_ingot",
+      "hopperItemsPerRig": 128,
+      "towardOtherChunks": 3,
+      "offsetYBlocks": 16
+    }
+  },
+  "variants": [
+    {}
+  ],
+  "stepOrder": "shuffled",
+  "steps": [
+    {
+      "separationChunks": 128
+    }
+  ],
+  "timing": {
+    "warmup": {
+      "minSeconds": 15,
+      "maxSeconds": 60,
+      "windowSeconds": 5
+    },
+    "settle": {
+      "minSeconds": 15,
+      "maxSeconds": 60,
+      "windowSeconds": 5
+    },
+    "measureSeconds": 10,
+    "bucketSeconds": 5
+  }
+}

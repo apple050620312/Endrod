@@ -1,0 +1,9 @@
+{
+  "src": "scenario",
+  "event": "error",
+  "t": 1000,
+  "seq": 1,
+  "code": "oops",
+  "message": "not allowed now",
+  "recoverable": true
+}

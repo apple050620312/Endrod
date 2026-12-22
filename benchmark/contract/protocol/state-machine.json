@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "anyState": "from 為 \"*\" 時，代表除了 BOOT 與 ended 之外的所有狀態。",
+  "leadTimeMs": 15000,
+  "minLeadTimeMs": 500,
+  "processes": {
+    "serverReadySeconds": 180,
+    "loadgenReadySeconds": 30,
+    "serverStopSeconds": 120,
+    "loadgenExitSeconds": 10
+  },
+  "components": {
+    "scenario": {
+      "initial": "BOOT",
+      "ended": ["BUILT", "FINISHED", "ABORTED"],
+      "commands": {
+        "build": { "from": ["READY"], "during": "BUILDING", "success": "built", "to": "BUILT", "timeoutSeconds": 1200, "timeoutFrom": "command" },
+        "prepare": { "from": ["READY"], "during": "PREPARING", "success": "prepared", "to": "PREPARED", "timeoutSeconds": 300, "timeoutFrom": "command" },
+        "step": { "from": ["PREPARED", "STEP_READY", "CHECKED", "STEP_DONE"], "during": "STEPPING", "success": "step_ready", "to": "STEP_READY", "timeoutSeconds": 300, "timeoutFrom": "command" },
+        "check": { "from": ["STEP_READY", "CHECKED"], "during": "CHECKING", "success": "checked", "to": "CHECKED", "timeoutSeconds": 60, "timeoutFrom": "command" },
+        "measure": { "from": ["CHECKED"], "during": "ARMING", "ack": { "event": "measuring", "to": "MEASURING", "timeoutSeconds": 10 }, "success": "measured", "to": "STEP_DONE", "timeoutSeconds": 60, "timeoutFrom": "measureEnd" },
+        "finish": { "from": ["PREPARED", "STEP_READY", "CHECKED", "STEP_DONE"], "during": "FINISHING", "success": "finished", "to": "FINISHED", "timeoutSeconds": 120, "timeoutFrom": "command" },
+        "abort": { "from": ["*"], "preempts": true, "during": "ABORTING", "success": "aborted", "to": "ABORTED", "timeoutSeconds": 60, "timeoutFrom": "command" }
+      },
+      "unsolicited": {
+        "ready": { "from": ["BOOT"], "to": "READY" },
+        "fatal": { "from": ["BOOT", "*"], "to": "FAILED" }
+      },
+      "progress": { "event": "progress", "during": ["BUILDING", "PREPARING", "STEPPING", "FINISHING"] }
+    },
+    "metrics": {
+      "initial": "BOOT",
+      "ended": ["CLOSED"],
+      "commands": {
+        "watch": { "from": ["READY", "WATCHING", "IDLE"], "during": "WATCH_PENDING", "success": "watching", "to": "WATCHING", "timeoutSeconds": 30, "timeoutFrom": "command" },
+        "measure": { "from": ["WATCHING"], "during": "ARMING", "ack": { "event": "measuring", "to": "MEASURING", "timeoutSeconds": 10 }, "success": "measured", "to": "IDLE", "timeoutSeconds": 30, "timeoutFrom": "measureEnd" },
+        "close": { "from": ["*"], "preempts": true, "during": "CLOSING", "success": "closed", "to": "CLOSED", "timeoutSeconds": 30, "timeoutFrom": "command" }
+      },
+      "unsolicited": {
+        "ready": { "from": ["BOOT"], "to": "READY" },
+        "sample": { "from": ["WATCHING", "WATCH_PENDING", "ARMING"], "to": null },
+        "fatal": { "from": ["BOOT", "*"], "to": "FAILED" }
+      }
+    },
+    "loadgen": {
+      "initial": "BOOT",
+      "ended": ["EXITED"],
+      "commands": {
+        "join": { "from": ["READY"], "during": "JOINING", "success": "bots_ready", "to": "JOINED", "timeoutSeconds": 60, "timeoutFrom": "lastJoin" },
+        "path": { "from": ["JOINED"], "during": "PATH_PENDING", "success": "path_set", "to": "JOINED", "timeoutSeconds": 10, "timeoutFrom": "command" },
+        "measure": { "from": ["JOINED"], "during": "ARMING", "ack": { "event": "measuring", "to": "MEASURING", "timeoutSeconds": 10 }, "success": "measured", "to": "JOINED", "timeoutSeconds": 30, "timeoutFrom": "measureEnd" },
+        "leave": { "from": ["JOINED"], "during": "LEAVING", "success": "left", "to": "LEFT", "timeoutSeconds": 30, "timeoutFrom": "command" },
+        "quit": { "from": ["*"], "preempts": true, "during": "QUITTING", "success": "bye", "to": "EXITED", "timeoutSeconds": 30, "timeoutFrom": "command" }
+      },
+      "unsolicited": {
+        "ready": { "from": ["BOOT"], "to": "READY" },
+        "joined": { "from": ["JOINING"], "to": null },
+        "player_left": { "from": ["*"], "to": null },
+        "fatal": { "from": ["BOOT", "*"], "to": "FAILED" }
+      }
+    }
+  }
+}

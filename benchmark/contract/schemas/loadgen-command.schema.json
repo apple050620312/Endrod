@@ -1,0 +1,219 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/loadgen-command.schema.json",
+  "title": "loadgen 的 stdin 指令",
+  "type": "object",
+  "required": [
+    "cmd"
+  ],
+  "properties": {
+    "cmd": {
+      "enum": [
+        "join",
+        "path",
+        "measure",
+        "leave",
+        "quit"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "join"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/join"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "path"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/path"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "measure"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/measure"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "leave"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/leave"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "quit"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/quit"
+      }
+    }
+  ],
+  "$defs": {
+    "join": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "count",
+        "intervalMs",
+        "viewDistance"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "join"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999
+        },
+        "intervalMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000
+        },
+        "viewDistance": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 32
+        }
+      }
+    },
+    "path": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "movement"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "path"
+        },
+        "movement": {
+          "$ref": "common.schema.json#/$defs/movement"
+        }
+      }
+    },
+    "measure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "step",
+        "measureStartT",
+        "buckets",
+        "bucketMs"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "measure"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "measureStartT": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "buckets": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2880
+        },
+        "bucketMs": {
+          "const": 5000
+        }
+      }
+    },
+    "leave": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "leave"
+        }
+      }
+    },
+    "quit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "quit"
+        }
+      }
+    }
+  }
+}

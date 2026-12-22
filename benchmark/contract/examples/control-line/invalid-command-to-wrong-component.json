@@ -1,0 +1,10 @@
+{
+  "t": 40100,
+  "ch": "loadgen",
+  "dir": "cmd",
+  "msg": {
+    "seq": 1,
+    "cmd": "prepare",
+    "structureSha256": "520cdb563bf80b193aab6aad62781a9647c75dbf76748117299c7dac0ae63a87"
+  }
+}

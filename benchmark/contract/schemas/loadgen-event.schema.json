@@ -1,0 +1,566 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/loadgen-event.schema.json",
+  "title": "loadgen 的 stdout 事件",
+  "type": "object",
+  "required": [
+    "event"
+  ],
+  "properties": {
+    "event": {
+      "enum": [
+        "ready",
+        "joined",
+        "bots_ready",
+        "path_set",
+        "measuring",
+        "measured",
+        "player_left",
+        "left",
+        "bye",
+        "error",
+        "fatal"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "ready"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/ready"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "joined"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/joined"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "bots_ready"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/bots_ready"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "path_set"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/path_set"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "measuring"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/measuring"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "measured"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/measured"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "player_left"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/player_left"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "left"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/left"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "bye"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/bye"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "error"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/error"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event": {
+            "const": "fatal"
+          }
+        },
+        "required": [
+          "event"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/fatal"
+      }
+    }
+  ],
+  "$defs": {
+    "ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "version",
+        "protocol"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "ready"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "protocol": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "joined": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "player"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "joined"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "player": {
+          "$ref": "common.schema.json#/$defs/player"
+        }
+      }
+    },
+    "bots_ready": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "count"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "bots_ready"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "path_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "path_set"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        }
+      }
+    },
+    "measuring": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "step"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "measuring"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        }
+      }
+    },
+    "measured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "step",
+        "lines",
+        "minMovesPerSec"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "measured"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "lines": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "rate"
+          ],
+          "properties": {
+            "rate": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "minMovesPerSec": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "player_left": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "player",
+        "cause",
+        "detail"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "player_left"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "player": {
+          "$ref": "common.schema.json#/$defs/player"
+        },
+        "cause": {
+          "enum": [
+            "kicked",
+            "connection_lost",
+            "client_error"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        }
+      }
+    },
+    "left": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "count"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "left"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "bye": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "bye"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "seq",
+        "code",
+        "message",
+        "recoverable"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "error"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "code": {
+          "enum": [
+            "bad_request",
+            "bad_state",
+            "busy",
+            "scenario_mismatch",
+            "structure_mismatch",
+            "start_in_past",
+            "spawn_failed",
+            "teleport_failed",
+            "join_failed",
+            "region_source_failed",
+            "io_error",
+            "timeout",
+            "aborted",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "recoverable": {
+          "type": "boolean"
+        }
+      }
+    },
+    "fatal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "src",
+        "event",
+        "t",
+        "code",
+        "message"
+      ],
+      "properties": {
+        "src": {
+          "const": "loadgen"
+        },
+        "event": {
+          "const": "fatal"
+        },
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "code": {
+          "enum": [
+            "bad_request",
+            "bad_state",
+            "busy",
+            "scenario_mismatch",
+            "structure_mismatch",
+            "start_in_past",
+            "spawn_failed",
+            "teleport_failed",
+            "join_failed",
+            "region_source_failed",
+            "io_error",
+            "timeout",
+            "aborted",
+            "internal"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        }
+      }
+    }
+  }
+}

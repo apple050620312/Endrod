@@ -1,0 +1,9 @@
+{
+  "src": "scenario",
+  "event": "step_ready",
+  "t": 61500,
+  "seq": 2,
+  "step": 0,
+  "entities": 200,
+  "players": 2
+}

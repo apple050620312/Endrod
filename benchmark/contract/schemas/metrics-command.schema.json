@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/metrics-command.schema.json",
+  "title": "bench-metrics 的 console 指令內容",
+  "type": "object",
+  "required": [
+    "cmd"
+  ],
+  "properties": {
+    "cmd": {
+      "enum": [
+        "watch",
+        "measure",
+        "close"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "watch"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/watch"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "measure"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/measure"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "cmd": {
+            "const": "close"
+          }
+        },
+        "required": [
+          "cmd"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/close"
+      }
+    }
+  ],
+  "$defs": {
+    "watch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "step",
+        "windowSeconds"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "watch"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "windowSeconds": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 60
+        }
+      }
+    },
+    "measure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd",
+        "step",
+        "measureStartT",
+        "buckets",
+        "bucketMs"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "measure"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "measureStartT": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "buckets": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2880
+        },
+        "bucketMs": {
+          "const": 5000
+        }
+      }
+    },
+    "close": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "cmd"
+      ],
+      "properties": {
+        "seq": {
+          "$ref": "common.schema.json#/$defs/seq"
+        },
+        "cmd": {
+          "const": "close"
+        }
+      }
+    }
+  }
+}

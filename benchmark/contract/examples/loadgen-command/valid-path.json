@@ -1,0 +1,7 @@
+{
+  "seq": 2,
+  "cmd": "path",
+  "movement": {
+    "mode": "stand"
+  }
+}

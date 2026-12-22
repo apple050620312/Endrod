@@ -1,0 +1,7 @@
+{
+  "seq": 4,
+  "cmd": "measure",
+  "step": 0,
+  "buckets": 2,
+  "bucketMs": 5000
+}

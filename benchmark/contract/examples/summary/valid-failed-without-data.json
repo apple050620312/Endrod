@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "runId": "002_B_S3-example",
+  "scenarioId": "S3",
+  "steps": [],
+  "derived": {
+    "separation": null,
+    "maxEntityCount": null,
+    "fullSpeedDistanceChunks": 128
+  },
+  "correctness": null
+}

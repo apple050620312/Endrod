@@ -1,0 +1,53 @@
+{
+  "steps": [
+    {
+      "step": 0,
+      "buckets": {
+        "expected": 3,
+        "players": 3,
+        "regionsWithPlayers": 3,
+        "regionsAll": 3
+      },
+      "metrics": {
+        "perceivedTps": 10.277777777777779,
+        "perceivedTpsByRegion": 10.277777777777779,
+        "laggedPlayerRatio": 0.7222222222222222,
+        "worstRegionTps": {
+          "withPlayers": {
+            "rank": {
+              "1": 4,
+              "5": 11,
+              "10": null,
+              "20": null
+            },
+            "meanOfWorst": {
+              "1": 4,
+              "5": 7,
+              "10": null,
+              "20": null
+            },
+            "min": 2
+          },
+          "all": {
+            "rank": {
+              "1": 4,
+              "5": 8.5,
+              "10": null,
+              "20": null
+            },
+            "meanOfWorst": {
+              "1": 4,
+              "5": 5.5,
+              "10": null,
+              "20": null
+            },
+            "min": 1
+          }
+        }
+      },
+      "aux": {
+        "regionCountMedian": 6
+      }
+    }
+  ]
+}

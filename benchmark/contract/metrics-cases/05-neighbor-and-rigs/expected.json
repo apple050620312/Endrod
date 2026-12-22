@@ -1,0 +1,65 @@
+{
+  "steps": [
+    {
+      "step": 0,
+      "groups": {
+        "neighbor": {
+          "perceivedTpsMedian": 20
+        }
+      },
+      "outcome": {
+        "separationState": "separated",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": false
+      }
+    },
+    {
+      "step": 1,
+      "groups": {
+        "neighbor": {
+          "perceivedTpsMedian": 20
+        }
+      },
+      "outcome": {
+        "separationState": "separated",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": true
+      }
+    },
+    {
+      "step": 2,
+      "groups": {
+        "neighbor": {
+          "perceivedTpsMedian": 10
+        }
+      },
+      "outcome": {
+        "separationState": "merged",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": false
+      }
+    },
+    {
+      "step": 3,
+      "groups": {
+        "neighbor": {
+          "perceivedTpsMedian": 19.6
+        }
+      },
+      "outcome": {
+        "separationState": "separated",
+        "merges": 0,
+        "splits": 0,
+        "rigsPass": true
+      }
+    }
+  ],
+  "derived": {
+    "separation": null,
+    "maxEntityCount": null,
+    "fullSpeedDistanceChunks": 96
+  }
+}

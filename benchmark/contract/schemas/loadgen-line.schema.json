@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://endrod.invalid/benchmark/contract/v1/loadgen-line.schema.json",
+  "title": "loadgen.ndjson 的一行",
+  "type": "object",
+  "required": [
+    "type"
+  ],
+  "properties": {
+    "type": {
+      "enum": [
+        "rate",
+        "join",
+        "leave"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "rate"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/rate"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "join"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/join"
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "leave"
+          }
+        },
+        "required": [
+          "type"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/leave"
+      }
+    }
+  ],
+  "$defs": {
+    "rate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "type",
+        "step",
+        "bucket",
+        "player",
+        "moves",
+        "seconds",
+        "packetsIn",
+        "bytesIn",
+        "bytesOut"
+      ],
+      "properties": {
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "type": {
+          "const": "rate"
+        },
+        "step": {
+          "$ref": "common.schema.json#/$defs/step"
+        },
+        "bucket": {
+          "$ref": "common.schema.json#/$defs/bucket"
+        },
+        "player": {
+          "$ref": "common.schema.json#/$defs/player"
+        },
+        "moves": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "packetsIn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytesIn": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytesOut": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "join": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "type",
+        "player",
+        "joinMs"
+      ],
+      "properties": {
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "type": {
+          "const": "join"
+        },
+        "player": {
+          "$ref": "common.schema.json#/$defs/player"
+        },
+        "joinMs": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "leave": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "t",
+        "type",
+        "player",
+        "cause",
+        "detail"
+      ],
+      "properties": {
+        "t": {
+          "$ref": "common.schema.json#/$defs/t"
+        },
+        "type": {
+          "const": "leave"
+        },
+        "player": {
+          "$ref": "common.schema.json#/$defs/player"
+        },
+        "cause": {
+          "enum": [
+            "command",
+            "kicked",
+            "connection_lost",
+            "client_error"
+          ]
+        },
+        "detail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 200
+        }
+      }
+    }
+  }
+}
