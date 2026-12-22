@@ -3,7 +3,6 @@ package endrod.region;
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import org.slf4j.Logger;
@@ -17,11 +16,7 @@ import org.slf4j.Logger;
 public final class SplitFallback {
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final long LOG_WINDOW_NANOS = 10_000_000_000L;
-    private static final int LOGS_PER_WINDOW = 20;
-
-    private static final AtomicLong WINDOW_START = new AtomicLong(System.nanoTime() - LOG_WINDOW_NANOS);
-    private static final AtomicLong WINDOW_LOGS = new AtomicLong();
+    private static final LogLimiter LOGS = new LogLimiter(20, 10_000_000_000L);
 
     private SplitFallback() {}
 
@@ -55,6 +50,16 @@ public final class SplitFallback {
         return found != null ? found : any(regionToData, what, chunkX, chunkZ, entity);
     }
 
+    /** 和 {@link #forEntity} 的結果相同，但不寫紀錄。 */
+    static <T> T owner(final Long2ReferenceOpenHashMap<T> regionToData, final int chunkToRegionShift, final Entity entity) {
+        final T registered = registered(regionToData, chunkToRegionShift, entity);
+        if (registered != null) {
+            return registered;
+        }
+        final T found = lookup(regionToData, chunkToRegionShift, entity.chunkPosition().x(), entity.chunkPosition().z());
+        return found != null ? found : regionToData.values().iterator().next();
+    }
+
     /** 座標是否落在實體被分到的區域。 */
     public static <T> boolean isOwned(final Long2ReferenceOpenHashMap<T> regionToData, final int chunkToRegionShift, final Entity entity) {
         final T found = lookup(regionToData, chunkToRegionShift, entity.chunkPosition().x(), entity.chunkPosition().z());
@@ -76,21 +81,16 @@ public final class SplitFallback {
 
     private static <T> T report(final T result, final String what, final int x, final int z, final Entity entity) {
         RegionCounters.SPLIT_FALLBACKS.increment();
-        final long now = System.nanoTime();
-        final long start = WINDOW_START.get();
-        if (now - start >= LOG_WINDOW_NANOS && WINDOW_START.compareAndSet(start, now)) {
-            WINDOW_LOGS.set(0L);
-        }
-        if (WINDOW_LOGS.getAndIncrement() < LOGS_PER_WINDOW) {
-            LOGGER.error("區域分割時找不到{}的歸屬，已移到其他區域。座標 {},{}{}", what, x, z, entity == null ? "" : describe(entity));
+        if (LOGS.tryAcquire()) {
+            LOGGER.error("區域分割時找不到{}的歸屬，已移到其他區域。座標 {},{}{}", what, x, z, entity == null ? "" : "，實體 " + describe(entity));
         }
         return result;
     }
 
     // 不可以用 Entity#toString：它會讀取世界狀態，而這時原區域已經失效
-    private static String describe(final Entity entity) {
+    static String describe(final Entity entity) {
         final StringBuilder ret = new StringBuilder(160)
-            .append("，實體 ").append(entity.getClass().getSimpleName()).append('/').append(entity.getUUID())
+            .append(entity.getClass().getSimpleName()).append('/').append(entity.getUUID())
             .append("，位置 ").append(entity.getX()).append(',').append(entity.getY()).append(',').append(entity.getZ())
             .append("，登記區塊 ").append(entity.moonrise$getSectionX()).append(',').append(entity.moonrise$getSectionZ())
             .append("，已移除 ").append(entity.isRemoved()).append("（").append(entity.getRemovalReason()).append('）');
