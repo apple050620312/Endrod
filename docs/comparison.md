@@ -60,10 +60,12 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 | Data shared between servers | Yes, such as payments between servers (4) | No. The goal is a single server process, which does not need it |
 | Player-weighted TPS and similar metrics | Yes, with published charts of the production servers (6) | The same metrics are defined, but there are no official performance numbers yet |
 
-## The three most important next steps
+## What comes next, in order
 
 1. Merge the plugin compatibility layer so that ordinary Paper plugins can be loaded.
-2. Run a proper performance comparison with Paper, Folia and Canvas on the same machine.
-3. Experiment with light cones of variable size.
+2. Make the light cone smaller, then variable in size.
+3. Spread collision, target search and pathfinding of mobs over several cores.
+4. Use less memory for advancements and recipes, and assign cores by load.
+5. Run a proper performance comparison with Paper, Folia and Canvas on the same machine.
 
 If something here is wrong, please open an issue and we will correct it.

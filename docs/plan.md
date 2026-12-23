@@ -35,7 +35,7 @@ The design is in [design.md](design.md). This document describes the phases, whe
 | Assigning threads by load | 1A |
 | Shrinking the buffer | 1B passes the long-running tests. Shown to work on a server; the default stays as it is for now ([design 4.5](design.md#45-buffer-and-grid)) |
 
-**Current performance priority**: when a server slows down, the usual cause is a large number of mobs in one place, and splitting the world into regions does not help there. Mob AI therefore comes first, and the other items follow in the order of their measured share. The results have to be exactly the same as upstream, only computed faster. We do not use approaches that change behaviour, such as checking less often or applying results later.
+**Current order**: first finish what Endrod already has: the plugin compatibility layer, the light cone (smaller first, then variable in size), parallel mob computation, memory, and assigning cores by load. The other items that often fill a tick, and the remaining small differences from vanilla behaviour, come after that. Every optimisation has to give exactly the same results as upstream, only faster. We do not use approaches that change behaviour, such as checking less often or applying results later.
 
 ### Phase 3: relaxing limits and long-term verification
 
@@ -45,7 +45,7 @@ The design is in [design.md](design.md). This document describes the phases, whe
 - Core pinning and NUMA on Linux.
 - Running for several days without a break, and upgrading to new Minecraft versions.
 
-At the end of each phase, it must be possible to turn off features such as region splitting and parallel work in the configuration. Fixes that restore vanilla behaviour have no switch.
+Every change must have a switch in the configuration, the way Paper does it. The defaults are the combination that behaves like vanilla with every optimisation turned on, and options that change behaviour are off by default. A few changes cannot be turned off, because two threads could then modify the same data at the same time. Those will be listed with the reason. Some changes do not have a switch yet; we are going through them and adding the missing ones.
 
 ## 2. Levels of verification
 

@@ -43,7 +43,7 @@ The first four come from Folia and will be restored one by one.
 - Run regions in parallel and make full use of multiple cores.
 - Shrink the area that player activity affects, so a busy region does not slow down nearby players.
 - Run Paper plugins that do not declare Folia support.
-- Let features such as region splitting and parallel work be turned off one by one. Fixes that restore vanilla behaviour have no switch.
+- Give every change its own switch in the configuration, the way Paper does it. The defaults behave like vanilla with every optimisation turned on.
 - Measure every change with a reproducible benchmark.
 
 The design is in [docs/design.md](docs/design.md) and the development order in [docs/plan.md](docs/plan.md).
