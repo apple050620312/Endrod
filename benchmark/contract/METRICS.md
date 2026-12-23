@@ -1,264 +1,266 @@
-# 指標計算規格
+# Metric calculation specification
 
-輸入是 `players.ndjson`、`regions.ndjson`、`rigs.ndjson` 與 `run.json`，輸出是 `summary.json`。所有計算都在單一 step 內進行，之後才算跨 step 的 `derived`。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](METRICS.zh-TW.md)
 
-共同規則：
+The inputs are `players.ndjson`, `regions.ndjson`, `rigs.ndjson` and `run.json`. The output is `summary.json`. All calculations are done within a single step first; `derived`, which spans steps, is computed afterwards.
 
-- 使用倍精度浮點數，過程與輸出都不四捨五入。核對時容許誤差 0.000001。
-- **中位數**：排序後取中間值；偶數個時取中間兩個的平均。
-- **MSPT 的百分位數（包含 P50）**：nearest-rank。n 個值由小到大排序，第 p 百分位是第 `⌈p ÷ 100 × n⌉` 個。
-- 沒有資料時是 `null`，不補 0，也不補 20。
+Common rules:
 
-## 1. 玩家資料怎麼取樣
+- Use double-precision floating point, and do not round during the calculation or in the output. A tolerance of 0.000001 is allowed when checking results.
+- **Median**: sort and take the middle value; with an even number of values, take the average of the middle two.
+- **MSPT percentiles (including P50)**: nearest-rank. Sort the n values in ascending order; the p-th percentile is the value at position `⌈p ÷ 100 × n⌉`.
+- When there is no data the value is `null`. Do not fill in 0 or 20.
 
-`bench-metrics` 為每位玩家維護一個計數器，玩家每經歷一個 tick 加 1，並記下該 tick 所在的 region。獨立執行緒在每格的邊界讀取計數器，相減得到 `ticks`；`seconds` 是兩次讀取之間單調時鐘的實際間隔。
+## 1. How player data is sampled
 
-每格、每位在該格內曾經在線的玩家寫一行：
+`bench-metrics` keeps a counter for each player, adds 1 for every tick the player goes through, and remembers the region of that tick. A separate thread reads the counters at each bucket boundary and subtracts to get `ticks`; `seconds` is the actual monotonic clock interval between the two reads.
 
-| 情況 | 處理 |
+One line is written per bucket for each player who was online at any time during that bucket:
+
+| Situation | Handling |
 | --- | --- |
-| 整格在線 | `seconds` 約為 5 |
-| 格中加入 | 從第一次 tick 起算 |
-| 格中離線 | 算到離線為止，之後的格不再有這位玩家 |
-| 所在 region 停住 | 計數器不動。`ticks` 為 0，`seconds` 照算，`regionId` 是最後一次 tick 的 region |
-| 換 region | 計數器跨 region 連續累加，傳送期間的停頓也算在內。`regionId` 是最後一次 tick 的 region，`regionChanges` 是格內變更次數 |
+| Online for the whole bucket | `seconds` is about 5 |
+| Joins during the bucket | Counted from the first tick |
+| Leaves during the bucket | Counted until leaving; the player does not appear in later buckets |
+| Their region stalls | The counter does not move. `ticks` is 0, `seconds` still counts, and `regionId` is the region of the last tick |
+| Changes region | The counter keeps accumulating across regions, and the pause during a teleport is included. `regionId` is the region of the last tick, and `regionChanges` is the number of changes within the bucket |
 
-## 2. region 資料怎麼取樣
+## 2. How region data is sampled
 
-獨立執行緒每 500 毫秒取一次所有 region 的快照，每格的頭尾各一次，相鄰兩格共用邊界上的快照。每格、每個在該格任一快照中出現的 region 寫一行：
+A separate thread takes a snapshot of all regions every 500 milliseconds, including one at the start and one at the end of each bucket; adjacent buckets share the snapshot on their boundary. One line is written per bucket for each region that appears in any snapshot of that bucket:
 
-- `seconds`：格內第一次到最後一次看到它的間隔。只看到一次時為 0。
-- `ticks`：這兩次快照之間 tick 計數的差。
-- `isNew`：格內第一次快照時不存在。`isGone`：格內最後一次快照時不存在。
-- `players`：各次快照的最大值。`entities`、`chunks`：最後一次看到的值。
-- `msptSamples`：在 `seconds` 涵蓋的期間（格內第一次到最後一次看到它）結束的每個 tick 的耗時，不要求順序，數量不超過 `ticks + 1`。跨越多格的長 tick 記在結束的那一格。`msptP50`、`msptP95`、`msptMax` 由它算出；空陣列或 `null` 時三者都是 `null`。
-  - 耗時只算 tick 本身，不含兩個 tick 之間執行的工作，例如區塊任務。
-  - 格中才出現或消失的 region，在這段期間以外結束的 tick 不寫進檔案，元件要在 log 記下沒計入的數量。
-- `util`：`min(1, msptSamples 總和 ÷ (seconds × 1000))`；`seconds` 為 0，或 `msptSamples` 是空陣列或 `null` 時是 `null`。它是 tick 本身佔用的時間比例，會低於執行緒的實際使用率。
+- `seconds`: the interval between the first and last time it was seen within the bucket. 0 if it was seen only once.
+- `ticks`: the difference in the tick count between those two snapshots.
+- `isNew`: it did not exist at the first snapshot in the bucket. `isGone`: it did not exist at the last snapshot in the bucket.
+- `players`: the maximum across the snapshots. `entities`, `chunks`: the values last seen.
+- `msptSamples`: the duration of every tick that ended during the period covered by `seconds` (from the first to the last time it was seen within the bucket). Order does not matter, and there are at most `ticks + 1` of them. A long tick spanning several buckets is recorded in the bucket where it ends. `msptP50`, `msptP95` and `msptMax` are computed from it; all three are `null` when it is an empty array or `null`.
+  - The duration covers only the tick itself, not work run between two ticks, such as chunk tasks.
+  - For a region that appears or disappears during a bucket, ticks ending outside this period are not written to the file, and the component must record in the log how many were not counted.
+- `util`: `min(1, sum of msptSamples ÷ (seconds × 1000))`; `null` when `seconds` is 0, or when `msptSamples` is an empty array or `null`. It is the fraction of time taken by ticks themselves and will be lower than the thread's actual utilization.
 
-| 情況 | 處理 |
+| Situation | Handling |
 | --- | --- |
-| 分割 | 新 region 使用新 id。原 id 消失就標 `isGone`；仍存在就繼續用原 id |
-| 合併 | 留下的 region 沿用原 id，消失的標 `isGone` |
-| 停住不動 | 快照仍看得到它，`ticks` 為 0，TPS 就是 0。不可以沿用上一次的 TPS |
-| 沒有玩家 | 照常寫，`players` 為 0 |
-| 沒有 region 的伺服器 | 每格一行，`regionId` 為 `server`，`ticks` 是伺服器 tick 數 |
-| 處理全域工作的特殊排程單位 | 不寫 |
+| Split | A new region gets a new id. If the original id disappears, mark it `isGone`; if it still exists, keep using it |
+| Merge | The surviving region keeps its original id, and the ones that disappear are marked `isGone` |
+| Stalled | Snapshots still see it and `ticks` is 0, so its TPS is 0. The previous TPS must not be carried over |
+| No players | Written as usual, with `players` 0 |
+| Server without regions | One line per bucket, with `regionId` `server` and `ticks` equal to the server tick count |
+| Special scheduling units that handle global work | Not written |
 
-region id 在同一次啟動內不可以重複使用。玩家的 `regionId` 必須出現在同一格的 `regions.ndjson`；快照漏掉存在不到 500 毫秒的 region 時，由玩家計數器補寫一行，`seconds` 與 `ticks` 為 0，`msptSamples` 是空陣列，`isNew` 與 `isGone` 都是 `false`，不算進出現與消失的次數。
+A region id must not be reused within the same server start. A player's `regionId` must appear in `regions.ndjson` for the same bucket. When the snapshots miss a region that existed for less than 500 milliseconds, the player counter adds a line for it: `seconds` and `ticks` are 0, `msptSamples` is an empty array, and `isNew` and `isGone` are both `false`, so it does not count toward appearances or disappearances.
 
-`players` 是最大值，所以各 region 的 `players` 加總可能超過在線人數，不可以拿來算人數。
+`players` is a maximum, so the sum of `players` over all regions may exceed the number of online players. It must not be used to count players.
 
-## 3. 基本定義
+## 3. Basic definitions
 
-- **合格**：`seconds ≥ 2.5`（半格，包含剛好 2.5）。玩家與 region 都適用，不合格的行不參與任何 TPS 計算。
-- **TPS**：`min(20, ticks ÷ seconds)`。追趕造成的超過 20 不加分；原始值可以從 `ticks` 與 `seconds` 還原。
-- **B**：窗口應有的格數，等於 `measureSeconds ÷ 5`。
+- **Qualifying**: `seconds ≥ 2.5` (half a bucket, including exactly 2.5). This applies to both players and regions; lines that do not qualify take no part in any TPS calculation.
+- **TPS**: `min(20, ticks ÷ seconds)`. Going above 20 because of catch-up earns nothing extra; the raw value can be recovered from `ticks` and `seconds`.
+- **B**: the number of buckets the window should have, equal to `measureSeconds ÷ 5`.
 
-`summary.json` 的 `buckets`：`expected` 是 B；`players`、`regionsWithPlayers`、`regionsAll` 分別是至少有一位合格玩家、一個合格且有玩家的 region、一個合格 region 的格數。
+`buckets` in `summary.json`: `expected` is B; `players`, `regionsWithPlayers` and `regionsAll` are the numbers of buckets that have, respectively, at least one qualifying player, one qualifying region with players, and one qualifying region.
 
-## 4. 每個 step 的指標
+## 4. Metrics for each step
 
-### 體感 TPS `perceivedTps`
+### Perceived TPS `perceivedTps`
 
 ```text
-格 b 的值  P(b) = 該格所有合格玩家 TPS 的平均
-step 的值       = P(b) 的平均，只計有合格玩家的格
+value of bucket b  P(b) = average TPS of all qualifying players in the bucket
+value of the step       = average of P(b), counting only buckets with qualifying players
 ```
 
-`perceivedTpsByRegion` 用同樣的公式，但玩家的 TPS 換成同一格中 `regionId` 對應的 region TPS。該 region 不合格時，這位玩家不列入這一格。兩者平常相同；玩家正在跨 region 或 region 剛分割時會不同。以 `perceivedTps` 為主。
+`perceivedTpsByRegion` uses the same formula, but replaces the player's TPS with the TPS of the region that `regionId` refers to in the same bucket. If that region does not qualify, the player is left out of that bucket. The two are usually equal; they differ while a player is crossing regions or a region has just split. `perceivedTps` is the primary one.
 
-### 卡頓玩家比例 `laggedPlayerRatio`
+### Share of lagging players `laggedPlayerRatio`
 
 ```text
-L(b)      = 該格 TPS < 15 的合格玩家數 ÷ 合格玩家數
-step 的值 = L(b) 的平均，只計有合格玩家的格
+L(b)              = number of qualifying players with TPS < 15 in the bucket ÷ number of qualifying players
+value of the step = average of L(b), counting only buckets with qualifying players
 ```
 
-剛好 15 不算卡頓。
+Exactly 15 does not count as lagging.
 
-### 最差 region TPS `worstRegionTps`
+### Worst-region TPS `worstRegionTps`
 
-分兩組計算：`withPlayers` 只看 `players > 0` 的合格 region（主要），`all` 看所有合格 region。
+It is computed in two groups: `withPlayers` looks only at qualifying regions with `players > 0` (primary), and `all` looks at every qualifying region.
 
 ```text
-格 b 內把 region 的 TPS 由小到大排成 r1 ≤ r2 ≤ …
+within bucket b, sort the region TPS values in ascending order as r1 ≤ r2 ≤ …
 rank[k](b)        = rk
 meanOfWorst[k](b) = (r1 + … + rk) ÷ k
-k = 1、5、10、20；該格的 region 不足 k 個時，這一格沒有值
+k = 1, 5, 10, 20; when a bucket has fewer than k regions, it has no value
 
-step 的值 = 有值的格的中位數；有值的格少於 B 的一半時為 null
-min       = 所有格的 r1 中最小的
+value of the step = median of the buckets that have a value; null when fewer than half of B have one
+min               = the smallest r1 across all buckets
 ```
 
-- 剛好一半可以計算。
-- 不足 k 個時不可以用其他 region 或 20 補滿。
-- 沒有 region 的伺服器只有 k = 1 有值，等於伺服器 TPS，報表要註明意義不同。
+- Exactly half is enough to compute.
+- When there are fewer than k regions, do not pad with other regions or with 20.
+- On a server without regions only k = 1 has a value, equal to the server TPS; the report must note that it means something different.
 
-### 分組 `groups`
+### Groups `groups`
 
-`run.json` 的 `load.groups` 決定每位 bot 屬於哪一組。每一組只用自己的玩家計算：
+`load.groups` in `run.json` decides which group each bot belongs to. Each group is computed using only its own players:
 
-- `perceivedTps`、`laggedPlayerRatio`：公式同上。
-- `perceivedTpsMedian`：P(b) 的中位數。
-- `msptP50`、`msptP95`、`msptP99`、`msptMax`：每格找出該組合格玩家的 `regionId`，把這些合格 region 的 `msptSamples` 全部合併後計算。同一格的同一個 region 只算一次。
+- `perceivedTps`, `laggedPlayerRatio`: same formulas as above.
+- `perceivedTpsMedian`: the median of P(b).
+- `msptP50`, `msptP95`, `msptP99`, `msptMax`: for each bucket, find the `regionId` of the group's qualifying players, then combine all `msptSamples` of those qualifying regions and compute. The same region in the same bucket is counted only once.
 
-### 輔助指標 `aux`
+### Auxiliary metrics `aux`
 
-| 欄位 | 定義 |
+| Field | Definition |
 | --- | --- |
-| `msptP50`～`msptMax` | 所有合格且有玩家的 region 的 `msptSamples` 合併後計算 |
-| `regionCountMedian` | 每格合格 region 數的中位數；完全沒有資料時為 `null` |
-| `regionsCreated`、`regionsGone` | `isNew`、`isGone` 為 `true` 的行數，包含不合格的行 |
-| `serverCpuCores`、`loadgenCpuCores` | 窗口內 `os.ndjson` 非 `null` 值的平均，單位是邏輯處理器數 |
-| `gcPauseTotalMs`、`gcPauseP99Ms` | 在窗口內開始的 stop-the-world GC 暫停的總和與第 99 百分位 |
-| `allocationMbPerSec` | 窗口內配置量 ÷ 秒數，由 GC 紀錄推算 |
-| `heapAfterGcMb` | 窗口內每次 GC 後 heap 使用量的中位數 |
+| `msptP50`–`msptMax` | Computed from the combined `msptSamples` of all qualifying regions with players |
+| `regionCountMedian` | Median of the number of qualifying regions per bucket; `null` when there is no data at all |
+| `regionsCreated`, `regionsGone` | Number of lines where `isNew` or `isGone` is `true`, including lines that do not qualify |
+| `serverCpuCores`, `loadgenCpuCores` | Average of the non-`null` values in `os.ndjson` within the window, in logical processors |
+| `gcPauseTotalMs`, `gcPauseP99Ms` | Sum and 99th percentile of the stop-the-world GC pauses that started within the window |
+| `allocationMbPerSec` | Amount allocated within the window ÷ number of seconds, estimated from GC logs |
+| `heapAfterGcMb` | Median heap usage after each GC within the window |
 
-要合併的行只要有一個 `msptSamples` 是 `null`，該組 MSPT 就全部是 `null`。GC 欄位沒有資料時為 `null`；窗口內沒有 GC 時，`gcPauseTotalMs` 是 0，`gcPauseP99Ms` 與 `heapAfterGcMb` 是 `null`。不可以把各格的 P95 平均當成整段的 P95。
+If any line being combined has `msptSamples` equal to `null`, all MSPT values of that group are `null`. GC fields are `null` when there is no data; when there is no GC within the window, `gcPauseTotalMs` is 0 and `gcPauseP99Ms` and `heapAfterGcMb` are `null`. The average of per-bucket P95 values must not be used as the P95 of the whole window.
 
-### 分離狀態與裝置 `outcome`
+### Separation state and rigs `outcome`
 
-以 `load.groups` 的前兩組判斷。每一格分別收集兩組合格玩家的 `regionId`：
+This is judged from the first two groups in `load.groups`. For each bucket, collect the `regionId` of the qualifying players of the two groups separately:
 
-- 沒有共同的 id：該格是 `separated`。
-- 有任何共同的 id：該格是 `merged`。
-- 任一組沒有合格玩家：略過該格。
+- No id in common: the bucket is `separated`.
+- Any id in common: the bucket is `merged`.
+- Either group has no qualifying players: skip the bucket.
 
-`separationState`：全部相同就是該狀態，否則是 `mixed`；沒有可用的格為 `null`。`merges` 是相鄰可用格由 `separated` 變成 `merged` 的次數，`splits` 相反。
+`separationState`: if all buckets agree, it is that state; otherwise it is `mixed`; with no usable bucket it is `null`. `merges` is the number of times adjacent usable buckets change from `separated` to `merged`, and `splits` is the reverse.
 
-`rigsPass`：這個 step 的所有裝置都通過第 6 節的裝置規則才是 `true`；沒有裝置的情境是 `null`。
+`rigsPass`: `true` only if every rig in this step passes the rig rules in section 6; `null` for scenarios without rigs.
 
-## 5. 跨 step 的結果 `derived`
+## 5. Results across steps `derived`
 
-不適用的欄位為 `null`。計算與 step 的執行順序無關。
+Fields that do not apply are `null`. The calculation does not depend on the order in which the steps ran.
 
-**S1b `separation`**，`approach` 與 `retreat` 分開計算：
+**S1b `separation`**, with `approach` and `retreat` computed separately:
 
-- `minSeparatedChunks`：由最大距離往下找，連續為 `separated` 的最後一個距離。最大距離就不是 `separated` 時為 `null`。
-- `maxMergedChunks`：狀態不是 `separated` 的最大距離，沒有則為 `null`。`mixed` 視為還沒分開。
+- `minSeparatedChunks`: going down from the largest distance, the last distance in the unbroken run of `separated`. `null` when the largest distance is already not `separated`.
+- `maxMergedChunks`: the largest distance whose state is not `separated`, or `null` if there is none. `mixed` counts as not yet separated.
 
-**S2 `maxEntityCount`**：由最小數量往上找，`groups.hotspot.perceivedTps` 連續達到門檻（≥ 15、≥ 19.5）的最後一個數量。最小數量就沒達到時為 `null`。
+**S2 `maxEntityCount`**: going up from the smallest count, the last count in the unbroken run where `groups.hotspot.perceivedTps` meets the threshold (≥ 15, ≥ 19.5). `null` when the smallest count already misses it.
 
-**S3 `fullSpeedDistanceChunks`**：由最大距離往下找，連續符合「`groups.neighbor.perceivedTpsMedian` ≥ 19.5 且 `rigsPass` 為 `true`」的最後一個距離。
+**S3 `fullSpeedDistanceChunks`**: going down from the largest distance, the last distance in the unbroken run that satisfies "`groups.neighbor.perceivedTpsMedian` ≥ 19.5 and `rigsPass` is `true`".
 
-只要中間有一級不合格就停止，之後再合格也不採計。
+Stop at the first level that fails; levels that pass after it do not count.
 
-## 6. 正確性
+## 6. Correctness
 
-### 裝置
+### Rigs
 
-令 N = `ticks`、C = `count`、T = `periodTicks`，S = 該裝置所屬組每位玩家在這個 step 的 `ticks` 總和的中位數。兩項都要成立：
+Let N = `ticks`, C = `count`, T = `periodTicks`, and S = the median, over the players of the group the rig belongs to, of each player's total `ticks` in this step. Both conditions must hold:
 
-1. `|C × T − N| ≤ T`，也就是計數與應有次數相差不超過 1。失敗原因 `count_mismatch`。
-2. `N ≥ 0.9 × S`。玩家正常 tick、裝置卻停住時，第 1 項會誤判為正確，所以要另外檢查。失敗原因 `frozen`。
+1. `|C × T − N| ≤ T`, meaning the count differs from the expected number by no more than 1. Failure reason `count_mismatch`.
+2. `N ≥ 0.9 × S`. When players tick normally but the rig is stalled, condition 1 would wrongly call it correct, so this is checked separately. Failure reason `frozen`.
 
-應有的裝置沒有對應的行時，失敗原因是 `missing`，`rigsPass` 為 `false`。應有數量 = 兩組 × (`clocksPerSite` + `hoppersPerSite`)。同時符合多種原因時，依 `missing`、`frozen`、`count_mismatch` 的順序記第一個。
+When an expected rig has no matching line, the failure reason is `missing` and `rigsPass` is `false`. Expected number = two groups × (`clocksPerSite` + `hoppersPerSite`). When several reasons apply, record the first in the order `missing`, `frozen`, `count_mismatch`.
 
 ### `correctness.json`
 
-| 檢查 | 適用 | 通過條件 |
+| Check | Applies to | Pass condition |
 | --- | --- | --- |
-| `items` | S8 | 每種 `trackedItems` 在存檔中的總數等於清單。來源包含容器、掉落物、玩家背包與游標、生物攜帶 |
-| `entities` | S8 | 清單中每個 UUID 剛好出現一次，也沒有清單以外的同類生物 |
-| `clocks`、`hoppers` | S3、S8 | 每個 step 的每個裝置都通過 |
-| `churn` | S8 | 所有 step 的 `merges`、`splits` 總和達到 `minMerges`、`minSplits`。沒有 region 的伺服器為 `null` |
+| `items` | S8 | The total of each kind of `trackedItems` in the save files equals the manifest. Sources include containers, dropped items, player inventories and cursors, and items carried by mobs |
+| `entities` | S8 | Each UUID in the manifest appears exactly once, and there is no mob of the same kind outside the manifest |
+| `clocks`, `hoppers` | S3, S8 | Every rig in every step passes |
+| `churn` | S8 | The totals of `merges` and `splits` over all steps reach `minMerges` and `minSplits`. `null` on a server without regions |
 
-- `churn` 不足時是 `inconclusive`，不是 `fail`：表示沒有測到要測的情況。
-- 存檔無法讀取，或伺服器沒有正常停止時，`items` 與 `entities` 是 `inconclusive`，數量填 `null`。
-- 整體 `status`：任一項 `fail` 就是 `fail`；否則任一項 `inconclusive` 就是 `inconclusive`；其餘為 `pass`。
-- `summary.json` 的 `correctness.failedChecks` 列出 `status` 不是 `pass` 的項目。
+- Too little `churn` is `inconclusive`, not `fail`: it means the case that was meant to be tested did not happen.
+- When the save files cannot be read, or the server did not stop normally, `items` and `entities` are `inconclusive` and the counts are `null`.
+- Overall `status`: `fail` if any check is `fail`; otherwise `inconclusive` if any check is `inconclusive`; otherwise `pass`.
+- `correctness.failedChecks` in `summary.json` lists the checks whose `status` is not `pass`.
 
-## 7. 環境有效性
+## 7. Environment validity
 
-以下只看環境，不看 TPS，避免挑選結果。`checks` 要記錄實際值，量不到時 `value` 與 `pass` 為 `null`。
+The checks below look only at the environment, not at TPS, to avoid cherry-picking results. `checks` records the actual values; when something cannot be measured, `value` and `pass` are `null`.
 
-| `validity.checks` 欄位 | 計算範圍：所有量測窗口 | 通過條件 | 未通過的代碼 |
+| `validity.checks` field | Computed over: all measure windows | Pass condition | Code on failure |
 | --- | --- | --- | --- |
-| `backgroundCpuMedianPct` | 其他程序 CPU 的中位數 | ≤ 10 | `background_cpu` |
-| `backgroundCpuP95Pct` | 同上，第 95 百分位（nearest-rank） | ≤ 25 | `background_cpu` |
-| `canaryDriftPct` | 固定工作量在 run 前後的耗時，與當日基準相差的較大者 | ≤ 5 | `canary_drift` |
-| `availableMemoryMinMb` | `availableMb` 最小值 | ≥ 1536 | `low_memory` |
-| `hardFaultSeconds` | `pagesInputPerSec` 連續大於 500 的最長秒數 | ≤ 10 | `hard_faults` |
-| `cpuFrequencyDriftPct` | 前後各 30 秒 `cpuPerfPct` 平均的差異比例 | ≤ 5 | `cpu_frequency_drift` |
-| `loadgenMinMovesPerSec` | 每個 step 的 `minMovesPerSec` 的最小值 | ≥ 19.5 | `loadgen_rate` |
-| `clientDisconnects` | `client_error` 斷線次數 | ≤ 0 | `bot_disconnect_client` |
+| `backgroundCpuMedianPct` | Median CPU of other processes | ≤ 10 | `background_cpu` |
+| `backgroundCpuP95Pct` | Same, 95th percentile (nearest-rank) | ≤ 25 | `background_cpu` |
+| `canaryDriftPct` | Time taken by a fixed workload before and after the run; the larger of the differences from that day's baseline | ≤ 5 | `canary_drift` |
+| `availableMemoryMinMb` | Minimum of `availableMb` | ≥ 1536 | `low_memory` |
+| `hardFaultSeconds` | Longest number of consecutive seconds with `pagesInputPerSec` above 500 | ≤ 10 | `hard_faults` |
+| `cpuFrequencyDriftPct` | Relative difference between the averages of `cpuPerfPct` in the 30 seconds before and after | ≤ 5 | `cpu_frequency_drift` |
+| `loadgenMinMovesPerSec` | Minimum of `minMovesPerSec` over all steps | ≥ 19.5 | `loadgen_rate` |
+| `clientDisconnects` | Number of `client_error` disconnects | ≤ 0 | `bot_disconnect_client` |
 
 ```text
-其他程序 CPU（%）= cpuTotalPct − 100 × (serverCpuCores + loadgenCpuCores + harnessCpuCores) ÷ logicalCores
-小於 0 時以 0 計；程序的值是 null 時略過該秒
+CPU of other processes (%) = cpuTotalPct − 100 × (serverCpuCores + loadgenCpuCores + harnessCpuCores) ÷ logicalCores
+values below 0 count as 0; a second is skipped when a process value is null
 ```
 
-比較時：
+When comparing:
 
-- `invalid` 的 run 不列入比較，整對重跑。只在某個 arm 反覆發生的 `invalid` 要當成結果回報。
-- `failed` 的 run 不列入配對差，但要列出每個 arm 的失敗次數。中途離線會讓卡頓的玩家從分母消失，數字可能反而變好，所以失敗的 arm 不可以宣稱改善。
-- 同一個 jar 沒有通過 S8 時，不可以宣稱效能改善。
+- An `invalid` run is left out of the comparison and the whole pair is run again. An `invalid` that keeps happening to only one arm must be reported as a result.
+- A `failed` run is left out of the paired differences, but the number of failures of each arm must be listed. A player who drops out partway removes a lagging player from the denominator, so the numbers may actually look better. A failed arm therefore must not be claimed as an improvement.
+- If the same jar has not passed S8, a performance improvement must not be claimed.
 
-## 8. 手算案例
+## 8. Hand-computed cases
 
-`metrics-cases/<案例>/` 包含：
+`metrics-cases/<case>/` contains:
 
-- `case.json`：情境代號、分組，以及每個 step 的編號、格數 B 與參數。
-- `players.ndjson`、`regions.ndjson`、`rigs.ndjson`（有裝置才有）。
-- `expected.json`：`summary.json` 的部分欄位。只比對有寫出來的欄位。
+- `case.json`: the scenario id, the groups, and each step's number, bucket count B and parameters.
+- `players.ndjson`, `regions.ndjson`, `rigs.ndjson` (only when there are rigs).
+- `expected.json`: some of the fields of `summary.json`. Only the fields written there are compared.
 
-為了方便手算，`msptSamples` 刻意只放幾個值，04 以外的案例都是空陣列。案例 05 只列出部分裝置，`case.json` 也沒有裝置數量，所以不套用第 6 節的 `missing` 判定。
+To keep hand calculation easy, `msptSamples` deliberately holds only a few values, and in every case other than 04 it is an empty array. Case 05 lists only some of the rigs and its `case.json` has no rig counts, so the `missing` rule in section 6 is not applied.
 
 ### 01-edge-cases
 
-三格，`groupA` 是 b0000、b0001，`groupB` 是 b0002、b0003。
+Three buckets. `groupA` is b0000 and b0001; `groupB` is b0002 and b0003.
 
-| 格 | 發生的事 | 玩家 TPS | 體感 TPS | 依 region | 卡頓比例 |
+| Bucket | What happens | Player TPS | Perceived TPS | By region | Share of lagging players |
 | --- | --- | --- | --- | --- | --- |
-| 0 | `w0:3` 沒有玩家，10 TPS | 20、20、12、12 | 16 | 16 | 2/4 |
-| 1 | `w0:2` 在 2 秒時分割成 `w0:4`、`w0:5`；`w0:3` 停住；`w0:1` 追趕到 21 | 20、20、13、16 | 17.25 | (20+20+15+20)/4 = 18.75 | 1/4 |
-| 2 | `w0:1` 停住；b0001 在 2 秒時離線；b0003 換到 `w0:4` | 0、—、15、18 | 11 | (0+15+15)/3 = 10 | 1/3 |
+| 0 | `w0:3` has no players, 10 TPS | 20, 20, 12, 12 | 16 | 16 | 2/4 |
+| 1 | `w0:2` splits into `w0:4` and `w0:5` at 2 seconds; `w0:3` stalls; `w0:1` catches up to 21 | 20, 20, 13, 16 | 17.25 | (20+20+15+20)/4 = 18.75 | 1/4 |
+| 2 | `w0:1` stalls; b0001 leaves at 2 seconds; b0003 moves to `w0:4` | 0, —, 15, 18 | 11 | (0+15+15)/3 = 10 | 1/3 |
 
-- 體感 TPS = (16 + 17.25 + 11) ÷ 3 = 14.75。
-- 依 region = (16 + 18.75 + 10) ÷ 3 = 14.916667。
-- 卡頓比例 = (1/2 + 1/4 + 1/3) ÷ 3 = 13/36 = 0.361111。第 2 格的 b0002 剛好 15，不算卡頓。
-- 第 1 格的 `w0:2` 只有 2 秒，不合格；`w0:4` 是 45 ÷ 3 = 15，`w0:5` 是 60 ÷ 3 = 20。
-- 最差 region（有玩家）：各格 12、15、0，中位數 12，最小 0。
-- 最差 region（全部）：各格 10、0、0，中位數 0，最小 0。
-- 每格合格 region 數是 3、4、4，中位數 4；k = 5 以上都是 `null`。
+- Perceived TPS = (16 + 17.25 + 11) ÷ 3 = 14.75.
+- By region = (16 + 18.75 + 10) ÷ 3 = 14.916667.
+- Share of lagging players = (1/2 + 1/4 + 1/3) ÷ 3 = 13/36 = 0.361111. b0002 in bucket 2 is exactly 15, which does not count as lagging.
+- `w0:2` in bucket 1 has only 2 seconds and does not qualify; `w0:4` is 45 ÷ 3 = 15, and `w0:5` is 60 ÷ 3 = 20.
+- Worst region (with players): the buckets give 12, 15 and 0; median 12, minimum 0.
+- Worst region (all): the buckets give 10, 0 and 0; median 0, minimum 0.
+- The numbers of qualifying regions per bucket are 3, 4 and 4, with median 4; k = 5 and above are all `null`.
 
 ### 02-worst-ranks
 
-| 格 | 有玩家的 region TPS | 沒有玩家的 region TPS |
+| Bucket | TPS of regions with players | TPS of regions without players |
 | --- | --- | --- |
-| 0 | 2、4、6、8、10、20 | 1、3、5、7 |
-| 1 | 4、6、8、10、12、20 | — |
-| 2 | 5、10、15、20 | — |
+| 0 | 2, 4, 6, 8, 10, 20 | 1, 3, 5, 7 |
+| 1 | 4, 6, 8, 10, 12, 20 | — |
+| 2 | 5, 10, 15, 20 | — |
 
-- `withPlayers`：第 1 名是 2、4、5，中位數 4。第 5 名是 10、12，第 2 格沒有值，中位數 11。最差 5 名平均是 6、8，中位數 7。
-- `all`：第 1 名是 1、4、5，中位數 4。第 5 名是 5、12，中位數 8.5。最差 5 名平均是 3、8，中位數 5.5。第 10 名只有第 0 格有值，1/3 不到一半，所以是 `null`。
-- 體感 TPS = (50/6 + 60/6 + 50/4) ÷ 3 = 185/18 = 10.277778。
-- 卡頓比例 = (5/6 + 5/6 + 2/4) ÷ 3 = 13/18 = 0.722222。
+- `withPlayers`: rank 1 gives 2, 4 and 5, median 4. Rank 5 gives 10 and 12, with no value for bucket 2, median 11. The mean of the worst 5 gives 6 and 8, median 7.
+- `all`: rank 1 gives 1, 4 and 5, median 4. Rank 5 gives 5 and 12, median 8.5. The mean of the worst 5 gives 3 and 8, median 5.5. Only bucket 0 has a value for rank 10, and 1/3 is less than half, so it is `null`.
+- Perceived TPS = (50/6 + 60/6 + 50/4) ÷ 3 = 185/18 = 10.277778.
+- Share of lagging players = (5/6 + 5/6 + 2/4) ÷ 3 = 13/18 = 0.722222.
 
 ### 03-separation
 
-`approach` 依序是 128 分開、96 一半分開一半合併、80 合併；`retreat` 是 96 合併、112 分開、128 分開。
+In order, `approach` is separated at 128, half separated and half merged at 96, and merged at 80; `retreat` is merged at 96, separated at 112, and separated at 128.
 
-- `approach`：`minSeparatedChunks` 128，`maxMergedChunks` 96。
-- `retreat`：`minSeparatedChunks` 112，`maxMergedChunks` 96。
+- `approach`: `minSeparatedChunks` 128, `maxMergedChunks` 96.
+- `retreat`: `minSeparatedChunks` 112, `maxMergedChunks` 96.
 
 ### 04-mspt-and-max-load
 
-- 5000 隻時，`hotspot` 的樣本合併後是 100、150、200、250、300、400。P50 是第 ⌈3⌉ 個 = 200，P95 是第 ⌈5.7⌉ 個 = 400。
-- `control` 是 10、20、30、40。P50 = 20，P95 = 40。
-- 兩組合併有 10 個值，P50 是第 5 個 = 100，P95 是第 10 個 = 400。沒有玩家的 `w0:3` 有一個 999，不列入。
-- `hotspot` 在 1000、2000、5000 隻時是 20、16、10 TPS，所以門檻 15 的答案是 2000，門檻 19.5 的答案是 1000。
+- With 5000 mobs, the combined samples of `hotspot` are 100, 150, 200, 250, 300 and 400. P50 is the value at position ⌈3⌉, which is 200, and P95 is the value at position ⌈5.7⌉, which is 400.
+- `control` is 10, 20, 30, 40. P50 = 20, P95 = 40.
+- The two groups combined have 10 values: P50 is the value at position 5, which is 100, and P95 is the value at position 10, which is 400. `w0:3`, which has no players, has a 999 that is not included.
+- `hotspot` runs at 20, 16 and 10 TPS with 1000, 2000 and 5000 mobs, so the answer for threshold 15 is 2000 and the answer for threshold 19.5 is 1000.
 
 ### 05-neighbor-and-rigs
 
-執行順序是 80、128、48、96，計算時依距離排序。
+The execution order is 80, 128, 48, 96; the calculation sorts by distance.
 
-| 距離 | 鄰居 TPS | 裝置 | 是否合格 |
+| Distance | Neighbor TPS | Rigs | Passes |
 | --- | --- | --- | --- |
-| 128 | 20 | 全部正確 | 是 |
-| 96 | 19.6 | 全部正確 | 是 |
-| 80 | 20 | 鄰居時鐘 100 tick 應有 5 次，只有 3 次：`count_mismatch` | 否 |
-| 48 | 10 | 鄰居時鐘 tick 與計數都是 0，玩家有 50 tick：`frozen` | 否 |
+| 128 | 20 | All correct | Yes |
+| 96 | 19.6 | All correct | Yes |
+| 80 | 20 | A neighbor clock should count 5 times in 100 ticks but counts only 3: `count_mismatch` | No |
+| 48 | 10 | The tick total and the count of a neighbor clock are both 0 while the players have 50 ticks: `frozen` | No |
 
-`fullSpeedDistanceChunks` = 96。
+`fullSpeedDistanceChunks` = 96.

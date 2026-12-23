@@ -103,7 +103,7 @@ def compare(actual, expected_dir, only=(), quiet=False):
 # ---------------------------------------------------------------- 標準答案
 
 def tolerance(scene, key, values):
-    """容許誤差。依據寫在 README.md 的「有亂數的情境」。"""
+    """容許誤差。依據寫在 README.zh-TW.md 的「有亂數的情境」。"""
     mean = sum(values) / len(values); spread = 1 + 1 / len(values)
     if scene.startswith("drops"): sd = math.sqrt(mean * (1 - mean) / 20000 * spread)
     elif scene.startswith("crops"): sd = math.sqrt(mean / 160 * spread)

@@ -135,5 +135,11 @@ class CompareTest(unittest.TestCase):
                     run.load_expected(path)
 
 
+class DocsTest(unittest.TestCase):
+    def test_every_scenario_has_english_description(self):
+        english = json.loads(run.ENGLISH.read_text(encoding="utf-8"))
+        self.assertEqual([], [i for i in run.load_expected(run.EXPECTED)["scenarios"] if not english.get(i)])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,153 +1,155 @@
-# Endrod benchmark 契約
+# Endrod benchmark contract
 
-這個資料夾定義 benchmark 各元件之間的檔案格式、指令與指標公式。各元件只透過這裡定義的檔案、console 指令與 stdin／stdout 溝通，不呼叫彼此的程式碼。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
-目前版本：`schemaVersion` 1，四個情境的 `version` 都是 1。
+This folder defines the file formats, commands and metric formulas shared by the benchmark components. Components communicate only through the files, console commands and stdin/stdout defined here. They do not call each other's code.
 
-## 先讀哪一份
+Current version: `schemaVersion` 1, and all four scenarios are at `version` 1.
 
-| 你要做的元件 | 必讀 |
+## What to read first
+
+| Component you are building | Required reading |
 | --- | --- |
-| 情境外掛 `bench-scenario` | [PROTOCOL.md](PROTOCOL.md)、[SCENARIOS.md](SCENARIOS.md) |
-| 指標外掛 `bench-metrics` | [PROTOCOL.md](PROTOCOL.md)、[METRICS.md](METRICS.md) 第 1～2 節 |
-| 負載產生器 `loadgen` | [PROTOCOL.md](PROTOCOL.md) |
-| 執行腳本 runner | [PROTOCOL.md](PROTOCOL.md)、[SCENARIOS.md](SCENARIOS.md)、[METRICS.md](METRICS.md) 第 7 節 |
-| 報表工具 | [METRICS.md](METRICS.md)、`metrics-cases/` |
-| 正確性檢查 verifier | [SCENARIOS.md](SCENARIOS.md) 的 S3 與 S8、[METRICS.md](METRICS.md) 第 6 節 |
+| Scenario plugin `bench-scenario` | [PROTOCOL.md](PROTOCOL.md), [SCENARIOS.md](SCENARIOS.md) |
+| Metrics plugin `bench-metrics` | [PROTOCOL.md](PROTOCOL.md), sections 1–2 of [METRICS.md](METRICS.md) |
+| Load generator `loadgen` | [PROTOCOL.md](PROTOCOL.md) |
+| Run script (the runner) | [PROTOCOL.md](PROTOCOL.md), [SCENARIOS.md](SCENARIOS.md), section 7 of [METRICS.md](METRICS.md) |
+| Report tool | [METRICS.md](METRICS.md), `metrics-cases/` |
+| Correctness checker (the verifier) | S3 and S8 in [SCENARIOS.md](SCENARIOS.md), section 6 of [METRICS.md](METRICS.md) |
 
-文件與 schema 不一致時，格式以 schema 為準，公式以 `METRICS.md` 為準；發現不一致就是契約的錯誤，要修契約，不要各自解讀。
+When a document and a schema disagree, the schema decides the format and `METRICS.md` decides the formulas. Any disagreement is a bug in the contract: fix the contract instead of interpreting it your own way.
 
-## 名詞
+## Terms
 
-- **run**：伺服器啟動一次到停止。統計時一個 run 算一個樣本。
-- **step**：run 裡的一級負載或一個距離。每個 step 有自己的安定期與量測窗口。
-- **bucket（格）**：量測窗口切成的 5 秒小段，每個 step 從 0 起算。
-- **arm**：被比較的一個版本，以 `A`、`B` 等代號表示。
-- **pair（對）**：每個 arm 各跑一次、時間相鄰的一組 run。
-- **region**：伺服器平行運算的單位。沒有 region 的伺服器視為只有一個，id 固定是 `server`。
+- **run**: from one server start to its stop. In statistics, one run is one sample.
+- **step**: one load level or one distance within a run. Each step has its own settle period and measure window.
+- **bucket**: a 5-second slice of the measure window, numbered from 0 in each step.
+- **arm**: one of the versions being compared, labelled `A`, `B` and so on.
+- **pair**: a set of runs adjacent in time, with one run for each arm.
+- **region**: the unit the server computes in parallel. A server without regions counts as having exactly one, whose id is always `server`.
 
-## 檔案
+## Files
 
-| 路徑 | 內容 |
+| Path | Contents |
 | --- | --- |
-| `schemas/*.schema.json` | JSON Schema，draft 2020-12。`common` 放共用定義 |
-| `protocol/state-machine.json` | 機器可讀的狀態機與逾時 |
-| `scenarios/<id>.default.json` | 各情境的預設參數，主要設定是視距 7、模擬距離 4 |
-| `examples/<schema>/` | `valid-*.json` 必須接受，`invalid-*.json` 必須拒絕 |
-| `examples/invalid-expectations.json` | 每份錯誤範例應該在哪個位置、因為哪個關鍵字失敗 |
-| `examples/transcripts/` | 完整的控制訊息往來，包含正常、建立世界、中止與錯誤的例子 |
-| `examples/run-dir/` | 一次小型 S3 測試的完整輸出，各檔案彼此一致。數字是人造的 |
-| `examples/server-log.txt` | 從伺服器 log 擷取 `BENCH` 事件的例子 |
-| `metrics-cases/` | 手算的輸入與期望輸出，說明在 [METRICS.md](METRICS.md) 第 8 節 |
-| `contract_checks.py` | schema 表達不了的跨欄位規則（錯誤代碼 `C01`～`C36`） |
-| `reference_metrics.py` | 指標公式的參考實作，只用來核對手算案例。報表工具要自行實作 |
+| `schemas/*.schema.json` | JSON Schema, draft 2020-12. `common` holds shared definitions |
+| `protocol/state-machine.json` | Machine-readable state machines and timeouts |
+| `scenarios/<id>.default.json` | Default parameters of each scenario. The main setting is view distance 7, simulation distance 4 |
+| `examples/<schema>/` | `valid-*.json` must be accepted and `invalid-*.json` must be rejected |
+| `examples/invalid-expectations.json` | Where each invalid example should fail, and because of which keyword |
+| `examples/transcripts/` | Complete control message exchanges, including normal, world-building, abort and error cases |
+| `examples/run-dir/` | The full output of a small S3 test, with all files consistent with each other. The numbers are made up |
+| `examples/server-log.txt` | Example of extracting `BENCH` events from a server log |
+| `metrics-cases/` | Hand-computed inputs and expected outputs, explained in section 8 of [METRICS.md](METRICS.md) |
+| `contract_checks.py` | Cross-field rules that the schemas cannot express (error codes `C01`–`C36`) |
+| `reference_metrics.py` | Reference implementation of the metric formulas, used only to check the hand-computed cases. A report tool must implement them itself |
 
-## 一次比較的輸出目錄
+## Output directory of one comparison
 
 ```text
 <comparisonId>/
-  comparison.json        runner       開始前寫入，每個 run 結束後更新 runs[].status
+  comparison.json        runner       written before the start; runs[].status is updated after each run
   runs/<runId>/
-    scenario.json        runner       啟動伺服器前寫入，外掛從這裡讀參數
-    run.json             runner       伺服器停止後寫入；不論成功、無效或失敗都要寫
+    scenario.json        runner       written before the server starts; plugins read their parameters here
+    run.json             runner       written after the server stops; required whether the run succeeded, was invalid or failed
     players.ndjson       bench-metrics
     regions.ndjson       bench-metrics
-    rigs.ndjson          bench-scenario   只有 S3、S8
-    manifest.json        bench-scenario   只有 S8
+    rigs.ndjson          bench-scenario   S3 and S8 only
+    manifest.json        bench-scenario   S8 only
     loadgen.ndjson       loadgen
-    os.ndjson            runner       每秒一行，從伺服器 ready 到停止
-    control.ndjson       runner       收發的每則控制訊息
-    correctness.json     verifier     只有 S3、S8
-    summary.json         報表工具
-    runner.log           runner       中止的原因；只有 loadgen 提早結束的那一行有固定格式，見 PROTOCOL.md 第 7 節
-    gc.log、recording.jfr、server.log、config/   原始資料，格式不在契約內
+    os.ndjson            runner       one line per second, from server ready until it stops
+    control.ndjson       runner       every control message sent and received
+    correctness.json     verifier     S3 and S8 only
+    summary.json         report tool
+    runner.log           runner       why the run was aborted; only the line for loadgen ending early has a fixed format, see section 7 of PROTOCOL.md
+    gc.log, recording.jfr, server.log, config/   raw data; their format is outside the contract
 ```
 
-`scenario.json` 是「已解析」的情境檔：`params` 已經套用這一對的 variant，`variants` 固定是 `[{}]`，其餘照原檔。`steps` 保持原順序；實際順序由 `step` 指令的 `scenarioStep` 決定。
+`scenario.json` is the resolved scenario file: `params` already has this pair's variant applied, `variants` is always `[{}]`, and everything else matches the original file. `steps` keeps its original order; the actual order is decided by `scenarioStep` in the `step` command.
 
-共同規則：
+Common rules:
 
-- UTF-8、沒有 BOM、換行用 LF。NDJSON 每行一個 JSON，最後一行也要有換行。
-- 不允許 `NaN`、`Infinity`。沒有資料就填 `null`，不可以填 0 或 20 代替。
-- 所有物件都不接受未定義的欄位。
-- `*.json` 先寫暫存檔再改名，讀的人不會看到寫一半的檔案。
-- `failed` 的 run 可能留下被截斷的最後一行，只有這種情況可以略過該行。`--run-dir` 仍會回報它。
-- 不記錄電腦名稱、使用者名稱與使用者目錄。`jvm.args` 裡的本機路徑要換成 `<HOME>` 或 `<RUN_DIR>`。
+- UTF-8, no BOM, LF line endings. NDJSON has one JSON value per line, and the last line must also end with a newline.
+- `NaN` and `Infinity` are not allowed. Use `null` when there is no data; do not substitute 0 or 20.
+- No object accepts undefined fields.
+- A `*.json` file is written to a temporary file first and then renamed, so readers never see a half-written file.
+- A `failed` run may leave a truncated last line. Only in this case may that line be skipped. `--run-dir` still reports it.
+- Do not record the computer name, user name or user directory. Local paths in `jvm.args` must be replaced with `<HOME>` or `<RUN_DIR>`.
 
-## 時間
+## Time
 
-- `t0UnixMs` 是 runner 在啟動伺服器前決定的 Unix 毫秒時間，傳給每個元件，並等於 `run.json` 的 `startedAtUtc`。
-- 所有 `t` 都是相對於 `t0UnixMs` 的整數毫秒。
-- 每個元件啟動時用系統時鐘算一次差值，之後只用單調時鐘（例如 `System.nanoTime()`）往前推，避免系統校時造成跳動。
+- `t0UnixMs` is a Unix time in milliseconds that the runner chooses before starting the server. It is passed to every component and equals `startedAtUtc` in `run.json`.
+- Every `t` is an integer number of milliseconds relative to `t0UnixMs`.
+- At startup, each component computes the offset once from the system clock and afterwards advances only with a monotonic clock (for example `System.nanoTime()`), so that system time corrections cannot cause jumps.
 
-## 開跑前的檢查
+## Checks before a run
 
-runner 在啟動伺服器前檢查下列項目，任何一項不符合就不執行，並印出原因：
+Before starting the server, the runner checks the items below. If any of them fails, it does not run and prints the reason:
 
-- 情境檔符合 schema 與跨欄位規則 `C01`～`C07`。每個 variant 都要套用後再檢查，訊息會寫出是哪一條規則。
-- 每個 arm 的 `server.properties` 符合要求（監聽位址、線上模式、壓縮、世界類型、視距與模擬距離等）。Paper、Folia、Canvas 與 Endrod 都要設定 `sync-chunk-writes=false`，並在 `paper-global.yml` 把 `spark.enabled` 設為 `false`。
-- region tick 執行緒數與 `tickThreads` 相同。
+- The scenario file satisfies the schema and the cross-field rules `C01`–`C07`. Each variant is checked after it is applied, and the message names the rule.
+- Each arm's `server.properties` meets the requirements (listen address, online mode, compression, world type, view distance and simulation distance, and so on). Paper, Folia, Canvas and Endrod must all set `sync-chunk-writes=false`, and set `spark.enabled` to `false` in `paper-global.yml`.
+- The number of region tick threads equals `tickThreads`.
 
-[SCENARIOS.md](SCENARIOS.md) 第 1 節的其他設定（漏斗、activation range、碰撞、延遲卸載）runner 不檢查，要自己確認每個 arm 相同。
+The runner does not check the other settings in section 1 of [SCENARIOS.md](SCENARIOS.md) (hoppers, activation range, collisions, delayed unloading). You have to confirm yourself that they are the same for every arm.
 
-## 執行測試
+## Running the tests
 
-需要 Python 3.12 以上與 `jsonschema`。在專案根目錄執行：
+You need Python 3.12 or newer and `jsonschema`. Run these from the project root:
 
 ```text
 uv pip install --python .venv/Scripts/python.exe jsonschema
 .venv/Scripts/python.exe benchmark/contract/validate.py
 ```
 
-檢查自己元件的輸出：
+To check your own component's output:
 
 ```text
-.venv/Scripts/python.exe benchmark/contract/validate.py --run-dir <run 目錄>
-.venv/Scripts/python.exe benchmark/contract/validate.py --scenario <情境檔>
+.venv/Scripts/python.exe benchmark/contract/validate.py --run-dir <run directory>
+.venv/Scripts/python.exe benchmark/contract/validate.py --scenario <scenario file>
 .venv/Scripts/python.exe benchmark/contract/validate.py --comparison <comparison.json>
 ```
 
-通過時結束代碼是 0，有問題是 1。其他語言的元件可以直接用 `examples/` 與 `metrics-cases/` 當測試資料。schema 的 `$id` 使用不存在的網域 `endrod.invalid`，驗證器要從 `schemas/` 載入，不要連網。
+The exit code is 0 when everything passes and 1 when there is a problem. Components written in other languages can use `examples/` and `metrics-cases/` directly as test data. The `$id` of each schema uses the domain `endrod.invalid`, which does not exist. A validator must load schemas from `schemas/` and must not go to the network.
 
-## 版本規則
+## Versioning rules
 
-契約凍結後：
+Once the contract is frozen:
 
-| 變動 | 要做的事 |
+| Change | What to do |
 | --- | --- |
-| 新增、移除、改名欄位，改變型別、單位、enum 或意義 | `schemaVersion` 加 1 |
-| 改變指令、事件、狀態機或逾時 | `schemaVersion` 加 1 |
-| 改變指標公式或合格條件 | `schemaVersion` 加 1 |
-| 改變情境的布置、參數預設值、steps、安定或量測時間 | 該情境的 `version` 加 1 |
-| 啟用保留的情境（`S1a`、`S3b`、`S4`～`S7`） | `schemaVersion` 加 1，新情境從 `version` 1 開始 |
-| 只改文字說明，或增加不改變規則的範例 | 不用改版本 |
+| Adding, removing or renaming a field, or changing a type, unit, enum or meaning | Add 1 to `schemaVersion` |
+| Changing a command, event, state machine or timeout | Add 1 to `schemaVersion` |
+| Changing a metric formula or a qualifying condition | Add 1 to `schemaVersion` |
+| Changing a scenario's layout, parameter defaults, steps, or settle or measure time | Add 1 to that scenario's `version` |
+| Enabling a reserved scenario (`S1a`, `S3b`, `S4`–`S7`) | Add 1 to `schemaVersion`; the new scenario starts at `version` 1 |
+| Changing only explanatory text, or adding examples that do not change the rules | No version change needed |
 
-- `schemaVersion` 或 `scenario.version` 不同的結果不可以放在一起比較。
-- 用命令列臨時改參數也算不同情境：`scenario.params` 不同的 run 不可以合併。
-- 每次變動都要同時更新 schema、文件、範例與測試。
+- Results with a different `schemaVersion` or `scenario.version` must not be compared with each other.
+- Overriding parameters on the command line also makes it a different scenario: runs with different `scenario.params` must not be merged.
+- Every change must update the schemas, documents, examples and tests together.
 
-## 設計取捨
+## Design trade-offs
 
-| 決定 | 理由 |
+| Decision | Reason |
 | --- | --- |
-| run 裡再分 step，`summary.json` 依 step 記錄 | 負載階梯與距離階梯都在同一次啟動內完成，一個 run 只有一組指標放不下 |
-| `t` 與量測窗口由 runner 統一指定 | 外掛、loadgen 與系統取樣是不同程序，各自起算就無法對齊同一格 |
-| 兩個外掛用不同的 console 指令 | 兩個外掛不能註冊同一個指令，也不能互相呼叫 |
-| 指令一律是帶 `seq` 的單一 JSON | 一種解析方式，而且能分辨回覆屬於哪個指令。長參數改放 `scenario.json` |
-| `regions.ndjson` 保存每個 tick 的耗時 `msptSamples` | 各格的 P95 不能合併成整段的 P95／P99 |
-| `isNew` 搭配 `isGone` 與實際 `seconds` | region 可能只存在半格，固定用 5 秒去除會得到錯誤的 TPS |
-| 用 `regionsCreated`／`regionsGone`，不叫合併、分割次數 | 定時快照只看得出出現與消失。合併與分割改用玩家是否同 region 判斷 |
-| S1b 用兩組玩家，分成靠近與遠離兩個方向 | 直接量到合併與分開的距離。分開的條件通常比較嚴，兩個方向的答案可能不同 |
-| 生物負載用屍殼，不用殭屍；所有測試生物無敵 | 殭屍白天會燃燒，也會感染村民，實體數無法維持固定 |
-| 紅石與漏斗結果存成 `rigs.ndjson`，並檢查裝置是否停住 | 裝置完全停住時計數 0、tick 0，只比對比例會誤判為正確 |
-| 新增 `manifest.json`、`correctness.json` | 布置端與檢查端需要共同的清單格式 |
-| 開始前檢查與量測後檢查分開，安定之後才檢查 | region 要等區塊卸載後才會穩定，太早檢查會誤判 |
-| `failed` 優先於 `invalid` | 伺服器當機不能因為同時有背景負載就被當成無效而消失 |
+| A run is divided into steps, and `summary.json` records results per step | The load ladder and the distance ladder both finish within a single server start, and one set of metrics per run cannot hold them |
+| The runner sets `t` and the measure window for everyone | The plugins, loadgen and system sampling are separate processes; if each started its own clock, their buckets could not be aligned |
+| The two plugins use different console commands | Two plugins cannot register the same command, and they cannot call each other |
+| Every command is a single JSON value carrying `seq` | There is only one way to parse it, and each reply can be matched to its command. Long parameters go in `scenario.json` instead |
+| `regions.ndjson` stores the duration of every tick in `msptSamples` | Per-bucket P95 values cannot be combined into a P95 or P99 for the whole window |
+| `isNew` is paired with `isGone` and the actual `seconds` | A region may exist for only half a bucket, and always dividing by 5 seconds would give a wrong TPS |
+| The fields are `regionsCreated` and `regionsGone`, not merge and split counts | Periodic snapshots can only see regions appear and disappear. Merges and splits are instead determined by whether players share a region |
+| S1b uses two groups of players and tests both directions, approaching and moving apart | It measures the merge and separation distances directly. The condition for separating is usually stricter, so the two directions may give different answers |
+| The mob load uses husks, not zombies, and all test mobs are invulnerable | Zombies burn in daylight and also infect villagers, so the entity count could not stay fixed |
+| Redstone and hopper results are stored in `rigs.ndjson`, and the rigs are checked for stalling | A completely stalled rig has a count of 0 and 0 ticks; comparing the ratio alone would wrongly call it correct |
+| Added `manifest.json` and `correctness.json` | The side that sets up and the side that checks need a shared list format |
+| Checks before the start and checks after measuring are separate, and checking happens only after settling | Regions become stable only after chunks have unloaded, so checking too early would give a wrong verdict |
+| `failed` takes precedence over `invalid` | A server crash must not disappear as "invalid" just because there was also background load at the same time |
 
-## 還沒校正的初始值
+## Initial values not yet calibrated
 
-以下數字是估計，要先用同一個版本比較自己（`aa`）與單一 bot 測試校正；改動時依版本規則處理：
+The numbers below are estimates. Calibrate them first by comparing a version against itself (`aa`) and with single-bot tests. Follow the versioning rules when you change them:
 
-- S3 的 `machineEntityCount`（目前 10000，`machineCalibrated` 為 `false`）。目標是讓機器區在基底伺服器上單獨跑約 8～10 TPS。校正前不可以執行 `full`。
-- 安定條件、各種逾時與環境有效性門檻。
-- S8 的合併與分割節奏，以及 `minMerges`、`minSplits`。
+- `machineEntityCount` in S3 (currently 10000, with `machineCalibrated` set to `false`). The goal is for the machine area, running alone on the baseline server, to reach about 8–10 TPS. `full` must not be run before calibration.
+- The settle conditions, the various timeouts and the environment validity thresholds.
+- The merge and split rhythm of S8, and `minMerges` and `minSplits`.

@@ -1,135 +1,137 @@
-# 情境定義
+# Scenario definitions
 
-每個情境的參數檔是 `scenarios/<id>.default.json`，格式見 `schemas/scenario-<id>.schema.json`。保留但還沒定義的代號：`S1a`、`S3b`、`S4`、`S5`、`S6`、`S7`。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](SCENARIOS.zh-TW.md)
 
-## 1. 共同規則
+The parameter file of each scenario is `scenarios/<id>.default.json`; its format is in `schemas/scenario-<id>.schema.json`. Ids that are reserved but not yet defined: `S1a`, `S3b`, `S4`, `S5`, `S6`, `S7`.
 
-### 距離設定
+## 1. Common rules
 
-| `profile` | 視距 | 模擬距離 | 用途 |
+### Distance settings
+
+| `profile` | View distance | Simulation distance | Purpose |
 | --- | --- | --- | --- |
-| `D7-4` | 7 | 4 | 主要設定，所有情境都要跑 |
-| `D7-3` | 7 | 3 | 觀察模擬距離的影響。S2、S3 要把 `spreadChunks` 改為 7，S3、S8 要把 `towardOtherChunks` 改為 2 |
-| `D10-4` | 10 | 4 | 觀察視距的影響 |
+| `D7-4` | 7 | 4 | Main setting; every scenario must run it |
+| `D7-3` | 7 | 3 | To observe the effect of simulation distance. S2 and S3 must change `spreadChunks` to 7, and S3 and S8 must change `towardOtherChunks` to 2 |
+| `D10-4` | 10 | 4 | To observe the effect of view distance |
 
-伺服器的 view distance、simulation distance 與 bot 送出的 view distance 都要等於這裡的值。
+The server's view distance and simulation distance, and the view distance sent by the bots, must all equal the values here.
 
-### 座標
+### Coordinates
 
-- 世界是原版預設的超平坦地形，草地在 y = −61，不生成結構；不符合時 `build` 失敗。兩組玩家沿 X 軸配置。第一組玩家的中心區塊是 `(offsetChunks, 0)`，第二組是 `(offsetChunks + 距離, 0)`。「距離」依情境取 `separationChunks` 或 `controlSeparationChunks`。
-- `offsetChunks` 改變玩家相對於 16 區塊格線的位置。同樣的距離在不同位移下可能得到不同結果，所以要分開測。
-- 組內第 i 位玩家站在中心區塊內的 `x = 區塊起點 + 4 + 2 × (i mod 4)`、`z = 區塊起點 + 4 + 2 × ⌊i ÷ 4⌋`，站在地面上。
-- 玩家依 `groups` 的順序連續編號。例如 S3 的 `machine` 是 `b0000`～`b0003`，`neighbor` 是 `b0004`～`b0011`。
+- The world is the vanilla default superflat terrain, with grass at y = −61 and no generated structures; `build` fails if this is not the case. The two player groups are placed along the X axis. The center chunk of the first group is `(offsetChunks, 0)`, and that of the second is `(offsetChunks + distance, 0)`. The distance is `separationChunks` or `controlSeparationChunks`, depending on the scenario.
+- `offsetChunks` changes where the players are relative to the 16-chunk grid lines. The same distance can give different results at different offsets, so they are tested separately.
+- Player i of a group stands within the center chunk at `x = chunk start + 4 + 2 × (i mod 4)`, `z = chunk start + 4 + 2 × ⌊i ÷ 4⌋`, on the ground.
+- Players are numbered consecutively in the order of `groups`. For example, `machine` in S3 is `b0000`–`b0003` and `neighbor` is `b0004`–`b0011`.
 
-### 世界與玩家
+### World and players
 
-- 時間、天氣固定；停用自然生成、隨機 tick、生物破壞方塊與火勢蔓延。
-- `bench-scenario` 取消所有不是自己觸發的生物生成，也取消掉落物消失。
-- 測試生物設為 persistent 且無敵，不會消失、死亡或繁殖，保留 AI。
-- 玩家無敵。`creative` 用來避免生物追擊玩家；S8 使用 `survival`，因為 `creative` 背包滿時撿起的物品會消失。
-- `seed` 決定生物的初始位置與順序。伺服器內部的亂數不受控制，所以只有起點可以重現。
+- Time and weather are fixed; natural spawning, random ticks, block destruction by mobs and fire spread are disabled.
+- `bench-scenario` cancels every mob spawn it did not trigger itself, and also cancels item despawning.
+- Test mobs are persistent and invulnerable; they do not despawn, die or breed, and they keep their AI.
+- Players are invulnerable. `creative` is used to keep mobs from chasing players; S8 uses `survival`, because in `creative` an item picked up with a full inventory disappears.
+- `seed` decides the initial positions and order of the mobs. The server's internal randomness is not controlled, so only the starting point can be reproduced.
 
-### 生物數量分配
+### Distributing mob counts
 
-`entityMix` 的每一種先取 `⌊總數 × weightPct ÷ 100⌋`，剩下的全部加到第一種。生物均勻分散在以該組為中心、邊長 `spreadChunks` 的正方形區塊範圍，外圍有生物無法越過的牆。
+Each kind in `entityMix` first takes `⌊total × weightPct ÷ 100⌋`, and the remainder all goes to the first kind. Mobs are spread evenly over a square of chunks centered on the group with side length `spreadChunks`, surrounded by a wall that mobs cannot get over.
 
-`villagersPerPoiSet` 為 n 時，每 n 名村民放一組床與工作站，除不盡時無條件進位；0 代表不放。黃金世界依所有 step 中最大的村民數放置。
+When `villagersPerPoiSet` is n, one set of bed and workstation is placed for every n villagers, rounding up; 0 means none are placed. The golden world places them according to the largest villager count of all steps.
 
-### 伺服器設定
+### Server settings
 
-所有 arm 必須明確寫出相同的值，不靠各伺服器的預設：
+All arms must write out the same values explicitly and must not rely on each server's defaults:
 
-| 設定 | 值 |
+| Setting | Value |
 | --- | --- |
-| `online-mode`／監聽位址 | `false`／只綁 `127.0.0.1` |
+| `online-mode` / listen address | `false` / bound only to `127.0.0.1` |
 | `network-compression-threshold` | `-1` |
-| `sync-chunk-writes` | `false`。同步寫入會讓硬碟速度影響結果，停服也可能超過時限 |
-| 內建的 spark：`paper-global.yml` 的 `spark.enabled` | `false`。它會在背景取樣，各伺服器的支援程度也不同 |
-| 漏斗搬運間隔／每次數量 | 8 tick／1 個 |
-| 漏斗移動事件 | 開啟 |
-| `entity-activation-range` 的 animals、monsters、villagers | 32 |
-| `entity-activation-range` 的 misc | 16 |
+| `sync-chunk-writes` | `false`. Synchronous writes let disk speed affect the results, and stopping the server may also exceed the time limit |
+| Built-in spark: `spark.enabled` in `paper-global.yml` | `false`. It samples in the background, and each server supports it to a different degree |
+| Hopper transfer interval / amount per transfer | 8 ticks / 1 item |
+| Hopper move events | Enabled |
+| `entity-activation-range` for animals, monsters, villagers | 32 |
+| `entity-activation-range` for misc | 16 |
 | `max-entity-collisions` | 8 |
-| 玩家區塊延遲卸載 | 10 秒 |
-| 擠壓傷害上限 | `maxEntityCramming`；S1b、S8 為 0 |
+| Delayed unloading of player chunks | 10 s |
+| Entity cramming limit | `maxEntityCramming`; 0 for S1b and S8 |
 
-`paper-global.yml` 沒有設定 `spark.enabled` 時，視為沒有關閉。runner 在啟動前檢查 `sync-chunk-writes` 與 `spark.enabled`，不符合就不執行。
+If `paper-global.yml` does not set `spark.enabled`, spark is treated as not disabled. The runner checks `sync-chunk-writes` and `spark.enabled` before starting and does not run if they do not meet the requirement.
 
-region tick 執行緒數記在 `run.json` 的 `server.tickThreads`，必須明確設定，不使用自動值。
+The number of region tick threads is recorded in `server.tickThreads` in `run.json`; it must be set explicitly, not left on automatic.
 
-### 檢查項目
+### Check items
 
-| 名稱 | `expected`／`actual` | 量測前 | 量測後 |
+| Name | `expected` / `actual` | Before measuring | After measuring |
 | --- | --- | --- | --- |
-| `structure_hash` | 雜湊字串 | 全部 | — |
-| `player_count` | 人數 | 全部 | 全部 |
-| `positions` | 離預定位置 2 格以內的人數。移動方式是 `square` 時，以方形路徑上最近的一點為準 | 全部 | — |
-| `entity_count` | 生物數。S2、S3 容許 `entityCountTolerance` 的比例誤差，S8 必須相等 | S2、S3、S8 | S2、S3 |
-| `groups_separate` | `true`／兩組是否分屬不同 region | S2、S8 | — |
-| `rigs_running` | 裝置數／已經開始運作的裝置數 | S3、S8 | — |
+| `structure_hash` | Hash string | All | — |
+| `player_count` | Number of players | All | All |
+| `positions` | Number of players within 2 blocks of their intended position. When the movement mode is `square`, the nearest point on the square path is used | All | — |
+| `entity_count` | Number of mobs. S2 and S3 allow a relative error of `entityCountTolerance`; S8 requires equality | S2, S3, S8 | S2, S3 |
+| `groups_separate` | `true` / whether the two groups are in different regions | S2, S8 | — |
+| `rigs_running` | Number of rigs / number of rigs that have started running | S3, S8 | — |
 
-沒有 region 的伺服器，`groups_separate` 的 `pass` 填 `null`。S8 量測後不檢查生物數，數量不符要由 verifier 判為失敗，不能變成無效。
+On a server without regions, the `pass` of `groups_separate` is `null`. S8 does not check the mob count after measuring: a wrong count must be judged a failure by the verifier and must not turn into an invalid run.
 
-## 2. S1b：最短分離距離
+## 2. S1b: minimum separation distance
 
-**目的**：兩組玩家相隔多遠時分屬不同 region。
+**Goal**: how far apart two groups of players have to be before they are in different regions.
 
-- 兩組各 4 人站著不動，每組周圍 5×5 區塊內有 `entitiesPerGroup` 隻生物，沒有圍牆。
-- `groupA` 固定，每個 step 傳送 `groupB`；`groupB` 的生物移除後在新位置重新生成。
-- 先執行 `approach`（由遠到近，找合併距離），再執行 `retreat`（由近到遠，找分開距離）。`retreat` 的起點是 `approach` 的最後一個 step。
-- `variants` 提供三種 `offsetChunks`。不同位移的結果分開報告，不取平均。
+- Two groups of 4 players stand still. Each group has `entitiesPerGroup` mobs within the 5×5 chunks around it, with no wall.
+- `groupA` stays fixed and each step teleports `groupB`; the mobs of `groupB` are removed and spawned again at the new position.
+- `approach` runs first (from far to near, to find the merge distance), then `retreat` (from near to far, to find the separation distance). `retreat` starts from the last step of `approach`.
+- `variants` provides three values of `offsetChunks`. Results for different offsets are reported separately, not averaged.
 
-**結果**：`derived.separation`。最遠的距離仍然合併時，結果是 `null`，代表階梯範圍不夠，不代表 0。
+**Result**: `derived.separation`. When the groups are still merged at the farthest distance, the result is `null`, which means the ladder does not reach far enough, not 0.
 
-這個情境只回答切區距離，不能拿來宣稱 TPS 改善。
+This scenario answers only the region separation distance and cannot be used to claim a TPS improvement.
 
-## 3. S2：單一熱點
+## 3. S2: single hotspot
 
-**目的**：大量生物集中時，同一個 region 能承受多少，以及遠處玩家是否受影響。
+**Goal**: how much one region can take when many mobs are concentrated, and whether distant players are affected.
 
-- `hotspot` 4 人站在生物群中央；`control` 4 人在 `controlSeparationChunks` 之外，周圍沒有生物。
-- 每個 step 把生物補到 `entityCount`，已經存在的生物保留。
-- 不要求 `hotspot` 只對應一個 region：把熱點拆開平行處理也是合理的改進。
+- The 4 `hotspot` players stand in the middle of the mob crowd; the 4 `control` players are `controlSeparationChunks` away, with no mobs around.
+- Each step tops up the mobs to `entityCount`, keeping those that already exist.
+- `hotspot` is not required to correspond to a single region: splitting the hotspot to process it in parallel is also a reasonable improvement.
 
-**結果**：`derived.maxEntityCount`，以及各 step 的 `groups.hotspot`、`groups.control`。
+**Result**: `derived.maxEntityCount`, plus `groups.hotspot` and `groups.control` of each step.
 
-正式比較（`full`）時，把 `steps` 縮成事先選定的一級，`measureSeconds` 改為 300。這是不同的參數組，不可以和階梯測試的結果合併。
+For a formal comparison (`full`), reduce `steps` to one level chosen in advance and change `measureSeconds` to 300. This is a different parameter set and must not be merged with the results of the ladder test.
 
-## 4. S3：鄰居干擾
+## 4. S3: neighbor interference
 
-**目的**：高負載機器旁的普通玩家要離多遠才能維持全速，而且附近的裝置仍然正確運作。
+**Goal**: how far from a heavily loaded machine an ordinary player has to be to stay at full speed, with nearby rigs still working correctly.
 
-- `machine` 4 人站在 `machineEntityCount` 隻生物中央，布置與 S2 的熱點相同；`neighbor` 8 人站在 `separationChunks` 之外，周圍沒有生物。
-- 機器不動，每個 step 傳送 `neighbor`。
-- `stepOrder` 是 `shuffled`：runner 用 `comparison.seed` 打亂一次，寫進 `comparison.stepOrder`，所有 run 共用。打亂的方法不限，以寫下的順序為準。
-- 兩組各有一套計數裝置（第 6 節）。黃金世界包含所有距離需要的裝置，只計算目前 step 的那一套。
+- The 4 `machine` players stand in the middle of `machineEntityCount` mobs, laid out like the S2 hotspot; the 8 `neighbor` players stand `separationChunks` away, with no mobs around.
+- The machine does not move, and each step teleports `neighbor`.
+- `stepOrder` is `shuffled`: the runner shuffles once with `comparison.seed`, writes the result to `comparison.stepOrder`, and all runs share it. Any shuffling method is allowed; the written order is what counts.
+- Each of the two groups has its own set of counting rigs (section 6). The golden world contains the rigs needed for all distances, and only the set for the current step is counted.
 
-**結果**：`derived.fullSpeedDistanceChunks`。TPS 達標但計數錯誤的距離不算通過。沒有 region 的伺服器通常是 `null`。
+**Result**: `derived.fullSpeedDistanceChunks`. A distance that meets the TPS target but has a wrong count does not pass. On a server without regions it is usually `null`.
 
-## 5. S8：正確性
+## 5. S8: correctness
 
-**目的**：強制合併與分割之後，物品、生物與紅石時序仍然正確。只判定通過或失敗，不比快慢。
+**Goal**: items, mobs and redstone timing remain correct after forced merges and splits. It only judges pass or fail, not speed.
 
-- `siteA`、`siteB` 各 4 人，相隔 `separationChunks`，整段時間站著不動。兩地各有一套計數裝置與 `trackedMobs.perSite` 隻生物，生物用圍牆限制在 5×5 區塊內。
-- `shuttle` 的第 i 人輪流出現在兩個位置：分開階段站在 `siteA` 中心；橋接階段傳送到 `siteA` 往 `siteB` 方向 `bridgeOffsetsChunks[i]` 個區塊處，讓兩地合併。
-- 從 `measureStartT` 開始，重複「分開 `apartSeconds` 秒 → 橋接 `bridgeSeconds` 秒」，直到窗口結束。
-- 每位 `shuttle` 一開始有 `stacksPerPlayer` 疊 `itemDrop.item`，每疊 `stackCount` 個。每 `everySeconds` 秒丟出一整疊，之後自然撿回。`shuttle` 在分開階段會和 `siteA` 的玩家站在一起，所以丟出的物品只有原主人能撿。身上沒有物品時略過。
-- 傳送由外掛執行，不靠 bot 走路。
-- 量測後停止丟物品，再正常停服。
+- `siteA` and `siteB` have 4 players each, `separationChunks` apart, standing still the whole time. Each site has one set of counting rigs and `trackedMobs.perSite` mobs, confined by a wall to 5×5 chunks.
+- Player i of `shuttle` alternates between two positions: in the apart phase they stand at the center of `siteA`; in the bridging phase they are teleported `bridgeOffsetsChunks[i]` chunks from `siteA` toward `siteB`, which makes the two sites merge.
+- Starting at `measureStartT`, "apart for `apartSeconds` seconds → bridging for `bridgeSeconds` seconds" repeats until the window ends.
+- Each `shuttle` player starts with `stacksPerPlayer` stacks of `itemDrop.item`, with `stackCount` items per stack. Every `everySeconds` seconds they drop a whole stack, and then pick it up again naturally. In the apart phase `shuttle` players stand together with the `siteA` players, so a dropped item can be picked up only by its owner. A player with no items is skipped.
+- The plugin performs the teleports; they do not rely on bots walking.
+- After measuring, item dropping stops and the server is then stopped normally.
 
-**`manifest.json`**：在 `step_ready` 之前寫入。`trackedItems` 是外掛放進世界的總數：漏斗物品 = 裝置數 × `hopperItemsPerRig`，丟撿物品 = `shuttle` 人數 × `stacksPerPlayer` × `stackCount`。世界其他地方不可以有這兩種物品。`trackedEntities` 列出每隻生物的 UUID，不含玩家與掉落物。
+**`manifest.json`**: written before `step_ready`. `trackedItems` is the total number the plugin put into the world: hopper items = number of rigs × `hopperItemsPerRig`, and dropped-and-picked-up items = number of `shuttle` players × `stacksPerPlayer` × `stackCount`. These two kinds of items must not exist anywhere else in the world. `trackedEntities` lists the UUID of every mob, excluding players and dropped items.
 
-**verifier**：伺服器正常停止後離線掃描存檔，不使用線上計數。判定方式見 [METRICS.md](METRICS.md) 第 6 節。
+**verifier**: scans the save files offline after the server has stopped normally, and does not use counts taken while it was running. For how it judges, see section 6 of [METRICS.md](METRICS.md).
 
-## 6. 計數裝置
+## 6. Counting rigs
 
-`rigs` 的每一套包含 `clocksPerSite` 個時鐘與 `hoppersPerSite` 個漏斗迴圈。
+Each set in `rigs` contains `clocksPerSite` clocks and `hoppersPerSite` hopper loops.
 
-- **位置**：該組中心往另一組方向 `towardOtherChunks` 個區塊，放在同一個區塊內，高度比地面高 `offsetYBlocks` 格，生物碰不到。用意是放在面向另一組、但仍在模擬距離內的地方。
-- **時鐘**：每 `clockPeriodTicks` 個 tick 剛好產生一次上升緣。建議用中繼器迴圈。`count` 是指定輸出點由沒有訊號變成有訊號的次數。
-- **漏斗迴圈**：兩個漏斗互相面對，物品在兩者之間來回，不會搬完。開始時放入 `hopperItemsPerRig` 個 `hopperItem`；兩個漏斗共 10 格，要留 1 格空位才搬得動，所以上限是 9 疊（一疊 64 個時是 576 個）。`count` 是其中一個指定漏斗搬出的物品數，正常時每 8 tick 搬 1 個。
-- **`ticks`**：在裝置所在位置以 region 排程每 tick 加 1。region 合併或分割後必須繼續累加，不可以歸零。
-- 計數從第一個 `t ≥ measureStartT` 的 tick 開始，到第一個 `t ≥` 窗口結束的 tick 為止。
-- `rigId` 是 `<種類>-<組名>-<兩位數編號>`，例如 `clock-siteA-03`。每個 step 每個裝置寫一行，沒有動也要寫。
+- **Position**: `towardOtherChunks` chunks from the group's center toward the other group, all within the same chunk, `offsetYBlocks` blocks above the ground where mobs cannot reach. The intent is to place them facing the other group while still within simulation distance.
+- **Clock**: produces exactly one rising edge every `clockPeriodTicks` ticks. A repeater loop is recommended. `count` is the number of times a designated output point goes from unpowered to powered.
+- **Hopper loop**: two hoppers facing each other, with items going back and forth between them and never running out. At the start, `hopperItemsPerRig` of `hopperItem` are put in; the two hoppers have 10 slots in total, and 1 slot must be left empty for items to move, so the limit is 9 stacks (576 items when a stack holds 64). `count` is the number of items moved out of one designated hopper, normally 1 every 8 ticks.
+- **`ticks`**: incremented by 1 every tick by a region scheduler at the rig's location. It must keep accumulating after regions merge or split, and must not be reset to zero.
+- Counting starts at the first tick with `t ≥ measureStartT` and ends at the first tick with `t ≥` the window end.
+- `rigId` is `<kind>-<group name>-<two-digit number>`, for example `clock-siteA-03`. One line is written per rig per step, even if it did not move.
 
-情境外掛必須先在沒有 region 的伺服器上通過這些計數。那裡就不通過時，錯在裝置，不在受測伺服器。
+The scenario plugin must first pass these counts on a server without regions. If it does not pass there, the fault is in the rig, not in the server under test.

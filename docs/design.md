@@ -1,341 +1,345 @@
-# Endrod 核心設計
+# Endrod core design
 
-Endrod 是單一程序、多核心的 Minecraft Java 版伺服器，以 Folia 26.3 為基底，用 patch 疊加修改。本文說明核心怎麼運作、哪些條件不能破壞，以及和 Paper 不同的地方。階段、分工與驗收方式在 [plan.md](plan.md)。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](design.zh-TW.md)
 
-標示「待驗證」的數值或做法還沒有在真正的伺服器上量過。
+Endrod is a single-process, multi-core Minecraft Java Edition server. It is based on Folia 26.3, with its changes applied on top as patches. This document explains how the core works, which conditions must never be broken, and where it differs from Paper. The phases, the division of work and the acceptance criteria are in [plan.md](plan.md).
 
-## 1. 要解決的問題
+The original ideas come from 廢土貓大 (LogoCat). [credits.md](credits.md) lists where each idea comes from and where this design takes a different approach.
 
-Folia 讓相距夠遠的玩家各自使用一條執行緒，但還有四個問題：
+Numbers and methods marked "not yet verified" have not been measured on a real server.
 
-| 問題 | 原因 | Endrod 的做法 |
+## 1. Problems to solve
+
+Folia gives players who are far enough apart a thread of their own, but four problems remain:
+
+| Problem | Cause | What Endrod does |
 | --- | --- | --- |
-| 玩家要離很遠才分得開 | 只用來準備地形的外圍區塊也算進區域 | 只有完整載入的區塊才影響切區（第 4 節） |
-| 一群人聚在一起時只能用一顆核心 | 一個區域從頭到尾同一條執行緒 | 唯讀的計算分給多條執行緒，再依序寫回（第 6 節） |
-| 沒有標示支援的外掛不能載入 | 外掛假設世界上只有一條主執行緒 | 外掛排隊執行，要跨區時暫停其他區域（第 8 節） |
-| 看不出誰在卡 | 指標以區域為單位，沒有依人數加權 | 以玩家實際得到的 tick 為主要指標（第 10 節） |
+| Players have to be very far apart before they separate | Outer chunks that only exist to prepare terrain also count as part of a region | Only fully loaded chunks affect how regions are split (section 4) |
+| A crowd in one place can only use one core | A region runs on the same thread from start to finish | Read-only calculations are shared among several threads, then written back in order (section 6) |
+| Plugins that do not declare support cannot be loaded | Plugins assume that the world has a single main thread | Plugins run in a queue, and the other regions pause when a plugin has to cross regions (section 8) |
+| You cannot tell who is lagging | Metrics are per region and not weighted by the number of players | The main metric is the ticks each player actually gets (section 10) |
 
-不做的事：跨伺服器分流、修改客戶端、宣稱和 Paper 的行為完全相同。
+Out of scope: splitting players across servers, modifying the client, and claiming that the behaviour is identical to Paper.
 
-## 2. 名詞
+## 2. Terms
 
-- **section**：切區用的方格，邊長是 2 的次方個區塊。不是 16 格高的區塊分段。
-- **區域（region）**：一組相連的 section。同一時間最多由一條執行緒執行。
-- **擁有**：執行緒正在執行某個區域，或持有獨占。只有擁有者可以讀寫區域內的世界狀態。
-- **工作單位**：一個實體、一個方塊實體、一個封包、一次排程 tick 這類不可分割的處理。兩個工作單位之間沒有做到一半的操作。
-- **緩衝**：區域內沒有完整載入區塊、只用來隔開鄰居的 section。
-- **持有者（holder）**：區塊系統裡代表一個區塊座標的物件，不代表區塊已經載入。
+- **Section**: a grid cell used for splitting regions. Its side length is a power of 2, in chunks. It is not the 16-block-high section of a chunk.
+- **Region**: a group of connected sections. At most one thread runs it at any time.
+- **Own**: a thread owns a region while it is running that region, or while it holds exclusive access. Only the owner may read or write the world state inside a region.
+- **Unit of work**: processing that cannot be divided, such as one entity, one block entity, one packet or one scheduled tick. Between two units of work, no operation is half done.
+- **Buffer**: sections in a region that contain no fully loaded chunk and only keep neighbours apart.
+- **Holder**: the object in the chunk system that stands for one chunk position. It does not mean that the chunk is loaded.
 
-## 3. 不變條件
+## 3. Invariants
 
-違反任何一條都是錯誤，不能用放寬檢查的方式繞過。
+Breaking any of these is a bug. It must not be worked around by relaxing a check.
 
-**區域**
+**Regions**
 
-- **R1** 一個區域同一時間最多有一個擁有者。
-- **R2** 讀寫世界狀態前一定檢查擁有權。
-- **R3** 每個完整載入的區塊，和它周圍緩衝距離內的 section 屬於同一個區域。
-- **R4** 執行中的區域不會被合併或分割。執行中只能在自己的緩衝內新增區塊。
-- **R5** 不計入切區的持有者不帶任何世界狀態：沒有 `LevelChunk`、實體、POI，也沒有等待執行的區域工作。
-- **R6** 同一個 section 的登記、取消登記與工作參照互斥，由票券鎖保證。
+- **R1** A region has at most one owner at any time.
+- **R2** Ownership is always checked before world state is read or written.
+- **R3** Every fully loaded chunk belongs to the same region as the sections within the buffer distance around it.
+- **R4** A running region is never merged or split. While it runs, it can only add chunks inside its own buffer.
+- **R5** Holders that do not count towards region splitting carry no world state: no `LevelChunk`, no entities, no POI, and no region tasks waiting to run.
+- **R6** Registering, unregistering and taking work references on the same section exclude each other. The ticket lock guarantees this.
 
-**區域內平行**
+**Parallel work inside a region**
 
-- **P1** 平行階段只讀不寫，期間區域執行緒也不寫入。
-- **P2** 寫回只由區域執行緒做，順序和原版的 tick 順序相同，寫回前重新確認前提仍成立。
-- **P3** 平行階段不觸發事件，也不呼叫外掛。
+- **P1** The parallel phase only reads and never writes. The region thread does not write during it either.
+- **P2** Only the region thread writes results back, in the same order as the vanilla tick. Before writing, it checks again that the preconditions still hold.
+- **P3** The parallel phase fires no events and calls no plugins.
 
-**外掛**
+**Plugins**
 
-- **T1** 沒有標示支援的外掛程式碼，只在持有權杖時執行。
-- **T2** 只有持有獨占的執行緒可以存取目前區域以外的世界。持有獨占時，其他區域都沒有在執行。
-- **T3** 其他執行緒的工作單位做到一半時，獨占者不可以碰它正在執行的區域，也不可以碰它在這個工作單位內改過的其他區域，要先讓對方做完。
-- **T4** 持有鎖時可以等待權杖，但互相等待必須偵測得到，並由其中一方讓行或丟例外解開。區塊系統的票券鎖與排程鎖查不到擁有者，持有時不可以等待權杖或獨占。
-- **T5** 用過獨占後，保留到目前的工作單位結束才歸還。這段期間，會丟例外的擁有權檢查可以取得任何區域；只回傳是或否的檢查，在回到核心程式碼之後只對目前區域成立，核心用它跳過不屬於自己的對象。
-- **T6** 事先要求獨占只影響外掛被插隊的頻率，不影響世界狀態的正確性。
+- **T1** Code of plugins that do not declare support only runs while holding the token.
+- **T2** Only the thread that holds exclusive access can access the world outside its current region. While exclusive access is held, no other region is running.
+- **T3** While another thread is in the middle of a unit of work, the holder of exclusive access must not touch the region that thread is running, or any other region that thread has changed within this unit of work. It has to let that thread finish first.
+- **T4** A thread may wait for the token while holding a lock, but mutual waiting must be detectable, and one side has to resolve it by yielding or throwing an exception. The owners of the chunk system's ticket lock and scheduling lock cannot be looked up, so a thread that holds one of them must not wait for the token or for exclusive access.
+- **T5** Once used, exclusive access is kept until the current unit of work ends. During this time, ownership checks that throw an exception can acquire any region. Once control is back in core code, checks that only return yes or no are true only for the current region. The core uses them to skip objects that are not its own.
+- **T6** Requesting exclusive access in advance only affects how often other handlers interrupt a plugin. It does not affect the correctness of world state.
 
-**取得順序**：權杖與獨占 → 票券鎖 → 排程鎖 → 切區鎖。不可以反向等待。
+**Order of acquisition**: token and exclusive access → ticket lock → scheduling lock → regionizer lock. Waiting in the opposite direction is not allowed.
 
-## 4. 區域切分
+## 4. Splitting the world into regions
 
-### 4.1 為什麼區域會過大
+### 4.1 Why regions become too large
 
-區塊系統為每位玩家建立的持有者遠多於玩家看得到的區塊。視距為 V 時，完整載入的半徑約 V+2，但票券等級會一路往外遞減到等級上限，外面還有約 11 圈持有者。這些外圈只是地形生成的相依資料，不會 tick，也不會送給玩家，卻同樣參與切區。
+The chunk system creates far more holders for each player than there are chunks the player can see. With a view distance of V, the fully loaded radius is about V+2, but ticket levels keep weakening outwards until they reach the level limit. That leaves about 11 more rings of holders outside. These outer rings are only dependencies for terrain generation. They do not tick and are not sent to players, but they take part in region splitting all the same.
 
-### 4.2 計入切區的條件
+### 4.2 What counts towards region splitting
 
-下列任一成立就計入，全部不成立才移除：
+A holder counts if any of the following is true. It is only removed when none of them is:
 
-1. 票券等級不高於完整載入的等級（33）。等級變更的當下就登記，不等區塊真的載入完，否則載入工作可能找不到區域。
-2. 持有者仍帶有 `LevelChunk`、已載入的實體或 POI。
-3. 有**工作參照**：排給這個區塊的區域工作，或需要這個位置一直有區域的功能。
+1. Its ticket level is no higher than the fully loaded level (33). It is registered at the moment the level changes, without waiting for the chunk to finish loading. Otherwise the loading tasks might not find a region.
+2. The holder still carries a `LevelChunk`, loaded entities or POI.
+3. It has a **work reference**: a region task queued for this chunk, or a feature that needs this position to always have a region.
 
-原本有好幾處靠最低等級的票券留住區域，例如工作佇列、外掛的區域排程、玩家斷線與傳送的過渡期。這些票券不再計入切區，全部要改成工作參照。漏掉任何一處，那份資料就會在分割時找不到歸屬。
+Several places used to keep regions alive with tickets of the lowest level, for example task queues, the region scheduler for plugins, and the transition while a player disconnects or teleports. These tickets no longer count towards region splitting, so all of these places have to use work references instead. If any one of them is missed, its data has nowhere to go when the region splits.
 
-玩家周圍固定持有一圈工作參照。區塊載入有速率限制，快速移動的玩家可能走到還沒計入切區的位置。
+Each player always has a ring of work references around them. Chunk loading is rate limited, so a fast player may reach a position that does not count towards region splitting yet.
 
-### 4.3 降級
+### 4.3 Downgrading
 
-區塊從完整載入降到外圈等級後，`LevelChunk` 與實體仍留在持有者內，方塊實體也還在區域的清單上。直接取消登記會讓區域遺失這些資料，並在下次分割時失敗；一直保留則會在玩家後方留下拖尾。
+After a chunk drops from fully loaded to an outer level, its `LevelChunk` and entities stay in the holder, and its block entities stay on the region's list. Unregistering it right away would make the region lose this data and fail at the next split. Keeping it forever would leave a trail behind players.
 
-由所屬區域依序處理：
+The owning region handles it in this order:
 
-1. 降級超過設定時間，而且沒有鄰居正在使用它時，持票券鎖與排程鎖取下資料。
-2. 不持鎖執行卸載與存檔，期間保持登記。
-3. 重新持鎖，**再檢查一次全部條件**，符合才取消登記，保留持有者。
+1. Once the chunk has been downgraded for longer than the configured time and no neighbour is using it, take the data out while holding the ticket lock and the scheduling lock.
+2. Unload and save without holding the locks. The chunk stays registered during this time.
+3. Take the locks again and **check all conditions once more**. Unregister only if they are met, and keep the holder.
 
-途中又升級時保持登記，由正常的載入流程接手。結果等同「從未載入過的外圈區塊」，這是伺服器剛啟動時本來就存在的狀態。
+If the chunk is upgraded again on the way, it stays registered and the normal loading process takes over. The result is the same as an outer chunk that was never loaded, a state that already exists when a server has just started.
 
-### 4.4 沒有區域的持有者
+### 4.4 Holders without a region
 
-票券過期、卸載與存檔原本都由所屬區域處理。外圈持有者的 section 若不屬於任何區域，由背景工作先**保留**這個 section 再處理：
+Ticket expiry, unloading and saving used to be handled by the owning region. If the section of an outer holder belongs to no region, a background task first **reserves** the section and then handles it:
 
-- 保留不會建立區域或鄰居，所以不會把兩側的區域接在一起。
-- 一次只保留一個 section，處理期間不可以等待磁碟。
-- 區域擴張到保留中的 section 時照常建立 section，但整個區域要等保留解除才能執行。解除時必須喚醒它。
+- Reserving creates no region and no neighbours, so it cannot connect the regions on either side.
+- Only one section is reserved at a time, and the task must not wait for the disk while handling it.
+- When a region expands into a reserved section, the section is created as usual, but the whole region can only run once the reservation is released. Releasing it must wake the region up.
 
-依 R5，背景工作只會碰到不帶世界狀態的持有者。
+Because of R5, the background task only ever touches holders without world state.
 
-### 4.5 緩衝與格線
+### 4.5 Buffer and grid
 
-緩衝要同時滿足兩件事：
+The buffer has to satisfy two things at once:
 
-- 正在 tick 的區塊往外 8 個區塊都由自己擁有。方塊更新（25 格）、碰撞（4 個區塊）、突襲（8 個區塊）等機制依賴這個距離。
-- 任兩個區域正在 tick 的區塊之間至少間隔 6 個區塊。模擬測試中，感知距離 48 格的一般機制在這個間隔下沒有越界。
+- A region owns everything within 8 chunks of each chunk that it ticks. Block updates (25 blocks), collisions (4 chunks), raids (8 chunks) and other mechanics depend on this distance.
+- The ticking chunks of any two regions are at least 6 chunks apart. In simulations, ordinary mechanics with a sensing range of 48 blocks did not cross the border at this distance.
 
-間隔取的是一個 tick 內影響範圍的上限，不看物體目前的速度：靜止的物體也可能在同一個 tick 內被推動。影響範圍互不重疊的兩個區域可以同時執行，各自的 tick 數也不需要同步。沒有距離上限的機制不能靠間隔保證，一律在邊界處理（第 5 節）。
+The gap is based on the furthest that anything can have an effect within one tick, not on the current speed of objects: an object at rest can also be pushed within the same tick. Two regions whose areas of influence do not overlap can run at the same time, and their tick counts do not have to be synchronised. Mechanics without a distance limit cannot be covered by a gap. They are always handled at the border (section 5).
 
-完整載入的範圍通常已比 tick 範圍大，所以完整載入範圍之外需要的額外緩衝比 Folia 的 8 個區塊小。緩衝依視距與模擬距離計算，也可以由設定指定；第一版先用保守值，量過後再縮小（待驗證）。設定值換算後不到 5 個區塊時會自動提高：碰撞檢查把 4 個區塊內的其他區域當成牆，移動時還要多看 1 個區塊。
+The fully loaded area is usually already larger than the ticking area, so the extra buffer outside it is smaller than Folia's 8 chunks. The buffer is calculated from the view distance and the simulation distance, and can also be set in the configuration. The first version uses a conservative value and will shrink it after measuring (not yet verified). A setting that works out to less than 5 chunks is raised automatically: collision checks treat other regions within 4 chunks as walls, and movement looks 1 chunk further.
 
-設視距 V、section 邊長 s、建立半徑 c、合併半徑 m（以 section 計），兩名靜止玩家分屬兩個區域的最短距離約為 `2(V+2) + 1 + (2c+m)·s` 個區塊。視距 7 時：
+With view distance V, section side s, creation radius c and merge radius m (both in sections), the shortest distance at which two players standing still belong to two regions is about `2(V+2) + 1 + (2c+m)·s` chunks. At view distance 7:
 
-| 設定 | 距離 |
+| Setting | Distance |
 | --- | --- |
-| Folia 預設（s=16、c=1、m=1，含外圈） | 約 89～104 個區塊 |
-| 只計完整載入，s=2、c=4、m=1 | 36～37 個區塊 |
-| 只計完整載入，s=2、c=1、m=1 | 24～25 個區塊 |
+| Folia's default (s=16, c=1, m=1, including the outer rings) | About 89–104 chunks |
+| Fully loaded chunks only, s=2, c=4, m=1 | 36–37 chunks |
+| Fully loaded chunks only, s=2, c=1, m=1 | 24–25 chunks |
 
-第二列是目前的預設值，在伺服器上量到 36～37 個區塊，關閉這項功能時是 91～98 個。第三列是分組器模擬的結果，還沒有在伺服器上驗證。因為格線對齊，保證不會合併的距離要再加 `s−1`。s 再縮小到 1 只會少 1～2 個區塊，section 數卻變成 3.6 倍，不值得。
+The second row is the current default. On a server we measured 36–37 chunks, and 91–98 with this feature turned off. The third row comes from a simulation of the regionizer and has not been verified on a server. Because of grid alignment, the distance at which regions are guaranteed not to merge is `s−1` larger. Shrinking s further to 1 would only save 1–2 chunks but need 3.6 times as many sections, which is not worth it.
 
-兩個區域的完整載入範圍不會重疊，玩家看得到的區塊與實體都在自己的區域內，不需要跨區顯示。
+The fully loaded areas of two regions never overlap. All chunks and entities a player can see are in that player's own region, so nothing has to be displayed across regions.
 
-### 4.6 合併與分割
+### 4.6 Merging and splitting
 
-- 分割檢查沿用 Folia 的時機：區域執行結束時。門檻改成只要有空的 section 就檢查。Folia 要等空 section 累積到六分之一，區域越大就越晚分開：模擬中 50 人的區域要到 121 個區塊才分得開，改掉後是 26 個。
-- 避免反覆分合的方法是延後卸下：區塊離開範圍後，玩家再多走 2 個區塊才卸下。視距 7 時，合併距離約 25 個區塊，分開距離約 30 個。
-- 分割時找不到歸屬的玩家、實體或排程，要記錄並移到任一個新區域，不可以讓整台伺服器停止。實體優先交給它登記的區塊所屬的區域，再由那個區域把座標拉回登記的區塊；排程由收到的區域送回原本的位置執行。
-- 互相乘坐的實體一定在同一個區域，其他程式才能直接讀寫自己實體的載具與乘客。會讓兩者分開的只有三個時機，都在當下處理：不在同一個區域的實體不能開始乘坐；載具或乘客已經在別的區域時，實體不能加入世界，並由對方所在的區域解除乘坐；分割時會落在不同區域的，先解除乘坐，乘客留在原地，不觸發下車事件。最後一種只會發生在外掛讓遠處的實體乘坐、位置還沒更新的那個 tick。
-- 合併時，兩邊可能都有同一個 section 的排程，要逐期限合併，不可以直接覆蓋。
-- 合併時，方塊與流體排程、實體與方塊實體的絕對期限都依兩邊的時間差平移，剩餘時間不變。
-- 用「目前時間除以週期」觸發的機制，相位要跟著區塊走，不能直接改用另一個區域的時間。否則反覆分合時，週期性工作可能長時間不觸發。
-- 實體與方塊實體在合併、分割後，仍照原本加入的先後執行。順序改變時，兩台漏斗礦車搶同一個物品、連續 TNT 的推力都會得到不同結果。
-- 不用物體的速度決定要不要合併。速度看不到同一個 tick 內才被加速的物體，也看不到不靠移動傳遞的更新；而且依最大速度往四面八方擴張，會合併許多物體根本不會經過的區域。
+- Split checks keep Folia's timing: when a region finishes running. The threshold is different: the check runs as soon as there is any empty section. Folia waits until a sixth of the sections are empty, so the larger a region is, the later it splits. In simulations, a region with 50 players only separated at 121 chunks. With this change it separates at 26.
+- Unloading late avoids repeated merging and splitting: after a chunk leaves a player's range, it is only unloaded once the player has moved 2 chunks further. At view distance 7, regions merge at about 25 chunks and separate at about 30.
+- Players, entities or scheduled tasks that have nowhere to go during a split are logged and moved to any one of the new regions. They must not stop the whole server. Entities go first to the region that owns the chunk they are registered in, and that region pulls their coordinates back into the registered chunk. The region that receives a scheduled task sends it back to its original position, where it runs.
+- Entities riding each other are always in the same region, so that other code can directly read and write the vehicle and the passengers of its own entities. Only three moments can separate them, and each is handled on the spot. Entities in different regions cannot start riding each other. If the vehicle or a passenger is already in another region, the entity cannot be added to the world, and the region of the other one ends the ride. Entities that a split would place in different regions stop riding first: the passenger stays where it is, and no dismount event is fired. The last case only happens in the tick in which a plugin makes a distant entity ride and its position has not been updated yet.
+- During a merge, both sides may have scheduled tasks for the same section. They have to be merged deadline by deadline and must not simply overwrite each other.
+- During a merge, block and fluid ticks and the absolute deadlines of entities and block entities are all shifted by the time difference between the two sides, so the remaining time does not change.
+- For mechanics that trigger on "current time divided by a period", the phase has to stay with the chunk. They cannot simply switch to the time of the other region. Otherwise periodic work might not trigger for a long time while regions keep merging and splitting.
+- After a merge or a split, entities and block entities still run in the order in which they were originally added. If the order changed, two hopper minecarts competing for the same item, or the push from a series of TNT, would give different results.
+- The speed of objects does not decide whether regions merge. Speed does not reveal an object that is only accelerated within the same tick, or updates that spread without movement. And expanding in all directions by the highest speed would merge many regions that the object never passes through.
 
-## 5. 跨區域互動
+## 5. Interaction across regions
 
-緩衝只能保證「作用距離有上限」的機制。其他機制要在越界的當下處理，加寬緩衝沒有用。
+The buffer only covers mechanics whose reach has a limit. Other mechanics have to be handled at the moment they cross the border. A wider buffer does not help.
 
-| 類別 | 例子 | 做法 |
+| Category | Examples | What we do |
 | --- | --- | --- |
-| 48 格內、有固定上限 | 容器、比較器、單次活塞、紅石粉、一般爆炸、幽匿感測、多數索敵、村民找工作站 | 由緩衝保證，不需要特別處理 |
-| 可能在一個 tick 內走很遠 | 高速投射物、被爆炸推動的實體、即時方塊更新鏈、活塞事件鏈 | 越界前檢查，把剩餘的移動交給下一個區域；方塊更新等兩邊合併後再執行（5.1） |
-| 範圍固定，但超過緩衝，而且會寫入 | 襲擊（約 104 格）、終界龍戰場 | 整個範圍都屬於自己才執行；範圍內有玩家時主動合併 |
-| 範圍固定，但超過緩衝，只影響玩家 | 信標、海靈核心、鐘 | 對其他區域的玩家送出訊息，晚 1 tick 生效 |
-| 範圍固定，但超過緩衝，只讀取 | 地圖、避雷針搜尋、超過 48 格的索敵 | 讀取其他區域上一個 tick 的快照；避雷針找到後，落雷由目標區域執行 |
-| 任意距離 | 終界珍珠傳送主人、寵物傳送、忠誠三叉戟、傳送門、重生 | 先載入目的地，再交接實體，晚 1 tick 以上生效 |
-| 必須在一起 | 同乘的整串實體、拴繩兩端、開著同一個容器的玩家 | 視為一組，跨區前先解除或一起移動 |
-| 整個世界共用 | 天氣、時間、睡眠、記分板、全域生怪上限 | 由全域區域彙整，其他區域讀快照或送訊息 |
+| Within 48 blocks, with a fixed limit | Containers, comparators, single pistons, redstone dust, ordinary explosions, sculk sensing, most targeting, villagers looking for a job site | Covered by the buffer, nothing special is needed |
+| Can travel far within one tick | Fast projectiles, entities pushed by explosions, instant chains of block updates, chains of piston events | Check before crossing and hand the remaining movement to the next region; block updates run after the two sides have merged (5.1) |
+| Fixed range that exceeds the buffer, and writes | Raids (about 104 blocks), the ender dragon arena | Only run when the whole range is owned; actively merge when there are players in range |
+| Fixed range that exceeds the buffer, and only affects players | Beacons, conduits, bells | Send a message to players in other regions; it takes effect 1 tick later |
+| Fixed range that exceeds the buffer, and only reads | Maps, the search for lightning rods, targeting beyond 48 blocks | Read a snapshot of the other region from the previous tick; once a lightning rod is found, the target region carries out the strike |
+| Any distance | Ender pearls teleporting their owner, pets teleporting, loyalty tridents, portals, respawning | Load the destination first, then hand over the entity; it takes effect at least 1 tick later |
+| Must stay together | All entities riding each other, both ends of a lead, players with the same container open | Treat them as one group: release them before crossing, or move them together |
+| Shared by the whole world | Weather, time, sleeping, scoreboards, the global mob cap | Collected by the global region; other regions read snapshots or send messages |
 
-### 5.1 交接
+### 5.1 Handoff
 
-Folia 讓投射物停在邊界，並丟掉碰到邊界的方塊更新。這裡改成交接：
+Folia stops projectiles at the border and drops block updates that reach it. Here they are handed over instead:
 
-**移動中的實體**
+**Moving entities**
 
-- 實體在一個 tick 內會離開自己的區域時，帶著剩下的移動離開。沿途逐段由擁有那些區塊的區域檢查碰撞，再由終點所在的區域接著做完這個 tick。
-- 實體先從來源區域完整移除，才放進目的地。途中不屬於任何區域，只有正在處理它的區域可以存取。
-- 載具與所有乘客整組移動。任何一步失敗，整組放回出發的位置。
-- 沿途需要載入的區塊有額度（`handoff` 設定）。額度用完時只會晚一點到，不會遺失。
-- 停止伺服器時，先把途中的實體放回出發的區塊，再存檔。
+- When an entity would leave its own region within one tick, it leaves together with its remaining movement. Along the way, the regions that own the chunks check for collisions segment by segment, and the region at the end finishes the tick.
+- The entity is completely removed from the source region before it is placed at the destination. On the way it belongs to no region, and only the region that is currently handling it can access it.
+- A vehicle and all its passengers move as a group. If any step fails, the whole group is put back where it started.
+- There is a quota for chunks that have to be loaded along the way (the `handoff` settings). When the quota is used up, the entity only arrives a little later. It is not lost.
+- When the server stops, entities on the way are put back into the chunk they started from before saving.
 
-**方塊更新與玩家操作**
+**Block updates and player actions**
 
-- 更新可能碰到的範圍不完全屬於自己時，把那一筆排成目標位置的工作。兩個區域會因此合併，合併後才執行，同一筆更新只會執行一次。
-- 玩家挖放方塊碰到同樣情況時，封包放回自己的佇列，合併後依原本的順序處理。
+- When an update may reach something that is not entirely owned, that update is queued as a task at the target position. This makes the two regions merge. The update runs after the merge, and it runs only once.
+- When the same thing happens while a player breaks or places a block, the packet goes back into its own queue. After the merge it is handled in the original order.
 
-**和其他區域的玩家有關的結果**
+**Results that involve players in other regions**
 
-- 擊殺的分數、統計、進度與死亡訊息，交給玩家所在的區域處理。玩家登出時，處理完才存檔。
-- 終界珍珠每個 tick 公布目前的狀態。「主人登出帶走珍珠」與「珍珠命中」只有先成立的一方有效，所以不會變成兩顆，也不會兩邊都沒有。
+- Kill scores, statistics, advancements and death messages are handed to the region the player is in. If the player is logging out, they are handled before the player is saved.
+- Ender pearls publish their current state every tick. The owner may log out and take the pearl along, or the pearl may hit something. Only the one that happens first counts, so the pearl is never duplicated and never disappears from both sides.
 
-如果目的地在同一個 tick 內改變地形，先後順序仍可能和單執行緒不同。
+If the terrain at the destination changes within the same tick, the order may still differ from a single-threaded server.
 
-### 5.2 傳送、重生與它們的事件
+### 5.2 Teleports, respawning and their events
 
-Folia 先把對象移出世界，再到目的地放下。途中沒有可以取消的時機，所以重生、換世界、傳送門與多數傳送事件都不觸發。這裡改成：
+Folia first moves the entity out of the world and then puts it down at the destination. There is no moment in between at which this can be cancelled, so the events for respawning, changing worlds, portals and most teleports are not fired. Here it works like this instead:
 
-- 有外掛監聽時，對象先留在原地。目的地需要搜尋的（重生點、地獄門、離開終界）先在背景找好，再回到對象所在的區域觸發事件，最後才移出世界。取消就等於什麼都沒發生。等待期間對象死亡、離線或被傳到別處，這次傳送就作廢。
-- 目的地座標固定的（進入終界、終界折躍門），觸發事件後當場移出世界，之後才載入目的地。對象不會在等待期間掉進門下的岩漿。終界平台要等終界載入後才能建好，這段期間停止伺服器時，對象會回到原本的世界。
-- 載具和所有乘客一起出發，不會先拆開。
-- 處理函式可能把對象傳走、移除，或改變乘坐關係。每次觸發之後都重新確認整組對象仍在目前的區域，否則放棄這次傳送並回報失敗。
-- 沒有外掛監聽時走原本的流程，不增加成本。
+- When a plugin listens, the entity stays where it is at first. If the destination has to be searched for (respawn points, nether portals, leaving the End), it is found in the background first. Then the event is fired in the region the entity is in, and only after that does the entity leave the world. If the event is cancelled, it is as if nothing had happened. If the entity dies, goes offline or is teleported elsewhere while waiting, this teleport is void.
+- When the coordinates of the destination are fixed (entering the End, End gateways), the entity leaves the world right after the event, and the destination is loaded afterwards. This way the entity does not fall into lava below the portal while waiting. The End platform can only be built once the End is loaded. If the server stops during this time, the entity returns to its original world.
+- A vehicle leaves together with all its passengers. They are not separated first.
+- A handler may teleport the entity away, remove it, or change who is riding whom. After every event, we check again that the whole group is still in the current region. If it is not, this teleport is abandoned and reported as failed.
+- When no plugin listens, the original flow is used and there is no extra cost.
 
-### 5.3 單一玩家出錯
+### 5.3 An error with a single player
 
-區域執行時丟出例外會停止整台伺服器。玩家存檔、離線與停止伺服器的流程改成每一步各自處理：
+An exception thrown while a region is running stops the whole server. Saving a player, disconnecting a player and stopping the server now handle each step separately:
 
-- 一步失敗時，記錄是哪位玩家的哪一步，其他步驟照做。
-- 離線時存好的資料不再改寫。載具會和玩家一起存檔，然後移出世界；之後的步驟失敗又再存一次的話，載具和裡面的物品就會消失。
-- 確認玩家已經離開世界與名單，才允許同一個名稱登入。無法移出時保留名稱，直到伺服器重新啟動。世界裡不會同時有兩個相同的玩家，物品也不會變成兩份。
+- When a step fails, the player and the step are logged, and the other steps still run.
+- Data that has been saved at logout is not written again. A vehicle is saved together with the player and then removed from the world. If a later step failed and the player were saved once more, the vehicle and the items in it would disappear.
+- The same name can only log in once the player is confirmed to have left the world and the player list. If the player cannot be removed, the name stays reserved until the server restarts. The world never contains the same player twice, and items are not duplicated.
 
-### 5.4 時間
+### 5.4 Time
 
-- 相對計數（實體年齡、熔爐進度、藥水剩餘時間、漏斗冷卻）不受分合影響。
-- 絕對期限（排程方塊與流體、活塞、紅石火把燒毀）合併時平移，剩餘時間不變。
-- 週期相位（目前時間除以週期）跟著區塊走。Folia 有一部分週期讀全域時間，區域 TPS 較低時可能跳過剛好觸發的那個 tick，這裡改用區塊所在區域的時間。
+- Relative counters (entity age, furnace progress, remaining potion time, hopper cooldown) are not affected by merging and splitting.
+- Absolute deadlines (scheduled blocks and fluids, pistons, redstone torch burnout) are shifted during a merge, so the remaining time does not change.
+- The phase of a period (current time divided by the period) stays with the chunk. Folia reads the global time for some periods, so a region with low TPS may skip exactly the tick that would trigger. Here the time of the region that owns the chunk is used.
 
-## 6. 單一區域內的平行
+## 6. Parallel work inside one region
 
-每個可平行的工作分成四步：
+Every piece of work that can run in parallel has four steps:
 
-1. **固定輸入**：確定要處理的清單，這段期間區域狀態不變。
-2. **平行計算**：多條執行緒只讀世界狀態，把結果寫進各自的緩衝。
-3. **等全部完成**。
-4. **依序寫回**：區域執行緒依原版順序套用。前提已經改變的結果丟棄，改用原本的方式重算。
+1. **Fix the input**: decide the list of things to process. The state of the region does not change during this time.
+2. **Compute in parallel**: several threads only read world state and write results into their own buffers.
+3. **Wait until all are done**.
+4. **Write back in order**: the region thread applies the results in vanilla order. Results whose preconditions have changed are discarded and computed again the original way.
 
-工作量太小時直接在區域執行緒做完，避免分派成本大於收益。輔助執行緒和區域執行緒共用同一份執行緒預算，只有閒置的執行緒才會幫忙，不會搶走其他區域的時間。
+When there is too little work, the region thread does it directly, so that handing it out does not cost more than it gains. Helper threads and region threads share one thread budget. Only idle threads help, so they take no time away from other regions.
 
-優先順序：
+Priorities:
 
-| 順序 | 工作 | 理由 |
+| Order | Work | Reason |
 | --- | --- | --- |
-| 1 | 實體追蹤（決定誰看得到誰、產生封包內容） | 以讀取為主，人越多越重 |
-| 2 | 尋路 | 計算量大，結果可以稍後套用 |
-| 3 | 索敵與感測 | 大量範圍查詢 |
-| 4 | 移動的碰撞候選 | 收益大，但要重新驗證的情況多 |
+| 1 | Entity tracking (deciding who can see whom, and producing the contents of packets) | Mostly reads, and gets heavier with more players |
+| 2 | Pathfinding | Heavy computation, and the results can be applied a little later |
+| 3 | Targeting and sensing | Many range queries |
+| 4 | Collision candidates for movement | Large gain, but results often have to be validated again |
 
-物品、容器、漏斗、傷害、繁殖、生成與紅石一律在區域執行緒依序執行。這些機制彼此有順序關係，亂序會造成物品複製或行為改變。
+Items, containers, hoppers, damage, breeding, spawning and redstone always run in order on the region thread. The order between these mechanics matters, and running them out of order would duplicate items or change behaviour.
 
-### 6.1 實體追蹤
+### 6.1 Entity tracking
 
-平行階段只做**篩選**：找出「看得到的狀態和目前記錄不同」的玩家與實體。篩選結果只決定要不要重新確認，不直接套用。接著由區域執行緒依原本的順序，對這些配對執行原本的判斷與更新，所以事件順序與封包內容都不變。送出的封包以連線為單位整批寫入，順序也不變。
+The parallel phase only does **filtering**: it finds the players and entities whose visible state differs from what is currently recorded. The result only decides which pairs have to be checked again. It is not applied directly. The region thread then runs the original checks and updates for these pairs in the original order, so neither the order of events nor the contents of packets change. Outgoing packets are written in one batch per connection, and their order does not change either.
 
-追蹤途中會觸發外掛事件，外掛可能改變可見性、把玩家或實體傳送到別的區域，因此：
+Tracking fires plugin events along the way. A plugin may change visibility, or teleport a player or an entity to another region. Therefore:
 
-- 執行外掛程式碼**之前**就送出目前這批封包，並放棄剩下的篩選結果，其餘實體改用原本的方式處理。攔截點在事件的共用入口，沒有列舉到的事件也涵蓋。
-- 封包批次只能由開啟它的執行緒關閉。玩家被傳走後，新區域可能已經開始自己的批次。
-- 處理每個實體之前與之後，都確認它還在這個區域的追蹤清單上。不可以用擁有權判斷：外掛持有獨占時，其他區域的實體也算可以存取。
-- 事件結束後，確認玩家仍在觀看，而且這個追蹤器還在使用，才送出生成封包。
+- **Before** any plugin code runs, the current batch of packets is sent and the remaining filter results are discarded. The remaining entities are handled the original way. The interception point is the shared entry point of events, so events that nobody listed are covered as well.
+- A batch of packets can only be closed by the thread that opened it. After a player is teleported away, the new region may already have started its own batch.
+- Before and after handling each entity, we check that it is still on the tracking list of this region. Ownership must not be used for this: while a plugin holds exclusive access, entities in other regions also count as accessible.
+- After an event, the spawn packet is only sent once we have checked that the player is still watching and that this tracker is still in use.
 
-## 7. 排程
+## 7. Scheduling
 
-- 執行緒數預設是可用處理器的四分之三，其餘留給網路、區塊載入與垃圾回收。Folia 的自動值偏低（16 緒只開 2 條），不沿用；在 `paper-global.yml` 指定時照指定值。
-- 區域內平行的輔助執行緒和執行區域的執行緒共用這個上限，兩者相加不會超過。
-- 預設由最早到期的區域先執行，任何執行緒都能執行任何區域。重的區域不會讓其他區域排在它後面等。
-- 記錄每個區域實際使用的 CPU 時間。用牆鐘時間會把等待也算進去，誤判哪個區域最重。
-- 核心綁定是選配，預設關閉，只支援 Linux。測試中，核心上有其他工作時，綁定讓吞吐量約剩一半，P99 延遲增加約 20 倍。必須在 Linux 上驗證的項目列在 [plan.md](plan.md) 第 2 節。
-- 預設排程器和依負載分配的排程器要用同一組情境比較，才決定預設值。
+- By default, the number of threads is three quarters of the available processors. The rest is left for networking, chunk loading and garbage collection. Folia's automatic value is low (only 2 threads on 16 logical processors), so it is not used. A value set in `paper-global.yml` is respected.
+- The helper threads for parallel work inside a region share this limit with the threads that run regions. Together they never exceed it.
+- By default, the region that is due first runs first, and any thread can run any region. A heavy region does not make other regions wait in line behind it.
+- We record the CPU time that each region actually uses. Wall-clock time would include waiting and point to the wrong region as the heaviest.
+- Pinning to cores is optional, off by default and only supported on Linux. In our tests, when the cores had other work to do, pinning cut throughput to about half and increased P99 latency about 20 times. Section 2 of [plan.md](plan.md) lists what has to be verified on Linux.
+- The default scheduler and a scheduler that assigns work by load will be compared with the same set of scenarios before the default is decided.
 
-## 8. 外掛相容層
+## 8. Plugin compatibility layer
 
-### 8.1 外掛分級
+### 8.1 Plugin levels
 
-| 等級 | 條件 | 執行方式 |
+| Level | Condition | How it runs |
 | --- | --- | --- |
-| 原生 | 外掛標示支援區域執行緒 | 直接執行，規則和 Folia 相同 |
-| 已放行 | 管理者審查後指定 | 個別處理函式不需要權杖 |
-| 排隊 | 其他所有外掛 | 持有權杖才能執行 |
-| 需要同意 | 用反射、`Unsafe` 或原生程式碼改動伺服器內部 | 管理者明確同意後，以排隊方式執行 |
+| Native | The plugin declares Folia support | Runs directly, under the same rules as Folia |
+| Approved | Named by an administrator after a review | Individual handlers do not need the token |
+| Queued | All other plugins | Can only run while holding the token |
+| Needs consent | Uses reflection, `Unsafe` or native code to change the inside of the server | Runs queued, after an administrator has explicitly agreed |
 
-**不會自動放行。** 用靜態分析檢查 15 個常見外掛的 849 個事件處理函式，能證明可以平行的是 0 個；把伺服器 API 的規則全部補齊，也只有 7 個。人工讀原始碼時，約三成到一半看起來可以同時執行，但靠的是作者選對並行集合與鎖，「先檢查再寫入」這類順序很難從 bytecode 證明。
+**Nothing is approved automatically.** We ran static analysis on 849 event handlers from 15 common plugins. It could prove that 0 of them are safe to run in parallel, and only 7 after we had completed the rules for the whole server API. When we read the source code by hand, about a third to a half looked as if they could run at the same time, but that relies on the author having chosen the right concurrent collections and locks. An order such as "check first, then write" is hard to prove from bytecode.
 
-分析器本身也會誤判：獨立測試寫出 13 個不安全、卻被判成安全的範例，例如父類別的私有方法、參數不同的同名預設方法、用 `Proxy` 產生的實作。所以分析器只用來產生報告，由人審查後逐一指定。
+The analyser itself also makes mistakes. Independent tests produced 13 examples that are unsafe but were judged safe, for example private methods of a parent class, default methods with the same name but different parameters, and implementations generated with `Proxy`. The analyser is therefore only used to produce reports. A person reviews them and approves handlers one by one.
 
-### 8.2 權杖
+### 8.2 The token
 
-所有排隊等級的外掛共用一個可重入的權杖。同一時間只有一條執行緒在執行這類外掛的程式碼，外掛的內部狀態和外掛之間的呼叫都維持單執行緒的假設。只有一把，外掛之間就不會互相死鎖。
+All queued plugins share one reentrant token. Only one thread at a time runs code of these plugins, so the internal state of plugins and the calls between plugins keep their single-threaded assumptions. Because there is only one token, plugins cannot deadlock each other.
 
-以下入口會取得權杖：同步事件的處理函式、指令與補全、同步排程工作、服務與外掛公開方法的跨等級呼叫、外掛的啟用與停用。事件只要有一個排隊等級的監聽者，就在呼叫第一個監聽者之前取得，直到最後一個監聽者結束。
+These entry points acquire the token: handlers of synchronous events, commands and completions, tasks of the synchronous scheduler, calls to services and public plugin methods across levels, and enabling and disabling plugins. If an event has even one listener from a queued plugin, the token is acquired before the first listener is called and held until the last one finishes.
 
-以下入口**不可以**取得權杖：非同步排程工作、Paper 規定在非同步執行緒觸發的事件、外掛自己建立的執行緒。這些程式碼在 Paper 上本來就和主執行緒同時執行；如果也要排隊，外掛在處理函式裡等待非同步工作時會卡住。
+These entry points **must not** acquire the token: tasks of the asynchronous scheduler, events that Paper specifies to be fired on asynchronous threads, and threads that plugins create themselves. On Paper, this code already runs at the same time as the main thread. If it had to queue as well, a plugin that waits for asynchronous work inside a handler would get stuck.
 
-排隊等級的外掛讀到的目前 tick 是單一的全域值，不是所在區域的值，「每 tick 最多幾次」這類限制才會是全伺服器共用。
+The current tick that queued plugins read is a single global value, not the value of the region they are in. Only then are limits such as "at most so many times per tick" shared by the whole server.
 
-處理函式仍在各區域的執行緒上執行，所以把 `ThreadLocal` 當成全域變數的外掛會讀到不同的值。這種寫法要在分析報告中提示。
+Handlers still run on the threads of their regions, so a plugin that uses `ThreadLocal` as a global variable will read different values. The analysis report has to point out this pattern.
 
-### 8.3 獨占
+### 8.3 Exclusive access
 
-外掛要存取目前區域以外的世界時，需要**獨占**：其他區域全部停住，直到歸還。區域執行緒在每個工作單位之間檢查一次是否有人要求，沒有人要求時只多一次記憶體讀取。
+A plugin that wants to access the world outside its current region needs **exclusive access**: all other regions stop until it is returned. Region threads check once between units of work whether anyone is asking for it. When nobody is, this only costs one extra memory read.
 
-| 方式 | 何時要求獨占 | 適用 |
+| Mode | When exclusive access is requested | Used for |
 | --- | --- | --- |
-| 一般 | 不要求，只拿權杖 | 所有事件 |
-| 預先 | 執行任何外掛程式碼之前，也還沒拿權杖 | 同步排程工作、指令、外掛啟用與停用 |
-| 臨時 | 執行到一半才發現要跨區，這時已持有權杖 | 事件處理函式存取其他區域 |
+| Normal | Not requested, only the token is taken | All events |
+| In advance | Before any plugin code runs, and before the token is taken | Synchronous scheduler tasks, commands, enabling and disabling plugins |
+| On demand | When it turns out halfway through that another region is needed, while already holding the token | Event handlers that access other regions |
 
-**停住的定義**：沒有在執行區域、停在工作單位之間，或停在等待權杖與獨占的地方。執行緒正在等一把鎖，而鎖的擁有者是要求獨占的人或已經停住，也算停住，否則雙方會互等。這樣的執行緒拿到鎖之後會醒來，所以核心的擁有權檢查在別人持有獨占時也要先等歸還。
+**What "stopped" means**: not running a region, stopped between units of work, or stopped where it waits for the token or for exclusive access. A thread that is waiting for a lock also counts as stopped if the owner of that lock is the one requesting exclusive access, or has already stopped. Otherwise both sides would wait for each other. Such a thread wakes up once it gets the lock, so when someone else holds exclusive access, the ownership checks in the core also have to wait until it is returned.
 
-**預先**要求時，其他執行緒仍能拿到權杖、把手上的操作做完，所以取得獨占時沒有任何做到一半的狀態，語意和 Paper 的主執行緒相同。
+When exclusive access is requested **in advance**, other threads can still get the token and finish what they are doing. So nothing is half done at the moment exclusive access is granted, and the semantics are the same as on Paper's main thread.
 
-**臨時**要求時，可能有執行緒停在操作中途。獨占者要存取那個執行緒正在執行的區域時：
+When it is requested **on demand**, a thread may have stopped in the middle of an operation. If the holder of exclusive access needs the region that this thread is running:
 
-- 對方停在等待權杖：把權杖與獨占暫時**讓給**對方，等它做完這個工作單位再繼續。這段期間另一個處理函式會插在中間執行，和 Paper 上呼叫 API 觸發巢狀事件相同。
-- 對方正在等別人歸還，或卡在鎖上：無法再讓，這次 API 呼叫丟出例外並記錄外掛名稱。直接放行會弄壞世界狀態。實測八個區域不停互相存取時，1.5%～46% 的呼叫會遇到，所以不能當成罕見情況。
-- 權利是借來的，而借出者在這個工作單位內碰過其他區域：只能存取自己的區域，其餘同樣丟出例外。不能改成記住「碰過哪些區域」再比對，因為讓行期間區域可能合併。
+- The other thread is waiting for the token: the token and exclusive access are temporarily **yielded** to it, and we continue once it has finished this unit of work. Another handler runs in between during this time. This is the same as calling an API on Paper that fires a nested event.
+- The other thread is waiting for someone else to return them, or is stuck on a lock: yielding again is not possible, so this API call throws an exception and the name of the plugin is logged. Letting it through would corrupt world state. In tests where eight regions kept accessing each other, 1.5%–46% of the calls ran into this, so it cannot be treated as rare.
+- The access was borrowed, and the lender has touched other regions within this unit of work: the borrower can only access its own region. Everything else throws an exception as well. It does not work to remember "which regions were touched" and compare later, because regions may merge while access is yielded.
 
-獨占者每次通過擁有權檢查時，把「目前區域」切換到擁有該位置的區域，所以原本就會檢查擁有權的 API 都自動支援。沒有檢查、但會用到目前區域資料的 API 要另外列管。目標沒有載入時，由獨占者載入並處理該區域的區塊工作。
+Every time the holder of exclusive access passes an ownership check, the "current region" switches to the region that owns the position. All APIs that already check ownership are therefore supported automatically. APIs that use the data of the current region without checking have to be tracked separately. If the target is not loaded, the holder of exclusive access loads it and runs the chunk tasks of that region.
 
-外掛程式碼結束後，「目前區域」立刻切回原本的區域，但獨占保留到這個工作單位結束，期間仍可存取所有區域。處理函式可能已經把正在處理的實體傳送到別的區域甚至別的世界，核心剩下的步驟還會用到它。
+When the plugin code ends, the "current region" switches back to the original region immediately, but exclusive access is kept until this unit of work ends. All regions can still be accessed during that time. The handler may already have teleported the entity that is being processed to another region or even another world, and the remaining steps in the core still use it.
 
-區域資料依世界分開，所以核心透過實體取得另一個世界的區域資料時，使用這個工作單位最近一次取得、而且仍持有的那個世界的區域。會改變世界結構的函式都要先檢查座標並切換目前區域，才不會寫進錯的區域。完全沒有取得過那個世界時，只有世界時間這類不屬於任何區域的資料可以讀。
+Region data is separate for each world. So when the core gets the region data of another world through an entity, it uses the region of that world that this unit of work acquired most recently and still holds. Functions that change the structure of the world have to check the coordinates and switch the current region first, so that they do not write into the wrong region. If no region of that world was ever acquired, only data that belongs to no region, such as the world time, can be read.
 
-**互相等待**：外掛可能持有自己的鎖觸發事件，另一個處理函式又在等同一把鎖。等權杖時定期檢查權杖持有者是否卡在自己持有的鎖上；若是，就把權杖與獨占轉過來先做完。等待歸還的一方若發現對方反過來卡在自己的鎖上，就把權杖轉回來繼續往下走，直到放掉那把鎖；只有要存取的區域因此無法先做完時才丟出例外。查不到擁有者的等待（例如等待 `Future` 或 `Semaphore`）無法自動解開，只能逾時後輸出執行緒狀態。
+**Mutual waiting**: a plugin may fire an event while holding a lock of its own, while another handler is waiting for the same lock. A thread that waits for the token regularly checks whether the token holder is stuck on a lock that the waiting thread holds. If so, the token and exclusive access are transferred to the waiting thread so that it can finish first. If the side that waits for the return finds that the other one is now stuck on a lock held by this side, it takes the token back and continues until it releases that lock. An exception is only thrown when this makes it impossible to finish the region that has to be accessed first. Waits whose owner cannot be looked up (for example waiting for a `Future` or a `Semaphore`) cannot be resolved automatically. After a timeout, the state of the threads is printed.
 
-協調器用隨機排程測過：約十萬組可重現的情境和三千組真實執行緒的情境，都沒有死鎖，也沒有存取到做到一半的區域。另外故意放進 48 種錯誤，測試抓得到 47 種；剩下的一種依推論只會讓別人多等一次。測試不包含沒有檢查擁有權就存取世界的程式碼，這部分要在實際伺服器上驗證。
+The coordinator was tested with random scheduling: about one hundred thousand reproducible scenarios, and three thousand scenarios with real threads, had no deadlock and no access to a region that was half done. We also put in 48 faults on purpose, and the tests caught 47 of them. By our reasoning, the remaining one only makes others wait one more time. The tests do not include code that accesses the world without checking ownership. That part has to be verified on a real server.
 
-### 8.4 補回 Folia 停用的 API
+### 8.4 Restoring APIs that Folia disables
 
-依重要性排序：同步排程器、同步傳送、記分板、執行期建立與卸載世界、停用的指令與資料包函式。
+In order of importance: the synchronous scheduler, synchronous teleports, scoreboards, creating and unloading worlds at runtime, disabled commands and data pack functions.
 
-### 8.5 成本
+### 8.5 Cost
 
-設排隊外掛占單核心執行時間的比例為 p，外掛造成的加速上限是 1/p：10% 時最多 10 倍，30% 時最多約 3.3 倍。因此要持續記錄每個外掛持有權杖與讓別人等待的時間，讓管理者知道該更換或放行哪一個。
+Let p be the share of the execution time of a single core that queued plugins take. The speed-up is then limited by plugins to 1/p: at most 10 times at 10%, and at most about 3.3 times at 30%. So we have to keep recording how long each plugin holds the token and makes others wait, to show administrators which one to replace or approve.
 
-獨占的成本更高：其他區域都停住，代價是「等最慢的工作單位做完」加上外掛占用的時間。同步排程工作集中在每個 tick 執行一次，避免反覆停下所有區域。
+Exclusive access costs more: all other regions stop. The price is the time until the slowest unit of work finishes, plus the time the plugin takes. Synchronous scheduler tasks run together once per tick, to avoid stopping all regions again and again.
 
-## 9. 記憶體
+## 9. Memory
 
-1. 找出離線後沒有被釋放的玩家物件，提供診斷指令。
-2. 每個區域 5 分鐘與 15 分鐘的 TPS 改用固定格數的彙總。Folia 為此保留 15 分鐘的逐 tick 紀錄，每個區域約 1.5 MB，區域變多時會成為主要負擔。
-3. 移除玩家鄰近索引裡沒有讀取者的大範圍項目。
-4. 沒有顯示資訊的進度延後建立，有顯示資訊的維持原樣。
+1. Find player objects that are not released after logout, and provide a diagnostic command.
+2. Store the 5-minute and 15-minute TPS of each region as a summary with a fixed number of slots. For this, Folia keeps a record of every tick for 15 minutes, about 1.5 MB per region. This becomes the main burden as the number of regions grows.
+3. Remove large-range entries that nothing reads from the index of nearby players.
+4. Create the progress of advancements without display information only when it is needed. Those with display information stay as they are.
 
-每一項都要用 heap dump 確認效果，沒有明顯差異就不採用。
+The effect of each item has to be confirmed with a heap dump. An item without a clear difference is not adopted.
 
-## 10. 觀測
+## 10. Monitoring
 
-- **玩家 TPS**：每位玩家所在區域實際執行的 tick 數。這是主要指標，因為區域的平均值會被大量空區域稀釋。
-- 最差區域的 TPS，以及低於 15 TPS 的玩家比例。
-- 每個區域的 CPU 時間、實體數、合併與分割次數。
-- 權杖與獨占的持有時間、等待時間，以及範圍重疊時讓行的次數，依外掛分開。
-- 平行階段的加速比、重算比例與放棄平行的次數。
+- **Player TPS**: the number of ticks that the region of each player actually runs. This is the main metric, because a large number of empty regions would dilute the average over regions.
+- The TPS of the worst region, and the share of players below 15 TPS.
+- The CPU time, the number of entities, and the number of merges and splits of each region.
+- How long the token and exclusive access are held and waited for, and how often access is yielded because ranges overlap, separately for each plugin.
+- The speed-up of the parallel phases, the share that is computed again, and how often parallel work is abandoned.
 
-## 11. 和 Paper 不同的地方
+## 11. Differences from Paper
 
-以下差異無法完全消除，要寫進使用者文件：
+These differences cannot be removed completely and have to be written in the user documentation:
 
-- 不同區域的事件沒有全域先後順序。
-- 區域之間的 TPS 可能不同，跨區域的紅石訊號或計時在兩邊看起來快慢不同。
-- 亂數序列不同，固定種子不會得到和 Paper 逐步相同的結果。
-- 排隊等級的外掛第一次存取其他區域之前，那個區域仍會繼續前進；之後才停住。
-- 另一個處理函式可能插在呼叫跨區 API 的中間執行。「讀取共享變數、呼叫跨區 API、再寫回」會遺失更新，而且不會有例外。
-- 跨區 API 呼叫無法安全等待時會丟出例外，多個區域同時互相存取時很常見。外掛若已經改了一半，那次操作不會自動復原：從一邊拿走物品、再放到另一邊時，物品會不見。
-- 事件在不同的執行緒執行，外掛不能把 `ThreadLocal` 當成全域變數。
-- 直接操作伺服器內部類別的外掛可能不相容。
-- 有外掛監聽傳送事件時，等待目的地期間，不受玩家控制的對象會繼續移動。
-- 進入終界時，終界平台的 `PortalCreateEvent` 在傳送事件之後觸發。傳送被取消時不觸發，也不重建平台。
-- 載具與乘客一起穿過傳送門，乘客的傳送事件觸發時仍坐在載具上。
-- 外掛在死亡事件裡要求重生時，等死亡處理完才重生。
-- `PlayerRespawnEvent` 觸發時，重生錨的電量已經扣掉一格。最後沒有用到重生錨時會補回。
+- Events in different regions have no global order.
+- Regions may run at different TPS, so redstone signals or timing across regions look faster or slower on each side.
+- The sequence of random numbers is different. A fixed seed does not give the same result as Paper step by step.
+- Until a queued plugin accesses another region for the first time, that region keeps moving on. It only stops after that.
+- Another handler may run in the middle of a call to a cross-region API. Code that reads a shared variable, calls a cross-region API and then writes the variable back loses updates, without any exception.
+- A cross-region API call throws an exception when it cannot wait safely. This is common when several regions access each other at the same time. If the plugin has already made half of its changes, that operation is not undone automatically: when it takes items from one side and then puts them on the other, the items disappear.
+- Events run on different threads, so plugins cannot use `ThreadLocal` as a global variable.
+- Plugins that work directly with internal classes of the server may be incompatible.
+- When a plugin listens to teleport events, entities that are not controlled by a player keep moving while waiting for the destination.
+- When entering the End, the `PortalCreateEvent` of the End platform is fired after the teleport event. If the teleport is cancelled, it is not fired and the platform is not rebuilt.
+- Vehicles and passengers go through portals together. When the teleport event of a passenger is fired, the passenger is still sitting on the vehicle.
+- When a plugin requests a respawn inside the death event, the player only respawns after the death has been handled.
+- When `PlayerRespawnEvent` is fired, one charge has already been taken from the respawn anchor. It is given back if the anchor is not used in the end.
 
-其中「別的處理函式插進來」和「丟出例外」會造成物品或資料遺失，外掛相容層要先解決這兩項才會合併。
+Of these, "another handler runs in between" and "an exception is thrown" can lose items or data. The plugin compatibility layer will only be merged once both are solved.

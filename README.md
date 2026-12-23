@@ -1,82 +1,105 @@
 # Endrod
 
-多核心 Minecraft 伺服器平台。目標是讓單一伺服器的負載分散到所有 CPU 核心，並縮小高負載區域對其他玩家的影響。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
-以 [Folia](https://github.com/PaperMC/Folia) 26.3 為基底，修改以 patch 形式保存。
+A multi-core Minecraft server platform. The goal is to spread the load of a single server across every CPU core, and to limit how much a busy region affects other players.
 
-目前在開發階段，**不要用在正式環境，也不要拿重要的存檔來測試**。
+It is based on [Folia](https://github.com/PaperMC/Folia) 26.3. All changes are kept as patches.
 
-## 目前可以做到
+> **Where the ideas come from:** the name and most of the core ideas come from **廢土貓大 (LogoCat)**, the author of the original Endrod. This is an unofficial, independent reimplementation based on their public videos and posts. See [Credits](#credits).
 
-- 建置、啟動、連線與正常關閉。
-- `/endrod` 顯示全伺服器 TPS 與每位玩家實際得到的 TPS。
-- 預設用四分之三的處理器執行區域。
-- 區域比 Folia 小：只有完整載入的區塊才影響區域大小。視距 7 時，兩名玩家相距約 36 個區塊就能分開執行，關閉這項功能時約要 91 個。
-- 同一個區域內，平行找出哪些玩家看得到哪些實體。事件順序與送出的封包不變。
-- 投射物、落下的方塊等移動很快的實體可以跨過區域邊界。Folia 會讓它們停在邊界。
-- 區域合併與分割不會打亂機關的執行順序與計時，[190 項原版機制測試](compat/mechanics/README.md)全部通過。
-- Folia 停用的片尾、獎勵箱與「沒有玩家時暫停」可以使用。流浪商人、巡邏隊與夜魅改由整個世界一起計算，不會因為玩家分散而生成更多。
-- 記分板、天氣、襲擊等全世界共用的資料，依自動存檔的週期儲存。
-- Folia 不觸發的重生、換世界、傳送、傳送門事件，以及同步的登入、出生點與聊天事件都會觸發，外掛可以取消或修改。
-- 外掛可以在執行中加入進度，線上玩家的進度不會倒退。
-- 一位玩家存檔或離線失敗時只記錄錯誤，伺服器繼續執行。
+Endrod is still in development. **Do not use it in production, and do not test it with save files you care about.**
 
-設定檔是 `config/endrod.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`plugins` 已經可以讀取，但對應的功能還在開發，目前改了沒有效果。
+## What works today
 
-## 目前的限制
+- Building, starting, connecting and shutting down cleanly.
+- `/endrod` shows the TPS of the whole server and the TPS each player actually gets.
+- Regions run on three quarters of the available processors by default.
+- Regions are smaller than in Folia: only fully loaded chunks affect the size of a region. At view distance 7, two players run separately once they are about 36 chunks apart. With this feature turned off, it takes about 91.
+- Inside one region, several threads work out which players can see which entities. The order of events and the packets sent stay the same.
+- Fast-moving entities such as projectiles and falling blocks can cross region borders. Folia stops them at the border.
+- Merging and splitting regions does not disturb the order or timing of contraptions. All [190 vanilla mechanics tests](compat/mechanics/README.md) pass.
+- The end credits, the bonus chest and pausing an empty server, which Folia disables, work again. Wandering traders, patrols and phantoms are calculated once for the whole world, so players who spread out do not cause more of them to spawn.
+- Data shared by the whole world, such as scoreboards, weather and raids, is saved at the autosave interval.
+- Respawn, world change, teleport and portal events, which Folia does not fire, are fired again. So are the synchronous login, spawn location and chat events. Plugins can cancel or change them.
+- Plugins can add advancements while the server is running, and the progress of online players does not go backwards.
+- If saving or disconnecting one player fails, the error is logged and the server keeps running.
 
-- 只能載入標示支援區域執行緒的外掛（`folia-supported: true`）。一般 Paper 外掛的相容層還在開發。
-- Folia 停用的原版指令與資料包函式還不能用，例如 `scoreboard`、`team`、`data`、`function`、`schedule`。
-- 隊伍的遊戲效果（隊友傷害、碰撞、發光顏色）和指令方塊沒有作用。
-- 外掛不能使用記分板 API，也不能在執行中建立或卸載世界。
-- 還沒有在 Linux 上驗證，也還沒有正式的效能數字。
+The configuration file is `config/endrod.yml`. `regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. The `plugins` section is already read, but the features behind it are still in development, so changing it has no effect yet.
 
-前四項都是 Folia 的現況，會逐項補回。
+## Current limits
 
-## 目標
+- Only plugins that declare Folia support (`folia-supported: true`) can be loaded. The compatibility layer for ordinary Paper plugins is still in development.
+- Vanilla commands that Folia disables and data pack functions do not work yet, for example `scoreboard`, `team`, `data`, `function` and `schedule`.
+- The gameplay effects of teams (friendly fire, collision, glow colour) and command blocks do nothing.
+- Plugins cannot use the scoreboard API, and cannot create or unload worlds while the server is running.
+- It has not been verified on Linux, and there are no official performance numbers yet.
 
-- 依區域平行運算，充分使用多核心。
-- 縮小玩家活動的影響範圍，避免高負載區域拖慢鄰近玩家。
-- 沒有標示支援區域執行緒的 Paper 外掛也能執行。
-- 切區與平行化等功能都能單獨關閉。補回原版行為的修正不提供開關。
-- 用可重現的 benchmark 衡量每項改動。
+The first four come from Folia and will be restored one by one.
 
-設計內容見 [docs/design.md](docs/design.md)，開發順序見 [docs/plan.md](docs/plan.md)。
+## Goals
 
-和 Paper 是否相同，用實際執行的結果比對：[原版機制](compat/mechanics/README.md)、[外掛 API](compat/plugin-api/README.md)。
+- Run regions in parallel and make full use of multiple cores.
+- Shrink the area that player activity affects, so a busy region does not slow down nearby players.
+- Run Paper plugins that do not declare Folia support.
+- Let features such as region splitting and parallel work be turned off one by one. Fixes that restore vanilla behaviour have no switch.
+- Measure every change with a reproducible benchmark.
 
-## 衡量指標
+The design is in [docs/design.md](docs/design.md) and the development order in [docs/plan.md](docs/plan.md).
 
-| 指標 | 定義 |
+Whether the behaviour matches Paper is checked by comparing real runs: [vanilla mechanics](compat/mechanics/README.md) and [plugin API](compat/plugin-api/README.md).
+
+## Metrics
+
+| Metric | Definition |
 | --- | --- |
-| 玩家 TPS | 每位玩家所在區域的 TPS 加總，除以玩家數 |
-| 最差區域 TPS | 所有區域中最低的 TPS |
-| 卡頓玩家比例 | 所在區域 TPS 低於 15 的玩家比例 |
+| Player TPS | The TPS of each player's region, added up and divided by the number of players |
+| Worst-region TPS | The lowest TPS of all regions |
+| Share of lagging players | The share of players whose region runs below 15 TPS |
 
-## 建置
+## Building
 
-需要 Git 與 JDK 21 以上；編譯用的 JDK 25 會自動下載。
+You need Git and JDK 21 or later. The JDK 25 used for compiling is downloaded automatically.
 
 ```sh
 ./gradlew applyAllPatches
 ./gradlew createPaperclipJar
 ```
 
-執行檔會放在 `endrod-server/build/libs/`。Windows 要先執行 `git config --global core.longpaths true`。
+The server jar ends up in `endrod-server/build/libs/`. On Windows, run `git config --global core.longpaths true` first.
 
-外掛看到的版本是 `26.3.build.<編號>-alpha`，編號用環境變數 `BUILD_NUMBER` 指定，沒有指定時是 0。
+Plugins see the version as `26.3.build.<number>-alpha`. Set the number with the `BUILD_NUMBER` environment variable. It is 0 when not set.
 
-第一次啟動伺服器前，需要自行閱讀並同意 [Minecraft EULA](https://aka.ms/MinecraftEULA)。
+Before you start the server for the first time, you need to read and accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) yourself.
 
-## 資料夾
+## Folders
 
-| 路徑 | 內容 |
+| Path | Contents |
 | --- | --- |
-| `endrod-server/` | 伺服器程式與 patch |
-| `endrod-api/` | API 與 patch |
-| `benchmark/` | 量測工具與情境 |
-| `docs/` | 設計與開發計畫 |
+| `endrod-server/` | Server code and patches |
+| `endrod-api/` | API and patches |
+| `benchmark/` | Measuring tools and scenarios |
+| `compat/` | Tests that compare the behaviour with Paper |
+| `tools/` | Development tools |
+| `docs/` | Design, development plan and credits |
 
-## 授權
+## Credits
 
-伺服器程式沿用 Folia 的 [GPL-3.0](LICENSE)。Paper 與 Folia 各檔案保留原本的著作權聲明。
+**Ideas: 廢土貓大 (LogoCat).** They built the original Endrod for 廢土, a Minecraft server in Taiwan. These ideas come from the [videos](https://www.youtube.com/@LogoCat) and posts they published:
+
+- Add a layer on top of Folia so that unmodified Paper plugins can run.
+- The "spacetime light cone" (時空光錐): keep the area each player affects as small as possible, so that regions separate early.
+- Split the work inside one region across several cores, and gather the results in order at the end.
+- TPS metrics based on what players actually experience.
+
+Our approach is not always the same as theirs. The credits page also lists what we changed after testing. As far as we know, the code of the original Endrod has not been published. This repository contains none of it, and it is not affiliated with or endorsed by 廢土貓大 or the 廢土 server. Any mistakes here are ours.
+
+**Code:** built on Folia, Paper and their upstream projects.
+
+[docs/credits.md](docs/credits.md) lists the source of each idea, links to the videos and posts, and the papers and projects we consulted.
+
+## License
+
+The server code keeps Folia's [GPL-3.0](LICENSE). Files from Paper and Folia keep their original copyright notices.
+
+This is not an official Minecraft product. It is not approved by or associated with Mojang or Microsoft.

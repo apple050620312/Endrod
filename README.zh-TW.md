@@ -1,0 +1,105 @@
+# Endrod
+
+[<kbd>English</kbd>](README.md) <kbd><b>繁體中文</b></kbd>
+
+多核心 Minecraft 伺服器平台。目標是讓單一伺服器的負載分散到所有 CPU 核心，並縮小高負載區域對其他玩家的影響。
+
+以 [Folia](https://github.com/PaperMC/Folia) 26.3 為基底，修改以 patch 形式保存。
+
+> **想法來自誰**：名稱和大部分核心想法來自 **廢土貓大（LogoCat）**，也就是 Endrod 的原作者。這裡是依公開影片與貼文獨立重做的非官方版本，詳見[來源與致謝](#來源與致謝)。
+
+Endrod 還在開發階段，**不要用在正式環境，也不要拿重要的存檔來測試**。
+
+## 目前可以做到
+
+- 建置、啟動、連線與正常關閉。
+- `/endrod` 顯示全伺服器 TPS 與每位玩家實際得到的 TPS。
+- 預設用四分之三的處理器執行區域。
+- 區域比 Folia 小：只有完整載入的區塊才影響區域大小。視距 7 時，兩名玩家相距約 36 個區塊就能分開執行，關閉這項功能時約要 91 個。
+- 同一個區域內，平行找出哪些玩家看得到哪些實體。事件順序與送出的封包不變。
+- 投射物、落下的方塊等移動很快的實體可以跨過區域邊界。Folia 會讓它們停在邊界。
+- 區域合併與分割不會打亂機關的執行順序與計時，[190 項原版機制測試](compat/mechanics/README.zh-TW.md)全部通過。
+- Folia 停用的片尾、獎勵箱與「沒有玩家時暫停」可以使用。流浪商人、巡邏隊與夜魅改由整個世界一起計算，不會因為玩家分散而生成更多。
+- 記分板、天氣、襲擊等全世界共用的資料，依自動存檔的週期儲存。
+- Folia 不觸發的重生、換世界、傳送、傳送門事件，以及同步的登入、出生點與聊天事件都會觸發，外掛可以取消或修改。
+- 外掛可以在執行中加入進度，線上玩家的進度不會倒退。
+- 一位玩家存檔或離線失敗時只記錄錯誤，伺服器繼續執行。
+
+設定檔是 `config/endrod.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`plugins` 已經可以讀取，但對應的功能還在開發，目前改了沒有效果。
+
+## 目前的限制
+
+- 只能載入標示支援區域執行緒的外掛（`folia-supported: true`）。一般 Paper 外掛的相容層還在開發。
+- Folia 停用的原版指令與資料包函式還不能用，例如 `scoreboard`、`team`、`data`、`function`、`schedule`。
+- 隊伍的遊戲效果（隊友傷害、碰撞、發光顏色）和指令方塊沒有作用。
+- 外掛不能使用記分板 API，也不能在執行中建立或卸載世界。
+- 還沒有在 Linux 上驗證，也還沒有正式的效能數字。
+
+前四項都是 Folia 的現況，會逐項補回。
+
+## 目標
+
+- 依區域平行運算，充分使用多核心。
+- 縮小玩家活動的影響範圍，避免高負載區域拖慢鄰近玩家。
+- 沒有標示支援區域執行緒的 Paper 外掛也能執行。
+- 切區與平行化等功能都能單獨關閉。補回原版行為的修正不提供開關。
+- 用可重現的 benchmark 衡量每項改動。
+
+設計內容見 [docs/design.zh-TW.md](docs/design.zh-TW.md)，開發順序見 [docs/plan.zh-TW.md](docs/plan.zh-TW.md)。
+
+和 Paper 是否相同，用實際執行的結果比對：[原版機制](compat/mechanics/README.zh-TW.md)、[外掛 API](compat/plugin-api/README.zh-TW.md)。
+
+## 衡量指標
+
+| 指標 | 定義 |
+| --- | --- |
+| 玩家 TPS | 每位玩家所在區域的 TPS 加總，除以玩家數 |
+| 最差區域 TPS | 所有區域中最低的 TPS |
+| 卡頓玩家比例 | 所在區域 TPS 低於 15 的玩家比例 |
+
+## 建置
+
+需要 Git 與 JDK 21 以上；編譯用的 JDK 25 會自動下載。
+
+```sh
+./gradlew applyAllPatches
+./gradlew createPaperclipJar
+```
+
+執行檔會放在 `endrod-server/build/libs/`。Windows 要先執行 `git config --global core.longpaths true`。
+
+外掛看到的版本是 `26.3.build.<編號>-alpha`，編號用環境變數 `BUILD_NUMBER` 指定，沒有指定時是 0。
+
+第一次啟動伺服器前，需要自行閱讀並同意 [Minecraft EULA](https://aka.ms/MinecraftEULA)。
+
+## 資料夾
+
+| 路徑 | 內容 |
+| --- | --- |
+| `endrod-server/` | 伺服器程式與 patch |
+| `endrod-api/` | API 與 patch |
+| `benchmark/` | 量測工具與情境 |
+| `compat/` | 和 Paper 比對行為的測試 |
+| `tools/` | 開發用的工具 |
+| `docs/` | 設計、開發計畫與來源 |
+
+## 來源與致謝
+
+**想法：廢土貓大（LogoCat）。** 貓大為台灣的 Minecraft 伺服器「廢土」打造了原本的 Endrod。以下想法都來自貓大公開的[影片](https://www.youtube.com/@LogoCat)與貼文：
+
+- 在 Folia 上加一層，讓沒改過的 Paper 外掛也能執行。
+- 「時空光錐」：盡量縮小每位玩家影響的範圍，讓區域早點分開。
+- 把單一區域內的工作分給多顆核心，最後依序彙整結果。
+- 以玩家實際感受為準的 TPS 指標。
+
+我們的做法不一定和貓大相同，測試後改掉的地方也寫在來源說明裡。就我們所知，原本 Endrod 的程式碼沒有公開。這個 repository 沒有使用它的程式碼，和廢土貓大、廢土伺服器沒有合作關係，也沒有經過對方認可。這裡的錯誤由我們負責。
+
+**程式碼：** 建立在 Folia、Paper 與它們的上游專案之上。
+
+每個想法的出處、影片與貼文連結，以及參考的論文和專案，見 [docs/credits.zh-TW.md](docs/credits.zh-TW.md)。
+
+## 授權
+
+伺服器程式沿用 Folia 的 [GPL-3.0](LICENSE)。Paper 與 Folia 各檔案保留原本的著作權聲明。
+
+這不是 Minecraft 官方產品，沒有經過 Mojang 或 Microsoft 認可，也和它們沒有關係。

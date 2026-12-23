@@ -1,81 +1,86 @@
-# 擁有權稽核
+# Ownership audit
 
-只在測試時使用的 Java agent。伺服器執行時，自動找出「不該碰這份世界資料的執行緒寫入了它」。不要用在正式伺服器：會變慢，也會多用記憶體。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
-## 使用方式
+A Java agent used only for testing. While the server runs, it automatically finds cases where a thread that should not touch a piece of world data writes to it. Do not use it on a production server: it makes the server slower and uses more memory.
+
+## Usage
 
 ```
 bash tools/ownership-audit/build.sh
 ```
 
-需要先準備好（都在 `.cache/` 底下，不進版本控制）：
+You need these prepared first (all under `.cache/`, not in version control):
 
-- 伺服器 jar 與它的函式庫清單 `base.json`（欄位 `jar`、`libs`），資料夾用環境變數 `AUDIT_BASE` 指定，預設是 `.cache/devbase-next`。
-- JDK 25，用 `AUDIT_JDK` 指定。
-- JUnit Console 的單一 jar：`.cache/parallel-lab/lib/junit.jar`。
-- `.venv` 的 Python，只用來讀 `base.json`。
+- A server jar and its library list `base.json` (fields `jar`, `libs`). The folder is given by the environment variable `AUDIT_BASE` and defaults to `.cache/devbase-next`.
+- JDK 25, given by `AUDIT_JDK`.
+- The single-jar JUnit Console: `.cache/parallel-lab/lib/junit.jar`.
+- The Python in `.venv`, used only to read `base.json`.
 
-腳本產生 `.cache/ownership-audit/ownership-audit.jar`。啟動伺服器的參數檔（`java.args`）第一行前面加一行：
+The script produces `.cache/ownership-audit/ownership-audit.jar`. Add one line before the first line of the server's launch argument file (`java.args`):
 
 ```
--javaagent:<專案的絕對路徑>/.cache/ownership-audit/ownership-audit.jar
+-javaagent:<absolute path of the project>/.cache/ownership-audit/ownership-audit.jar
 ```
 
-伺服器必須用 `-cp` 啟動，不能用 `-jar`。停服時主控台會印一行摘要，完整報告在伺服器資料夾的 `logs/ownership-audit-<時間>.txt`：
+The server must be started with `-cp`; `-jar` cannot be used. When the server stops, the console prints a one-line summary, and the full report is in `logs/ownership-audit-<time>.txt` in the server folder:
 
 ```
 AUDIT 違規 3 種 128 次，已允許 2 種 40 次，報告 ...
 ```
 
-- 沒有問題時是 `AUDIT 違規 0 種 0 次`。腳本要判斷整行：開頭是 `AUDIT 違規 0 種`，而且沒有「；」。
-- 出現「不可以採用」、「工具警告」或「工具內部錯誤」時，結果不可以採用，要先看報告開頭。伺服器改了方法名稱，通常就是這種情況，更新 `Targets.java` 即可。
+(Meaning: 3 kinds of violations occurring 128 times; 2 kinds allowed, occurring 40 times; then the report.)
 
-選項寫在 jar 後面，例如 `ownership-audit.jar=reads=true,allow=extra.txt`：
+- When there is no problem it is `AUDIT 違規 0 種 0 次` (0 kinds of violations, 0 times). A script must check the whole line: it starts with `AUDIT 違規 0 種` and contains no `；`.
+- When `不可以採用` (must not be used), `工具警告` (tool warning) or `工具內部錯誤` (tool internal error) appears, the result must not be used; look at the top of the report first. Usually this means the server renamed a method, and updating `Targets.java` is enough.
 
-| 選項 | 作用 |
+Options go after the jar path, for example `ownership-audit.jar=reads=true,allow=extra.txt`:
+
+| Option | Effect |
 | --- | --- |
-| `reads=true` | 也檢查讀取。會有很多已知的無害情況，也更慢 |
-| `allow=<檔案>` | 加上另一份允許清單 |
-| `out=<檔案>` | 報告的位置 |
-| `fault=ownership` | 測試工具用：讓伺服器的擁有權判斷永遠回答「是」 |
+| `reads=true` | Also checks reads. There will be many known harmless cases, and it is slower |
+| `allow=<file>` | Adds another allow list |
+| `out=<file>` | Location of the report |
+| `fault=ownership` | For testing the tool: makes the server's ownership check always answer "yes" |
 
-## 檢查什麼
+## What it checks
 
-對象是已經在世界裡的實體、方塊實體、區塊（含分段、高度圖、排程方塊）、區塊的實體清單，以及區域資料（`RegionizedWorldData`、`TrackerPass` 等）。建構中、還沒加入與已移除的物件不檢查；傳送途中的實體不屬於任何區域，只檢查有沒有同時寫入。物品堆沒有固定的擁有者，只檢查有沒有同時寫入。
+The targets are entities, block entities and chunks (including sections, heightmaps and scheduled blocks) that are already in the world, the entity lists of chunks, and region data (`RegionizedWorldData`, `TrackerPass` and so on). Objects under construction, not yet added or already removed are not checked. An entity in the middle of a teleport belongs to no region, so only simultaneous writes are checked for it. Item stacks have no fixed owner, so only simultaneous writes are checked for them.
 
-| 種類 | 意思 |
+| Kind | Meaning |
 | --- | --- |
-| 沒有擁有權 | 執行緒目前的區域不是這個物件的區域 |
-| 區域正由別的執行緒執行 | 寫入當下，物件所在的區域正由另一條執行緒執行 |
-| 同時寫入 | 另一條執行緒在還沒結束的 tick 內寫過同一個物件。不使用任何擁有權資訊 |
-| 平行階段寫入 | 區域正在做只讀的平行計算 |
-| 對方停在操作中途 | 獨占者寫入的區域，它的執行緒停在工作單位的中途 |
+| `沒有擁有權` (no ownership) | The thread's current region is not this object's region |
+| `區域正由別的執行緒執行` (region is being run by another thread) | At the time of the write, the object's region is being run by another thread |
+| `同時寫入` (simultaneous write) | Another thread wrote the same object within a tick that has not ended yet. Uses no ownership information at all |
+| `平行階段寫入` (write during a parallel phase) | The region is doing read-only parallel computation |
+| `對方停在操作中途` (the other side stopped mid-operation) | A thread with exclusive access writes to a region whose own thread is stopped partway through a unit of work |
+| `沒有擁有權的讀取` (read without ownership) | The object being read does not belong to the thread's current region. Only checked with `reads=true` |
 
-同一次寫入可以同時符合多種。前兩項直接查切區的資料，不呼叫 `TickThread.isTickThreadFor`，所以那個判斷寫錯時仍然抓得到。
+One write can match several kinds at once. The first two look up the regionizer's data directly and do not call `TickThread.isTickThreadFor`, so they still catch problems when that check is written wrongly.
 
-## 做法
+## How it works
 
-類別載入時，在每個欄位寫入、陣列寫入與集合寫入之前插入檢查。每個物件多一個欄位，記住最後寫入的執行緒和它的工作單位。同一個工作單位內，同一個物件只做一次完整檢查。
+When a class is loaded, checks are inserted before every field write, array write and collection write. Each object gets one extra field that remembers the thread that last wrote it and that thread's unit of work. Within the same unit of work, the same object gets a full check only once.
 
-- 背包、屬性、分段這類從屬物件，在存進擁有者的欄位時記下擁有者，寫入時算在擁有者頭上。
-- 合併與分割在切區的鎖內搬動資料，不檢查擁有權，但仍檢查有沒有同時寫入。
+- For subordinate objects such as inventories, attributes and sections, the owner is recorded when they are stored in the owner's field, and writes are attributed to the owner.
+- Merges and splits move data while holding the regionizer's lock, so ownership is not checked for them, but simultaneous writes are still checked.
 
-## 抓不到的情況
+## What it cannot catch
 
-- 沒有真的發生的錯誤。只檢查測試時執行到的程式碼。
-- 用反射、`VarHandle`、`Unsafe` 或原生程式碼寫入。
-- 把集合傳給函式庫後，由函式庫寫入。
-- 沒有列在 `Targets.java` 的類別，例如個別的 AI 目標、`AttributeInstance`、連線與封包處理器，以及整個世界共用的資料（記分板、襲擊、地圖）。
-- 讀到寫一半的資料。`reads=true` 只檢查讀取的執行緒有沒有擁有權。
-- 同一個工作單位內，第一次檢查之後才失去擁有權。例外是實體離開區域，之後的寫入會重新檢查。
+- Errors that did not actually happen. Only code executed during testing is checked.
+- Writes through reflection, `VarHandle`, `Unsafe` or native code.
+- Writes done by a library after a collection is passed to it.
+- Classes not listed in `Targets.java`, for example individual AI goals, `AttributeInstance`, connections and packet handlers, and data shared by the whole world (scoreboard, raids, maps).
+- Reading half-written data. `reads=true` only checks whether the reading thread has ownership.
+- Losing ownership after the first check within the same unit of work. The exception is an entity leaving the region: later writes are checked again.
 
-## 允許清單
+## Allow list
 
-`src/main/resources/allow.txt`，每行是 `種類 | 被寫入的欄位 | 堆疊中必須出現的方法 | 理由`。只放確定無害的情況，每條要窄到不會蓋住別的錯誤。多出一種違規就不算在允許範圍內。
+`src/main/resources/allow.txt`; each line is `kind | written field | method that must appear in the stack trace | reason`. List only cases that are certainly harmless, and make each entry narrow enough not to hide other errors. A violation with one extra kind does not count as allowed.
 
-## 測試
+## Tests
 
-`build.sh` 會執行離線測試，並把伺服器 jar 的每個類別改寫一遍，用 JDK 的驗證器檢查，再帶著 agent 載入真正的類別，確認每個都有改寫。加上 `--plugins` 會另外編譯兩個測試外掛：
+`build.sh` runs the offline tests, rewrites every class of the server jar once and checks it with the JDK's verifier, then loads the real classes with the agent attached to confirm that each one has been rewritten. Adding `--plugins` also compiles two test plugins:
 
-- `audit-faults.jar`：故意放錯。做完印出 `AUDIT FAULTS DONE`。會破壞世界資料，只能用在用完就丟的世界。
-- `audit-play.jar`：20 名模擬玩家的一般遊玩，含分合、傳送、戰鬥、紅石與漏斗。做完印出 `AUDIT PLAY DONE`。
+- `audit-faults.jar`: seeded faults. Prints `AUDIT FAULTS DONE` when finished. It damages world data and must be used only on a throwaway world.
+- `audit-play.jar`: ordinary play with 20 bots, including merges and splits, teleports, combat, redstone and hoppers. Prints `AUDIT PLAY DONE` when finished.

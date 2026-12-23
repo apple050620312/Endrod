@@ -1,185 +1,187 @@
-# 控制協定
+# Control protocol
 
-runner 是唯一的主控。它控制三個元件：
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](PROTOCOL.zh-TW.md)
 
-| 元件 | 指令怎麼送 | 事件怎麼收 |
+The runner is the only controller. It controls three components:
+
+| Component | How commands are sent | How events are received |
 | --- | --- | --- |
-| `scenario`（外掛 `bench-scenario`） | 伺服器 console：`bench-scenario <JSON>` | 伺服器 log 的 `BENCH <JSON>` |
-| `metrics`（外掛 `bench-metrics`） | 伺服器 console：`bench-metrics <JSON>` | 伺服器 log 的 `BENCH <JSON>` |
-| `loadgen` | stdin 每行一個 JSON | stdout 每行一個 JSON |
+| `scenario` (plugin `bench-scenario`) | Server console: `bench-scenario <JSON>` | `BENCH <JSON>` in the server log |
+| `metrics` (plugin `bench-metrics`) | Server console: `bench-metrics <JSON>` | `BENCH <JSON>` in the server log |
+| `loadgen` | One JSON value per line on stdin | One JSON value per line on stdout |
 
-格式見 `schemas/<元件>-command.schema.json` 與 `schemas/<元件>-event.schema.json`。狀態與逾時的機器可讀版本是 `protocol/state-machine.json`；兩者不同時以該檔為準。
+For the formats, see `schemas/<component>-command.schema.json` and `schemas/<component>-event.schema.json`. The machine-readable version of the states and timeouts is `protocol/state-machine.json`; if the two differ, that file decides.
 
-## 1. 傳輸規則
+## 1. Transport rules
 
-**console 指令**：指令名稱、一個空格、JSON。JSON 要壓成一行，任何位置都不可以有空白字元（包含字串內容）。外掛收到的參數如果不只一個，回覆 `bad_request`。只接受來自 console 的指令。
+**Console commands**: the command name, one space, then the JSON. The JSON must be compacted to one line with no whitespace characters anywhere, including inside strings. If the plugin receives more than one argument, it replies `bad_request`. Only commands from the console are accepted.
 
 ```text
 bench-scenario {"seq":3,"cmd":"check","step":0}
 ```
 
-**`BENCH` 事件**：外掛用自己的 logger 以 INFO 等級輸出 `BENCH ` 加上單行 JSON。JSON 只用 ASCII，其他字元寫成 `\uXXXX`，整行不超過 8 KiB。runner 對每一行 log 套用這個規則，忽略不符合的行：
+**`BENCH` events**: the plugin writes `BENCH ` followed by single-line JSON with its own logger at INFO level. The JSON uses only ASCII, with other characters written as `\uXXXX`, and the whole line is at most 8 KiB. The runner applies this rule to each log line and ignores lines that do not match:
 
 ```text
 (?:^|\s)BENCH (\{.*\})\s*$
 ```
 
-伺服器要關閉終端機色碼，避免控制字元混進 JSON。範例見 `examples/server-log.txt`。
+The server must turn off terminal color codes, so that control characters do not get mixed into the JSON. See `examples/server-log.txt` for an example.
 
-**loadgen**：stdout 只能有事件 JSON，一般訊息寫到 stderr，每行輸出後立刻 flush。stdin 關閉時視同收到 `quit`，這時 `bye` 的 `seq` 是上一個 `seq` 加 1。
+**loadgen**: stdout may contain only event JSON; ordinary messages go to stderr, and each line is flushed immediately after it is written. Closing stdin counts as receiving `quit`; the `seq` of `bye` is then the previous `seq` plus 1.
 
-## 2. 啟動參數
+## 2. Launch parameters
 
-伺服器 JVM：`-Dbench.runDir=<run 目錄>`、`-Dbench.runId=<runId>`、`-Dbench.t0UnixMs=<毫秒>`。兩個外掛都從 `<run 目錄>/scenario.json` 讀參數。
+Server JVM: `-Dbench.runDir=<run directory>`, `-Dbench.runId=<runId>`, `-Dbench.t0UnixMs=<milliseconds>`. Both plugins read their parameters from `<run directory>/scenario.json`.
 
-loadgen：
+loadgen:
 
 ```text
---host 127.0.0.1 --port <port> --run-dir <run 目錄> --run-id <runId> --t0-unix-ms <毫秒>
+--host 127.0.0.1 --port <port> --run-dir <run directory> --run-id <runId> --t0-unix-ms <milliseconds>
 ```
 
-`--host` 不是 loopback 位址時，loadgen 必須拒絕啟動。bot 名稱是 `b0000`、`b0001`……依編號連線。結束代碼：0 是送出 `bye` 後正常結束，2 是 `fatal`。啟動失敗的 `fatal` 送出後立刻結束；執行中的 `fatal` 停在 `FAILED`，等 `quit` 才結束。
+loadgen must refuse to start when `--host` is not a loopback address. Bot names are `b0000`, `b0001`, and so on, and they connect in numeric order. Exit codes: 0 is a normal exit after sending `bye`, and 2 is `fatal`. After sending a `fatal` for a startup failure, it exits immediately; after a `fatal` while running, it stays in `FAILED` and exits only on `quit`.
 
-## 3. 指令與回覆
+## 3. Commands and replies
 
-1. 每個指令帶 `seq`。每個元件各自從 1 開始，每次加 1。
-2. 每個指令最後一定有剛好一個帶相同 `seq` 的結束回覆：成功事件，或 `error`。
-3. `measure` 在結束回覆之前，還要先回一個 `measuring`，表示已經排定。
-4. `progress` 是可選的進度，不是結束回覆。
-5. 同一個元件一次只能有一個未完成的指令。例外是 `abort`、`close`、`quit`，它們可以中斷進行中的指令。被中斷的指令要先以 `error`（`code` 為 `aborted`）結束，再回覆中斷指令的成功事件。
-6. 沒有 `seq` 的是主動通知：`ready`、`sample`、`joined`、`player_left`、`fatal`。
-7. `error.recoverable` 為 `true` 時，元件回到收到指令前的狀態，沒有留下副作用；為 `false` 時進入 `FAILED`。
-8. `fatal` 表示元件無法繼續，直接進入 `FAILED`。在 `FAILED` 只接受 `abort`、`close`、`quit`。
-9. 讀不到 `seq` 時：外掛回 `error`（`bad_request`），`seq` 填上一個加 1；`loadgen` 送 `fatal`。runner 對兩者的處理相同，都是 `harness_error`。
+1. Every command carries `seq`. For each component it starts at 1 and increases by 1 each time.
+2. Every command ends with exactly one final reply carrying the same `seq`: either a success event or `error`.
+3. Before its final reply, `measure` must also send one `measuring`, which means the measurement has been scheduled.
+4. `progress` is optional progress information, not a final reply.
+5. A component can have only one unfinished command at a time. The exceptions are `abort`, `close` and `quit`, which can interrupt a command in progress. The interrupted command must first end with `error` (with `code` `aborted`), and then the success event of the interrupting command is sent.
+6. Messages without `seq` are unsolicited notifications: `ready`, `sample`, `joined`, `player_left`, `fatal`.
+7. When `error.recoverable` is `true`, the component returns to the state it was in before receiving the command, with no side effects left; when it is `false`, the component enters `FAILED`.
+8. `fatal` means the component cannot continue and goes straight to `FAILED`. In `FAILED` only `abort`, `close` and `quit` are accepted.
+9. When `seq` cannot be read: the plugins reply `error` (`bad_request`), with `seq` set to the previous one plus 1; `loadgen` sends `fatal`. The runner treats both the same way, as `harness_error`.
 
 ### `scenario`
 
-| 指令 | 可用狀態 | 進行中 | 成功事件 → 新狀態 | 逾時 |
+| Command | Allowed states | In progress | Success event → new state | Timeout |
 | --- | --- | --- | --- | --- |
-| `build` | `READY` | `BUILDING` | `built` → `BUILT` | 1200 秒 |
-| `prepare` | `READY` | `PREPARING` | `prepared` → `PREPARED` | 300 秒 |
-| `step` | `PREPARED`、`STEP_READY`、`CHECKED`、`STEP_DONE` | `STEPPING` | `step_ready` → `STEP_READY` | 300 秒 |
-| `check` | `STEP_READY`、`CHECKED` | `CHECKING` | `checked` → `CHECKED` | 60 秒 |
-| `measure` | `CHECKED` | `ARMING` → `MEASURING` | `measured` → `STEP_DONE` | `measuring` 10 秒；`measured` 為窗口結束後 60 秒 |
-| `finish` | `PREPARED`、`STEP_READY`、`CHECKED`、`STEP_DONE` | `FINISHING` | `finished` → `FINISHED` | 120 秒 |
-| `abort` | 除了 `BOOT` 與已結束的狀態 | `ABORTING` | `aborted` → `ABORTED` | 60 秒 |
+| `build` | `READY` | `BUILDING` | `built` → `BUILT` | 1200 s |
+| `prepare` | `READY` | `PREPARING` | `prepared` → `PREPARED` | 300 s |
+| `step` | `PREPARED`, `STEP_READY`, `CHECKED`, `STEP_DONE` | `STEPPING` | `step_ready` → `STEP_READY` | 300 s |
+| `check` | `STEP_READY`, `CHECKED` | `CHECKING` | `checked` → `CHECKED` | 60 s |
+| `measure` | `CHECKED` | `ARMING` → `MEASURING` | `measured` → `STEP_DONE` | `measuring` 10 s; `measured` 60 s after the window ends |
+| `finish` | `PREPARED`, `STEP_READY`, `CHECKED`, `STEP_DONE` | `FINISHING` | `finished` → `FINISHED` | 120 s |
+| `abort` | Any except `BOOT` and finished states | `ABORTING` | `aborted` → `ABORTED` | 60 s |
 
-- `build`：在空白世界放置所有 step 需要的方塊，不生成生物。只在製作黃金世界時使用。
-- `prepare`：載入相關區塊，計算結構雜湊並和指令帶的 `structureSha256` 比對，不符時回 `structure_mismatch`。完成後釋放自己加的區塊 ticket。
-- `step`：把玩家傳送到這個 step 的位置，並補足或移除生物。`step` 是執行順序，`scenarioStep` 是 `scenario.steps` 的索引。S8 在這裡寫出 `manifest.json`。
-- `check`：檢查前提。`pass` 是所有 `pass` 不為 `null` 的項目都成立。`pass` 為 `false` 仍然是成功回覆，由 runner 決定中止。
-- `measure`：在窗口內執行該情境的動作與計數；窗口結束後寫完 `rigs.ndjson` 再回 `measured`。S3、S8 以外的情境 `lines.rigs` 為 0。
-- `finish`：停止所有由外掛觸發的動作，等掉落物落地。不清除生物與物品，停服後的檢查要用；下一次 run 會還原黃金世界。
-- `abort`：盡快停止，不保證留下可用的資料。
+- `build`: places the blocks needed by all steps in an empty world, without spawning mobs. Used only when making the golden world.
+- `prepare`: loads the relevant chunks, computes the structure hash and compares it with the `structureSha256` carried by the command, replying `structure_mismatch` if they differ. When done, it releases the chunk tickets it added.
+- `step`: teleports the players to this step's positions, and adds or removes mobs as needed. `step` is the execution order and `scenarioStep` is the index into `scenario.steps`. S8 writes `manifest.json` here.
+- `check`: checks the preconditions. `pass` is true when every item whose `pass` is not `null` holds. A `pass` of `false` is still a successful reply, and the runner decides to abort.
+- `measure`: performs the scenario's actions and counting within the window; after the window ends, it finishes writing `rigs.ndjson` and then replies `measured`. For scenarios other than S3 and S8, `lines.rigs` is 0.
+- `finish`: stops all actions triggered by the plugin and waits for dropped items to land. It does not remove mobs or items, because the checks after the server stops need them; the next run restores the golden world.
+- `abort`: stops as soon as possible, with no guarantee of leaving usable data.
 
 ### `metrics`
 
-| 指令 | 可用狀態 | 進行中 | 成功事件 → 新狀態 | 逾時 |
+| Command | Allowed states | In progress | Success event → new state | Timeout |
 | --- | --- | --- | --- | --- |
-| `watch` | `READY`、`WATCHING`、`IDLE` | `WATCH_PENDING` | `watching` → `WATCHING` | 30 秒 |
-| `measure` | `WATCHING` | `ARMING` → `MEASURING` | `measured` → `IDLE` | `measuring` 10 秒；`measured` 為窗口結束後 30 秒 |
-| `close` | 除了 `BOOT` 與 `CLOSED` | `CLOSING` | `closed` → `CLOSED` | 30 秒 |
+| `watch` | `READY`, `WATCHING`, `IDLE` | `WATCH_PENDING` | `watching` → `WATCHING` | 30 s |
+| `measure` | `WATCHING` | `ARMING` → `MEASURING` | `measured` → `IDLE` | `measuring` 10 s; `measured` 30 s after the window ends |
+| `close` | Any except `BOOT` and `CLOSED` | `CLOSING` | `closed` → `CLOSED` | 30 s |
 
-- `watch`：從回覆 `watching` 起，每 `windowSeconds` 秒送一個 `sample`，`window` 從 0 遞增。送出 `measuring` 之後就不再送 `sample`。
-- `sample` 的 `regionCount` 與 `chunks` 是該段結束時的 region 數與區塊總數；`msptMedianMax` 是該段內每個有玩家的 region 各自的 `msptP50`（nearest-rank）中最大的一個，沒有資料時為 `null`。
-- `measured`：所有行都寫進磁碟後才送出，`lines` 是這個 step 寫入的行數。
-- 量測與回覆必須在獨立執行緒進行。伺服器卡住時，仍然要準時取樣並送出 `measured`。
-- 只記錄名稱是 `b0000` 格式的玩家，其他人略過並在 log 警告一次。`ready` 之後才建立的世界不在 `server.worlds` 內，讀到它的 region 時回 `region_source_failed`。
+- `watch`: starting from the `watching` reply, sends one `sample` every `windowSeconds` seconds, with `window` increasing from 0. No more `sample` is sent after `measuring` has been sent.
+- `regionCount` and `chunks` in `sample` are the number of regions and the total number of chunks at the end of that period; `msptMedianMax` is the largest of the individual `msptP50` values (nearest-rank) of the regions with players during that period, or `null` when there is no data.
+- `measured`: sent only after all lines have been written to disk; `lines` is the number of lines written for this step.
+- Measuring and replying must happen on separate threads. Even when the server is stuck, sampling must still happen on time and `measured` must still be sent.
+- Only players with names in the `b0000` format are recorded; others are skipped, with one warning in the log. A world created after `ready` is not in `server.worlds`, and reading its regions replies `region_source_failed`.
 
 ### `loadgen`
 
-| 指令 | 可用狀態 | 進行中 | 成功事件 → 新狀態 | 逾時 |
+| Command | Allowed states | In progress | Success event → new state | Timeout |
 | --- | --- | --- | --- | --- |
-| `join` | `READY` | `JOINING` | `bots_ready` → `JOINED` | 最後一個 bot 預定連線後 60 秒 |
-| `path` | `JOINED` | `PATH_PENDING` | `path_set` → `JOINED` | 10 秒 |
-| `measure` | `JOINED` | `ARMING` → `MEASURING` | `measured` → `JOINED` | `measuring` 10 秒；`measured` 為窗口結束後 30 秒 |
-| `leave` | `JOINED` | `LEAVING` | `left` → `LEFT` | 30 秒 |
-| `quit` | 除了 `BOOT` 與 `EXITED` | `QUITTING` | `bye` → `EXITED` | 30 秒 |
+| `join` | `READY` | `JOINING` | `bots_ready` → `JOINED` | 60 s after the last bot's scheduled connection |
+| `path` | `JOINED` | `PATH_PENDING` | `path_set` → `JOINED` | 10 s |
+| `measure` | `JOINED` | `ARMING` → `MEASURING` | `measured` → `JOINED` | `measuring` 10 s; `measured` 30 s after the window ends |
+| `leave` | `JOINED` | `LEAVING` | `left` → `LEFT` | 30 s |
+| `quit` | Any except `BOOT` and `EXITED` | `QUITTING` | `bye` → `EXITED` | 30 s |
 
-- `join`：從編號 0 開始，每 `intervalMs` 毫秒連線一個，共 `count` 個。全部進入遊戲並回覆過第一次位置同步後送 `bots_ready`。任何一個 bot 連不上就回 `error`（`join_failed`，`recoverable` 為 `false`）；單一 bot 超過 55 秒沒有進入遊戲就算連不上。進入遊戲前斷線只回 `join_failed`，不另外送 `player_left`。
-- `path`：設定所有 bot 的移動方式。錨點是伺服器最近一次同步給該 bot 的位置，所以傳送之後會自動以新位置為準。`square` 從錨點開始，依 +X、+Z、−X、−Z 各走 `sideBlocks` 格，每 50 毫秒前進 `blocksPerTick` 格，位置只由步數決定，沒有亂數，所以不需要種子。沒有收到 `path` 時為 `stand`。
-- 每個 bot 每 50 毫秒送一次位置，站著不動也要送。`loadgen.ndjson` 的 `moves` 是該格內送出的位置封包數。
-- `measured.minMovesPerSec` 是每個 bot 在整個窗口的 `moves` 總和除以 `seconds` 總和，取最小值。
-- 不自動重連。非預期斷線時送 `player_left`，並在 `loadgen.ndjson` 寫一行 `leave`。`measure` 仍繼續到窗口結束。
-- `loadgen.ndjson` 的 `rate` 每格、每個 bot 一行，只在量測窗口內寫。bot 離線後仍然每格寫一行，`seconds` 只算在線的時間。
+- `join`: starting from number 0, connects one bot every `intervalMs` milliseconds, `count` bots in total. Sends `bots_ready` once all have entered the game and answered their first position sync. If any bot cannot connect, it replies `error` (`join_failed`, with `recoverable` `false`); a single bot that has not entered the game within 55 seconds counts as unable to connect. A disconnect before entering the game only produces `join_failed`, with no separate `player_left`.
+- `path`: sets how all bots move. The anchor is the position the server most recently synced to that bot, so after a teleport the new position is used automatically. `square` starts at the anchor and walks `sideBlocks` blocks each toward +X, +Z, −X and −Z, advancing `blocksPerTick` blocks every 50 milliseconds. The position is determined only by the number of steps and there is no randomness, so no seed is needed. Without a `path`, the mode is `stand`.
+- Each bot sends its position once every 50 milliseconds, even when standing still. `moves` in `loadgen.ndjson` is the number of position packets sent within the bucket.
+- `measured.minMovesPerSec` is, for each bot, the sum of `moves` over the whole window divided by the sum of `seconds`; the minimum is taken.
+- There is no automatic reconnection. On an unexpected disconnect, it sends `player_left` and writes a `leave` line in `loadgen.ndjson`. `measure` still continues until the window ends.
+- `rate` lines in `loadgen.ndjson` are one per bucket per bot and are written only within the measure window. After a bot has left, a line is still written for every bucket, with `seconds` counting only the time it was online.
 
-## 4. `measure` 的時間對齊
+## 4. Time alignment for `measure`
 
-runner 對三個元件送出內容相同（`seq` 除外）的 `measure`：
+The runner sends the three components a `measure` with identical contents (except `seq`):
 
-- `measureStartT` = 送出時的 `t` + 15000。
-- 第 k 格是 `[measureStartT + k × 5000, measureStartT + (k + 1) × 5000)`。
-- `buckets` = `measureSeconds` ÷ 5。
+- `measureStartT` = `t` at the time of sending + 15000.
+- Bucket k is `[measureStartT + k × 5000, measureStartT + (k + 1) × 5000)`.
+- `buckets` = `measureSeconds` ÷ 5.
 
-元件收到時，如果距離開始不到 500 毫秒，回 `start_in_past`（`recoverable` 為 `true`）。runner 不重試：其他元件可能已經排定，直接中止並記為 `harness_timeout`。
+If there are less than 500 milliseconds left until the start when a component receives it, the component replies `start_in_past` (with `recoverable` `true`). The runner does not retry: other components may already have scheduled the measurement, so it aborts right away and records `harness_timeout`.
 
-## 5. 一次 run 的流程
+## 5. Flow of one run
 
-1. 建立 run 目錄，決定 `t0UnixMs`，寫 `scenario.json`，還原黃金世界，開始寫 `os.ndjson` 與 `control.ndjson`。
-2. 啟動伺服器，等兩個外掛的 `ready`（180 秒）。比對 `scenarioId`、`scenarioVersion` 與 `serverKind`。
-3. `scenario.prepare`。
-4. 啟動 loadgen，等 `ready`（30 秒），送 `join`，再送 `path`（內容取自 `params.movement`）。
-5. 對每個 step：
-   1. `scenario.step`。
-   2. `metrics.watch`，`windowSeconds` 取自 `timing.warmup`（step 0）或 `timing.settle`（其他 step）。
-   3. 等到穩定（第 6 節）。
-   4. `scenario.check`，`pass` 為 `false` 就中止。
-   5. 同時對三個元件送 `measure`，等三個 `measured`。
-6. `scenario.finish` → `loadgen.leave` → `loadgen.quit` → `metrics.close`。
-7. console 送出 `stop`，等伺服器結束（120 秒）。
-8. 寫 `run.json`，更新 `comparison.json`，接著執行 verifier 與報表工具。
+1. Create the run directory, choose `t0UnixMs`, write `scenario.json`, restore the golden world, and start writing `os.ndjson` and `control.ndjson`.
+2. Start the server and wait for `ready` from both plugins (180 seconds). Compare `scenarioId`, `scenarioVersion` and `serverKind`.
+3. `scenario.prepare`.
+4. Start loadgen, wait for `ready` (30 seconds), send `join`, then send `path` (contents taken from `params.movement`).
+5. For each step:
+   1. `scenario.step`.
+   2. `metrics.watch`, with `windowSeconds` taken from `timing.warmup` (step 0) or `timing.settle` (other steps).
+   3. Wait until stable (section 6).
+   4. `scenario.check`; abort if `pass` is `false`.
+   5. Send `measure` to all three components at once and wait for all three `measured`.
+6. `scenario.finish` → `loadgen.leave` → `loadgen.quit` → `metrics.close`.
+7. Send `stop` on the console and wait for the server to exit (120 seconds).
+8. Write `run.json`, update `comparison.json`, then run the verifier and the report tool.
 
-製作黃金世界：啟動伺服器 → `scenario.build` → `metrics.close` → 停止伺服器 → 壓縮世界並計算 SHA-256。同一個 comparison 的所有 arm 必須使用同一份壓縮檔。`worldSha256` 是壓縮檔本身的雜湊，`structureSha256` 由外掛計算，只保證同一版外掛的結果可以互相比對。
+Making the golden world: start the server → `scenario.build` → `metrics.close` → stop the server → compress the world and compute its SHA-256. All arms of the same comparison must use the same archive. `worldSha256` is the hash of the archive file itself; `structureSha256` is computed by the plugin, so only results from the same version of the plugin are guaranteed to be comparable.
 
-## 6. 穩定判定
+## 6. Deciding stability
 
-runner 看最近三個 `sample`，全部成立才算穩定：
+The runner looks at the last three `sample` events. The server is stable only when all of the following hold:
 
-1. 從 `watching` 起至少經過 `minSeconds`。
-2. 三個 `regionCount` 相同。
-3. `chunks` 的最大值與最小值相差不超過最大值的 1%。
-4. `msptMedianMax` 都不是 `null`，且最大值與最小值相差不超過 `max(中位數 × 5%, 1 毫秒)`。
+1. At least `minSeconds` have passed since `watching`.
+2. The three `regionCount` values are the same.
+3. The maximum and minimum of `chunks` differ by no more than 1% of the maximum.
+4. None of the `msptMedianMax` values is `null`, and their maximum and minimum differ by no more than `max(median × 5%, 1 millisecond)`.
 
-超過 `maxSeconds` 仍不穩定時：
+When it is still not stable after `maxSeconds`:
 
-- step 0：中止，記為 `invalid`，原因 `warmup_unstable`。
-- 其他 step：照常量測，`run.json` 的 `settled` 記為 `false`。在合併邊界反覆變動本身就是結果。
+- Step 0: abort, recorded as `invalid` with reason `warmup_unstable`.
+- Other steps: measure as usual, and record `settled` as `false` in `run.json`. Repeatedly changing at the merge boundary is itself a result.
 
-## 7. 錯誤處理
+## 7. Error handling
 
-| 情況 | `validity.status` | 原因代碼 |
+| Situation | `validity.status` | Reason code |
 | --- | --- | --- |
-| 伺服器程序在 runner 送 `stop` 之前結束 | `failed` | `server_crash` |
-| `stop` 之後 120 秒仍未結束 | `failed` | `server_hang` |
-| 伺服器 log 出現 ERROR 或 FATAL 並附帶 stack trace，且不是由測試外掛記錄 | `failed` | `server_exception` |
-| `player_left` 為 `kicked` 或 `connection_lost` | `failed` | `bot_kicked` |
-| `player_left` 為 `client_error` | `invalid` | `bot_disconnect_client` |
-| `checked.pass` 為 `false` | `invalid` | `precheck_failed` |
-| `scenario` 的 `measured.pass` 為 `false` | `invalid` | `postcheck_failed` |
-| 任一元件送出 `fatal`，或回覆 `error` | `invalid` | `harness_error` |
-| 指令逾時，或 `start_in_past` | `invalid` | `harness_timeout` |
-| 環境檢查未通過 | `invalid` | 見 [METRICS.md](METRICS.md) 第 7 節 |
+| The server process exits before the runner sends `stop` | `failed` | `server_crash` |
+| It still has not exited 120 seconds after `stop` | `failed` | `server_hang` |
+| The server log shows ERROR or FATAL with a stack trace, and it was not logged by a test plugin | `failed` | `server_exception` |
+| `player_left` is `kicked` or `connection_lost` | `failed` | `bot_kicked` |
+| `player_left` is `client_error` | `invalid` | `bot_disconnect_client` |
+| `checked.pass` is `false` | `invalid` | `precheck_failed` |
+| `measured.pass` from `scenario` is `false` | `invalid` | `postcheck_failed` |
+| Any component sends `fatal` or replies `error` | `invalid` | `harness_error` |
+| A command times out, or `start_in_past` | `invalid` | `harness_timeout` |
+| An environment check fails | `invalid` | See section 7 of [METRICS.md](METRICS.md) |
 
-- 同時符合多種情況時，所有代碼都寫進 `reasons`；只要有一個 `failed` 的代碼，狀態就是 `failed`。
-- 伺服器結束會連帶造成斷線與逾時。`server_crash` 一定要列入，不可以只記斷線。
-- 需要中止時：對 `scenario` 送 `abort`、對 `loadgen` 送 `quit`、對 `metrics` 送 `close`，再停止伺服器。伺服器沒有回應時，runner 只能強制結束自己啟動的程序。
-- 沒有量完的 step 在 `run.json` 記為 `aborted`，還沒開始的記為 `skipped`。
-- `loadgen` 沒有送出 `bye` 就結束時，runner 中止 run，記為 `invalid`、原因 `harness_error`，並在 `runner.log` 寫一行 `[<t>] harness_error：loadgen 提早結束，結束代碼 <代碼>`。這一行的格式固定。`--run-dir` 只有在這一行存在、狀態是 `invalid`、原因包含 `harness_error`，而且有 step 沒量完時，才接受 `loadgen` 的對話沒有收尾，包含最後的指令沒有回覆，或停在還沒離開的狀態。其他沒有收尾的對話一律是錯誤。
-- `invalid` 的檔案要保留，並以 `attempt` 加 1 重跑整對，不可以只重跑其中一邊。
+- When several situations apply, all codes are written to `reasons`; a single `failed` code makes the status `failed`.
+- A server exit also causes disconnects and timeouts. `server_crash` must be included; recording only the disconnects is not allowed.
+- When aborting is needed: send `abort` to `scenario`, `quit` to `loadgen` and `close` to `metrics`, then stop the server. When the server does not respond, the runner may force-terminate only processes it started itself.
+- A step that was not fully measured is recorded as `aborted` in `run.json`, and one that had not started as `skipped`.
+- When `loadgen` exits without sending `bye`, the runner aborts the run, records it as `invalid` with reason `harness_error`, and writes this line in `runner.log`: `[<t>] harness_error：loadgen 提早結束，結束代碼 <代碼>` (meaning "loadgen exited early, exit code", followed by the code). The format of this line is fixed. `--run-dir` accepts an unfinished `loadgen` conversation only when this line exists, the status is `invalid`, the reasons include `harness_error`, and some step was not fully measured. "Unfinished" includes a last command with no reply, or stopping in a state where it has not yet left. Any other unfinished conversation is an error.
+- The files of an `invalid` run must be kept, and the whole pair is run again with `attempt` increased by 1. Running only one side again is not allowed.
 
-`error.code`：
+`error.code`:
 
-| 代碼 | 意義 |
+| Code | Meaning |
 | --- | --- |
-| `bad_request` | JSON 不符合 schema |
-| `bad_state` | 目前狀態不接受這個指令 |
-| `busy` | 前一個指令還沒結束 |
-| `scenario_mismatch` | `scenario.json` 不存在、不合格，step 不存在，或伺服器的視距、模擬距離與 `profile` 不符（由 `scenario` 元件檢查） |
-| `structure_mismatch` | 結構雜湊不符 |
-| `start_in_past` | 量測開始時間太近或已過 |
-| `spawn_failed`、`teleport_failed`、`join_failed` | 生成生物、傳送、連線失敗 |
-| `region_source_failed` | 讀不到 region 資料 |
-| `io_error` | 檔案讀寫失敗 |
-| `timeout` | 元件自己等待的工作逾時 |
-| `aborted` | 被 `abort`、`close` 或 `quit` 中斷 |
-| `internal` | 其他未預期的錯誤 |
+| `bad_request` | The JSON does not match the schema |
+| `bad_state` | The current state does not accept this command |
+| `busy` | The previous command has not finished |
+| `scenario_mismatch` | `scenario.json` is missing or invalid, the step does not exist, or the server's view distance or simulation distance does not match `profile` (checked by the `scenario` component) |
+| `structure_mismatch` | The structure hash does not match |
+| `start_in_past` | The measurement start time is too close or already past |
+| `spawn_failed`, `teleport_failed`, `join_failed` | Spawning mobs, teleporting or connecting failed |
+| `region_source_failed` | Region data cannot be read |
+| `io_error` | Reading or writing a file failed |
+| `timeout` | Work that the component itself was waiting for timed out |
+| `aborted` | Interrupted by `abort`, `close` or `quit` |
+| `internal` | Any other unexpected error |

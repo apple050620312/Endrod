@@ -1,78 +1,80 @@
-# 情境說明
+# Scenario descriptions
 
-程式在 `plugin/src`，本文說明每座機關在測什麼、為什麼這樣蓋。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](SCENARIOS.zh-TW.md)
 
-## 共同做法
+The code is in `plugin/src`. This document explains what each contraption tests and why it is built that way.
 
-- 每座機關蓋在自己的地塊，地塊每四個一群：同一群內相距 16 個區塊，不同群相距 128 個區塊。在分區執行的伺服器上，不同群屬於不同區域，會同時執行；同一群是否在同一個區域，由伺服器的區域大小決定。
-- 名稱結尾 `.in` 的完全在單一區塊內；`.edge` 的跨在座標 256 倍數的角落，那裡同時是區塊、區塊群組與切區格線的邊界。
-- 每個 tick 先記錄再動作，第 t 筆是第 t 個動作之前的狀態。
-- 生成的實體初速固定，實體編號固定是 40 的倍數。掉落物與生物有些行為依「年齡加編號」輪流執行，編號不同結果就會不同，和伺服器種類無關。
-- 每座機關都寫明「至少要變化幾次」。機關沒動、情境沒跑完、少一個檔案都算失敗。
+## Common approach
 
-## 逐 tick 比對（EXACT）
+- Each contraption is built on its own plot. Plots come in clusters of four: they are 16 chunks apart within a cluster and 128 chunks apart between clusters. On a server with regionized execution, different clusters belong to different regions and run at the same time; whether one cluster is in one region depends on the server's region size.
+- Contraptions whose names end in `.in` sit entirely within a single chunk; `.edge` ones straddle a corner at coordinates that are multiples of 256, which is a boundary of chunks, chunk groups and the region grid all at once.
+- Each tick records first and acts afterwards, so record t is the state before action t.
+- Spawned entities have a fixed initial velocity, and their entity ids are always multiples of 40. Some behaviors of dropped items and mobs take turns according to "age plus id", so different ids give different results regardless of the kind of server.
+- Every contraption states how many times it must change at least. A contraption that does not move, a scenario that does not finish, or a missing file all count as failures.
 
-| 名稱 | 內容 |
+## Tick-by-tick comparison (EXACT)
+
+| Name | Contents |
 | --- | --- |
-| `repeater_clock` | 延遲 1、2、3、4 的中繼器圍成一圈，週期 20 |
-| `comparator` | 讀箱子的填滿程度、隔著方塊讀取、減法模式自我振盪 |
-| `observer_clock` | 兩個觀察者互看；12 個觀察者接力 |
-| `torch_burnout` | 連續切換紅石火把到燒毀，再等它恢復 |
-| `zero_tick` | 長度 0～4 個 tick 的脈衝打在黏性活塞、一般活塞與中繼器上 |
-| `piston_push` | 推 12 個方塊；13 個必須推不動；黏性活塞帶動史萊姆與蜂蜜方塊 |
-| `slime_honey` | 史萊姆方塊彈起掉落物與礦車；蜂蜜方塊帶著礦車移動 |
-| `rails` | 動力鐵軌連鎖（上限 8 節）、礦車來回撞擊、感測鐵軌 |
-| `instant_chain` | 14 格紅石線同時通斷；24 格藤蔓失去支撐，在同一個 tick 內全部消失 |
-| `piston_chain` | 每個活塞由前一個推出的紅石磚啟動，收回時整串在同一個 tick 內完成 |
-| `note_target` | 音階盒的音高與次數；箭射中目標方塊的訊號 |
-| `sculk`、`sculk_calibrated` | 幽匿感測器，在感測半徑（8、16 格）內、剛好、超過 1 格各觸發一次 |
-| `hopper_chain` | 12 節漏斗鏈，中途鎖住一節再放開，檢查總數 |
-| `hopper_minecart` | 箱子 → 漏斗礦車 → 漏斗 → 箱子，檢查總數 |
-| `dropper_dispenser` | 投擲器放進箱子；發射器放水與收水 |
-| `crafter` | 合成器連續合成 |
-| `sorter` | 過濾漏斗、比較器與紅石火把組成的物品分類機，檢查總數與有沒有分錯 |
-| `furnace_brew` | 熔爐、高爐、煙燻爐、釀造台每個 tick 的剩餘時間 |
-| `composter` | 漏斗餵堆肥桶，再用漏斗取出骨粉 |
-| `water_transport` | 水流運送三種物品進漏斗，檢查總數 |
-| `water_spread`、`lava_spread` | 擴散與移除源頭後退去 |
-| `lava_water` | 產生黑曜石、鵝卵石與石頭 |
-| `falling` | 沙子、礫石落下；混凝土粉末落進水裡變硬 |
-| `support` | 鷹架、樹葉與雪層失去支撐後的連鎖反應 |
-| `tnt_chain` | 六個 TNT 互相推動，其中三個在同一個 tick 依序爆炸 |
-| `projectiles` | 每 tick 0.6～8 格的箭與雪球 |
-| `boat`、`leash` | 冰上與落水的船；拴繩拉住與拉斷 |
-| `golem` | 鐵魔像與雪人製造 |
+| `repeater_clock` | Repeaters with delays 1, 2, 3 and 4 in a ring, with a period of 20 |
+| `comparator` | Reading how full a chest is, reading through a block, and self-oscillation in subtraction mode |
+| `observer_clock` | Two observers watching each other; a relay of 12 observers |
+| `torch_burnout` | Toggling a redstone torch repeatedly until it burns out, then waiting for it to recover |
+| `zero_tick` | Pulses 0–4 ticks long applied to sticky pistons, normal pistons and repeaters |
+| `piston_push` | Pushing 12 blocks; 13 must not move; sticky pistons pulling slime and honey blocks |
+| `slime_honey` | Slime blocks bouncing dropped items and minecarts; honey blocks carrying a minecart |
+| `rails` | Powered rail chains (limit of 8 rails), minecarts hitting each other back and forth, detector rails |
+| `instant_chain` | 14 blocks of redstone wire switching on and off at once; 24 blocks of vines losing support and all disappearing in the same tick |
+| `piston_chain` | Each piston is started by the redstone block pushed out by the previous one, and on retraction the whole chain finishes within the same tick |
+| `note_target` | Note block pitch and play count; the signal from an arrow hitting a target block |
+| `sculk`, `sculk_calibrated` | Sculk sensors, triggered once each inside, exactly at and 1 block beyond the detection radius (8 and 16 blocks) |
+| `hopper_chain` | A chain of 12 hoppers, locking one partway and releasing it, checking the total |
+| `hopper_minecart` | Chest → hopper minecart → hopper → chest, checking the total |
+| `dropper_dispenser` | A dropper putting items into a chest; a dispenser placing and collecting water |
+| `crafter` | A crafter crafting continuously |
+| `sorter` | An item sorter made of filter hoppers, comparators and redstone torches, checking the total and whether anything is sorted wrongly |
+| `furnace_brew` | The remaining time of a furnace, blast furnace, smoker and brewing stand on every tick |
+| `composter` | A hopper feeding a composter, and another hopper taking out bone meal |
+| `water_transport` | Water carrying three kinds of items into hoppers, checking the total |
+| `water_spread`, `lava_spread` | Spreading, and receding after the source is removed |
+| `lava_water` | Producing obsidian, cobblestone and stone |
+| `falling` | Falling sand and gravel; concrete powder falling into water and hardening |
+| `support` | Chain reactions after scaffolding, leaves and snow layers lose support |
+| `tnt_chain` | Six TNT pushing each other, three of which explode one after another in the same tick |
+| `projectiles` | Arrows and snowballs at 0.6–8 blocks per tick |
+| `boat`, `leash` | Boats on ice and falling into water; leads holding and breaking |
+| `golem` | Building iron golems and snow golems |
 
-## 載入範圍的邊緣（LOAD_EDGE）
+## Edge of the loaded area (LOAD_EDGE)
 
-只載入一個區塊，外圍沒有玩家。`edge_wire` 是延伸到最後一格已載入區塊的紅石線與藤蔓；`edge_projectile`、`edge_tnt` 是飛出執行範圍的箭與被爆炸推出去的 TNT。
+Only one chunk is loaded, with no players around it. `edge_wire` is redstone wire and vines that extend into the last loaded chunk; `edge_projectile` and `edge_tnt` are arrows that fly out of the ticking area and TNT that explosions push out of it.
 
-## 只比對結果（OUTCOME）
+## Comparing results only (OUTCOME)
 
-過程有亂數，或需要非同步載入另一個世界：`villager_job`（村民取得工作）、`breeding`（剛好生一隻）、`portals`（地獄門與終界傳送門，物品不可以遺失或變多）、`pearl`（終界珍珠把玩家帶到落點）。
+The process involves randomness, or needs another world to be loaded asynchronously: `villager_job` (a villager takes a job), `breeding` (exactly one offspring), `portals` (nether portals and end gateways; items must not be lost or multiplied), `pearl` (an ender pearl takes the player to where it lands).
 
-## 有亂數的情境（STAT）
+## Scenarios with randomness (STAT)
 
-`crops`（隨機刻速度 20，在第 600、1200、1800 個 tick 量小麥的平均成長階段）、`spawner`（生怪磚的生成數）、`drops`（礫石掉燧石、橡樹葉掉樹苗的比例）、`natural_spawn`（暗房內敵對生物的平均數量）。容許誤差的依據見 README。
+`crops` (random tick speed 20, measuring the average wheat growth stage at ticks 600, 1200 and 1800), `spawner` (number of spawns from a monster spawner), `drops` (the rate at which gravel drops flint and oak leaves drop saplings), `natural_spawn` (average number of hostile mobs in a dark room). For the basis of the tolerances, see the README.
 
-## 區域分合（REGION）
+## Region merges and splits (REGION)
 
-四組地塊，每組兩個、相距 112 個區塊，各蓋 14 座機關。三名模擬玩家每 480 個 tick 站到中間 60 個 tick 再離開，把兩個區域接起來又分開；各組錯開 120 個 tick。實際的分合次數與發生的 tick 記在每個檔案的 `# note`。
+Four pairs of plots, the two plots of each pair 112 chunks apart, each with 14 contraptions. Once every 480 ticks, three bots stand in the middle for 60 ticks and then leave, which joins the two regions and separates them again; the pairs are offset by 120 ticks. The actual number of merges and splits and the ticks at which they happened are recorded in the `# note` of each file.
 
-- 第 0、2 組兩邊都是 20 TPS，記錄 2200 個 tick。
-- 第 1 組的 a 地塊每個 tick 多睡 75 毫秒；第 3 組的 b 地塊有一半時間多睡 100 毫秒。兩邊的 tick 數會差越來越多，各記錄 1200 個 tick。
+- Both sides of pairs 0 and 2 run at 20 TPS and record 2200 ticks.
+- Plot a of pair 1 sleeps an extra 75 milliseconds every tick; plot b of pair 3 sleeps an extra 100 milliseconds half of the time. The tick counts of the two sides drift further and further apart, and each records 1200 ticks.
 
-| 名稱 | 測什麼 |
+| Name | What it tests |
 | --- | --- |
-| `clock`、`observer` | 中繼器與觀察者時脈的週期 |
-| `burnout` | 紅石火把燒毀的計數與 160 個 tick 的恢復時間 |
-| `hopper` | 漏斗冷卻：一個物品在四個漏斗之間繞圈，另有一條漏斗鏈 |
-| `furnace`、`brewing` | 剩餘時間每個 tick 剛好減 1 |
-| `fluid` | 水與岩漿的排程 |
-| `piston` | 正在移動的方塊，上面載著礦車 |
-| `minecart` | 礦車繞圈的位置 |
-| `entity_order` | 兩台漏斗礦車搶同一個箱子，取決於實體的執行順序 |
-| `tick_order` | 兩個投擲器在同一個 tick 觸發，取決於排程方塊的先後 |
-| `ages` | 實體年齡、成長與藥水剩餘時間 |
-| `tnt` | 引信與推力 |
-| `daylight_phase` | 日光感測器每 20 個 tick 更新一次，分合後相位不可以跳動 |
+| `clock`, `observer` | The period of repeater and observer clocks |
+| `burnout` | The redstone torch burnout count and the 160-tick recovery time |
+| `hopper` | Hopper cooldown: one item circling between four hoppers, plus a hopper chain |
+| `furnace`, `brewing` | The remaining time goes down by exactly 1 every tick |
+| `fluid` | Scheduling of water and lava |
+| `piston` | A moving block with a minecart on top |
+| `minecart` | The position of a minecart going in circles |
+| `entity_order` | Two hopper minecarts competing for the same chest, which depends on the execution order of entities |
+| `tick_order` | Two droppers triggered in the same tick, which depends on the order of scheduled blocks |
+| `ages` | Entity age, growth and remaining potion duration |
+| `tnt` | Fuse and push force |
+| `daylight_phase` | A daylight detector updates once every 20 ticks; the phase must not jump after merges and splits |

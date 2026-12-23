@@ -1,71 +1,73 @@
 # bench-metrics
 
-量測用的伺服器外掛：記錄每位玩家實際得到的 tick 數，以及每個 region 每個 tick 的耗時。同一個 jar 可以裝在 Paper、Folia、Canvas 與 Endrod 26.3 上。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
-輸出格式與控制協定以 [`contract/`](../contract/) 為準，本文只說明這個外掛怎麼做到。
+A server plugin that does the measuring: it records the number of ticks each player actually gets, and the duration of every tick of every region. The same jar can be installed on Paper, Folia, Canvas and Endrod 26.3.
 
-## 建置與測試
+The output format and control protocol are defined by [`contract/`](../contract/); this document only explains how this plugin does it.
 
-在 `benchmark/` 執行：
+## Building and testing
+
+Run in `benchmark/`:
 
 ```
-../gradlew :bench-metrics:build         # 編譯並測試，jar 在 build/libs/
-../gradlew :bench-metrics:hotPathCost   # 量測每次記錄的成本
-python bench-metrics/tools/check_contract.py   # 用契約的程式檢查重播輸出，要先跑過測試
+../gradlew :bench-metrics:build         # compile and test; the jar is in build/libs/
+../gradlew :bench-metrics:hotPathCost   # measure the cost of each record
+python bench-metrics/tools/check_contract.py   # check the replay output with the contract's code; run the tests first
 ```
 
-測試不需要伺服器：
+The tests do not need a server:
 
-- **契約重播**：把契約的案例還原成一連串 tick，用虛擬時鐘走完整個控制協定，量出來的資料必須和原本相同。
-- **並行壓力**：4 條執行緒 tick，同時隨機換區、合併、分割、上下線，最後的總數必須和獨立計算的一致。
-- **失敗路徑**：缺少內部類別、緩衝滿、檔案已存在等情況都要回報錯誤。
+- **Contract replay**: turns the contract's cases back into a series of ticks, goes through the whole control protocol with a virtual clock, and the measured data must be the same as the original.
+- **Concurrency stress**: 4 threads tick while region changes, merges, splits, joins and leaves happen at random; the final totals must match an independent calculation.
+- **Failure paths**: missing internal classes, a full buffer, a file that already exists and similar cases must all report errors.
 
-## 使用
+## Usage
 
-由 runner 啟動伺服器並帶上 `-Dbench.runDir`、`-Dbench.runId`、`-Dbench.t0UnixMs`。缺少任何一個時外掛會停用自己。之後的指令都從 console 送出，格式是 `bench-metrics <JSON>`。
+The runner starts the server with `-Dbench.runDir`, `-Dbench.runId` and `-Dbench.t0UnixMs`. If any of them is missing, the plugin disables itself. All later commands are sent from the console, in the form `bench-metrics <JSON>`.
 
-## 量測方式
+## How it measures
 
-| 資料 | 來源 |
+| Data | Source |
 | --- | --- |
-| 玩家 tick 數 | 每位玩家用公開的 entity scheduler 每個 tick 執行一次。工作跟著玩家換 region，計數器不需要搬移 |
-| region tick 耗時 | 公開的 `ServerTickEndEvent`。分區伺服器在每個 region 的 tick 結束時，於該 region 的執行緒上觸發 |
-| region 清單、玩家數、實體數、區塊數 | 分區伺服器讀內部類別（`server/FoliaHandles`）；Paper 永遠是一個 `server`，只用公開 API |
+| Player tick count | Each player runs a task every tick through the public entity scheduler. The task follows the player from region to region, so the counter never has to be moved |
+| Region tick duration | The public `ServerTickEndEvent`. A regionized server fires it at the end of each region's tick, on that region's thread |
+| Region list, player count, entity count, chunk count | On regionized servers, read from internal classes (`server/FoliaHandles`); Paper is always a single `server` and only public API is used |
 
-分區伺服器的內部成員在啟動時檢查一次，缺少任何一個就送出 `region_source_failed`，不會輸出空資料。量測期間還會拿伺服器自己的 tick 計數核對事件數量，相差超過 2 個同樣視為失敗。region 結構改變時，只需要換掉 `RegionSource` 的實作。
+The internal members of regionized servers are checked once at startup. If any is missing, the plugin sends `region_source_failed` and does not output empty data. During measurement it also checks the number of events against the server's own tick counter; a difference of more than 2 also counts as a failure. When the server's region structure changes, only the `RegionSource` implementation has to be replaced.
 
-- tick 執行緒只寫自己的計數器與環狀緩衝，不配置物件、不加鎖、不寫檔。取樣與寫檔各有一條自己的執行緒。
-- 緩衝與寫檔佇列都有上限，滿了就讓量測失敗。
-- 相鄰兩格共用邊界上的同一次快照，tick 不會遺失或重複。
-- region 在一格的中途出現或消失時，只計入第一次與最後一次快照之間結束的 tick。沒計入的數量會寫在 log 的警告裡。
-- 耗時不包含兩個 tick 之間執行的工作，例如區塊任務。
-- 玩家加入後的第一個 tick 是計時起點，不算進 `ticks`。
-- 只記錄名稱是 `b0000` 格式的玩家，其他人會略過並警告。
+- Tick threads write only their own counters and ring buffers; they allocate no objects, take no locks and write no files. Sampling and file writing each have their own thread.
+- The buffers and the file write queue are bounded; if they fill up, the measurement fails.
+- Adjacent buckets share the same snapshot on their boundary, so no tick is lost or counted twice.
+- When a region appears or disappears in the middle of a bucket, only ticks that end between the first and last snapshots are counted. The number not counted is written in a log warning.
+- Durations do not include work run between two ticks, such as chunk tasks.
+- A player's first tick after joining is the starting point of the timing and is not counted in `ticks`.
+- Only players with names in the `b0000` format are recorded; others are skipped with a warning.
 
-## 記錄成本
+## Recording cost
 
-在開發機（JDK 25、Windows，同時有其他工作在跑）以 `hotPathCost` 量測，每種 8000 萬次：
+Measured with `hotPathCost` on the development machine (JDK 25, Windows, with other work running at the same time), 80 million of each:
 
-| 動作 | 頻率 | 中位數 | P99 | 配置 |
+| Action | Frequency | Median | P99 | Allocation |
 | --- | --- | --- | --- | --- |
-| 玩家計數（含查詢 region） | 每位玩家每個 tick 一次 | 17 ns | 172 ns | 0 bytes |
-| region tick 紀錄（含查詢 region 與讀時鐘） | 每個 region 每個 tick 一次 | 37 ns | 180 ns | 0 bytes |
+| Player count (including looking up the region) | Once per player per tick | 17 ns | 172 ns | 0 bytes |
+| Region tick record (including looking up the region and reading the clock) | Once per region per tick | 37 ns | 180 ns | 0 bytes |
 
-每個數字是連續 2 萬次的平均，中位數與 P99 取自 4000 輪。1000 位玩家時，一個 tick 合計約 17 微秒，是 50 毫秒的 0.03%。
+Each figure is an average over 20,000 consecutive calls; the median and P99 are taken from 4000 rounds. With 1000 players, one tick totals about 17 microseconds, which is 0.03% of 50 milliseconds.
 
-成本只包含外掛自己的程式碼，不含伺服器呼叫排程器與事件的時間。裝與不裝外掛的差異要在伺服器上量。
+The cost includes only the plugin's own code, not the time the server spends calling the scheduler and events. The difference between running with and without the plugin has to be measured on a server.
 
-## 第一次在伺服器上要驗證什麼
+## What to verify on the first server run
 
-以下項目無法用單元測試確認：
+Unit tests cannot confirm the following:
 
-1. 同一個 jar 在 Paper、Folia、Canvas、Endrod 上都能載入，`ready` 的 `regionSource` 分別是 `paper`、`folia`、`canvas`、`endrod`。
-2. console 收到的 JSON 沒有被改寫引號或空白，`BENCH` 行符合契約的格式。
-3. 分區伺服器有多個 region 時，每個 region 都有樣本，而且沒有出現 `region_source_failed`。
-4. 20 TPS 時每位玩家每格約 100 個 tick。跨越 region 邊界時總數連續，`regionChanges` 有增加。
-5. 兩名玩家靠近再分開時，`isNew`、`isGone` 與實際的合併、分割相符，log 裡沒計入的 tick 只占極少數。
-6. 讓一個 region 停住 10 秒：其他 region 照常輸出，停住的玩家 `ticks` 為 0、`seconds` 約 5。
-7. 玩家死亡重生、換世界後繼續計數，離線後不再出現。
-8. 在 Endrod 上，這個外掛以原生方式執行，沒有排隊，也沒有要求獨占。
-9. 整個 run 目錄通過 `contract/validate.py --run-dir`。
-10. 同一情境裝與不裝外掛，MSPT 中位數相差不到 1%。
+1. The same jar loads on Paper, Folia, Canvas and Endrod, and the `regionSource` in `ready` is `paper`, `folia`, `canvas` and `endrod` respectively.
+2. The JSON received by the console has not had its quotes or whitespace rewritten, and `BENCH` lines match the contract's format.
+3. When a regionized server has several regions, every region has samples, and no `region_source_failed` appears.
+4. At 20 TPS each player gets about 100 ticks per bucket. The total stays continuous when crossing a region boundary, and `regionChanges` increases.
+5. When two players come close and then move apart, `isNew` and `isGone` match the actual merges and splits, and the uncounted ticks in the log are only a tiny fraction.
+6. Stall one region for 10 seconds: the other regions keep producing output, and the stalled players have 0 `ticks` and about 5 `seconds`.
+7. Counting continues after a player dies and respawns or changes worlds, and the player no longer appears after leaving.
+8. On Endrod, this plugin runs natively, without being queued and without requiring exclusive access.
+9. The whole run directory passes `contract/validate.py --run-dir`.
+10. For the same scenario with and without the plugin, the median MSPT differs by less than 1%.

@@ -1,92 +1,95 @@
-# 開發計畫
+# Development plan
 
-設計內容見 [design.md](design.md)。本文說明分幾個階段、每階段怎麼算完成，以及多人同時開發時怎麼避免互相影響。
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](plan.zh-TW.md)
 
-## 1. 階段
+The design is in [design.md](design.md). This document describes the phases, when each phase counts as complete, and how several people can develop at the same time without getting in each other's way.
 
-### 階段 0：建置與基準
+## 1. Phases
 
-| 工作 | 完成條件 |
+### Phase 0: build and baseline
+
+| Work | Done when |
 | --- | --- |
-| 建置骨架 | 從乾淨的 clone 套用 patch、編譯、產生可執行的 jar |
-| benchmark 工具 | 同一版本和自己比較時，結果顯示沒有差異 |
-| 基準數字 | Paper、Folia、Canvas 在相同情境下的結果 |
+| Build skeleton | A clean clone can apply the patches, compile and produce a runnable jar |
+| Benchmark tools | Comparing a version with itself shows no difference |
+| Baseline numbers | There are results for Paper, Folia and Canvas in the same scenarios |
 
-### 階段 1：互不相依的核心改動
+### Phase 1: core changes that do not depend on each other
 
-| 代號 | 工作 | 主要範圍 | 完成條件 |
+| Code | Work | Main scope | Done when |
 | --- | --- | --- | --- |
-| 1A | 觀測 | `endrod.metrics` | 玩家 TPS 與 benchmark 外掛獨立量到的值一致；每區域紀錄的記憶體固定，不隨執行時間增加 |
-| 1B | 區域切分 | `endrod.region`、分組器、持有者生命週期 | 視距 7 時的分離距離符合設計推算；隨機測試沒有違反 R1～R5；物品與實體數量不變 |
-| 1C | 外掛權杖與獨占 | `endrod.plugin`、事件與排程入口 | 匯款總額與遠端交易的物品總數不變；隨機跨區測試沒有死鎖；EssentialsX 與 Vault 能載入並完成基本操作 |
-| 1D | 區域內平行：實體追蹤 | `endrod.parallel`、`endrod.tracker` | 1 條與多條執行緒產生相同的追蹤關係與封包內容；單一區域的可承載實體數提高 |
-| 1E | 記憶體 | `endrod.memory` | heap dump 前後對照有明顯差異，行為不變 |
+| 1A | Monitoring | `endrod.metrics` | Player TPS matches the value measured independently by the benchmark plugin; the memory used by each region's records is fixed and does not grow with run time |
+| 1B | Region splitting | `endrod.region`, the regionizer, the life cycle of holders | At view distance 7, the separation distance matches the design; random tests never break R1–R5; the number of items and entities does not change |
+| 1C | Plugin token and exclusive access | `endrod.plugin`, event and scheduler entry points | The total of all money transfers and the total number of items in remote trades do not change; random cross-region tests have no deadlock; EssentialsX and Vault can be loaded and complete basic operations |
+| 1D | Parallel work inside a region: entity tracking | `endrod.parallel`, `endrod.tracker` | 1 thread and several threads produce the same tracking relations and packet contents; a single region can carry more entities |
+| 1E | Memory | `endrod.memory` | Heap dumps before and after show a clear difference, and behaviour does not change |
 
-### 階段 2：建立在階段 1 之上
+### Phase 2: built on phase 1
 
-| 工作 | 前提 |
+| Work | Requires |
 | --- | --- |
-| 高速實體的跨區交接 | 1B |
-| 同步傳送、記分板、執行期建立與卸載世界 | 1C |
-| 尋路、索敵的平行計算 | 1D |
-| 依負載分配執行緒 | 1A |
-| 縮小緩衝 | 1B 的長時間測試通過 |
+| Handoff of fast entities across regions | 1B |
+| Synchronous teleports, scoreboards, creating and unloading worlds at runtime | 1C |
+| Parallel pathfinding and targeting | 1D |
+| Assigning threads by load | 1A |
+| Shrinking the buffer | 1B passes the long-running tests |
 
-### 階段 3：放寬與長期驗證
+### Phase 3: relaxing limits and long-term verification
 
-- 外掛處理函式的靜態分析：只出報告，不自動放行。放行由人審查後逐一指定。
-- Linux 上的核心綁定與 NUMA。
-- 數天的連續執行、升級到新版 Minecraft。
+- Static analysis of plugin handlers: reports only, nothing is approved automatically. A person reviews the reports and approves handlers one by one.
+- Running ordinary plugins in parallel (experiment): first try letting plugins that are unrelated to each other queue separately, then approve handlers that have been reviewed. Queueing everything stays the default. A step is only adopted if it passes the conservation checks and is measurably faster.
+- Core pinning and NUMA on Linux.
+- Running for several days without a break, and upgrading to new Minecraft versions.
 
-每個階段結束時，切區與平行化等功能都要能用設定關閉。補回原版行為的修正不提供開關。
+At the end of each phase, it must be possible to turn off features such as region splitting and parallel work in the configuration. Fixes that restore vanilla behaviour have no switch.
 
-## 2. 驗證層級
+## 2. Levels of verification
 
-由快到慢，前一層沒過就不進下一層。
+From fast to slow. A change does not move on to the next level until it passes the previous one.
 
-1. **編譯與單元測試**：不需要伺服器的邏輯都寫成純 Java。
-2. **模型測試**：分組器、權杖、工作池用隨機操作與獨立的參考模型比對。每個失敗都能用種子重現。
-3. **故意放錯**：把關鍵檢查拿掉或改錯，確認測試抓得到。抓不到就先補測試。
-4. **結果一致**：固定種子與輸入，比較 1 條與多條執行緒的結果。
-5. **守恆檢查**：在頻繁合併、分割、傳送、存檔下，物品與實體不多也不少。停服後由獨立工具掃描存檔。
-6. **效能**：依 `benchmark/` 的情境成對比較。正確性沒通過的版本不比較效能。
-7. **獨立審查**：由沒有參與實作的人專找資料競爭、死鎖與物品複製。
+1. **Compiling and unit tests**: all logic that does not need a server is written in plain Java.
+2. **Model tests**: the regionizer, the token and the worker pool are compared with an independent reference model using random operations. Every failure can be reproduced from its seed.
+3. **Seeded faults**: remove or break a key check on purpose and confirm that the tests catch it. If they do not, add tests first.
+4. **Same results**: with a fixed seed and fixed input, compare the results of 1 thread with those of several threads.
+5. **Conservation checks**: under frequent merging, splitting, teleporting and saving, there must be no more and no fewer items and entities. After the server stops, an independent tool scans the save files.
+6. **Performance**: compare versions in pairs, using the scenarios in `benchmark/`. Versions that fail the correctness checks are not compared.
+7. **Independent review**: people who did not take part in the implementation look specifically for data races, deadlocks and item duplication.
 
-效能改動若在目標情境沒有可重複的改善，就不合併。
+A performance change that brings no repeatable improvement in its target scenario is not merged.
 
-### 哪些要在 Linux 上驗證
+### What has to be verified on Linux
 
-開發機是 Windows，正式環境預期是 Linux。下表右欄的項目在 Windows 上測不出來，或數字不能代表正式環境；沒有在 Linux 上驗證過，就不可以預設開啟，也不可以寫成已支援。
+The development machine runs Windows, and production is expected to run Linux. The items in the right column below either cannot be tested on Windows, or give numbers there that do not represent production. Until something has been verified on Linux, it must not be turned on by default or described as supported.
 
-| 項目 | Windows 上可以驗證 | 必須在 Linux 上驗證 |
+| Item | Can be verified on Windows | Must be verified on Linux |
 | --- | --- | --- |
-| 正確性 | 全部邏輯、守恆檢查與故意放錯 | 長時間執行。執行緒切換的時機不同，有些資料競爭可能只在 Linux 出現 |
-| 效能 | 同一台機器上的成對比較 | 對外公布的數字、單台可承載人數 |
-| 核心綁定 | 分配演算法、自動解除綁定的邏輯 | 綁定本身。Linux 的遮罩會被新執行緒繼承，`availableProcessors()` 也會跟著變小，這兩點在 Windows 上不會發生 |
-| 容器與 cpuset | 無 | 可用處理器受限時的執行緒數與綁定範圍 |
-| 等待 CPU 的時間 | 用假資料測解析 | 讀取 `/proc` 的 `schedstat` |
-| 多 CCD、P／E 核心、NUMA | 開發機沒有這類硬體 | 要用對應的硬體 |
-| 網路 | NIO | epoll 下合併封包的效果 |
-| 存檔 | 停服與強制終止後的一致性 | 在正式環境的檔案系統上重測一次 |
+| Correctness | All logic, conservation checks and seeded faults | Long runs. Threads switch at different moments, so some data races may only appear on Linux |
+| Performance | Comparing pairs on the same machine | Published numbers, and how many players one machine can carry |
+| Core pinning | The assignment algorithm, and the logic that removes pinning automatically | The pinning itself. On Linux, new threads inherit the mask and `availableProcessors()` shrinks with it. Neither happens on Windows |
+| Containers and cpusets | Nothing | The number of threads and the range of pinning when the available processors are limited |
+| Time spent waiting for the CPU | Testing the parser with made-up data | Reading `schedstat` from `/proc` |
+| Multiple CCDs, P/E cores, NUMA | The development machine has no such hardware | Needs the matching hardware |
+| Networking | NIO | The effect of merging packets under epoll |
+| Saving | Consistency after a normal stop and after a forced kill | Testing again on the file system used in production |
 
-核心綁定要贏過「不綁定，只由排程器分配」才考慮預設開啟。比較時至少包含：不綁定、綁整顆實體核心、綁單一邏輯處理器。
+Core pinning is only considered as a default if it beats "no pinning, with the scheduler alone assigning the work". The comparison must include at least: no pinning, pinning whole physical cores, and pinning single logical processors.
 
-## 3. 同時開發的規則
+## 3. Rules for developing at the same time
 
-### 檔案範圍
+### File scope
 
-- 自有程式碼放在 `endrod-server/src/main/java/endrod/<模組>/`，每項工作只改自己的模組。
-- 改動 Minecraft、Paper 或 Folia 的檔案時，盡量只加一行呼叫，邏輯留在自有模組。
-- 兩項工作要改同一個檔案時，改動要能各自套用；無法分開就先合併其中一項。
-- 設定鍵、指令與權限節點的名稱由負責整合的人統一決定。
+- Our own code goes into `endrod-server/src/main/java/endrod/<module>/`. Each piece of work only changes its own module.
+- When changing files from Minecraft, Paper or Folia, add only a single line that calls our code where possible, and keep the logic in our own modules.
+- When two pieces of work need to change the same file, each change must be able to apply on its own. If they cannot be separated, merge one of them first.
+- The person in charge of integration decides the names of configuration keys, commands and permission nodes.
 
-### patch
+### Patches
 
-- 每項工作是一組連續的 feature patch，訊息說明原因、改了什麼、怎麼關閉。
-- 移植其他專案的程式碼時，在 patch 內保留原作者、來源與授權。
-- 工作用自己的 worktree 開發，交出 patch；由整合者依固定順序套用、重建並執行全部測試。
-- 不提交 Mojang 的程式碼或反編譯結果。
+- Each piece of work is a series of consecutive feature patches. The message explains the reason, what changed and how to turn it off.
+- When porting code from another project, keep the original author, source and license in the patch.
+- Each piece of work is developed in its own worktree and handed over as patches. The integrator applies them in a fixed order, rebuilds and runs all tests.
+- Do not commit Mojang code or decompiled output.
 
-### 順序
+### Order
 
-1A 與 1E 風險低，先合併。1B、1C、1D 分開開發，各自通過驗證層級 1～5 才合併，一次只合併一項，合併後重跑守恆檢查。
+1A and 1E are low risk and are merged first. 1B, 1C and 1D are developed separately. Each is merged only after passing verification levels 1–5, one at a time, and the conservation checks are run again after every merge.
