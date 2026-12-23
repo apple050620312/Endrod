@@ -38,6 +38,7 @@ The design is in [design.md](design.md). This document describes the phases, whe
 
 - Static analysis of plugin handlers: reports only, nothing is approved automatically. A person reviews the reports and approves handlers one by one.
 - Running ordinary plugins in parallel (experiment): first try letting plugins that are unrelated to each other queue separately, then approve handlers that have been reviewed. Queueing everything stays the default. A step is only adopted if it passes the conservation checks and is measurably faster.
+- Making the size of the light cone variable (experiment): when splitting the world, leave out the outer ring of chunks that are loaded but not ticking, so regions can get closer wherever nothing is moving. LogoCat explained in a video that, in theory, something that does not move needs no width. This first requires two regions to be able to show the same chunks.
 - Core pinning and NUMA on Linux.
 - Running for several days without a break, and upgrading to new Minecraft versions.
 
