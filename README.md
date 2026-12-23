@@ -24,6 +24,7 @@ LightCone is still in development. **Do not use it in production, and do not tes
 - Respawn, world change, teleport and portal events, which Folia does not fire, are fired again. So are the synchronous login, spawn location and chat events. Plugins can cancel or change them.
 - Plugins can add advancements while the server is running, and the progress of online players does not go backwards.
 - If saving or disconnecting one player fails, the error is logged and the server keeps running.
+- When terrain, entities, data shared by the whole world or player data cannot be read, the file on disk is not overwritten with empty content. If a file is damaged so badly that it has to be rewritten, the whole file is backed up first. A player whose data cannot be read is refused instead of joining as a new player.
 
 The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. The `plugins` section is already read, but the features behind it are still in development, so changing it has no effect yet.
 

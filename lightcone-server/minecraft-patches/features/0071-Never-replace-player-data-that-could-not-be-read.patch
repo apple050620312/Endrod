@@ -1,0 +1,228 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:59:48 +0800
+Subject: [PATCH] Never replace player data that could not be read
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家檔案讀不出來時，原本會把他當成新玩家，或是改用比較舊的那一份登入，之後的存檔再蓋掉原本的內容。
+
+- 暫時讀不到（被其他程式鎖住、權限、記憶體不足）：拒絕登入，請玩家稍後再試，檔案保持原樣。
+- 內容確定壞掉：先備份再使用上一份；備份失敗，或兩份都壞掉時拒絕登入。長度是零的檔案當成沒有資料。
+
+登入途中第二次讀取失敗時也會拒絕登入，區域繼續執行，同一個名稱可以再登入。
+
+線上模式借用同名的離線玩家檔案時，先複製成玩家自己的檔案再改名，兩次讀取的結果才會相同。它可能是別人的，壞掉時不使用也不更動。外掛查詢玩家資料時不再改名。
+
+進度與統計檔讀不出來時仍然可以登入，但會先備份再寫入新的內容，備份失敗就不寫入。寫入時先寫進暫存檔再換名，中斷時不會只剩一半；其他程式開著檔案而不能換名時，才直接寫入原檔。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
+index c1f0933c58b320b29bb15131b32cf3022a288347..9a6b84bf52edb6c7513773f5b8380da9becbed7a 100644
+--- a/net/minecraft/server/PlayerAdvancements.java
++++ b/net/minecraft/server/PlayerAdvancements.java
+@@ -59,6 +59,7 @@ public class PlayerAdvancements {
+     private ServerPlayer player;
+     private @Nullable AdvancementHolder lastSelectedTab;
+     private boolean isFirstPacket = true;
++    private boolean lightcone$unreadable; // LightCone - 讀不出來的玩家資料不可以蓋掉
+     private final Codec<PlayerAdvancements.Data> codec;
+     private final Map<CriterionTrigger<?>, Map<PlayerAdvancements.TriggerInstanceKey, ? extends CriterionTriggerInstance>> activeTriggers = new IdentityHashMap<>();
+ 
+@@ -129,8 +130,10 @@ public class PlayerAdvancements {
+                 this.applyFrom(manager, data);
+             } catch (IOException | JsonIOException e) {
+                 LOGGER.error("Couldn't access player advancements in {}", this.playerSavePath, e);
++                this.lightcone$unreadable = true; // LightCone - 讀不出來的玩家資料不可以蓋掉
+             } catch (JsonParseException e) {
+                 LOGGER.error("Couldn't parse player advancements in {}", this.playerSavePath, e);
++                this.lightcone$unreadable = true; // LightCone - 讀不出來的玩家資料不可以蓋掉
+             }
+         }
+ 
+@@ -140,14 +143,22 @@ public class PlayerAdvancements {
+ 
+     public void save() {
+         if (org.spigotmc.SpigotConfig.disableAdvancementSaving) return; // Spigot
++        // LightCone start - 讀不出來的玩家資料不可以蓋掉
++        if (this.lightcone$unreadable) {
++            if (!lightcone.world.SafeFiles.backupUnreadable(this.playerSavePath)) return;
++            this.lightcone$unreadable = false;
++        }
++        // LightCone end - 讀不出來的玩家資料不可以蓋掉
+         JsonElement json = this.codec.encodeStart(JsonOps.INSTANCE, this.asData()).getOrThrow();
+ 
+         try {
+             FileUtil.createDirectoriesSafe(this.playerSavePath.getParent());
+ 
+-            try (Writer outputWriter = Files.newBufferedWriter(this.playerSavePath, StandardCharsets.UTF_8)) {
++            lightcone.world.SafeFiles.write(this.playerSavePath, false, lightcone$target -> { // LightCone - 讀不出來的玩家資料不可以蓋掉
++            try (Writer outputWriter = Files.newBufferedWriter(lightcone$target, StandardCharsets.UTF_8)) { // LightCone - 讀不出來的玩家資料不可以蓋掉
+                 GSON.toJson(json, GSON.newJsonWriter(outputWriter));
+             }
++            }); // LightCone - 讀不出來的玩家資料不可以蓋掉
+         } catch (IOException | JsonIOException e) {
+             LOGGER.error("Couldn't save player advancements to {}", this.playerSavePath, e);
+         }
+diff --git a/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java b/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
+index 77c4670868a95dc7b13461dfa67af34b0a3c329a..b07a3aa0f96b90dba1b3a02fbffa2cbcff80c53f 100644
+--- a/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
+@@ -278,6 +278,11 @@ public class ServerConfigurationPacketListenerImpl extends ServerCommonPacketLis
+ 
+                 try {
+                     task.start(this::send);
++                // LightCone start - 讀不出來的玩家資料不可以蓋掉
++                } catch (final lightcone.world.UnreadablePlayerDataException e) {
++                    LOGGER.error("Refusing login", e);
++                    this.disconnect(e.disconnection());
++                // LightCone end - 讀不出來的玩家資料不可以蓋掉
+                 } catch (Exception e) {
+                     LOGGER.error("Failed to start configuration task {}", task.type(), e);
+                     this.disconnect(DISCONNECT_REASON_CONFIGURATION_ERROR);
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index 905c358c6b7e83c6b38e4b5173d687cac5d92be5..ce14ac316c6428f0bb9b5748f80e099efe65b040 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -374,7 +374,15 @@ public class PrepareSpawnTask implements ConfigurationTask {
+                     player.loadAndSpawnParentVehicle(tag);
+                 });
+                 return player;
++            // LightCone start - 讀不出來的玩家資料不可以蓋掉
++            } catch (final lightcone.world.UnreadablePlayerDataException ex) {
++                PrepareSpawnTask.LOGGER.error("Refusing login", ex);
++                // 玩家還沒進入世界，把連線交還給全域執行緒，由它送出原因並釋放名稱
++                PrepareSpawnTask.this.listener.switchToMain = null;
++                connection.disconnectSafely(ex.disconnection());
++                return null;
+             }
++            // LightCone end - 讀不出來的玩家資料不可以蓋掉
+         }
+     }
+ 
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index e607022358e0ddcecd13d462e5a45e1057793de7..438c4d169e8cdcf4c861c42460e8c8bbf17edf36 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -481,9 +481,9 @@ public abstract class PlayerList {
+         UUID lastSingleplayerOwnerUUID = this.server.getWorldData().getSinglePlayerUUID();
+         if (this.server.isSingleplayerOwner(nameAndId) && lastSingleplayerOwnerUUID != null) {
+             LOGGER.debug("loading single player");
+-            return this.playerIo.load(new NameAndId(lastSingleplayerOwnerUUID, "<singleplayer owner>"));
++            return this.playerIo.lightcone$loadForLogin(new NameAndId(lastSingleplayerOwnerUUID, "<singleplayer owner>")); // LightCone - 讀不出來的玩家資料不可以蓋掉
+         } else {
+-            return this.playerIo.load(nameAndId);
++            return this.playerIo.lightcone$loadForLogin(nameAndId); // LightCone - 讀不出來的玩家資料不可以蓋掉
+         }
+     }
+ 
+diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/ServerStatsCounter.java
+index f5beb001b938072e78c0ead7e0ad0499784ed1cf..83f473fd7492fb3635a42159b2b6c7701c8c3a47 100644
+--- a/net/minecraft/stats/ServerStatsCounter.java
++++ b/net/minecraft/stats/ServerStatsCounter.java
+@@ -50,6 +50,7 @@ public class ServerStatsCounter extends StatsCounter {
+             return stats;
+         }, map -> map.entrySet().stream().collect(Collectors.groupingBy(entry -> entry.getKey().getType(), Util.toMap())));
+     private final Path file;
++    private boolean lightcone$unreadable; // LightCone - 讀不出來的玩家資料不可以蓋掉
+     private final Set<Stat<?>> dirty = Sets.newHashSet();
+ 
+     private static <T> Codec<Map<Stat<?>, Integer>> createTypedStatsCodec(final StatType<T> type) {
+@@ -71,8 +72,10 @@ public class ServerStatsCounter extends StatsCounter {
+                 this.parse(server.getFixerUpper(), element);
+             } catch (IOException e) {
+                 LOGGER.error("Couldn't read statistics file {}", file, e);
++                this.lightcone$unreadable = true; // LightCone - 讀不出來的玩家資料不可以蓋掉
+             } catch (JsonParseException e) {
+                 LOGGER.error("Couldn't parse statistics file {}", file, e);
++                this.lightcone$unreadable = true; // LightCone - 讀不出來的玩家資料不可以蓋掉
+             }
+         }
+         // Paper start - Moved after stat fetching for player state file
+@@ -90,12 +93,20 @@ public class ServerStatsCounter extends StatsCounter {
+ 
+     public void save() {
+         if (org.spigotmc.SpigotConfig.disableStatSaving) return; // Spigot
++        // LightCone start - 讀不出來的玩家資料不可以蓋掉
++        if (this.lightcone$unreadable) {
++            if (!lightcone.world.SafeFiles.backupUnreadable(this.file)) return;
++            this.lightcone$unreadable = false;
++        }
++        // LightCone end - 讀不出來的玩家資料不可以蓋掉
+         try {
+             FileUtil.createDirectoriesSafe(this.file.getParent());
+ 
+-            try (Writer writer = Files.newBufferedWriter(this.file, StandardCharsets.UTF_8)) {
++            lightcone.world.SafeFiles.write(this.file, false, lightcone$target -> { // LightCone - 讀不出來的玩家資料不可以蓋掉
++            try (Writer writer = Files.newBufferedWriter(lightcone$target, StandardCharsets.UTF_8)) { // LightCone - 讀不出來的玩家資料不可以蓋掉
+                 GSON.toJson(this.toJson(), GSON.newJsonWriter(writer));
+             }
++            }); // LightCone - 讀不出來的玩家資料不可以蓋掉
+         } catch (IOException | JsonIOException e) {
+             LOGGER.error("Couldn't save stats to {}", this.file, e);
+         }
+@@ -121,7 +132,10 @@ public class ServerStatsCounter extends StatsCounter {
+         this.stats
+             .putAll(
+                 STATS_CODEC.parse(data.get("stats").orElseEmptyMap())
+-                    .resultOrPartial(error -> LOGGER.error("Failed to parse statistics for {}: {}", this.file, error))
++                    .resultOrPartial(error -> {
++                        LOGGER.error("Failed to parse statistics for {}: {}", this.file, error);
++                        this.lightcone$unreadable = true; // LightCone - 讀不出來的玩家資料不可以蓋掉
++                    })
+                     .orElse(Map.of())
+             );
+     }
+diff --git a/net/minecraft/world/level/storage/PlayerDataStorage.java b/net/minecraft/world/level/storage/PlayerDataStorage.java
+index e4e7869d558c54f34d2d602b288eb023adf784c2..6d26f5dfe9859e342efbd394504a30dd7bf23ec9 100644
+--- a/net/minecraft/world/level/storage/PlayerDataStorage.java
++++ b/net/minecraft/world/level/storage/PlayerDataStorage.java
+@@ -85,7 +85,7 @@ public class PlayerDataStorage {
+             try {
+                 // Spigot start
+                 Optional<CompoundTag> optional = Optional.of(NbtIo.readCompressed(realFile.toPath(), NbtAccounter.unlimitedHeap()));
+-                if (usingWrongFile) {
++                if (false && usingWrongFile) { // LightCone - 讀不出來的玩家資料不可以蓋掉；登入時才改名，見 PlayerFiles
+                     realFile.renameTo(new File(realFile.getPath() + ".offline-read"));
+                 }
+                 return optional;
+@@ -98,16 +98,31 @@ public class PlayerDataStorage {
+         return Optional.empty();
+     }
+ 
++    // LightCone start - 讀不出來的玩家資料不可以蓋掉
++    /** 登入時使用。有內容卻讀不出來時拋出例外，當成新玩家的話，離線存檔會蓋掉原本的資料。 */
++    public Optional<CompoundTag> lightcone$loadForLogin(final NameAndId nameAndId) throws lightcone.world.UnreadablePlayerDataException {
++        try {
++            return lightcone.world.PlayerFiles.load(this.playerDir.toPath(), nameAndId, org.bukkit.Bukkit.getOnlineMode()).map(this::lightcone$upgrade);
++        } catch (final lightcone.world.UnreadablePlayerDataException ex) {
++            throw ex;
++        } catch (final RuntimeException | OutOfMemoryError | StackOverflowError ex) {
++            throw new lightcone.world.UnreadablePlayerDataException(nameAndId, !(ex instanceof RuntimeException), ex);
++        }
++    }
++    // LightCone end - 讀不出來的玩家資料不可以蓋掉
++
+     public Optional<CompoundTag> load(final NameAndId nameAndId) {
+         Optional<CompoundTag> optTag = this.load(nameAndId, ".dat");
+         if (optTag.isEmpty()) {
+             this.backup(nameAndId, ".dat");
+         }
+ 
+-        return optTag.or(() -> this.load(nameAndId, ".dat_old")).map(tag -> {
+-            int version = NbtUtils.getDataVersion(tag);
+-            return ca.spottedleaf.dataconverter.minecraft.MCDataConverter.convertTag(ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry.PLAYER, DataFixTypes.PLAYER, tag, version, ca.spottedleaf.dataconverter.minecraft.util.Version.getCurrentVersion());
+-        });
++        return optTag.or(() -> this.load(nameAndId, ".dat_old")).map(this::lightcone$upgrade); // LightCone - 讀不出來的玩家資料不可以蓋掉
++    }
++
++    private CompoundTag lightcone$upgrade(final CompoundTag tag) { // LightCone - 讀不出來的玩家資料不可以蓋掉
++        int version = NbtUtils.getDataVersion(tag);
++        return ca.spottedleaf.dataconverter.minecraft.MCDataConverter.convertTag(ca.spottedleaf.dataconverter.minecraft.datatypes.MCTypeRegistry.PLAYER, DataFixTypes.PLAYER, tag, version, ca.spottedleaf.dataconverter.minecraft.util.Version.getCurrentVersion());
+     }
+ 
+     // CraftBukkit start

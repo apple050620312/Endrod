@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:13:01 +0800
+Subject: [PATCH] Keep saving shared data after a failed read or write
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+計分板、襲擊、地圖等整個世界共用的資料，原本讀不出來時會改用空的內容並蓋掉原檔；寫入失敗一次，後面的共用資料就都不再寫入。
+
+現在讀不出來或只能讀出一部分的檔案，會先在旁邊備份再寫入，備份失敗就不寫入。寫入失敗會記錄，並在下一個週期再試，停服時多試一次。
+
+內容先寫進暫存檔，完成後才換成正式檔名。其他程式開著檔案而一直不能換名時，直接寫入原檔；連原檔也寫不完時留下暫存檔。正常情況下，寫入的內容與時機都不變。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index a7a7d131a064ccc6b979269ef2c8fbc3eb6ddd64..b9373f4763296024054c0582d4715d2d5d4b0f2c 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -111,16 +111,42 @@ public class SavedDataStorage implements AutoCloseable {
+                 RegistryOps<Tag> ops = this.registries.createSerializationContext(NbtOps.INSTANCE);
+                 return type.codec()
+                     .parse(ops, tag.get("data"))
+-                    .resultOrPartial(error -> LOGGER.error("Failed to parse saved data for '{}': {}", type, error))
++                    .resultOrPartial(error -> {
++                        LOGGER.error("Failed to parse saved data for '{}': {}", type, error);
++                        this.lightcone$keepUnreadable(type); // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
++                    })
+                     .orElse(null);
+             }
+         } catch (Exception e) {
+             LOGGER.error("Error loading saved data: {}", type, e);
++            this.lightcone$keepUnreadable(type); // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
+         }
+ 
+         return null;
+     }
+ 
++    // LightCone start - 讀不出來的檔案先備份，寫入失敗時下次再試
++    // 讀不出來又還沒備份成功的檔案，不可以寫入
++    private final java.util.Set<Identifier> lightcone$notBackedUp = java.util.concurrent.ConcurrentHashMap.newKeySet();
++    private volatile boolean lightcone$writeFailed;
++
++    private void lightcone$keepUnreadable(final SavedDataType<?> type) {
++        // 備份成功後再移除，中間不可以有空檔讓其他執行緒寫入
++        this.lightcone$notBackedUp.add(type.id());
++        this.lightcone$isWritable(type.id());
++    }
++
++    private boolean lightcone$isWritable(final Identifier id) {
++        if (this.lightcone$notBackedUp.contains(id)) {
++            if (!lightcone.world.SafeFiles.backupUnreadable(this.getDataFile(id))) {
++                return false;
++            }
++            this.lightcone$notBackedUp.remove(id);
++        }
++        return true;
++    }
++    // LightCone end - 讀不出來的檔案先備份，寫入失敗時下次再試
++
+     public <T extends SavedData> void set(final SavedDataType<T> type, final T data) {
+         data.setDirty(); // Folia - region threading - moved up
+         this.cache.put(type, Optional.of(data));
+@@ -251,7 +277,7 @@ public class SavedDataStorage implements AutoCloseable {
+ 
+     // 各區域都可能排入寫入，要一個接一個，同一個檔案才不會被舊內容蓋掉
+     private synchronized CompletableFuture<?> lightcone$append(final Map<SavedDataType<?>, CompoundTag> tags) {
+-        this.pendingWriteFuture = this.pendingWriteFuture.thenCompose(ignored -> CompletableFuture.allOf(
++        this.pendingWriteFuture = this.pendingWriteFuture.handle((ignored, failure) -> null).thenCompose(ignored -> CompletableFuture.allOf( // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
+             tags.entrySet().stream()
+                 .map(entry -> CompletableFuture.runAsync(() -> this.tryWrite(entry.getKey(), entry.getValue()), Util.DIMENSION_DATA_IO_POOL))
+                 .toArray(CompletableFuture[]::new)
+@@ -290,14 +316,21 @@ public class SavedDataStorage implements AutoCloseable {
+     }
+ 
+     private void tryWrite(final SavedDataType<?> type, final CompoundTag tag) {
+-        Path path = this.getDataFile(type.id());
+-
++        // LightCone start - 讀不出來的檔案先備份，寫入失敗時下次再試
+         try {
++            Path path = this.getDataFile(type.id());
++            if (!this.lightcone$isWritable(type.id())) {
++                throw new IOException("Unreadable file has no backup yet: " + path);
++            }
+             FileUtil.createDirectoriesSafe(path.getParent());
+-            NbtIo.writeCompressed(tag, path);
+-        } catch (IOException e) {
+-            LOGGER.error("Could not save data to {}", path.getFileName(), e);
++            lightcone.world.SafeFiles.writeCompressed(tag, path);
++        } catch (Throwable e) { // 一個檔案失敗時，其他檔案和之後的寫入都要繼續
++            final Optional<SavedData> data = this.cache.get(type);
++            if (data != null) data.ifPresent(SavedData::setDirty);
++            this.lightcone$writeFailed = true;
++            LOGGER.error("Could not save data to {}", type.id(), e);
+         }
++        // LightCone end - 讀不出來的檔案先備份，寫入失敗時下次再試
+     }
+ 
+     // Paper start - Unload unused map data
+@@ -317,7 +350,12 @@ public class SavedDataStorage implements AutoCloseable {
+         }
+ 
+         this.lightcone$closing = true; // LightCone - 世界已經停止，沒有區域會再修改
++        // LightCone start - 讀不出來的檔案先備份，寫入失敗時下次再試
++        this.pendingWriteFuture.handle((ignored, failure) -> null).join(); // 先前的寫入失敗時會重新標記，要等它結束才收集得到
++        this.lightcone$writeFailed = false;
+         this.saveAndJoin();
++        if (this.lightcone$writeFailed) this.saveAndJoin(); // 最後的機會，再試一次
++        // LightCone end - 讀不出來的檔案先備份，寫入失敗時下次再試
+         this.closed = true;
+     }
+ }

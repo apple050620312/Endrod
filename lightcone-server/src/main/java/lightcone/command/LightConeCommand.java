@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import lightcone.metrics.Metrics;
 import lightcone.metrics.TickMeter;
+import lightcone.world.LoadFailures;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
 import net.kyori.adventure.text.format.NamedTextColor;
@@ -49,6 +50,9 @@ public final class LightConeCommand extends Command {
                 line(text, "  " + player.name, format(player.tps) + "，上一個 tick 在 " + player.stalledMillis + " ms 前", color(player.tps));
             }
         }
+        final LoadFailures.Status failures = LoadFailures.status();
+        line(text, "讀取失敗的區塊", failures.chunks() + " 個" + (failures.chunks() == 0 ? "" : "：" + failures.where())
+            + "，已擋下 " + failures.blocked() + " 次寫入", failures.chunks() == 0 ? NamedTextColor.GREEN : NamedTextColor.RED);
         sender.sendMessage(text.build());
         return true;
     }

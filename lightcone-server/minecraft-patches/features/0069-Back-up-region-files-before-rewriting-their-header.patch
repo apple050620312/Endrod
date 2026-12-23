@@ -1,0 +1,511 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:26:01 +0800
+Subject: [PATCH] Back up region files before rewriting their header
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域檔的標頭有錯，或是區塊的長度、壓縮格式不對時，會重建標頭；實體與興趣點檔不能重建，有問題的項目直接移除。找不回來的區塊之後當成沒有資料，再存檔就蓋掉了。原本備份失敗時照樣改寫，掃描途中暫時讀不到的內容也當成沒有資料。
+
+現在一定要先備份成功才會改寫標頭。備份失敗或讀取途中出錯時標頭保持原樣，有問題的區塊當成讀取失敗、不會寫回，其他區塊照常使用，現有的空間也不會重複使用。
+
+- 長度欄位和標頭不一致時優先相信標頭，並修正長度，後面完好的區塊才不會一起遺失。
+- 解不開的外部檔（.mcc）先備份。
+- 整個標頭變成零、後面還有內容時，也是先備份再重建。實體與興趣點沒有記錄位置，只能從備份取回。
+
+內容相同的備份只留一份，重建一直失敗時沿用第一份。主控台會寫出備份檔名與找不回來的區塊座標。
+
+正常的區域檔讀寫不變。這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/chunk/storage/RegionFile.java b/net/minecraft/world/level/chunk/storage/RegionFile.java
+index 20197bc162e3b0842e41cd3f8cb60606cd04696b..ccea799dba7ddbf1dbc7e0e7b1e6114ae5c05d01 100644
+--- a/net/minecraft/world/level/chunk/storage/RegionFile.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFile.java
+@@ -86,9 +86,8 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+     }
+ 
+     // returns null if the data is not valid, or EXTERNAL_STUB_COMPOUND if the data is a stub for an external chunk
+-    private net.minecraft.nbt.@Nullable CompoundTag attemptRead(final long sector, final int chunkDataLength, final long fileLength) {
+-        try {
+-            if (chunkDataLength <= 0) {
++    private net.minecraft.nbt.@Nullable CompoundTag attemptRead(final long sector, final int chunkDataLength, final long fileLength) throws IOException { // LightCone - 改寫標頭之前一定要先備份成功
++            if (chunkDataLength <= 0) { // LightCone - 改寫標頭之前一定要先備份成功；讀取錯誤要往外丟，只有內容解不開才算沒有資料
+                 return null;
+             }
+ 
+@@ -105,6 +104,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+ 
+             chunkData.flip();
+ 
++        try { // LightCone - 改寫標頭之前一定要先備份成功
+             final byte compressionType = chunkData.get();
+             if (isExternalStreamChunk(compressionType)) {
+                 return EXTERNAL_STUB_COMPOUND;
+@@ -125,7 +125,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+ 
+     // moves internal chunk data which is too large to be referenced by the header to its external file,
+     // returns the compression type of the data or null if the move failed
+-    private @Nullable RegionFileVersion moveToExternalFile(final ChunkPos pos, final int sectorOffset, final int rawLength) {
++    private @Nullable RegionFileVersion moveToExternalFile(final ChunkPos pos, final int sectorOffset, final int rawLength) throws IOException { // LightCone - 改寫標頭之前一定要先備份成功
+         final Path externalFile = this.getExternalChunkPath(pos);
+         try {
+             // skip length field
+@@ -153,22 +153,140 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+             return compression;
+         } catch (final IOException ex) {
+             LOGGER.error("Failed to move oversized chunk data for local chunk ({},{}) in regionfile {} to external file {}", pos.x() & 31, pos.z() & 31, this.path.toAbsolutePath(), externalFile.toAbsolutePath(), ex);
+-            return null;
++            throw ex; // LightCone - 改寫標頭之前一定要先備份成功；繼續下去這個區塊會變成沒有資料
++        }
++    }
++
++    // LightCone start - 改寫標頭之前一定要先備份成功
++    // 標頭指到不可能的位置、又還沒備份成功的區塊，不可以讀也不可以寫
++    private final java.util.BitSet lightcone$blocked = new java.util.BitSet();
++    // 備份失敗時的檔案大小，這之前的空間不釋放
++    private int lightcone$keptSectors;
++    // 整個標頭都是零，但是後面有內容
++    private boolean lightcone$erased;
++    // 重建失敗的檔案已經有的備份。檔案關閉後會重新開啟，所以不可以放在個別的物件裡
++    private static final java.util.Map<Path, Path> lightcone$failedRepairs = new java.util.concurrent.ConcurrentHashMap<>();
++
++    /** 備份失敗時拋出例外，呼叫端不可以改寫標頭。 */
++    private synchronized Path backupRegionFile() throws IOException {
++        this.file.force(true);
++        final Path backup = lightcone.world.SafeFiles.backup(this.path, lightcone.world.SafeFiles.regionBackup(this.path));
++        LOGGER.warn("Backed up the regionfile to {}", backup.toAbsolutePath());
++        return backup;
++    }
++
++    /**
++     * 掃描之前的備份。重建一直失敗而其他區塊照常存檔時，檔案內容每次都不同，所以沿用第一份，不可以每次都多一份。
++     * 有問題的區塊在這段期間不能寫入，第一份就有它們的內容。
++     */
++    private Path lightcone$backupBeforeScan() throws IOException {
++        final Path existing = lightcone$failedRepairs.get(this.path);
++        if (existing != null && Files.isRegularFile(existing)) {
++            return existing;
++        }
++        final Path backup = this.backupRegionFile();
++        lightcone$failedRepairs.put(this.path, backup);
++        return backup;
++    }
++
++    /** 掃描成功、開始改寫之前呼叫。沿用的備份比較舊時再備份一次，內容相同就不會多一份。 */
++    private Path lightcone$backupBeforeRewrite(final Path existing) throws IOException {
++        this.file.force(true);
++        return Files.mismatch(this.path, existing) == -1L ? existing : this.backupRegionFile();
++    }
++
++    /** 外部檔解不開，之後重新產生的區塊存檔時會刪掉它。 */
++    private void lightcone$keepExternalFile(final Path externalFile) throws IOException {
++        if (!lightcone.world.SafeFiles.backupUnreadable(externalFile)) {
++            throw new IOException("Cannot back up unreadable external chunk file " + externalFile.toAbsolutePath());
++        }
++    }
++
++    /** 暫時讀不到，不是沒有資料。 */
++    private void lightcone$checkAccess(final Path externalFile) throws IOException {
++        if (!Files.notExists(externalFile) && !Files.isDirectory(externalFile)) {
++            throw new IOException("Cannot access external chunk file " + externalFile.toAbsolutePath());
++        }
++    }
++
++    /** 標頭登記從這裡開始的區塊最多能放多長的內容，沒有登記時是 0。 */
++    private int lightcone$listedLength(final int sector, final long fileLength) {
++        int count = 0;
++        for (int i = 0; i < 1024; i++) {
++            final int offset = this.offsets.get(i);
++            // 255 代表真正的大小在長度欄位
++            if (offset != 0 && getSectorNumber(offset) == sector && getNumSectors(offset) != 255 && (count == 0 || getNumSectors(offset) < count)) {
++                count = getNumSectors(offset);
++            }
+         }
++        return count == 0 ? 0 : (int)Math.min(count * 4096L, fileLength - sector * 4096L) - 4;
++    }
++
++    private ChunkPos lightcone$position(final int location) {
++        final ChunkPos region = ca.spottedleaf.moonrise.patches.chunk_system.storage.RegionFileRecovery.getRegionFileCoordinates(this.path);
++        return region == null ? new ChunkPos(location & 31, location >>> 5) : new ChunkPos(region.x() | (location & 31), region.z() | (location >>> 5));
+     }
+ 
+-    private synchronized void backupRegionFile() {
+-        final Path backup = this.path.resolveSibling(this.path.getFileName() + "." + Long.toUnsignedString(java.util.concurrent.ThreadLocalRandom.current().nextLong()) + ".backup");
++    /** 重建標頭，不能重建的檔案移除有問題的項目。失敗時標頭保持原樣。 */
++    private void lightcone$repairHeader() throws IOException {
++        if (this.moonrise$recalculateHeader()) {
++            return;
++        }
++        final Path backup = this.backupRegionFile();
++        final java.util.List<ChunkPos> lost = new java.util.ArrayList<>();
++        for (int i = this.lightcone$blocked.nextSetBit(0); i >= 0; i = this.lightcone$blocked.nextSetBit(i + 1)) {
++            lost.add(this.lightcone$position(i));
++            this.timestamps.put(i, 0); // be consistent, delete the timestamp too
++            this.offsets.put(i, 0); // delete the entry from header
++        }
++        this.lightcone$blocked.clear();
++        this.lightcone$keptSectors = 0;
++        this.lightcone$markEmptyHeader();
++        // persist removed entries, otherwise every open of the regionfile would detect and back them up again
+         try {
++            this.writeHeader();
+             this.file.force(true);
+-            LOGGER.warn("Backing up regionfile \"{}\" to {}", this.path.toAbsolutePath(), backup.toAbsolutePath());
+-            Files.copy(this.path, backup, StandardCopyOption.COPY_ATTRIBUTES);
+-            LOGGER.warn("Backed up the regionfile to {}", backup.toAbsolutePath());
+         } catch (final IOException ex) {
+-            LOGGER.error("Failed to backup to {}", backup.toAbsolutePath(), ex);
++            LOGGER.error("Failed to write new header to disk for regionfile {}", this.path.toAbsolutePath(), ex);
++        }
++        if (this.lightcone$erased) {
++            this.lightcone$erased = false;
++            lightcone.world.LoadFailures.headerErased(this.path, backup, 0);
++        } else {
++            lightcone.world.LoadFailures.headerRepaired(this.path, backup, lost);
++        }
++    }
++
++    /** 沒有任何區塊時留下一個時間，下次開啟才不會又當成標頭被清空。正常清除最後一個區塊時也會留下時間。 */
++    private void lightcone$markEmptyHeader() {
++        if (this.lightcone$isHeaderZero()) {
++            this.timestamps.put(0, getTimestamp());
+         }
+     }
+ 
++    private boolean lightcone$isHeaderZero() {
++        for (int i = 0; i < 1024; i++) {
++            if (this.offsets.get(i) != 0 || this.timestamps.get(i) != 0) {
++                return false;
++            }
++        }
++        return true;
++    }
++
++    private void lightcone$free(final int sector, final int count) {
++        final int from = Math.max(sector, this.lightcone$keptSectors);
++        if (from < sector + count) {
++            this.usedSectors.free(from, sector + count - from);
++        }
++    }
++
++    private void lightcone$checkWritable(final ChunkPos pos) throws IOException {
++        if (this.lightcone$blocked.get(getOffsetIndex(pos))) {
++            throw new IOException("Chunk " + pos + " in " + this.path.toAbsolutePath() + " has an invalid header entry and the regionfile could not be backed up");
++        }
++    }
++    // LightCone end - 改寫標頭之前一定要先備份成功
++
+     private void setUsedSectors(final java.util.BitSet allocated) {
+         this.usedSectors.free(0, Integer.MAX_VALUE);
+         for (int start = allocated.nextSetBit(0); start >= 0;) {
+@@ -219,7 +337,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+             LOGGER.warn("Corrupt regionfile header detected! Attempting to re-calculate header offsets for regionfile {}", this.path.toAbsolutePath(), new Throwable());
+ 
+             // try to backup file so maybe it could be sent to us for further investigation
+-            this.backupRegionFile();
++            Path lightcone$backup = this.lightcone$backupBeforeScan(); // LightCone - 改寫標頭之前一定要先備份成功
+ 
+             final boolean[] hasInternal = new boolean[32 * 32];
+             final long[] saveTimes = new long[32 * 32];
+@@ -229,10 +347,23 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+             final long fileLength = this.file.size();
+             final long totalSectors = roundToSectors(fileLength);
+ 
++            final it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap lightcone$lengths = new it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap(); // LightCone - 改寫標頭之前一定要先備份成功
+             // search the regionfile from start to finish for the most up-to-date chunk data
+             for (long i = 2, maxSector = Math.min((long)(Integer.MAX_VALUE >>> 8), totalSectors); i < maxSector; ++i) { // first two sectors are header, skip
+-                final int chunkDataLength = this.readLength(i);
+-                final net.minecraft.nbt.CompoundTag compound = this.attemptRead(i, chunkDataLength, fileLength);
++                // LightCone start - 改寫標頭之前一定要先備份成功
++                int chunkDataLength = this.readLength(i);
++                net.minecraft.nbt.CompoundTag compound = this.attemptRead(i, chunkDataLength, fileLength);
++                final int lightcone$listed = this.lightcone$listedLength((int)i, fileLength);
++                if (lightcone$listed != 0 && compound != EXTERNAL_STUB_COMPOUND && (compound == null || chunkDataLength > lightcone$listed)) {
++                    // 長度欄位和標頭不一致。太大的長度照樣解得開，但是會蓋過後面的區塊，所以優先相信標頭
++                    final net.minecraft.nbt.CompoundTag listed = this.attemptRead(i, lightcone$listed, fileLength);
++                    if (listed != null && listed != EXTERNAL_STUB_COMPOUND) {
++                        compound = listed;
++                        chunkDataLength = lightcone$listed;
++                        lightcone$lengths.put((int)i, lightcone$listed);
++                    }
++                }
++                // LightCone end - 改寫標頭之前一定要先備份成功
+                 if (compound == null || compound == EXTERNAL_STUB_COMPOUND) {
+                     continue;
+                 }
+@@ -271,15 +402,16 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+                 final ChunkPos externalPos = new ChunkPos(regionPos.x() | (location & 31), regionPos.z() | (location >>> 5));
+                 final Path externalFile = this.getExternalChunkPath(externalPos);
+                 if (!Files.isRegularFile(externalFile)) {
++                    this.lightcone$checkAccess(externalFile); // LightCone - 改寫標頭之前一定要先備份成功
+                     continue;
+                 }
+ 
+                 final byte[] chunkData;
+                 try {
+                     chunkData = Files.readAllBytes(externalFile);
+-                } catch (final Exception ex) {
+-                    LOGGER.error("Failed to read external chunk data in file {}, data will be lost", externalFile.toAbsolutePath(), ex);
+-                    continue;
++                } catch (final IOException ex) { // LightCone - 改寫標頭之前一定要先備份成功；暫時讀不到，不是沒有資料
++                    LOGGER.error("Failed to read external chunk data in file {}", externalFile.toAbsolutePath(), ex); // LightCone - 改寫標頭之前一定要先備份成功
++                    throw ex; // LightCone - 改寫標頭之前一定要先備份成功
+                 }
+ 
+                 // the compression type is stored in the regionfile, so we need to try all of them
+@@ -299,12 +431,14 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+ 
+                 if (compound == null) {
+                     LOGGER.error("Failed to read external chunk data in file {}, it's corrupt. Its data will be lost", externalFile.toAbsolutePath());
++                    this.lightcone$keepExternalFile(externalFile); // LightCone - 改寫標頭之前一定要先備份成功
+                     continue;
+                 }
+ 
+                 final ChunkPos storedPos = ca.spottedleaf.moonrise.patches.chunk_system.storage.RegionFileRecovery.getChunkCoordinate(compound);
+                 if (!storedPos.equals(externalPos)) {
+                     LOGGER.error("Can't use external chunk stored in {}, got absolute chunkpos: {}, expected {}", externalFile.toAbsolutePath(), storedPos, externalPos);
++                    this.lightcone$keepExternalFile(externalFile); // LightCone - 改寫標頭之前一定要先備份成功
+                     continue;
+                 }
+ 
+@@ -314,6 +448,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+                 }
+             }
+ 
++            lightcone$backup = this.lightcone$backupBeforeRewrite(lightcone$backup); // LightCone - 改寫標頭之前一定要先備份成功
+             // now we need to calculate a new offset header
+ 
+             final int[] calculatedOffsets = new int[32 * 32];
+@@ -348,6 +483,12 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+                 }
+             }
+ 
++            // LightCone start - 改寫標頭之前一定要先備份成功
++            // 要在寫入外部檔的標記之前，標記可能放在同一個位置
++            for (final it.unimi.dsi.fastutil.ints.Int2IntMap.Entry entry : lightcone$lengths.int2IntEntrySet()) {
++                this.file.write(ByteBuffer.allocate(4).putInt(0, entry.getIntValue()), entry.getIntKey() * 4096L);
++            }
++            // LightCone end - 改寫標頭之前一定要先備份成功
+             // allocate sectors for external chunk stubs
+             for (int location = 0; location < 32 * 32; ++location) {
+                 if (!useExternal[location]) {
+@@ -368,10 +509,16 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+                 } catch (final IOException ex) {
+                     newSectorAllocations.clear(sectorOffset);
+                     LOGGER.error("Failed to write new external chunk stub, local chunk at ({},{}) in regionfile {} will be regenerated", location & 31, location >>> 5, this.path.toAbsolutePath(), ex);
++                    throw ex; // LightCone - 改寫標頭之前一定要先備份成功
+                 }
+             }
+ 
+             this.setUsedSectors(newSectorAllocations);
++            // LightCone start - 改寫標頭之前一定要先備份成功
++            this.lightcone$blocked.clear();
++            this.lightcone$keptSectors = 0;
++            final java.util.List<ChunkPos> lightcone$lost = new java.util.ArrayList<>();
++            // LightCone end - 改寫標頭之前一定要先備份成功
+ 
+             // print a summary of the chunks that got changed
+ 
+@@ -390,6 +537,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+                 if (oldOffset == 0) {
+                     LOGGER.info("Found missing data for local chunk ({},{}) in regionfile {}", location & 31, location >>> 5, this.path.toAbsolutePath());
+                 } else if (newOffset == 0) {
++                    lightcone$lost.add(this.lightcone$position(location)); // LightCone - 改寫標頭之前一定要先備份成功
+                     LOGGER.warn("Data for local chunk ({},{}) could not be recovered in regionfile {}, it will be regenerated", location & 31, location >>> 5, this.path.toAbsolutePath());
+                 } else {
+                     LOGGER.info("Local chunk ({},{}) changed to point to newer data or correct chunk in regionfile {}", location & 31, location >>> 5, this.path.toAbsolutePath());
+@@ -397,6 +545,15 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+             }
+ 
+             LOGGER.info("End of change summary for regionfile {}", this.path.toAbsolutePath());
++            // LightCone start - 改寫標頭之前一定要先備份成功
++            lightcone$failedRepairs.remove(this.path);
++            if (this.lightcone$erased) {
++                this.lightcone$erased = false;
++                lightcone.world.LoadFailures.headerErased(this.path, lightcone$backup, (int)java.util.Arrays.stream(calculatedOffsets).filter(offset -> offset != 0).count());
++            } else {
++                lightcone.world.LoadFailures.headerRepaired(this.path, lightcone$backup, lightcone$lost);
++            }
++            // LightCone end - 改寫標頭之前一定要先備份成功
+ 
+             // the timestamp header is not used, so simply write a valid timestamp for valid chunks
+             final int timestamp = getTimestamp();
+@@ -404,6 +561,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+                 this.timestamps.put(location, calculatedOffsets[location] != 0 ? timestamp : 0);
+             }
+ 
++            this.lightcone$markEmptyHeader(); // LightCone - 改寫標頭之前一定要先備份成功
+             // write new header
+             try {
+                 this.writeHeader();
+@@ -465,11 +623,8 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+             long size = Files.size(path);
+ 
+             // Paper start - rewrite chunk system
+-            final boolean canRecalc = this.canRecalcHeader();
+             final java.util.BitSet allocated = new java.util.BitSet();
+             allocated.set(0, 2); // header
+-            boolean needsRecalc = false;
+-            boolean hasBackedUp = false;
+             // Paper end - rewrite chunk system
+             for (int i = 0; i < 1024; i++) {
+                 int offset = this.offsets.get(i);
+@@ -508,46 +663,35 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+                         LOGGER.error("Invalid allocation by local chunk ({},{}) in regionfile {}: sector {}, length {} sectors, file size {} bytes", i & 31, i >>> 5, this.path.toAbsolutePath(), sectorNumber, numSectors, size);
+                     }
+ 
+-                    if (canRecalc) {
+-                        needsRecalc = true;
+-                        continue;
+-                    }
+-
+-                    LOGGER.error("Detected invalid header for regionfile {}! Cannot recalculate, removing local chunk ({},{}) from header",
+-                        this.path.toAbsolutePath(), i & 31, i >>> 5);
+-                    if (!hasBackedUp) {
+-                        hasBackedUp = true;
+-                        this.backupRegionFile();
+-                    }
+-                    this.timestamps.put(i, 0); // be consistent, delete the timestamp too
+-                    this.offsets.put(i, 0); // delete the entry from header
++                    this.lightcone$blocked.set(i); // LightCone - 改寫標頭之前一定要先備份成功
+                     // Paper end - rewrite chunk system
+                 }
+             }
+             // Paper start - rewrite chunk system
+             this.setUsedSectors(allocated);
+ 
+-            if (needsRecalc) {
+-                LOGGER.error("Recalculating regionfile {}, header gave erroneous offsets & locations", this.path.toAbsolutePath());
++            // LightCone start - 改寫標頭之前一定要先備份成功
++            if (size > 8192L && this.lightcone$isHeaderZero()) {
++                // 不知道哪些區塊有內容，備份成功之前全部不可以寫
++                LOGGER.error("Region file {} has {} bytes, but its header is empty", this.path.toAbsolutePath(), size);
++                this.lightcone$erased = true;
++                this.lightcone$blocked.set(0, 1024);
++            }
++            if (!this.lightcone$blocked.isEmpty()) {
++                LOGGER.error("Repairing regionfile {}, header gave erroneous offsets & locations", this.path.toAbsolutePath());
+                 try {
+-                    this.moonrise$recalculateHeader();
+-                } catch (final IOException | RuntimeException ex) {
+-                    try {
+-                        this.file.close();
+-                    } catch (final IOException suppressed) {
+-                        ex.addSuppressed(suppressed);
++                    this.lightcone$repairHeader();
++                } catch (final IOException | RuntimeException | OutOfMemoryError ex) {
++                    if (!this.file.isOpen()) {
++                        throw ex;
+                     }
+-                    throw ex;
+-                }
+-            } else if (hasBackedUp) {
+-                // persist removed entries, otherwise every open of the regionfile would detect and back them up again
+-                try {
+-                    this.writeHeader();
+-                    this.file.force(true);
+-                } catch (final IOException ex) {
+-                    LOGGER.error("Failed to write new header to disk for regionfile {}", this.path.toAbsolutePath(), ex);
++                    LOGGER.error("Cannot repair regionfile {}, keeping its header as is", this.path.toAbsolutePath(), ex);
++                    // 其他區塊照常使用，有問題的當成讀取失敗。不知道它們的內容放在哪裡，所以現有的空間都不可以重複使用
++                    this.lightcone$keptSectors = sizeToSectors((int)Math.min(size, Integer.MAX_VALUE - 4096));
++                    this.usedSectors.force(0, this.lightcone$keptSectors);
+                 }
+             }
++            // LightCone end - 改寫標頭之前一定要先備份成功
+             // Paper end - rewrite chunk system
+         }
+     }
+@@ -562,10 +706,20 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+     }
+ 
+     // LightCone start - 載入失敗的內容不可以寫回硬碟
+-    /** 檔頭登記了這個區塊，而且登記的位置有內容。{@link #getChunkDataInputStream} 仍回傳 {@code null} 時，代表有資料但讀不出來。 */
++    /** 檔頭登記了這個區塊，而且登記的位置不是全部為零。{@link #getChunkDataInputStream} 仍回傳 {@code null} 時，代表有資料但讀不出來。 */
+     public synchronized boolean lightcone$hasContent(final ChunkPos pos) throws IOException {
+         final int offset = this.getOffset(pos);
+-        return offset != 0 && getSectorNumber(offset) * 4096L < this.file.size() && this.readLength(getSectorNumber(offset)) != 0;
++        if (offset == 0) {
++            return false;
++        }
++        final ByteBuffer content = ByteBuffer.allocate(getNumSectors(offset) * 4096);
++        final int length = this.readFully(content, getSectorNumber(offset) * 4096L);
++        for (int i = 0; i < length; i++) {
++            if (content.get(i) != 0) {
++                return true;
++            }
++        }
++        return false;
+     }
+     // LightCone end - 載入失敗的內容不可以寫回硬碟
+ 
+@@ -583,6 +737,11 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+     // Paper end - rewrite chunk system
+ 
+     private synchronized @Nullable DataInputStream getChunkDataInputStream(final ChunkPos pos, final boolean allowRecalc) throws IOException { // Paper - rewrite chunk system
++        // LightCone start - 改寫標頭之前一定要先備份成功
++        if (this.lightcone$blocked.get(getOffsetIndex(pos))) {
++            this.lightcone$repairHeader(); // 備份失敗的原因可能已經排除
++        }
++        // LightCone end - 改寫標頭之前一定要先備份成功
+         int offset = this.getOffset(pos);
+         if (offset == 0) {
+             return null;
+@@ -593,13 +752,13 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+         // Spigot start
+         if (numSectors == 255) {
+             ByteBuffer realLen = ByteBuffer.allocate(4);
+-            this.file.read(realLen, sectorNumber * 4096L);
++            this.readFully(realLen, sectorNumber * 4096L); // LightCone - 改寫標頭之前一定要先備份成功；只讀到一部分時不可以當成檔案損毀
+             numSectors = sizeToSectors(realLen.getInt(0) + 4);
+         }
+         // Spigot end
+         int sectorsLength = numSectors * 4096;
+         ByteBuffer buffer = ByteBuffer.allocate(sectorsLength);
+-        this.file.read(buffer, sectorNumber * 4096L); // Paper - rewrite chunk system; avoid overflow
++        this.readFully(buffer, sectorNumber * 4096L); // Paper - rewrite chunk system; avoid overflow // LightCone - 改寫標頭之前一定要先備份成功；只讀到一部分時不可以當成檔案損毀
+         buffer.flip();
+         if (buffer.remaining() < 5) {
+             LOGGER.error("Chunk {} in {} header is truncated: expected {} but read {}", pos, this.path.toAbsolutePath(), sectorsLength, buffer.remaining()); // Paper - rewrite chunk system
+@@ -688,6 +847,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+         // Paper end - rewrite chunk system
+         Path externalFile = this.getExternalChunkPath(pos);
+         if (!Files.isRegularFile(externalFile)) {
++            this.lightcone$checkAccess(externalFile); // LightCone - 改寫標頭之前一定要先備份成功
+             LOGGER.error("External chunk path {} is not file", externalFile);
+             return null;
+         } else {
+@@ -773,6 +933,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+     }
+ 
+     public synchronized void clear(final ChunkPos pos) throws IOException { // Paper - rewrite chunk system; synchronize header modification
++        this.lightcone$checkWritable(pos); // LightCone - 改寫標頭之前一定要先備份成功
+         int offsetIndex = getOffsetIndex(pos);
+         int offset = this.offsets.get(offsetIndex);
+         if (offset != 0) {
+@@ -780,11 +941,12 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+             this.timestamps.put(offsetIndex, getTimestamp());
+             this.writeHeader();
+             Files.deleteIfExists(this.getExternalChunkPath(pos));
+-            this.usedSectors.free(getSectorNumber(offset), getNumSectors(offset));
++            this.lightcone$free(getSectorNumber(offset), getNumSectors(offset)); // LightCone - 改寫標頭之前一定要先備份成功
+         }
+     }
+ 
+     protected synchronized void write(final ChunkPos pos, final ByteBuffer data) throws IOException {
++        this.lightcone$checkWritable(pos); // LightCone - 改寫標頭之前一定要先備份成功
+         int offsetIndex = getOffsetIndex(pos);
+         int offset = this.offsets.get(offsetIndex);
+         int sectorNumber = getSectorNumber(offset);
+@@ -812,7 +974,7 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+         this.writeHeader();
+         commitOp.run();
+         if (sectorNumber != 0) {
+-            this.usedSectors.free(sectorNumber, currentSectorCount);
++            this.lightcone$free(sectorNumber, currentSectorCount); // LightCone - 改寫標頭之前一定要先備份成功
+         }
+     }
+ 

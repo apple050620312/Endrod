@@ -1,0 +1,489 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 01:59:49 +0800
+Subject: [PATCH] Never overwrite chunk data that failed to load
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+地形、實體或興趣點讀取失敗時（檔案損毀、記憶體不足），原本會用空的內容頂替，下一次自動存檔就蓋掉硬碟上的資料。
+
+現在讀取失敗會記在資料物件上，之後不寫回；區塊卸載後再載入時重新讀取硬碟，成功就恢復正常儲存。
+
+- 地形、興趣點：不寫入。地形失敗時，硬碟上原有的實體也不放進重新生成的地形，否則展示框會掉落、生物會摔死。
+- 實體：平時不寫入；卸載或停服時重新讀取硬碟，把這段期間進來的實體加在原有的後面，UUID 相同的不重複加入。仍然讀不出來就放棄寫入，並記錄有幾個實體沒存下來。
+
+同一個位置恢復之前，主控台只提示一次。玩家在這種區塊放置或破壞方塊時會收到提醒，每個人在每個區塊一次。停服時列出沒有儲存的區塊座標，狀態指令也看得到。
+
+讀取正常時，存檔的內容、次數與順序都不變。這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/paper/PaperHooks.java b/ca/spottedleaf/moonrise/paper/PaperHooks.java
+index da6537b74798778cfacdefa13c4f26c8ebf6c338..fbe05ad77fec983ae6c2233aa66409a663bdc586 100644
+--- a/ca/spottedleaf/moonrise/paper/PaperHooks.java
++++ b/ca/spottedleaf/moonrise/paper/PaperHooks.java
+@@ -230,7 +230,7 @@ public final class PaperHooks extends BaseChunkSystemHooks implements PlatformHo
+ 
+     @Override
+     public boolean forceNoSave(final ChunkAccess chunk) {
+-        return chunk instanceof LevelChunk levelChunk && levelChunk.mustNotSave;
++        return chunk != null && chunk.lightcone$loadFailed || chunk instanceof LevelChunk levelChunk && levelChunk.mustNotSave; // LightCone - 載入失敗的內容不可以寫回硬碟
+     }
+ 
+     @Override
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+index 5b7ed8e5067683143c99473a126e17baa531903c..a059a84bb374946c878d15caad197fb514f90a6c 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+@@ -57,6 +57,7 @@ public final class ChunkEntitySlices {
+     public final ChunkData chunkData;
+ 
+     private boolean isTransient;
++    public boolean lightcone$loadFailed; // LightCone - 硬碟上還有讀不出來的實體，儲存時只能合併，不可以取代
+ 
+     public boolean isTransient() {
+         return this.isTransient;
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/poi/PoiChunk.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/poi/PoiChunk.java
+index 5adbeecd61ab80fd86546f22f0867f27af5a7662..d2a1722c2a6dd53c2ebe98aaffe3b0d13adefa1e 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/poi/PoiChunk.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/poi/PoiChunk.java
+@@ -29,6 +29,7 @@ public final class PoiChunk {
+     private final PoiSection[] sections;
+ 
+     private boolean isDirty;
++    public boolean lightcone$loadFailed; // LightCone - 載入失敗的內容不可以寫回硬碟
+     private boolean loaded;
+ 
+     public PoiChunk(final ServerLevel world, final int chunkX, final int chunkZ, final int minSection, final int maxSection) {
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+index 75b65e7e506b44d623beac85f772d98a02d6f7c2..d0be1a61176269c506c0a493d1a35eeab8c1b2d5 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+@@ -104,10 +104,11 @@ public final class NewChunkHolder {
+                 ret = this.entityChunk;
+                 this.entityChunk.setTransient(false);
+             }
++            ret.lightcone$loadFailed = !transientChunk && pendingEntityChunk == LIGHTCONE_FAILED_ENTITY_CHUNK; // LightCone - 載入失敗的內容不可以寫回硬碟
+ 
+             if (!transientChunk) {
+                 this.pendingEntityChunk = null;
+-                entityChunk = pendingEntityChunk == EMPTY_ENTITY_CHUNK ? null : pendingEntityChunk;
++                entityChunk = pendingEntityChunk == EMPTY_ENTITY_CHUNK || pendingEntityChunk == LIGHTCONE_FAILED_ENTITY_CHUNK ? null : pendingEntityChunk;
+             } else {
+                 entityChunk = null;
+             }
+@@ -119,9 +120,17 @@ public final class NewChunkHolder {
+             if (entityChunk != null) {
+                 final ChunkPos pos = new ChunkPos(this.chunkX, this.chunkZ);
+ 
++                try { // LightCone - 載入失敗的內容不可以寫回硬碟
+                 final List<Entity> entities = ChunkEntitySlices.readEntities(this.world, pos, entityChunk);
+ 
+                 ((ChunkSystemServerLevel)this.world).moonrise$getEntityLookup().addEntityChunkEntities(entities, pos);
++                // LightCone start - 載入失敗的內容不可以寫回硬碟
++                } catch (final Throwable thr) {
++                    ret.lightcone$loadFailed = true;
++                    lightcone.world.LoadFailures.failed(this.world, lightcone.world.LoadFailures.Kind.ENTITIES, this.chunkX, this.chunkZ, thr);
++                    throw thr;
++                }
++                // LightCone end - 載入失敗的內容不可以寫回硬碟
+             }
+         }
+ 
+@@ -131,6 +140,27 @@ public final class NewChunkHolder {
+     // needed to distinguish whether the entity chunk has been read from disk but is empty or whether it has _not_
+     // been read from disk
+     private static final CompoundTag EMPTY_ENTITY_CHUNK = new CompoundTag();
++    // LightCone start - 載入失敗的內容不可以寫回硬碟
++    private static final CompoundTag LIGHTCONE_FAILED_ENTITY_CHUNK = new CompoundTag();
++
++    /**
++     * 地形讀取失敗時，在建立實體之前呼叫。原有的實體不放進重新生成的地形，否則生物會摔死、展示框會掉落，
++     * 走出去的還會在重新載入後多出一份。
++     */
++    public void lightcone$leaveEntitiesOnDisk() {
++        final ReentrantAreaLock.Node schedulingLock = this.scheduler.schedulingLockArea.lock(this.chunkX, this.chunkZ);
++        try {
++            if (this.entityChunk != null && !this.entityChunk.isTransient()) {
++                // 已經先載入世界，之後只能合併
++                this.entityChunk.lightcone$loadFailed = true;
++            } else {
++                this.pendingEntityChunk = LIGHTCONE_FAILED_ENTITY_CHUNK;
++            }
++        } finally {
++            this.scheduler.schedulingLockArea.unlock(schedulingLock);
++        }
++    }
++    // LightCone end - 載入失敗的內容不可以寫回硬碟
+ 
+     private ChunkLoadTask.EntityDataLoadTask entityDataLoadTask;
+     // note: if entityDataLoadTask is cancelled, but on its completion entityDataLoadTaskWaiters.size() != 0,
+@@ -159,10 +189,7 @@ public final class NewChunkHolder {
+             this.entityDataLoadTask = null;
+             if (result != null) {
+                 this.entityDataLoadTaskWaiters = null;
+-                this.pendingEntityChunk = result.left() == null ? EMPTY_ENTITY_CHUNK : result.left();
+-                if (result.right() != null) {
+-                    LOGGER.error("Unhandled entity data load exception, data data will be lost: ", result.right());
+-                }
++                this.pendingEntityChunk = result.right() != null ? LIGHTCONE_FAILED_ENTITY_CHUNK : result.left() == null ? EMPTY_ENTITY_CHUNK : result.left(); // LightCone - 載入失敗的內容不可以寫回硬碟
+ 
+                 for (final GenericDataLoadTaskCallback callback : waiters) {
+                     callback.markCompleted();
+@@ -1001,7 +1028,7 @@ public final class NewChunkHolder {
+             final Completable<CompoundTag>[] chunkWrite = new Completable[1];
+             if (!shouldLevelChunkNotSave) {
+                 this.saveChunk(chunk, true, chunkWrite);
+-            }
++            } else lightcone.world.LoadFailures.chunkNotSaved(this.world, chunk); // LightCone - 載入失敗的內容不可以寫回硬碟
+ 
+             if (chunk instanceof LevelChunk levelChunk) {
+                 this.world.unload(levelChunk);
+@@ -1019,6 +1046,7 @@ public final class NewChunkHolder {
+                 final ReentrantAreaLock.Node schedulingLock = this.scheduler.schedulingLockArea.lock(this.chunkX, this.chunkZ);
+                 try {
+                     entityChunk.setTransient(true);
++                    entityChunk.lightcone$loadFailed = false; // LightCone - 下次載入時重新判斷
+                     this.entityChunk = entityChunk;
+                 } finally {
+                     this.scheduler.schedulingLockArea.unlock(schedulingLock);
+@@ -1803,6 +1831,8 @@ public final class NewChunkHolder {
+ 
+         final boolean forceNoSaveChunk = PlatformHooks.get().forceNoSave(chunk);
+ 
++        if (forceNoSaveChunk) lightcone.world.LoadFailures.chunkNotSaved(this.world, chunk); // LightCone - 載入失敗的內容不可以寫回硬碟
++
+         // can only synchronously save worldgen chunks during shutdown
+         boolean canSaveChunk = !forceNoSaveChunk && (chunk != null && ((shutdown || chunk instanceof LevelChunk) && chunk.isUnsaved()));
+         boolean canSavePOI = !forceNoSaveChunk && (poi != null && poi.isDirty());
+@@ -1892,8 +1922,10 @@ public final class NewChunkHolder {
+     private boolean lastEntitySaveNull;
+     private boolean saveEntities(final ChunkEntitySlices entities, final boolean unloading, final Completable<CompoundTag>[] entitySave) {
+         try {
+-            if (entities.isTransient()) {
++            if (entities.isTransient() || entities.lightcone$loadFailed) { // LightCone - 載入失敗的內容不可以寫回硬碟
++                final boolean lightcone$loadFailed = entities.lightcone$loadFailed; // LightCone - 載入失敗的內容不可以寫回硬碟
+                 if (!unloading) {
++                    if (lightcone$loadFailed) lightcone.world.LoadFailures.blocked(this.world, lightcone.world.LoadFailures.Kind.ENTITIES, this.chunkX, this.chunkZ); // LightCone - 載入失敗的內容不可以寫回硬碟
+                     // if we're a transient chunk, we cannot save until unloading because otherwise a double save will
+                     // result in double adding the entities
+                     return false;
+@@ -1908,14 +1940,25 @@ public final class NewChunkHolder {
+                 );
+ 
+                 final Completable<CompoundTag> toWrite = mergeFrom.handle((final CompoundTag onDisk, final Throwable thr) -> {
+-                    if (thr != null) {
+-                        LOGGER.error("Cannot merge transient entities for chunk (" + NewChunkHolder.this.chunkX + "," + NewChunkHolder.this.chunkZ + ") in world '" + WorldUtil.getWorldName(NewChunkHolder.this.world) + "', data on disk will be replaced", thr);
+-                        return save;
+-                    } else {
+-                        ChunkEntitySlices.copyEntities(onDisk, save);
+-                        return save;
++                    // LightCone start - 載入失敗的內容不可以寫回硬碟
++                    Throwable failure = thr;
++                    if (failure == null) {
++                        try {
++                            if (lightcone$loadFailed) {
++                                lightcone.world.LoadFailures.mergeEntities(onDisk == null ? null : ca.spottedleaf.moonrise.patches.chunk_system.ChunkSystemConverters.convertEntityChunkCompoundTag(onDisk, NewChunkHolder.this.world), save);
++                            } else {
++                                ChunkEntitySlices.copyEntities(onDisk, save);
++                            }
++                            return save;
++                        } catch (final Throwable mergeFailure) {
++                            failure = mergeFailure;
++                        }
+                     }
+-                });
++                    lightcone.world.LoadFailures.entitiesDropped(NewChunkHolder.this.world, NewChunkHolder.this.chunkX, NewChunkHolder.this.chunkZ, save, failure);
++                    // 帶著例外完成，寫入層就會放棄這次寫入
++                    throw new java.util.concurrent.CompletionException(failure);
++                }, java.util.function.Function.identity());
++                // LightCone end - 載入失敗的內容不可以寫回硬碟
+ 
+                 MoonriseRegionFileIO.scheduleSave(
+                     this.world, this.chunkX, this.chunkZ, toWrite, null, MoonriseRegionFileIO.RegionFileType.ENTITY_DATA, Priority.NORMAL
+@@ -1947,6 +1990,12 @@ public final class NewChunkHolder {
+ 
+     private boolean lastPoiSaveNull;
+     private boolean savePOI(final PoiChunk poi, final boolean unloading, final Completable<CompoundTag>[] poiSave) {
++        // LightCone start - 載入失敗的內容不可以寫回硬碟
++        if (poi.lightcone$loadFailed) {
++            lightcone.world.LoadFailures.blocked(this.world, lightcone.world.LoadFailures.Kind.POI, this.chunkX, this.chunkZ);
++            return false;
++        }
++        // LightCone end - 載入失敗的內容不可以寫回硬碟
+         try {
+             final CompoundTag save = poi.save();
+             poi.setDirty(false);
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/task/ChunkFullTask.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/task/ChunkFullTask.java
+index 0af56927bff48d3ee9f403fb7a4e24c18dbd6223..df044ae06a48124d0d59d1aa4fd3babe7ffb6c96 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/task/ChunkFullTask.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/task/ChunkFullTask.java
+@@ -93,6 +93,7 @@ public final class ChunkFullTask extends ChunkProgressionTask implements Runnabl
+                 final ServerLevel world = this.world;
+                 final ProtoChunk protoChunk = (ProtoChunk)this.fromChunk;
+                 chunk = new LevelChunk(this.world, protoChunk, (final LevelChunk unused) -> {
++                    if (!protoChunk.lightcone$loadFailed) // LightCone - 重新生成的實體不可以混進硬碟上原有的實體
+                     PlatformHooks.get().postLoadProtoChunk(world, protoChunk);
+                 });
+                 this.chunkHolder.replaceProtoChunk(new ImposterProtoChunk(chunk, false));
+@@ -108,6 +109,7 @@ public final class ChunkFullTask extends ChunkProgressionTask implements Runnabl
+                 // Unlike Vanilla, we load the entity chunk here, as we load the NBT in empty status (unlike Vanilla)
+                 // This brings entity addition back in line with older versions of the game
+                 // Since we load the NBT in the empty status, this will never block for I/O
++                if (chunk.lightcone$loadFailed) this.chunkHolder.lightcone$leaveEntitiesOnDisk(); // LightCone - 地形是重新生成的，原有的實體留在硬碟上
+                 ((ChunkSystemServerLevel)this.world).moonrise$getChunkTaskScheduler().chunkHolderManager.fullTaskLoadEntityChunk(this.chunkX, this.chunkZ);
+                 chunk.runPostLoad();
+                 chunk.setLoaded(true);
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/task/ChunkLoadTask.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/task/ChunkLoadTask.java
+index 7463cf5bf871033a0e5f6d54dd0d427c474d7cd4..745d89f6a69f4e569afa6a1b09924df9910befb9 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/task/ChunkLoadTask.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/task/ChunkLoadTask.java
+@@ -277,6 +277,8 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
+     private static record ReadChunk(ProtoChunk protoChunk, SerializableChunkData chunkData) {}
+ 
+     private static final class ChunkDataLoadTask extends CallbackDataLoadTask<ReadChunk, ChunkAccess> {
++        private boolean lightcone$failed; // LightCone - 載入失敗的內容不可以寫回硬碟
++
+         private ChunkDataLoadTask(final ChunkTaskScheduler scheduler, final ServerLevel world, final int chunkX,
+                                   final int chunkZ, final Priority priority) {
+             super(scheduler, world, chunkX, chunkZ, MoonriseRegionFileIO.RegionFileType.CHUNK_DATA, priority);
+@@ -321,20 +323,24 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
+         }
+ 
+         private ProtoChunk getEmptyChunk() {
+-            return new ProtoChunk(
++            // LightCone start - 載入失敗的內容不可以寫回硬碟
++            final ProtoChunk ret = new ProtoChunk(
+                 new ChunkPos(this.chunkX, this.chunkZ), UpgradeData.EMPTY, this.world,
+                 this.world.palettedContainerFactory(), (BlendingData)null
+             );
++            ret.lightcone$loadFailed = this.lightcone$failed;
++            return ret;
++            // LightCone end - 載入失敗的內容不可以寫回硬碟
+         }
+ 
+         @Override
+         protected TaskResult<ReadChunk, Throwable> runOffMain(final CompoundTag data, final Throwable throwable) {
+             if (throwable != null) {
+-                LOGGER.error("Failed to load chunk data for task: " + this.toString() + ", chunk data will be lost", throwable);
+-                return new TaskResult<>(null, null);
++                return this.lightcone$fail(throwable); // LightCone - 載入失敗的內容不可以寫回硬碟
+             }
+ 
+             if (data == null) {
++                lightcone.world.LoadFailures.absent(this.world, lightcone.world.LoadFailures.Kind.CHUNK, this.chunkX, this.chunkZ); // LightCone - 載入失敗的內容不可以寫回硬碟
+                 return new TaskResult<>(null, null);
+             }
+ 
+@@ -348,22 +354,31 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
+                 );
+ 
+                 if (chunkData == null) {
+-                    LOGGER.error("Deserialized chunk for task: " + this.toString() + " produced null, chunk data will be lost?");
++                    return this.lightcone$fail(new IllegalStateException("Chunk data has no status")); // LightCone - 載入失敗的內容不可以寫回硬碟
+                 }
+ 
+                 // read into ProtoChunk
+-                final ProtoChunk chunk = chunkData == null ? null : chunkData.read(
++                final ProtoChunk chunk = chunkData.read( // LightCone - 載入失敗的內容不可以寫回硬碟
+                     this.world, this.world.getPoiManager(), this.world.getChunkSource().chunkMap.storageInfo(),
+                     new ChunkPos(this.chunkX, this.chunkZ)
+                 );
+ 
++                lightcone.world.LoadFailures.loaded(this.world, lightcone.world.LoadFailures.Kind.CHUNK, this.chunkX, this.chunkZ); // LightCone - 載入失敗的內容不可以寫回硬碟
++
+                 return new TaskResult<>(new ReadChunk(chunk, chunkData), null);
+             } catch (final Throwable thr2) {
+-                LOGGER.error("Failed to parse chunk data for task: " + this.toString() + ", chunk data will be lost", thr2);
+-                return new TaskResult<>(null, null);
++                return this.lightcone$fail(thr2); // LightCone - 載入失敗的內容不可以寫回硬碟
+             }
+         }
+ 
++        // LightCone start - 載入失敗的內容不可以寫回硬碟
++        private TaskResult<ReadChunk, Throwable> lightcone$fail(final Throwable cause) {
++            this.lightcone$failed = true;
++            lightcone.world.LoadFailures.failed(this.world, lightcone.world.LoadFailures.Kind.CHUNK, this.chunkX, this.chunkZ, cause);
++            return new TaskResult<>(null, null);
++        }
++        // LightCone end - 載入失敗的內容不可以寫回硬碟
++
+         @Override
+         protected TaskResult<ChunkAccess, Throwable> runOnMain(final ReadChunk data, final Throwable throwable) {
+             PlatformHooks.get().mainChunkLoad(data.protoChunk(), data.chunkData());
+@@ -407,12 +422,12 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
+         @Override
+         protected TaskResult<PoiChunk, Throwable> runOffMain(final CompoundTag data, final Throwable throwable) {
+             if (throwable != null) {
+-                LOGGER.error("Failed to load poi data for task: " + this.toString() + ", poi data will be lost", throwable);
+-                return new TaskResult<>(PoiChunk.empty(this.world, this.chunkX, this.chunkZ), null);
++                return this.lightcone$fail(throwable); // LightCone - 載入失敗的內容不可以寫回硬碟
+             }
+ 
+             if (data == null || data.isEmpty()) {
+                 // nothing to do
++                lightcone.world.LoadFailures.absent(this.world, lightcone.world.LoadFailures.Kind.POI, this.chunkX, this.chunkZ); // LightCone - 載入失敗的內容不可以寫回硬碟
+                 return new TaskResult<>(PoiChunk.empty(this.world, this.chunkX, this.chunkZ), null);
+             }
+ 
+@@ -421,13 +436,23 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
+                 final CompoundTag converted = ChunkSystemConverters.convertPoiCompoundTag(data, this.world);
+ 
+                 // now we need to parse it
+-                return new TaskResult<>(PoiChunk.parse(this.world, this.chunkX, this.chunkZ, converted), null);
++                // LightCone start - 載入失敗的內容不可以寫回硬碟
++                final PoiChunk ret = PoiChunk.parse(this.world, this.chunkX, this.chunkZ, converted);
++                lightcone.world.LoadFailures.loaded(this.world, lightcone.world.LoadFailures.Kind.POI, this.chunkX, this.chunkZ);
++                return new TaskResult<>(ret, null);
+             } catch (final Throwable thr2) {
+-                LOGGER.error("Failed to run parse poi data for task: " + this.toString() + ", poi data will be lost", thr2);
+-                return new TaskResult<>(PoiChunk.empty(this.world, this.chunkX, this.chunkZ), null);
++                return this.lightcone$fail(thr2);
+             }
+         }
+ 
++        private TaskResult<PoiChunk, Throwable> lightcone$fail(final Throwable cause) {
++            lightcone.world.LoadFailures.failed(this.world, lightcone.world.LoadFailures.Kind.POI, this.chunkX, this.chunkZ, cause);
++            final PoiChunk ret = PoiChunk.empty(this.world, this.chunkX, this.chunkZ);
++            ret.lightcone$loadFailed = true;
++            return new TaskResult<>(ret, null);
++        }
++        // LightCone end - 載入失敗的內容不可以寫回硬碟
++
+         @Override
+         protected TaskResult<PoiChunk, Throwable> runOnMain(final PoiChunk data, final Throwable throwable) {
+             throw new UnsupportedOperationException();
+@@ -469,23 +494,32 @@ public final class ChunkLoadTask extends ChunkProgressionTask {
+         @Override
+         protected TaskResult<CompoundTag, Throwable> runOffMain(final CompoundTag data, final Throwable throwable) {
+             if (throwable != null) {
+-                LOGGER.error("Failed to load entity data for task: " + this.toString() + ", entity data will be lost", throwable);
+-                return new TaskResult<>(null, null);
++                return this.lightcone$fail(throwable); // LightCone - 載入失敗的內容不可以寫回硬碟
+             }
+ 
+             if (data == null || data.isEmpty()) {
+                 // nothing to do
++                lightcone.world.LoadFailures.absent(this.world, lightcone.world.LoadFailures.Kind.ENTITIES, this.chunkX, this.chunkZ); // LightCone - 載入失敗的內容不可以寫回硬碟
+                 return new TaskResult<>(null, null);
+             }
+ 
+             try {
+-                return new TaskResult<>(ChunkSystemConverters.convertEntityChunkCompoundTag(data, this.world), null);
++                // LightCone start - 載入失敗的內容不可以寫回硬碟
++                final CompoundTag ret = ChunkSystemConverters.convertEntityChunkCompoundTag(data, this.world);
++                lightcone.world.LoadFailures.loaded(this.world, lightcone.world.LoadFailures.Kind.ENTITIES, this.chunkX, this.chunkZ);
++                return new TaskResult<>(ret, null);
+             } catch (final Throwable thr2) {
+-                LOGGER.error("Failed to run converters for entity data for task: " + this.toString() + ", entity data will be lost", thr2);
+-                return new TaskResult<>(null, thr2);
++                return this.lightcone$fail(thr2);
+             }
+         }
+ 
++        // 帶著例外完成，持有者才分得出「沒有實體」和「讀不出來」
++        private TaskResult<CompoundTag, Throwable> lightcone$fail(final Throwable cause) {
++            lightcone.world.LoadFailures.failed(this.world, lightcone.world.LoadFailures.Kind.ENTITIES, this.chunkX, this.chunkZ, cause);
++            return new TaskResult<>(null, cause);
++        }
++        // LightCone end - 載入失敗的內容不可以寫回硬碟
++
+         @Override
+         protected TaskResult<CompoundTag, Throwable> runOnMain(final CompoundTag data, final Throwable throwable) {
+             throw new UnsupportedOperationException();
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 86fb8b87c5710045128e2a1c2e42400df2661c1a..9f4ed6748c1d247216086e3071c81d873df00628 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -237,6 +237,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         LOGGER.info("Saving all player data...");
+         attempt("save player data", () -> MinecraftServer.getServer().getPlayerList().saveAll()); // LightCone - 其中一步失敗，後面的資料仍要存檔，程序也要結束
+         LOGGER.info("Saved all player data");
++        lightcone.world.LoadFailures.logSummary(); // LightCone - 載入失敗的內容不可以寫回硬碟
+ 
+         MinecraftServer.getServer().stopPart2(); // stop part 2: close other resources (io thread, etc)
+         // done, part 2 should call exit()
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index d7d2d3adadb5294c4aee7d914318a0e60c47fc15..61940f815f6276969f103bfc021b2927976bee89 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -435,6 +435,7 @@ public class ServerPlayerGameMode {
+ 
+         if (changed) {
+             block.destroy(level, pos, adjustedState);
++            lightcone.world.LoadFailures.changedBy(this.player, level, pos); // LightCone - 載入失敗的內容不可以寫回硬碟
+         }
+ 
+         ItemStack destroyedWith = null; // Paper - Trigger bee_nest_destroyed trigger in the correct place
+diff --git a/net/minecraft/world/item/BlockItem.java b/net/minecraft/world/item/BlockItem.java
+index 68f1e9483b93ef071877a4c99f4bd14e0d363145..1f953361d1fad02f96cd19b65359f3920373c13c 100644
+--- a/net/minecraft/world/item/BlockItem.java
++++ b/net/minecraft/world/item/BlockItem.java
+@@ -114,6 +114,7 @@ public class BlockItem extends Item {
+             // CraftBukkit end
+             if (player instanceof ServerPlayer serverPlayer) {
+                 CriteriaTriggers.PLACED_BLOCK.trigger(serverPlayer, pos, itemStack);
++                lightcone.world.LoadFailures.changedBy(serverPlayer, serverPlayer.level(), pos); // LightCone - 載入失敗的內容不可以寫回硬碟
+             }
+         }
+ 
+diff --git a/net/minecraft/world/level/chunk/ChunkAccess.java b/net/minecraft/world/level/chunk/ChunkAccess.java
+index 39ea7198f3bbe4525e686504887e0074de80854d..11a5ad248f4db7330c75bc793f0d4b33ab749ea7 100644
+--- a/net/minecraft/world/level/chunk/ChunkAccess.java
++++ b/net/minecraft/world/level/chunk/ChunkAccess.java
+@@ -62,6 +62,7 @@ public abstract class ChunkAccess implements LightChunk, StructureAccess, BiomeR
+     private static final LongSet EMPTY_REFERENCE_SET = new LongOpenHashSet();
+     protected final @Nullable ShortList[] postProcessing;
+     private volatile boolean unsaved;
++    public boolean lightcone$loadFailed; // LightCone - 載入失敗的內容不可以寫回硬碟
+     private volatile boolean isLightCorrect;
+     protected final ChunkPos chunkPos; public final long coordinateKey; public final int locX; public final int locZ; // Paper - cache coordinate key
+     private long inhabitedTime;
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index f34942a4921678f21e0d9d4d7e74b66e316a0073..d6a25437eff34a48bcbf567921acad7ed80762fa 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -198,6 +198,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+             postLoad,
+             protoChunk.getBlendingData()
+         );
++        this.lightcone$loadFailed = protoChunk.lightcone$loadFailed; // LightCone - 載入失敗的內容不可以寫回硬碟
+         if (!Collections.disjoint(protoChunk.pendingBlockEntities.keySet(), protoChunk.blockEntities.keySet())) {
+             LOGGER.error("Chunk at {} contains duplicated block entities", protoChunk.getPos());
+         }
+diff --git a/net/minecraft/world/level/chunk/storage/RegionFile.java b/net/minecraft/world/level/chunk/storage/RegionFile.java
+index bd4b488cdf7a386bc458fad2ae659b77e60962ad..20197bc162e3b0842e41cd3f8cb60606cd04696b 100644
+--- a/net/minecraft/world/level/chunk/storage/RegionFile.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFile.java
+@@ -561,6 +561,14 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+         return this.externalFileDir.resolve(externalFileName);
+     }
+ 
++    // LightCone start - 載入失敗的內容不可以寫回硬碟
++    /** 檔頭登記了這個區塊，而且登記的位置有內容。{@link #getChunkDataInputStream} 仍回傳 {@code null} 時，代表有資料但讀不出來。 */
++    public synchronized boolean lightcone$hasContent(final ChunkPos pos) throws IOException {
++        final int offset = this.getOffset(pos);
++        return offset != 0 && getSectorNumber(offset) * 4096L < this.file.size() && this.readLength(getSectorNumber(offset)) != 0;
++    }
++    // LightCone end - 載入失敗的內容不可以寫回硬碟
++
+     // Paper start - rewrite chunk system
+     public synchronized @Nullable DataInputStream getChunkDataInputStream(final ChunkPos pos) throws IOException {
+         return this.getChunkDataInputStream(pos, true);
+diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
+index 7e815fee19ab2c283bf1fdc3d6a530d4101de3de..187bf1fa7562956f98651ac9dd52b922e1a376f9 100644
+--- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
+@@ -149,6 +149,11 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+         } else {
+             synchronized (regionFile) {
+                 input = regionFile.getChunkDataInputStream(new ChunkPos(chunkX, chunkZ));
++                // LightCone start - 載入失敗的內容不可以寫回硬碟
++                if (input == null && regionFile.lightcone$hasContent(new ChunkPos(chunkX, chunkZ))) {
++                    throw new IOException("Chunk (" + chunkX + ", " + chunkZ + ") in " + regionFile.getPath().getFileName() + " has data that cannot be read");
++                }
++                // LightCone end - 載入失敗的內容不可以寫回硬碟
+                 recalculateCount = ((ca.spottedleaf.moonrise.patches.chunk_system.storage.ChunkSystemRegionFile)regionFile).moonrise$getRecalculateCount();
+             }
+         }
