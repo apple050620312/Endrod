@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:25:31 +0800
+Subject: [PATCH] Keep the tick count steady while a plugin runs
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛用 Bukkit.getCurrentTick() 判斷兩件事是不是發生在同一個 tick。全域區域和其他區域同時進行，直接讀全域的 tick 數時，處理一個事件的途中就可能改變，也會比這個 tick 的同步工作先前進。
+
+排隊執行的外掛取得權杖時記下 tick 數，歸還之前不再改變。全域執行緒開始執行外掛，或做完這個 tick 的同步工作時才前進。
+
+標示支援區域執行緒的外掛不受影響。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 66f8f28d342eb1fcc0e07bc44fb8f4a850223c6f..62c89a979fc46a736390a0afeba6282aef1a585e 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -3021,7 +3021,7 @@ public final class CraftServer implements Server {
+ 
+     @Override
+     public int getCurrentTick() {
+-        if (lightcone.plugin.PluginCalls.usesGlobalTick()) return (int)io.papermc.paper.threadedregions.RegionizedServer.lightcone$globalTick(); // LightCone - 排隊執行的外掛讀到全伺服器共用的 tick
++        if (lightcone.plugin.PluginCalls.usesGlobalTick()) return lightcone.plugin.PluginTick.get(); // LightCone - 排隊執行的外掛讀到全伺服器共用的 tick
+         return (int)io.papermc.paper.threadedregions.RegionizedServer.getCurrentTick(); // Folia - region threading
+     }
+ 

@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 14:50:55 +0800
+Subject: [PATCH] Let plugins teleport and mount entities across regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊執行的外掛以為傳送與乘坐都是當場完成，下一行就會使用結果。
+
+實體不能馬上移動時，外掛讀到的位置與世界先換成目的地，之後只執行最後一次傳送。對象還在等前一次傳送的目的地載入時，先完成前一次再傳送，不再回傳 false。
+
+要求的非同步傳送會先載入目的地，對象在這段期間留在原地。跨區乘坐時先把乘客帶到載具旁邊；先組合再生成時，離載具較遠的乘客先移到載具旁邊才加入世界，在附近的留在原處加入。
+
+沒有排隊執行的外掛，或 plugins.allow-unsupported 是 false 時不會用到。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index ac2bcf1cd517913e313b6480b78bbc2f7983d1d4..41968f79db57f3066c74f4955c4cf3930edf2879 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -197,6 +197,8 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+ 
+     @Override
+     public Location getLocation() {
++        final lightcone.plugin.PluginTeleports.Deferred deferred = lightcone.plugin.PluginTeleports.deferred(this.entity); // LightCone - 排隊執行的外掛
++        if (deferred != null) return deferred.location(); // LightCone - 排隊執行的外掛
+         return CraftLocation.toBukkit(this.entity.position(), this.getWorld(), this.entity.getBukkitYaw(), this.entity.getXRot());
+     }
+ 
+@@ -209,6 +211,8 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+             loc.setZ(this.entity.getZ());
+             loc.setYaw(this.entity.getBukkitYaw());
+             loc.setPitch(this.entity.getXRot());
++            final lightcone.plugin.PluginTeleports.Deferred deferred = lightcone.plugin.PluginTeleports.deferred(this.entity); // LightCone - 排隊執行的外掛
++            if (deferred != null) loc.set(deferred.pos().x, deferred.pos().y, deferred.pos().z).setRotation(deferred.yaw(), deferred.pitch()); // LightCone - 排隊執行的外掛
+         }
+ 
+         return loc;
+@@ -284,6 +288,8 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+ 
+     @Override
+     public World getWorld() {
++        final lightcone.plugin.PluginTeleports.Deferred deferred = lightcone.plugin.PluginTeleports.deferred(this.entity); // LightCone - 排隊執行的外掛
++        if (deferred != null) return deferred.world().getWorld(); // LightCone - 排隊執行的外掛
+         return this.entity.level().getWorld();
+     }
+ 
+@@ -332,7 +338,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+             throw new UnsupportedOperationException("Must use teleportAsync while in region threading");
+         }
+         // Folia end - region threading
+-        Entity entity = this.getHandle();
++        Entity entity = lightcone.plugin.PluginTeleports.arrive(this.getHandle()); // LightCone - 排隊執行的外掛
+         if (!entity.isAlive() || !entity.valid) {
+             return false;
+         }
+@@ -1248,6 +1254,16 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+                 complete.accept(Boolean.FALSE); // LightCone - 排隊執行的外掛
+             }
+         };
++        // LightCone start - 排隊執行的外掛
++        if (lightcone.plugin.PluginTiers.isQueuedCaller()) {
++            lightcone.plugin.PluginTeleports.whenLoaded(this.entity, locationClone, () -> {
++                if (!this.taskScheduler.schedule(run, (Entity retired) -> complete.accept(Boolean.FALSE), 1L)) {
++                    complete.accept(Boolean.FALSE);
++                }
++            });
++            return ret;
++        }
++        // LightCone end - 排隊執行的外掛
+         if (org.bukkit.Bukkit.isOwnedByCurrentRegion(this)) {
+             run.accept(this.getHandle());
+             return ret;
+@@ -1360,6 +1376,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         lightcone.plugin.RegionAccess.beforeEntity(this.entity); // LightCone - 排隊執行的外掛
+         this.entity.setPos(location.getX(), location.getY(), location.getZ());
+         this.entity.setRot(location.getYaw(), location.getPitch());
++        lightcone.plugin.PluginTeleports.gather(this.entity); // LightCone - 排隊執行的外掛
+         final boolean spawned = !this.entity.valid && this.entity.level().addFreshEntity(this.entity, reason);
+         if (!spawned) return false; // Do not attempt to spawn rest if root was not spawned in
+         // Like net.minecraft.world.level.ServerLevelAccessor.addFreshEntityWithPassengers(net.minecraft.world.entity.Entity, org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason)
+@@ -1374,26 +1391,36 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+ 
+     @Override
+     public double getX() {
++        final lightcone.plugin.PluginTeleports.Deferred deferred = lightcone.plugin.PluginTeleports.deferred(this.entity); // LightCone - 排隊執行的外掛
++        if (deferred != null) return deferred.pos().x; // LightCone - 排隊執行的外掛
+         return this.entity.getX();
+     }
+ 
+     @Override
+     public double getY() {
++        final lightcone.plugin.PluginTeleports.Deferred deferred = lightcone.plugin.PluginTeleports.deferred(this.entity); // LightCone - 排隊執行的外掛
++        if (deferred != null) return deferred.pos().y; // LightCone - 排隊執行的外掛
+         return this.entity.getY();
+     }
+ 
+     @Override
+     public double getZ() {
++        final lightcone.plugin.PluginTeleports.Deferred deferred = lightcone.plugin.PluginTeleports.deferred(this.entity); // LightCone - 排隊執行的外掛
++        if (deferred != null) return deferred.pos().z; // LightCone - 排隊執行的外掛
+         return this.entity.getZ();
+     }
+ 
+     @Override
+     public float getPitch() {
++        final lightcone.plugin.PluginTeleports.Deferred deferred = lightcone.plugin.PluginTeleports.deferred(this.entity); // LightCone - 排隊執行的外掛
++        if (deferred != null) return deferred.pitch(); // LightCone - 排隊執行的外掛
+         return this.entity.getXRot();
+     }
+ 
+     @Override
+     public float getYaw() {
++        final lightcone.plugin.PluginTeleports.Deferred deferred = lightcone.plugin.PluginTeleports.deferred(this.entity); // LightCone - 排隊執行的外掛
++        if (deferred != null) return deferred.yaw(); // LightCone - 排隊執行的外掛
+         return this.entity.getBukkitYaw();
+     }
+ 

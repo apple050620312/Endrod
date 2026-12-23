@@ -138,6 +138,9 @@ public final class Auditor {
                 if (parked == null) {
                     kinds |= Violation.REGION_BUSY;
                     other = runner;
+                } else if (parked.equals("QUEUED")) {
+                    kinds |= Violation.NOTIFYING;
+                    other = runner;
                 } else if (!runner.isParkedClean()) {
                     kinds |= Violation.HALFWAY;
                     other = runner;

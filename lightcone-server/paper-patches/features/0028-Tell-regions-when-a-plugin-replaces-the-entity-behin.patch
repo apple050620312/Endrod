@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:25:20 +0800
+Subject: [PATCH] Tell regions when a plugin replaces the entity behind a
+ CraftEntity
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛呼叫 CraftEntity.setHandle 換掉實體時，讓所在區域的清單改用新的物件。否則新物件不屬於任何區域，礦車不會動。
+
+兩個清單類別拿掉 final，才能做出轉接用的子類別。
+
+plugins.allow-unsupported 設為 false，或沒有排隊執行的外掛時不會用到。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/list/IteratorSafeOrderedReferenceSet.java b/src/main/java/ca/spottedleaf/moonrise/common/list/IteratorSafeOrderedReferenceSet.java
+index ece6db7b9a0dfd535141c0c756947c4898140503..91104fb07048b7397e941265da71b12de0787b93 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/list/IteratorSafeOrderedReferenceSet.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/list/IteratorSafeOrderedReferenceSet.java
+@@ -6,7 +6,7 @@ import java.lang.reflect.Array;
+ import java.util.Arrays;
+ import java.util.NoSuchElementException;
+ 
+-public final class IteratorSafeOrderedReferenceSet<E> {
++public class IteratorSafeOrderedReferenceSet<E> { // LightCone - 外掛直接存取的欄位由 EntityViews 轉接
+ 
+     public static final int ITERATOR_FLAG_SEE_ADDITIONS = 1 << 0;
+ 
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/list/ReferenceList.java b/src/main/java/ca/spottedleaf/moonrise/common/list/ReferenceList.java
+index 2e876b918672e8ef3b5197b7e6b1597247fdeaa1..94464603a5d026fbe5f41c68764395ba1305e4d5 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/list/ReferenceList.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/list/ReferenceList.java
+@@ -5,7 +5,7 @@ import java.util.Arrays;
+ import java.util.Iterator;
+ import java.util.NoSuchElementException;
+ 
+-public final class ReferenceList<E> implements Iterable<E> {
++public class ReferenceList<E> implements Iterable<E> { // LightCone - 外掛直接存取的欄位由 EntityViews 轉接
+ 
+     private static final Object[] EMPTY_LIST = new Object[0];
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index c64b5d17d25883b9653baa832762b2aec1d85a03..7faaca80104bd36000ec77684acb9d45ebfbf4cc 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -179,7 +179,9 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+     }
+ 
+     public void setHandle(final Entity entity) {
++        final Entity old = this.entity; // LightCone - 外掛直接存取的欄位
+         this.entity = entity;
++        lightcone.plugin.EntityViews.onHandleChanged(old, entity); // LightCone - 外掛直接存取的欄位
+     }
+ 
+     @Override

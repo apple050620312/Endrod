@@ -89,7 +89,7 @@
              "Build-Number" to (build ?: ""),
              "Build-Time" to buildTime.toString(),
              "Git-Branch" to gitBranch,
-@@ -288,6 +_,22 @@
+@@ -288,6 +_,23 @@
      systemProperty("joml.nounsafe", true)
  }
  
@@ -99,7 +99,8 @@
 +    description = "只執行 LightCone 自有模組的測試"
 +    testClassesDirs = sourceSets.test.get().output.classesDirs
 +    classpath = sourceSets.test.get().runtimeClasspath
-+    include("lightcone/**")
++    // 用到上游套件內部成員的自有測試必須放在上游的套件裡，所以依檔案列出，不能只看套件名稱
++    include(fileTree("src/test/java").matching { include("**/*Test.java") }.map { it.relativeTo(file("src/test/java")).invariantSeparatorsPath.removeSuffix(".java") + ".class" })
 +    workingDir = temporaryDir
 +    useJUnitPlatform {
 +        excludeTags("Slow")

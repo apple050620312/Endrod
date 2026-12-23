@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:26:42 +0800
+Subject: [PATCH] Run entity tasks immediately while commands hold every region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+指令在獨占期間可以直接存取任何實體，立刻執行才能取得實際的回傳值。對方還有操作做到一半、不能存取它的實體時，退回排程，不丟出例外。
+
+平常的排程不變。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+index 9012d664958c433478ecb774241d7555d8c1a35e..c3d6b3803428e6d525a5f9e672ffcc8c41326d2d 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+@@ -169,7 +169,7 @@ public final class EntityScheduler {
+ 
+         final Entity handle = this.entity.getHandleRaw();
+ 
+-        if (!TickThread.isTickThreadFor(handle)) {
++        if (!lightcone.command.CommandTasks.trySync(handle) && !TickThread.isTickThreadFor(handle)) { // LightCone - 獨占時立刻執行
+             return Boolean.valueOf(this.schedule(run, null, 1L));
+         }
+ 

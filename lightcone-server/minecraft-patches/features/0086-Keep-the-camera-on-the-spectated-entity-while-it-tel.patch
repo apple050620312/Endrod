@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:47:50 +0800
+Subject: [PATCH] Keep the camera on the spectated entity while it teleports
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+被旁觀的實體跨區域傳送時，旁觀者的鏡頭原本會先切回自己再跳到新的位置，也會多觸發停止與開始旁觀的事件。現在鏡頭留在原本的畫面，直到旁觀者跟過去。
+
+換世界時和 Paper 相同，旁觀者跟到同一個地方，然後結束旁觀。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 50baeee8dbf357e7317f6c2b1861fe92d43c1907..fc1d2dcea4566ff525f34978485de4b160455739 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -256,6 +256,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     private boolean canChatColor = true;
+     private long lastActionTime = Util.getMillis();
+     private @Nullable Entity camera;
++    private @Nullable ServerLevel lightcone$cameraLevel; // LightCone - 旁觀者跟隨；上次和旁觀對象在一起時的世界
+     private boolean isChangingDimension;
+     public boolean seenCredits = false;
+     private final ServerRecipeBook recipeBook;
+@@ -941,6 +942,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (camera != this) {
+             if (camera.canBeSpectated()) { // Folia - region threading - replace removed check
+                 if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(camera) && !camera.isRemoved()) { // Folia - region threading
++                this.lightcone$cameraLevel = this.level(); // LightCone - 旁觀者跟隨
+                 this.absSnapTo(camera.getX(), camera.getY(), camera.getZ(), camera.getYRot(), camera.getXRot());
+                 this.level().getChunkSource().move(this);
+                 if (this.wantsToStopRiding()) {
+@@ -948,12 +950,18 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                 }
+                 } else { // Folia start - region threading
+                     Entity realCamera = camera.getBukkitEntity().getHandleRaw();
++                    // LightCone start - 旁觀者跟隨；傳送後是新的物件，但仍是同一個實體，不算停止與重新開始旁觀
+                     if (realCamera != camera) {
+-                        this.setCamera(this);
+-                        this.setCamera(realCamera);
+-                    } else {
++                        this.camera = realCamera;
++                        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(realCamera) && realCamera.moonrise$getTrackedEntity() != null
++                            && realCamera.moonrise$getTrackedEntity().seenBy.contains(this.connection)) {
++                            this.connection.send(new ClientboundSetCameraPacket(realCamera));
++                        }
++                    }
++                    if (realCamera.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(realCamera)) {
+                         this.teleportToCameraOffRegion(TELEPORT_FLAG_NO_EVENT); // LightCone - 傳送事件
+                     }
++                    // LightCone end - 旁觀者跟隨
+                 }
+                 // Folia end - region threading
+             } else {
+@@ -3364,6 +3372,17 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         return this.camera == null ? this : this.camera;
+     }
+ 
++    // LightCone start - 旁觀者跟隨
++    /** 和 Paper 相同，旁觀對象換世界時跟到同一個地方，然後結束旁觀。同一個世界內則繼續旁觀。 */
++    private static void lightcone$arrivedAtCamera(final @Nullable Entity arrived) {
++        if (arrived instanceof ServerPlayer player && player.getCamera() != player
++            && player.lightcone$cameraLevel != null && player.lightcone$cameraLevel != player.level()) {
++            player.setCamera(null);
++            player.lightcone$cameraLevel = null; // 外掛不讓他結束的話，就在這個世界繼續旁觀
++        }
++    }
++    // LightCone end - 旁觀者跟隨
++
+     // Folia start - region threading
+     private void teleportToCameraOffRegion(final long teleportFlags) { // LightCone - 傳送事件
+         Entity cameraFinal = this.camera;
+@@ -3372,7 +3391,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             this.getBukkitEntity().taskScheduler.schedule((final ServerPlayer newPlayer) -> {
+                 io.papermc.paper.threadedregions.TeleportUtils.teleport(
+                         newPlayer, false, cameraFinal, null, null, teleportFlags, // LightCone - 傳送事件
+-                        org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.SPECTATE, null,
++                        org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.SPECTATE, ServerPlayer::lightcone$arrivedAtCamera, // LightCone - 旁觀者跟隨
+                         (final ServerPlayer newerPlayer) -> {
+                             return newerPlayer.camera == cameraFinal;
+                         }
+@@ -3420,6 +3439,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                 this.camera = this;
+                 return;
+             }
++            this.lightcone$cameraLevel = null; // LightCone - 旁觀者跟隨
+             // Folia - region threading - move down
+ 
+             // Folia - region threading - not needed
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index dd1f3ef381350bd611ad25b0a39d42304fd72138..101452c30f307958e66a17c8a9d5f082d5f81f58 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -6011,12 +6011,7 @@ public abstract class Entity
+             new io.papermc.paper.event.player.PlayerUntrackEntityEvent(player.getBukkitEntity(), this.getBukkitEntity()).callEvent();
+         }
+         // Paper end - entity tracking events
+-        // Folia start - region threading
+-        if (player.getCamera() == this) {
+-            // unset camera, the player tick method should TP us close enough again to invoke startSeenByPlayer
+-            player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCameraPacket(player));
+-        }
+-        // Folia end - region threading
++        // LightCone - 旁觀者跟隨：不把鏡頭切回自己。ServerPlayer#tick 會跟過去再設定一次，不能再旁觀時由它結束
+     }
+ 
+     public float rotate(final Rotation rotation) {

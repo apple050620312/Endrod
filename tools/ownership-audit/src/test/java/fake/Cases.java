@@ -200,6 +200,10 @@ public final class Cases {
     }
 
     public static void exclusiveHalfway() {
+        exclusive("HELD");
+    }
+
+    public static void exclusiveNotifying() {
         exclusive("QUEUED");
     }
 

@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 15:41:31 +0800
+Subject: [PATCH] Match Paper for tick statistics, senders, tickets and
+ conversations
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- TPS 與 tick 耗時：排隊執行的外掛在任何地方查詢都得到全伺服器的數值。
+- 方塊與代理發送者可以在擁有它的執行緒上執行指令；排隊執行的外掛在解析指令之前先停住其他區域。
+- addPluginChunkTicket 與 setChunkForceLoaded：排隊執行的外掛呼叫後，返回時區塊已經載入。標示支援區域執行緒的外掛維持不等待。
+- 對話：開始、輸入與結束依所屬的外掛排隊執行，而且不在持有鎖時呼叫外掛，不會互相等待。輸入不會交給已經結束的對話。
+- 伺服器 tick 事件：排隊執行的外掛只收到全域 tick 的一次，其他外掛維持每個區域一次。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+index b5682f1905ac7a80ab72d7dbedd12a4701c930af..3e410cc9f63496f6f9f62fac7dafaa48310f0eba 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+@@ -41,7 +41,7 @@ class PaperEventManager {
+         }
+ 
+         HandlerList handlers = event.getHandlers();
+-        RegisteredListener[] listeners = handlers.getRegisteredListeners();
++        RegisteredListener[] listeners = lightcone.plugin.TickEvents.select(event, handlers.getRegisteredListeners()); // LightCone - 排隊的外掛每 tick 只收到一次 tick 事件
+         if (listeners.length != 0) lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 平行計算實體追蹤
+ 
+         // LightCone start - 排隊執行的外掛
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 668ba15e4f7ab6c63eee913802683460c78f3411..66f8f28d342eb1fcc0e07bc44fb8f4a850223c6f 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -922,23 +922,24 @@ public final class CraftServer implements Server {
+         Preconditions.checkArgument(commandLine != null, "commandLine cannot be null");
+         org.spigotmc.AsyncCatcher.catchOp("Command Dispatched Async: " + commandLine); // Spigot // Paper - Include command in error message
+         // Folia start - region threading
+-        if ((rawSender instanceof Entity entity)) {
+-            ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(((org.bukkit.craftbukkit.entity.CraftEntity)entity).getHandle(), "Dispatching command async");
++        if ((rawSender instanceof org.bukkit.craftbukkit.entity.CraftEntity entity)) { // LightCone - 外掛自己實作的發送者由 getListener 判斷
++            ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(entity.getHandle(), "Dispatching command async");
+         } else if (rawSender instanceof ConsoleCommandSender || rawSender instanceof net.minecraft.server.rcon.RconConsoleSource
+                 || rawSender instanceof org.bukkit.craftbukkit.command.CraftRemoteConsoleCommandSender
+                 || rawSender instanceof io.papermc.paper.commands.FeedbackForwardingSender) {
+             io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Dispatching command async");
+-        // LightCone start - 排隊執行的外掛
+-        } else if (rawSender instanceof org.bukkit.craftbukkit.command.CraftBlockCommandSender block && lightcone.plugin.PluginContext.inPluginCode()) {
++        // LightCone start - 方塊與代理發送者要在擁有它的執行緒上；其他自訂的發送者和 Paper 一樣由 getListener 拒絕
++        } else if (rawSender instanceof org.bukkit.craftbukkit.command.CraftBlockCommandSender block) {
+             final org.bukkit.Location location = block.getBlock().getLocation();
+             ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(((CraftWorld)location.getWorld()).getHandle(), location.getBlockX() >> 4, location.getBlockZ() >> 4, "Dispatching command async");
+-        } else if (rawSender instanceof org.bukkit.command.ProxiedCommandSender && lightcone.plugin.PluginContext.inPluginCode()) {
+-            io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Dispatching command async");
+-        // LightCone end - 排隊執行的外掛
+-        } else {
+-            // huh?
+-            throw new UnsupportedOperationException("Dispatching command for " + rawSender);
++        } else if (rawSender instanceof org.bukkit.craftbukkit.command.ProxiedNativeCommandSender proxied) {
++            if (lightcone.plugin.PluginContext.inPluginCode()) {
++                io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Dispatching command async");
++            } else if (!io.papermc.paper.threadedregions.RegionizedServer.isGlobalTickThread()) {
++                ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(proxied.getHandle().getLevel(), net.minecraft.core.BlockPos.containing(proxied.getHandle().getPosition()), "Dispatching command async");
++            }
+         }
++        // LightCone end - 方塊與代理發送者要在擁有它的執行緒上；其他自訂的發送者和 Paper 一樣由 getListener 拒絕
+         // Folia end - region threading
+         CommandSourceStack sourceStack = VanillaCommandWrapper.getListener(rawSender);
+ 
+@@ -2756,7 +2757,7 @@ public final class CraftServer implements Server {
+     @Override
+     public long[] getTickTimes() {
+         // LightCone start - 任何執行緒都可以查詢
+-        final io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle handle = lightcone.metrics.Metrics.visibleRegion();
++        final io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle handle = lightcone.plugin.GlobalView.region();
+         if (handle != null) {
+             return handle.getTickReport5s(System.nanoTime()).timePerTickData().rawData().clone();
+         }
+@@ -2769,7 +2770,7 @@ public final class CraftServer implements Server {
+     public double getAverageTickTime() {
+         // Folia start - region threading
+         // LightCone start - 任何執行緒都可以查詢
+-        final io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle tickHandle = lightcone.metrics.Metrics.visibleRegion();
++        final io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle tickHandle = lightcone.plugin.GlobalView.region();
+         if (tickHandle == null) {
+             final TickData.MSPTData reportData = this.getServer().getMSPTData5s();
+             return reportData == null ? 0.0 : reportData.avg();
+@@ -2837,7 +2838,7 @@ public final class CraftServer implements Server {
+     public double[] getTPS() {
+         // Folia start - region threading
+         // LightCone start - 任何執行緒都可以查詢
+-        final io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle tickHandle = lightcone.metrics.Metrics.visibleRegion();
++        final io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle tickHandle = lightcone.plugin.GlobalView.region();
+         if (tickHandle == null) {
+             return lightcone.metrics.Metrics.serverTps();
+         }
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index f310f116325b63ba5e249c625544029dcec6d5b1..83a80fde0ff7e13ff626e643306ae3c5bbac161a 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -601,6 +601,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         final DistanceManager distanceManager = this.world.getChunkSource().chunkMap.getDistanceManager();
+         if (distanceManager.ticketStorage.addPluginRegionTicket(new ChunkPos(x, z), plugin)) {
+             //this.getChunkAt(x, z); // ensure it's loaded // Folia - region threading - do not load chunks for tickets anymore to make this mt-safe
++            if (lightcone.plugin.PluginContext.inPluginCode()) this.getChunkAt(x, z); // LightCone - 排隊執行的外掛預期返回時已經載入
+             return true;
+         }
+ 
+@@ -664,7 +665,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+     public void setChunkForceLoaded(int x, int z, boolean forced) {
+         io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Cannot modify force-loaded chunks off global region"); // Folia - region threading
+         warnUnsafeChunk("forceloading a faraway chunk", x, z); // Paper
+-        this.getHandle().setChunkForced(x, z, forced);
++        if (this.getHandle().setChunkForced(x, z, forced) && forced && lightcone.plugin.PluginContext.inPluginCode()) this.getChunkAt(x, z); // LightCone - 排隊執行的外掛預期返回時已經載入
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/conversations/ConversationTracker.java b/src/main/java/org/bukkit/craftbukkit/conversations/ConversationTracker.java
+index 8c90e6fafda0fc4b706bec1727644f4799ae25a1..3032a100fbeb7c0d1366e84bedda8459bafbe8e4 100644
+--- a/src/main/java/org/bukkit/craftbukkit/conversations/ConversationTracker.java
++++ b/src/main/java/org/bukkit/craftbukkit/conversations/ConversationTracker.java
+@@ -7,68 +7,123 @@ import org.bukkit.conversations.Conversation;
+ import org.bukkit.conversations.ConversationAbandonedEvent;
+ import org.bukkit.conversations.ManuallyAbandonedConversationCanceller;
+ 
++// LightCone start - 區域執行緒：鎖只保護佇列，不可以在持有時呼叫外掛
++// 其他區域傳訊息給玩家時會讀取這裡的狀態；外掛若在持有鎖時等待其他區域，兩邊會互相等待
+ public class ConversationTracker {
+ 
++    private final Object lock = new Object();
+     private LinkedList<Conversation> conversationQueue = new LinkedList<>();
+ 
+-    public synchronized boolean beginConversation(Conversation conversation) {
+-        if (!this.conversationQueue.contains(conversation)) {
++    private Conversation first() {
++        synchronized (this.lock) {
++            return this.conversationQueue.peekFirst();
++        }
++    }
++
++    /** 對話可能屬於別的外掛，由它排隊執行。等待期間對話可能已經結束，取得之後要重新確認。 */
++    private static lightcone.plugin.PluginCalls.Scope enter(final Conversation conversation) {
++        return lightcone.plugin.PluginCalls.enter(conversation.getContext().getPlugin());
++    }
++
++    public boolean beginConversation(Conversation conversation) {
++        synchronized (this.lock) {
++            if (this.conversationQueue.contains(conversation)) {
++                return true;
++            }
+             this.conversationQueue.addLast(conversation);
+-            if (this.conversationQueue.getFirst() == conversation) {
++            if (this.conversationQueue.getFirst() != conversation) {
++                return true;
++            }
++        }
++        final lightcone.plugin.PluginCalls.Scope queued = enter(conversation);
++        try {
++            if (this.first() == conversation) {
+                 conversation.begin();
+                 conversation.outputNextPrompt();
+-                return true;
+             }
++        } finally {
++            lightcone.plugin.PluginCalls.exit(queued);
+         }
+         return true;
+     }
+ 
+-    public synchronized void abandonConversation(Conversation conversation, ConversationAbandonedEvent details) {
+-        if (!this.conversationQueue.isEmpty()) {
+-            if (this.conversationQueue.getFirst() == conversation) {
++    public void abandonConversation(Conversation conversation, ConversationAbandonedEvent details) {
++        if (this.first() == null) {
++            return;
++        }
++        final lightcone.plugin.PluginCalls.Scope queued = enter(conversation);
++        try {
++            if (this.first() == conversation) {
+                 conversation.abandon(details);
+             }
+-            if (this.conversationQueue.contains(conversation)) {
+-                this.conversationQueue.remove(conversation);
+-            }
+-            if (!this.conversationQueue.isEmpty()) {
+-                this.conversationQueue.getFirst().outputNextPrompt();
++        } finally {
++            lightcone.plugin.PluginCalls.exit(queued);
++        }
++        final Conversation next;
++        synchronized (this.lock) {
++            this.conversationQueue.remove(conversation);
++            next = this.conversationQueue.peekFirst();
++        }
++        if (next == null) {
++            return;
++        }
++        final lightcone.plugin.PluginCalls.Scope nextQueued = enter(next);
++        try {
++            if (this.first() == next) {
++                next.outputNextPrompt();
+             }
++        } finally {
++            lightcone.plugin.PluginCalls.exit(nextQueued);
+         }
+     }
+ 
+-    public synchronized void abandonAllConversations() {
+-
+-        LinkedList<Conversation> oldQueue = this.conversationQueue;
+-        this.conversationQueue = new LinkedList<Conversation>();
++    public void abandonAllConversations() {
++        final LinkedList<Conversation> oldQueue;
++        synchronized (this.lock) {
++            oldQueue = this.conversationQueue;
++            this.conversationQueue = new LinkedList<>();
++        }
+         for (Conversation conversation : oldQueue) {
++            final lightcone.plugin.PluginCalls.Scope queued = enter(conversation);
+             try {
+                 conversation.abandon(new ConversationAbandonedEvent(conversation, new ManuallyAbandonedConversationCanceller()));
+             } catch (Throwable t) {
+                 Bukkit.getLogger().log(Level.SEVERE, "Unexpected exception while abandoning a conversation", t);
++            } finally {
++                lightcone.plugin.PluginCalls.exit(queued);
+             }
+         }
+     }
+ 
+-    public synchronized void acceptConversationInput(String input) {
+-        if (this.isConversing()) {
+-            Conversation conversation = this.conversationQueue.getFirst();
++    public void acceptConversationInput(String input) {
++        for (Conversation conversation = this.first(); conversation != null; ) {
++            final lightcone.plugin.PluginCalls.Scope queued = enter(conversation);
+             try {
++                final Conversation current = this.first();
++                if (current != conversation) {
++                    conversation = current;
++                    continue;
++                }
+                 conversation.acceptInput(input);
+             } catch (Throwable t) {
+                 conversation.getContext().getPlugin().getLogger().log(Level.WARNING,
+                     String.format("Plugin %s generated an exception whilst handling conversation input",
+                         conversation.getContext().getPlugin().getDescription().getFullName()
+                     ), t);
++            } finally {
++                lightcone.plugin.PluginCalls.exit(queued);
+             }
++            return;
+         }
+     }
+ 
+-    public synchronized boolean isConversing() {
+-        return !this.conversationQueue.isEmpty();
++    public boolean isConversing() {
++        return this.first() != null;
+     }
+ 
+-    public synchronized boolean isConversingModaly() {
+-        return this.isConversing() && this.conversationQueue.getFirst().isModal();
++    public boolean isConversingModaly() {
++        final Conversation first = this.first();
++        return first != null && first.isModal();
+     }
+ }
++// LightCone end - 區域執行緒：鎖只保護佇列，不可以在持有時呼叫外掛

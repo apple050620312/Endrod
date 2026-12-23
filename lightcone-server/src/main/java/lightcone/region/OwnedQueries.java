@@ -1,5 +1,6 @@
 package lightcone.region;
 
+import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
 import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.EntityLookup;
@@ -11,6 +12,7 @@ import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
+import lightcone.plugin.RegionAccess;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
@@ -44,8 +46,14 @@ public final class OwnedQueries {
         if (TickThread.isTickThreadFor(world, minChunk(box.minX), minChunk(box.minZ), maxChunk(box.maxX), maxChunk(box.maxZ))) {
             return false;
         }
+        final boolean owned = TickThread.isTickThreadFor(world, box);
+        if (!owned && RegionAccess.claim(world, chunk(box.minX), chunk(box.minZ), chunk(box.maxX), chunk(box.maxZ))) {
+            return false;
+        }
         if (currentRegion(world) == null) {
-            TickThread.ensureTickThread(world, box, "Cannot getEntities asynchronously");
+            if (!owned) {
+                TickThread.ensureTickThread(world, box, "Cannot getEntities asynchronously");
+            }
             return false;
         }
         return true;
@@ -110,7 +118,7 @@ public final class OwnedQueries {
      * @throws NotOwnedException 目前執行緒沒有這個世界的區域
      */
     public static boolean mustSkip(final ServerLevel world, final int chunkX, final int chunkZ, final String kind) {
-        if (TickThread.isTickThreadFor(world, chunkX, chunkZ)) {
+        if (TickThread.isTickThreadFor(world, chunkX, chunkZ) || RegionAccess.claim(world, chunkX, chunkZ)) {
             return false;
         }
         if (currentRegion(world) == null) {
@@ -133,6 +141,10 @@ public final class OwnedQueries {
         if (skipped >= 0L) {
             LOGGER.warn("查詢範圍（{}）包含別的區域，只處理了自己的部分：{} {}（同類訊息先前略過 {} 次）", kind, world.dimension().identifier(), where, skipped);
         }
+    }
+
+    private static int chunk(final double block) {
+        return CoordinateUtils.getChunkCoordinate(block);
     }
 
     private static int minChunk(final double block) {

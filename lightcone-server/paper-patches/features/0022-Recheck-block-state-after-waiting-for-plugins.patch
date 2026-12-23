@@ -1,0 +1,358 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 14:30:58 +0800
+Subject: [PATCH] Recheck block state after waiting for plugins
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+褪色、濕度、蔓延、生長、方塊形成、實體改變方塊、紅石電流、點火與破門等共用的事件函式，呼叫事件時可能要等排隊執行的外掛。等待期間別的外掛可以改掉同一個方塊，直接寫回會蓋掉新的方塊。
+
+現在只有真的等待過才重新比對世界、區域和方塊狀態，變了就當成這次沒有發生。紅石事件沒有取消，變了就回傳舊的電流值。不可能等待時，事件之前也不先讀方塊。
+
+一次會改很多格的動作先取得外掛權杖。啟用與停用外掛時也先取得權杖再上鎖，因為查詢外掛是否啟用需要同一把鎖。
+
+沒有等待時的行為不變，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+index a6ad961f74dafd77f4c90db04b8589e69acbbc55..42b9e5a86cbd2070fb20979b8bc2dff04588f760 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+@@ -162,6 +162,7 @@ class PaperPluginInstanceManager {
+     }
+ 
+     public void clearPlugins() {
++        lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY); // LightCone - 等外掛時狀態不可以被改掉
+         synchronized (this) {
+             this.disablePlugins();
+             this.plugins.clear();
+@@ -169,7 +170,20 @@ class PaperPluginInstanceManager {
+         }
+     }
+ 
+-    public synchronized void enablePlugin(@NotNull Plugin plugin) {
++    // LightCone start - 等外掛時狀態不可以被改掉
++    // 其他外掛常呼叫 isPluginEnabled，它也要這把鎖，所以先取得權杖再上鎖
++    public void enablePlugin(@NotNull Plugin plugin) {
++        lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY);
++        this.lightcone$enablePlugin(plugin);
++    }
++
++    public void disablePlugin(@NotNull Plugin plugin) {
++        lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY);
++        this.lightcone$disablePlugin(plugin);
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
++    private synchronized void lightcone$enablePlugin(@NotNull Plugin plugin) { // LightCone - 等外掛時狀態不可以被改掉
+         if (plugin.isEnabled()) {
+             return;
+         }
+@@ -219,7 +233,7 @@ class PaperPluginInstanceManager {
+         HandlerList.bakeAll();
+     }
+ 
+-    public synchronized void disablePlugin(@NotNull Plugin plugin) {
++    private synchronized void lightcone$disablePlugin(@NotNull Plugin plugin) { // LightCone - 等外掛時狀態不可以被改掉
+         if (!(plugin instanceof JavaPlugin javaPlugin)) {
+             throw new IllegalArgumentException("Only expects java plugins.");
+         }
+diff --git a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+index fef4f0cfce88c514b208d74fa03afb5170106392..3c1ad65c7067c1a88d401b49524faee624888da1 100644
+--- a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
++++ b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+@@ -921,21 +921,79 @@ public class CraftEventFactory {
+     }
+     // Paper end - Fix potions splash events
+ 
++    // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++    /**
++     * 從 {@code mark} 之後等待過，而且這個位置已經不是原本的方塊：別的外掛先改了，先前讀到的狀態不可以再寫回。
++     * 沒有等待過時一律回傳 false，處理函式自己造成的改變照原本的規則處理，這時不會用到 {@code expected}。
++     */
++    public static boolean changedWhileWaiting(int mark, LevelAccessor level, BlockPos pos, net.minecraft.world.level.block.state.BlockState expected) {
++        return lightcone.plugin.ActionHold.waitedSince(mark)
++            && (level instanceof Level world && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, pos) || level.getBlockState(pos) != expected);
++    }
++
++    /** 觸發事件之前的方塊，給 {@link #changedWhileWaiting} 比對。沒有排隊的外掛時不會等待，所以不讀，回傳 null。 */
++    private static net.minecraft.world.level.block.state.@Nullable BlockState stateBefore(LevelAccessor level, BlockPos pos) {
++        return lightcone.plugin.ActionHold.isActive() ? level.getBlockState(pos) : null;
++    }
++
++    /**
++     * 會改變方塊的動作可能觸發的事件，再加上這個動作專屬的事件：改變方塊會通知鄰居，鄰居可能跟著掉落或消失。
++     * 用在一次改很多方塊，或讀取狀態之後一定會觸發事件的動作。建立一次放在 static final 欄位。
++     */
++    public static lightcone.plugin.ActionHold.Events blockEvents(org.bukkit.event.HandlerList... extra) {
++        final org.bukkit.event.HandlerList[] common = {
++            org.bukkit.event.block.BlockPhysicsEvent.getHandlerList(),
++            BlockRedstoneEvent.getHandlerList(),
++            BlockFadeEvent.getHandlerList(),
++            BlockFormEvent.getHandlerList(),
++            io.papermc.paper.event.block.BlockBreakBlockEvent.getHandlerList(),
++            com.destroystokyo.paper.event.block.BlockDestroyEvent.getHandlerList(),
++            org.bukkit.event.world.GenericGameEvent.getHandlerList(),
++            org.bukkit.event.world.LootGenerateEvent.getHandlerList(),
++            ItemSpawnEvent.getHandlerList(),
++            com.destroystokyo.paper.event.entity.EntityAddToWorldEvent.getHandlerList(),
++            com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent.getHandlerList(),
++            org.bukkit.event.entity.EntityRemoveEvent.getHandlerList()
++        };
++        final org.bukkit.event.HandlerList[] all = java.util.Arrays.copyOf(common, common.length + extra.length);
++        System.arraycopy(extra, 0, all, common.length, extra.length);
++        return lightcone.plugin.ActionHold.events(all);
++    }
++
++    /**
++     * 動作開始之前取得外掛權杖。
++     *
++     * @return 等待過，而且這個位置已經不是原本的方塊，或不屬於目前的區域：這個動作不可以再繼續
++     */
++    public static boolean lostWhileHolding(lightcone.plugin.ActionHold.Events events, Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState expected) {
++        return lightcone.plugin.ActionHold.beforeAction(events) && (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, pos) || level.getBlockState(pos) != expected);
++    }
++    // LightCone end - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++
+     public static BlockFadeEvent callBlockFadeEvent(LevelAccessor level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state) {
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, pos);
++        final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(state);
++        final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         BlockFadeEvent event = new BlockFadeEvent(snapshot.getBlock(), snapshot);
+         Bukkit.getPluginManager().callEvent(event);
++        // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++        if (changedWhileWaiting(mark, level, pos, before)) {
++            event.setCancelled(true);
++        }
++        // LightCone end - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         return event;
+     }
+ 
+     public static boolean handleMoistureChangeEvent(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @net.minecraft.world.level.block.Block.UpdateFlags int flags) {
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, pos);
++        final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(state);
++        final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         MoistureChangeEvent event = new MoistureChangeEvent(snapshot.getBlock(), snapshot);
+-        if (event.callEvent()) {
++        if (event.callEvent() && !changedWhileWaiting(mark, level, pos, before)) { // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+             snapshot.place(flags);
+             return true;
+         }
+@@ -956,10 +1014,13 @@ public class CraftEventFactory {
+         }
+ 
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, target);
++        final net.minecraft.world.level.block.state.BlockState sourceBefore = BlockSpreadEvent.getHandlerList().getRegisteredListeners().length == 0 ? null : stateBefore(level, source); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++        final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(state);
++        final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         BlockSpreadEvent event = new BlockSpreadEvent(snapshot.getBlock(), CraftBlock.at(level, CraftEventFactory.sourceBlockOverrideRT.get() != null ? CraftEventFactory.sourceBlockOverrideRT.get() : source), snapshot); // Folia - region threading
+-        if (event.callEvent()) {
++        if (event.callEvent() && !changedWhileWaiting(mark, level, target, before) && !changedWhileWaiting(mark, level, source, sourceBefore)) { // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+             boolean result = snapshot.place(flags);
+             return !checkSetResult || result;
+         }
+@@ -1284,10 +1345,12 @@ public class CraftEventFactory {
+ 
+     public static boolean handleBlockGrowEvent(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @net.minecraft.world.level.block.Block.UpdateFlags int flags) {
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, pos);
++        final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(state);
++        final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         BlockGrowEvent event = new BlockGrowEvent(snapshot.getBlock(), snapshot);
+-        if (event.callEvent()) {
++        if (event.callEvent() && !changedWhileWaiting(mark, level, pos, before)) { // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+             snapshot.place(flags);
+             return true;
+         }
+@@ -1297,13 +1360,15 @@ public class CraftEventFactory {
+ 
+     public static boolean handleCauldronLevelChangeEvent(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState newState, @Nullable Entity entity, CauldronLevelChangeEvent.ChangeReason reason) {
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, pos);
++        final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(newState);
++        final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         CauldronLevelChangeEvent event = new CauldronLevelChangeEvent(
+             CraftBlock.at(level, pos),
+             (entity == null) ? null : entity.getBukkitEntity(), reason, snapshot
+         );
+-        if (event.callEvent()) {
++        if (event.callEvent() && !changedWhileWaiting(mark, level, pos, before)) { // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+             snapshot.place(net.minecraft.world.level.block.Block.UPDATE_ALL);
+             return true;
+         }
+@@ -1356,7 +1421,19 @@ public class CraftEventFactory {
+ 
+         EntityChangeBlockEvent event = new EntityChangeBlockEvent(entity.getBukkitEntity(), block, newState.asBlockData());
+         event.setCancelled(cancelled);
++        // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++        if (EntityChangeBlockEvent.getHandlerList().getRegisteredListeners().length == 0) {
++            return !cancelled;
++        }
++        final net.minecraft.world.level.block.state.BlockState before = stateBefore(entity.level(), pos);
++        final boolean removed = entity.isRemoved();
++        final int mark = lightcone.plugin.ActionHold.mark();
+         event.getEntity().getServer().getPluginManager().callEvent(event);
++        if (lightcone.plugin.ActionHold.waitedSince(mark)
++            && (changedWhileWaiting(mark, entity.level(), pos, before) || !removed && entity.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity))) {
++            return false;
++        }
++        // LightCone end - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         return !event.isCancelled();
+     }
+ 
+@@ -1391,7 +1468,17 @@ public class CraftEventFactory {
+     public static EntityBreakDoorEvent callEntityBreakDoorEvent(net.minecraft.world.entity.LivingEntity entity, BlockPos pos, net.minecraft.world.level.block.state.BlockState newState) {
+         Block block = CraftBlock.at(entity.level(), pos);
+         EntityBreakDoorEvent event = new EntityBreakDoorEvent(entity.getBukkitEntity(), block, newState.asBlockData());
++        // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++        if (EntityBreakDoorEvent.getHandlerList().getRegisteredListeners().length == 0) {
++            return event;
++        }
++        final net.minecraft.world.level.block.state.BlockState before = stateBefore(entity.level(), pos);
++        final int mark = lightcone.plugin.ActionHold.mark();
+         event.callEvent();
++        if (changedWhileWaiting(mark, entity.level(), pos, before)) {
++            event.setCancelled(true);
++        }
++        // LightCone end - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         return event;
+     }
+@@ -1534,7 +1621,18 @@ public class CraftEventFactory {
+ 
+     public static BlockRedstoneEvent callRedstoneChange(LevelAccessor level, BlockPos pos, int oldCurrent, int newCurrent) {
+         BlockRedstoneEvent event = new BlockRedstoneEvent(CraftBlock.at(level, pos), oldCurrent, newCurrent); // todo normalize newCurrent change outcome
++        // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++        if (BlockRedstoneEvent.getHandlerList().getRegisteredListeners().length == 0) {
++            event.callEvent();
++            return event;
++        }
++        final net.minecraft.world.level.block.state.BlockState before = stateBefore(level, pos);
++        final int mark = lightcone.plugin.ActionHold.mark();
+         event.callEvent();
++        if (changedWhileWaiting(mark, level, pos, before)) {
++            event.setNewCurrent(oldCurrent); // 這個事件不能取消，維持原本的電流
++        }
++        // LightCone end - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         return event;
+     }
+ 
+@@ -1550,6 +1648,21 @@ public class CraftEventFactory {
+         Bukkit.getPluginManager().callEvent(event);
+     }
+ 
++    // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++    private static BlockIgniteEvent callBlockIgniteEvent(Level level, BlockPos pos, BlockIgniteEvent event) {
++        if (BlockIgniteEvent.getHandlerList().getRegisteredListeners().length == 0) {
++            return event;
++        }
++        final net.minecraft.world.level.block.state.BlockState before = stateBefore(level, pos);
++        final int mark = lightcone.plugin.ActionHold.mark();
++        level.getCraftServer().getPluginManager().callEvent(event);
++        if (changedWhileWaiting(mark, level, pos, before)) {
++            event.setCancelled(true);
++        }
++        return event;
++    }
++    // LightCone end - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++
+     public static BlockIgniteEvent callBlockIgniteEvent(Level level, BlockPos pos, BlockPos sourcePos) {
+         Block igniter = CraftBlock.at(level, sourcePos);
+         final IgniteCause cause;
+@@ -1566,8 +1679,7 @@ public class CraftEventFactory {
+         }
+ 
+         BlockIgniteEvent event = new BlockIgniteEvent(CraftBlock.at(level, pos), cause, igniter);
+-        level.getCraftServer().getPluginManager().callEvent(event);
+-        return event;
++        return callBlockIgniteEvent(level, pos, event); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+     }
+ 
+     public static BlockIgniteEvent callBlockIgniteEvent(Level level, BlockPos pos, Entity igniter) {
+@@ -1588,22 +1700,19 @@ public class CraftEventFactory {
+         }
+ 
+         BlockIgniteEvent event = new BlockIgniteEvent(CraftBlock.at(level, pos), cause, bukkitIgniter);
+-        level.getCraftServer().getPluginManager().callEvent(event);
+-        return event;
++        return callBlockIgniteEvent(level, pos, event); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+     }
+ 
+     public static BlockIgniteEvent callBlockIgniteEvent(Level level, BlockPos pos, Explosion explosion) {
+         org.bukkit.entity.Entity igniter = explosion.getDirectSourceEntity() == null ? null : explosion.getDirectSourceEntity().getBukkitEntity();
+ 
+         BlockIgniteEvent event = new BlockIgniteEvent(CraftBlock.at(level, pos), IgniteCause.EXPLOSION, igniter);
+-        level.getCraftServer().getPluginManager().callEvent(event);
+-        return event;
++        return callBlockIgniteEvent(level, pos, event); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+     }
+ 
+     public static BlockIgniteEvent callBlockIgniteEvent(Level level, BlockPos pos, IgniteCause cause, Entity igniter) {
+         BlockIgniteEvent event = new BlockIgniteEvent(CraftBlock.at(level, pos), cause, igniter.getBukkitEntity());
+-        level.getCraftServer().getPluginManager().callEvent(event);
+-        return event;
++        return callBlockIgniteEvent(level, pos, event); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+     }
+ 
+     public static void handleInventoryCloseEvent(net.minecraft.world.entity.player.Player human, org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
+@@ -1986,10 +2095,12 @@ public class CraftEventFactory {
+ 
+     public static boolean handleBlockFormEvent(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @net.minecraft.world.level.block.Block.UpdateFlags int flags, @Nullable Entity entity, boolean checkSetResult) {
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, pos);
++        final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(state);
++        final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         BlockFormEvent event = (entity == null) ? new BlockFormEvent(snapshot.getBlock(), snapshot) : new EntityBlockFormEvent(entity.getBukkitEntity(), snapshot.getBlock(), snapshot);
+-        if (event.callEvent()) {
++        if (event.callEvent() && !changedWhileWaiting(mark, level, pos, before)) { // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+             boolean result = snapshot.place(flags);
+             return !checkSetResult || result;
+         }
+@@ -2113,7 +2224,17 @@ public class CraftEventFactory {
+         org.bukkit.block.Block bukkitBlock = (causePosition == null) ? null : CraftBlock.at(level, causePosition);
+ 
+         TNTPrimeEvent event = new TNTPrimeEvent(CraftBlock.at(level, pos), cause, bukkitEntity, bukkitBlock);
++        // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++        if (TNTPrimeEvent.getHandlerList().getRegisteredListeners().length == 0) {
++            return true;
++        }
++        final net.minecraft.world.level.block.state.BlockState before = stateBefore(level, pos);
++        final int mark = lightcone.plugin.ActionHold.mark();
+         Bukkit.getPluginManager().callEvent(event);
++        if (changedWhileWaiting(mark, level, pos, before)) {
++            return false;
++        }
++        // LightCone end - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         return !event.isCancelled();
+     }
+@@ -2206,7 +2327,18 @@ public class CraftEventFactory {
+ 
+     public static boolean callEntityInteractEvent(Entity nmsEntity, Block block) {
+         EntityInteractEvent event = new EntityInteractEvent(nmsEntity.getBukkitEntity(), block);
++        // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++        if (EntityInteractEvent.getHandlerList().getRegisteredListeners().length == 0) {
++            return true;
++        }
++        final BlockPos pos = ((CraftBlock) block).getPosition();
++        final net.minecraft.world.level.block.state.BlockState before = stateBefore(nmsEntity.level(), pos);
++        final int mark = lightcone.plugin.ActionHold.mark();
+         Bukkit.getPluginManager().callEvent(event);
++        if (changedWhileWaiting(mark, nmsEntity.level(), pos, before)) {
++            return false;
++        }
++        // LightCone end - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+ 
+         return !event.isCancelled();
+     }

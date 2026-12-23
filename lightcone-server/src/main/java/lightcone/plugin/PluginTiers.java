@@ -1,0 +1,123 @@
+package lightcone.plugin;
+
+import io.papermc.paper.plugin.configuration.PluginMeta;
+import io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import lightcone.config.LightConeConfig;
+import net.minecraft.world.entity.Entity;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.RegisteredListener;
+
+/** 決定外掛直接執行還是排隊執行。載入外掛時決定一次，之後不變。 */
+public final class PluginTiers {
+
+    /** 判斷個別處理函式能不能不排隊。沒有設定時全部排隊。 */
+    public interface HandlerPolicy {
+
+        /** 必須對同一個監聽者固定回傳相同結果；每次觸發事件都會呼叫。 */
+        boolean mayRunUnqueued(RegisteredListener listener);
+    }
+
+    private static final ClassLoader CORE = Entity.class.getClassLoader();
+    private static final Set<String> QUEUED = ConcurrentHashMap.newKeySet();
+    private static volatile HandlerPolicy handlerPolicy;
+
+    /** 是否載入了任何排隊的外掛。為 false 時其他入口都直接返回。 */
+    private static volatile boolean active;
+    /** 協調器只為了原版指令啟用，還沒有載入排隊的外掛。 */
+    private static volatile boolean commandsOnly;
+    /** 區域已經開始執行。之後才第一次載入排隊外掛的話，執行中的區域沒有登記，協調器不知道它們存在。 */
+    private static volatile boolean sealed;
+
+    private PluginTiers() {}
+
+    /**
+     * 登記外掛並決定等級。
+     *
+     * @return 可以載入；false 代表沒有標示支援，而且設定不允許
+     */
+    public static boolean admit(final PluginMeta meta) {
+        final LightConeConfig.Plugins config = LightConeConfig.get().plugins;
+        final boolean supported = meta.isFoliaSupported();
+        if (!config.allowUnsupported()) {
+            return supported;
+        }
+        final String key = meta.getName().toLowerCase(Locale.ROOT);
+        if (!config.queuedPlugins().contains(key) && (supported || config.nativePlugins().contains(key))) {
+            return true;
+        }
+        if (sealed && !active) {
+            throw new IllegalStateException("外掛 " + meta.getName() + " 沒有標示支援區域執行緒，只能在啟動時載入，請重新啟動伺服器");
+        }
+        QUEUED.add(meta.getName());
+        commandsOnly = meta.getName().equals(ExclusiveCommands.OWNER) && (commandsOnly || !active);
+        active = true;
+        return true;
+    }
+
+    /** 協調器是否啟用。沒有排隊的外掛時，原版指令也會啟用它。 */
+    public static boolean isActive() {
+        return active;
+    }
+
+    /** 是否載入了排隊的外掛，不算原版指令。只為了外掛而做的事情用這個判斷，沒有外掛的伺服器才不會多做。 */
+    public static boolean hasQueued() {
+        return active && !commandsOnly;
+    }
+
+    /** 第一個區域開始執行之前呼叫。 */
+    public static void seal() {
+        sealed = true;
+    }
+
+    public static boolean isQueued(final Plugin plugin) {
+        return active && plugin != null && QUEUED.contains(plugin.getName());
+    }
+
+    public static boolean isQueued(final PluginMeta meta) {
+        return active && meta != null && QUEUED.contains(meta.getName());
+    }
+
+    /** 目前的呼叫是否由排隊的外掛發出。要走訪堆疊，只能用在不常呼叫的地方。 */
+    public static boolean isQueuedCaller() {
+        return hasQueued() && isQueued(caller());
+    }
+
+    static boolean isQueued(final RegisteredListener listener) {
+        if (!QUEUED.contains(listener.getPlugin().getName())) {
+            return false;
+        }
+        final HandlerPolicy policy = handlerPolicy;
+        return policy == null || !policy.mayRunUnqueued(listener);
+    }
+
+    public static void setHandlerPolicy(final HandlerPolicy policy) {
+        handlerPolicy = policy;
+    }
+
+    /** 類別所屬的外掛；不屬於任何外掛時是 {@code null}。外掛在執行期產生的類別，載入器的上層才是外掛的載入器。 */
+    static PluginMeta ownerOf(final Class<?> type) {
+        for (ClassLoader loader = type.getClassLoader(); loader != null && loader != CORE; loader = loader.getParent()) {
+            if (loader instanceof final ConfiguredPluginClassLoader plugin) {
+                return plugin.getConfiguration();
+            }
+        }
+        return null;
+    }
+
+    /** 物件的類別不是由載入伺服器的載入器載入。每個實體每個 tick 都會呼叫。 */
+    static boolean isForeign(final Object object) {
+        return object.getClass().getClassLoader() != CORE;
+    }
+
+    /** 目前的呼叫是由哪個外掛發出；不是外掛時是 {@code null}。要走訪堆疊，只能用在不常呼叫的地方。 */
+    static PluginMeta caller() {
+        return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(frames -> frames
+            .map(frame -> ownerOf(frame.getDeclaringClass()))
+            .filter(java.util.Objects::nonNull)
+            .findFirst()
+            .orElse(null));
+    }
+}

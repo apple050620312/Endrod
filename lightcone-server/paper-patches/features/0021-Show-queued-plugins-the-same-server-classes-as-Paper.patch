@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:11:10 +0800
+Subject: [PATCH] Show queued plugins the same server classes as Paper
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+很多外掛用類別名稱查伺服器有沒有區域執行緒，查得到就改用區域排程。沒有標示支援的外掛也會因此走進不適合的分支，甚至無法啟用。
+
+排隊執行的外掛與它的函式庫查詢 Paper 沒有的類別時，一律得到找不到，也不會從相依的外掛查到。外掛指定伺服器的類別載入器時，載入時改寫那兩種呼叫。伺服器名稱與品牌也回答 Paper。
+
+標示支援的外掛不受影響。把外掛列入 plugins.native，或把 plugins.allow-unsupported 設為 false，就不會套用。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+index 9e8e220964803b6dd0abfa7088e7f47393d06a5e..c9f6d5cc4c1367dc324d4f692ff984f27fd99fcc 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -31,6 +31,7 @@ public record ServerBuildInfoImpl(
+     private static final String ATTRIBUTE_GIT_COMMIT = "Git-Commit";
+ 
+     private static final String BRAND_PAPER_NAME = "Paper";
++    private static final Key BRAND_PAPER_ID = Key.key("papermc", "paper"); // LightCone - 排隊的外掛看到的名稱和 Paper 相同
+     private static final Key BRAND_FOLIA_ID = Key.key("papermc", "folia"); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+ 
+     private static final String BUILD_DEV = "DEV";
+@@ -60,9 +61,21 @@ public record ServerBuildInfoImpl(
+         );
+     }
+ 
++    // LightCone start - 排隊的外掛看到的名稱和 Paper 相同
++    @Override
++    public @NotNull Key brandId() {
++        return lightcone.plugin.PaperView.isPaperCaller() ? BRAND_PAPER_ID : this.brandId;
++    }
++
++    @Override
++    public @NotNull String brandName() {
++        return lightcone.plugin.PaperView.isPaperCaller() ? BRAND_PAPER_NAME : this.brandName;
++    }
++    // LightCone end - 排隊的外掛看到的名稱和 Paper 相同
++
+     @Override
+     public boolean isBrandCompatible(final @NotNull Key brandId) {
+-        if (lightcone.plugin.PluginTiers.isQueuedCaller()) return brandId.equals(Key.key("papermc", "paper")); // LightCone - 排隊的外掛看到的行為和單一主執行緒相同
++        if (lightcone.plugin.PaperView.isPaperCaller()) return brandId.equals(BRAND_PAPER_ID); // LightCone - 排隊的外掛看到的行為和單一主執行緒相同
+         return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+     }
+ 
+diff --git a/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperClassloaderBytecodeModifier.java b/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperClassloaderBytecodeModifier.java
+index f9a2c55a354c877749db3f92956de802ae575788..8d2a4b210e6aa73d9f0f7f1731addd025fc725c3 100644
+--- a/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperClassloaderBytecodeModifier.java
++++ b/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/PaperClassloaderBytecodeModifier.java
+@@ -7,6 +7,6 @@ public class PaperClassloaderBytecodeModifier implements ClassloaderBytecodeModi
+ 
+     @Override
+     public byte[] modify(PluginMeta configuration, byte[] bytecode) {
+-        return bytecode;
++        return lightcone.plugin.PaperView.rewrite(configuration, bytecode); // LightCone - 排隊的外掛看到的類別和 Paper 相同
+     }
+ }
+diff --git a/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/group/SimpleListPluginClassLoaderGroup.java b/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/group/SimpleListPluginClassLoaderGroup.java
+index 23b6cb297f46c9c2b2944a3ab4031c31414620ad..3aadd7d8952c60d61bcc9aae4a0f5b184a055836 100644
+--- a/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/group/SimpleListPluginClassLoaderGroup.java
++++ b/src/main/java/io/papermc/paper/plugin/entrypoint/classloader/group/SimpleListPluginClassLoaderGroup.java
+@@ -25,6 +25,7 @@ public abstract class SimpleListPluginClassLoaderGroup implements PluginClassLoa
+ 
+     @Override
+     public @Nullable Class<?> getClassByName(String name, boolean resolve, ConfiguredPluginClassLoader requester) {
++        if (lightcone.plugin.PluginTiers.isQueued(requester.getConfiguration()) && lightcone.plugin.PaperView.isHidden(name)) return null; // LightCone - 排隊的外掛不可以從相依的外掛查到 Paper 沒有的類別
+         if (!DISABLE_CLASS_PRIORITIZATION) {
+             try {
+                 return this.lookupClass(name, false, requester); // First check the requester
+diff --git a/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java b/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
+index 4bef544df4dc3ee0c49e35223f2776ff89946eae..deee22958fc093c9e976a1252f9e7cb9ee50fec6 100644
+--- a/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
++++ b/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
+@@ -50,8 +50,9 @@ public class PaperClasspathBuilder implements PluginClasspathBuilder {
+         }
+ 
+         try {
+-            final URLClassLoader libraryLoader = new URLClassLoader(urls, this.getClass().getClassLoader());
+-            return new PaperPluginClassLoader(logger, source, jarFile, configuration, this.getClass().getClassLoader(), libraryLoader);
++            final ClassLoader parent = lightcone.plugin.PaperView.parentFor(configuration, this.getClass().getClassLoader()); // LightCone - 排隊的外掛看到的類別和 Paper 相同
++            final URLClassLoader libraryLoader = new URLClassLoader(urls, parent); // LightCone - 排隊的外掛看到的類別和 Paper 相同
++            return new PaperPluginClassLoader(logger, source, jarFile, configuration, parent, libraryLoader); // LightCone - 排隊的外掛看到的類別和 Paper 相同
+         } catch (IOException exception) {
+             throw new RuntimeException(exception);
+         }
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/type/paper/PaperPluginProviderFactory.java b/src/main/java/io/papermc/paper/plugin/provider/type/paper/PaperPluginProviderFactory.java
+index 9abb0cb08e0557da8d44b2ff6884f7ce79969dbf..5189020215048d35cb4e1fc28c60e74e74ff01c6 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/type/paper/PaperPluginProviderFactory.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/type/paper/PaperPluginProviderFactory.java
+@@ -37,7 +37,7 @@ class PaperPluginProviderFactory implements PluginTypeFactory<PaperPluginParent,
+ 
+         if (configuration.getLoader() != null) {
+             try (
+-                PaperSimplePluginClassLoader simplePluginClassLoader = new PaperSimplePluginClassLoader(source, file, configuration, this.getClass().getClassLoader())
++                PaperSimplePluginClassLoader simplePluginClassLoader = new PaperSimplePluginClassLoader(source, file, configuration, lightcone.plugin.PaperView.parentFor(configuration, this.getClass().getClassLoader())) // LightCone - 排隊的外掛看到的類別和 Paper 相同
+             ) {
+                 PluginLoader loader = ProviderUtil.loadClass(configuration.getLoader(), PluginLoader.class, simplePluginClassLoader);
+                 loader.classloader(builder);
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProvider.java b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProvider.java
+index 0fd1040ed376f19c6d5326767baaf3048ce1bfb4..a5edde061ae8f760dad912c3d6953fafbb9f6a7c 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProvider.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProvider.java
+@@ -122,7 +122,7 @@ public class SpigotPluginProvider implements PluginProvider<JavaPlugin>, Provide
+ 
+             final PluginClassLoader loader;
+             try {
+-                loader = new PluginClassLoader(this.getClass().getClassLoader(), this.description, dataFolder, this.path.toFile(), LIBRARY_LOADER.createLoader(this.description, this.paperLibraryPaths), this.jarFile, this.dependencyContext); // Paper
++                loader = new PluginClassLoader(lightcone.plugin.PaperView.parentFor(this.description, this.getClass().getClassLoader()), this.description, dataFolder, this.path.toFile(), lightcone.plugin.PaperView.librariesFor(this.description, LIBRARY_LOADER.createLoader(this.description, this.paperLibraryPaths)), this.jarFile, this.dependencyContext); // Paper // LightCone - 排隊的外掛看到的類別和 Paper 相同
+             } catch (InvalidPluginException ex) {
+                 throw ex;
+             } catch (Throwable ex) {
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
+index 75223cc3f4661dc991f86be76ac9f5d29625c9bf..c5bb3093200b5dd239deee49a921606e525d6a34 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
+@@ -49,7 +49,7 @@ class SpigotPluginProviderFactory implements PluginTypeFactory<SpigotPluginProvi
+             ));
+ 
+             try (
+-                PaperSimplePluginClassLoader simplePluginClassLoader = new PaperSimplePluginClassLoader(source, file, configuration, this.getClass().getClassLoader())
++                PaperSimplePluginClassLoader simplePluginClassLoader = new PaperSimplePluginClassLoader(source, file, configuration, lightcone.plugin.PaperView.parentFor(configuration, this.getClass().getClassLoader())) // LightCone - 排隊的外掛看到的類別和 Paper 相同
+             ) {
+                 PluginLoader loader = ProviderUtil.loadClass(configuration.getPaperPluginLoader(), PluginLoader.class, simplePluginClassLoader);
+                 loader.classloader(builder);
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 9ce79cb5effd2889d512009f702a6117ac798caf..921f2c5ba4c434fde4ea766c64fb2b22a563ec0f 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -621,7 +621,7 @@ public final class CraftServer implements Server {
+ 
+     @Override
+     public String getName() {
+-        return this.serverName;
++        return lightcone.plugin.PaperView.isPaperCaller() ? "Paper" : this.serverName; // LightCone - 排隊的外掛看到的名稱和 Paper 相同
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java b/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
+index 8ebc0cc8781bb559fcfacf6201ff368d014e5aa2..6adc2b42896671236d8c35fb4bbdd082f6aa1041 100644
+--- a/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
++++ b/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
+@@ -403,6 +403,7 @@ public final class CraftMagicNumbers implements UnsafeValues {
+ 
+     @Override
+     public byte[] processClass(PluginDescriptionFile pdf, String path, byte[] clazz) {
++        clazz = lightcone.plugin.PaperView.rewrite(pdf, clazz); // LightCone - 排隊的外掛看到的類別和 Paper 相同
+         // Paper start
+         if (DISABLE_OLD_API_SUPPORT) {
+             return clazz;

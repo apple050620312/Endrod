@@ -52,11 +52,12 @@ Breaking any of these is a bug. It must not be worked around by relaxing a check
 **Plugins**
 
 - **T1** Code of plugins that do not declare support only runs while holding the token.
-- **T2** Only the thread that holds exclusive access can access the world outside its current region. While exclusive access is held, no other region is running.
-- **T3** While another thread is in the middle of a unit of work, the holder of exclusive access must not touch the region that thread is running, or any other region that thread has changed within this unit of work. It has to let that thread finish first.
+- **T2** Only the thread that holds exclusive access can access the world outside its current region. While exclusive access is held, all other regions are stopped and make no further progress. The only exception is threads that are stuck on each other's locks.
+- **T3** When another thread has stopped where it waits to notify plugins, the holder of exclusive access can access that thread's region, because the server allows plugins to change the world at that point anyway. If the thread is halfway through something else, this is not allowed. It first has to reach a place where it can stop, while exclusive access is being acquired.
 - **T4** A thread may wait for the token while holding a lock, but mutual waiting must be detectable, and one side has to resolve it by yielding or throwing an exception. The owners of the chunk system's ticket lock and scheduling lock cannot be looked up, so a thread that holds one of them must not wait for the token or for exclusive access.
-- **T5** Once used, exclusive access is kept until the current unit of work ends. During this time, ownership checks that throw an exception can acquire any region. Once control is back in core code, checks that only return yes or no are true only for the current region. The core uses them to skip objects that are not its own.
-- **T6** Requesting exclusive access in advance only affects how often other handlers interrupt a plugin. It does not affect the correctness of world state.
+- **T5** Once used, exclusive access is kept until the current unit of work ends. A thread whose region was accessed by someone else while it waited for the token also acquires exclusive access when it wakes up, and keeps it just as long. During this time, ownership checks that throw an exception can acquire any region. Once control is back in core code, checks that only return yes or no are true only for the current region. The core uses them to skip objects that are not its own.
+- **T6** A handler acquires exclusive access before it reads state that other regions can change, so the world it sees is consistent.
+- **T7** State that the core read before notifying plugins must not simply be used again after waiting. The core either acquires the token before reading, or checks again after it has waited.
 
 **Order of acquisition**: token and exclusive access → ticket lock → scheduling lock → regionizer lock. Waiting in the opposite direction is not allowed.
 
@@ -270,6 +271,8 @@ The current tick that queued plugins read is a single global value, not the valu
 
 Handlers still run on the threads of their regions, so a plugin that uses `ThreadLocal` as a global variable will read different values. The analysis report has to point out this pattern.
 
+For players joining, leaving, respawning and changing worlds, and for most player packets that fire events, the token is acquired before the unit of work starts. No other plugin code can run in between. The list of online players therefore only changes while the token is held, and handlers can read it directly. When there are no queued plugins, none of these checks do anything.
+
 ### 8.3 Exclusive access
 
 A plugin that wants to access the world outside its current region needs **exclusive access**: all other regions stop until it is returned. Region threads check once between units of work whether anyone is asking for it. When nobody is, this only costs one extra memory read.
@@ -280,15 +283,18 @@ A plugin that wants to access the world outside its current region needs **exclu
 | In advance | Before any plugin code runs, and before the token is taken | Synchronous scheduler tasks, commands, enabling and disabling plugins |
 | On demand | When it turns out halfway through that another region is needed, while already holding the token | Event handlers that access other regions |
 
-**What "stopped" means**: not running a region, stopped between units of work, or stopped where it waits for the token or for exclusive access. A thread that is waiting for a lock also counts as stopped if the owner of that lock is the one requesting exclusive access, or has already stopped. Otherwise both sides would wait for each other. Such a thread wakes up once it gets the lock, so when someone else holds exclusive access, the ownership checks in the core also have to wait until it is returned.
+**What "stopped" means**: not running a region, stopped between units of work, or stopped just before notifying plugins while waiting for the token. A thread that is stuck on a lock also counts as stopped if the owner of that lock is the one requesting exclusive access, or has already stopped. Otherwise both sides would wait for each other. Such a thread wakes up once it gets the lock, so when someone else holds exclusive access, the ownership checks in the core also have to wait until it is returned.
 
 When exclusive access is requested **in advance**, other threads can still get the token and finish what they are doing. So nothing is half done at the moment exclusive access is granted, and the semantics are the same as on Paper's main thread.
 
-When it is requested **on demand**, a thread may have stopped in the middle of an operation. If the holder of exclusive access needs the region that this thread is running:
+When it is requested **on demand**, a thread may be halfway through an operation:
 
-- The other thread is waiting for the token: the token and exclusive access are temporarily **yielded** to it, and we continue once it has finished this unit of work. Another handler runs in between during this time. This is the same as calling an API on Paper that fires a nested event.
-- The other thread is waiting for someone else to return them, or is stuck on a lock: yielding again is not possible, so this API call throws an exception and the name of the plugin is logged. Letting it through would corrupt world state. In tests where eight regions kept accessing each other, 1.5%–46% of the calls ran into this, so it cannot be treated as rare.
-- The access was borrowed, and the lender has touched other regions within this unit of work: the borrower can only access its own region. Everything else throws an exception as well. It does not work to remember "which regions were touched" and compare later, because regions may merge while access is yielded.
+- It has stopped just before notifying plugins: its region can be accessed directly, without waiting for it to finish. On Paper, this is the same as another handler of the same event running first. If its region was touched, this is recorded. When the thread wakes up, it acquires exclusive access as well and keeps it until the unit of work ends, because the object it is working on may have moved to another region, and the remaining steps in the core still use it.
+- It has stopped somewhere else, for example because it just woke up from a lock: while exclusive access is being acquired, it continues to the nearest place where it can stop. It runs no plugin code on the way.
+
+After exclusive access has been granted, no other thread makes progress. Before that, the handler has only seen the state of its own region, and afterwards the world it sees no longer changes. Code such as "check that the player is online, then take an item from them" therefore works without changes.
+
+Data that only changes while the token is held can be read directly, for example the list of online players. Data that regions can change at any time needs exclusive access before it is read, for example the entity list of a world, or blocks and inventories in other regions. Exclusive access is not needed if only a count is wanted, or if the result only contains objects from the plugin's own region.
 
 Every time the holder of exclusive access passes an ownership check, the "current region" switches to the region that owns the position. All APIs that already check ownership are therefore supported automatically. APIs that use the data of the current region without checking have to be tracked separately. If the target is not loaded, the holder of exclusive access loads it and runs the chunk tasks of that region.
 
@@ -296,15 +302,24 @@ When the plugin code ends, the "current region" switches back to the original re
 
 Region data is separate for each world. So when the core gets the region data of another world through an entity, it uses the region of that world that this unit of work acquired most recently and still holds. Functions that change the structure of the world have to check the coordinates and switch the current region first, so that they do not write into the wrong region. If no region of that world was ever acquired, only data that belongs to no region, such as the world time, can be read.
 
-**Mutual waiting**: a plugin may fire an event while holding a lock of its own, while another handler is waiting for the same lock. A thread that waits for the token regularly checks whether the token holder is stuck on a lock that the waiting thread holds. If so, the token and exclusive access are transferred to the waiting thread so that it can finish first. If the side that waits for the return finds that the other one is now stuck on a lock held by this side, it takes the token back and continues until it releases that lock. An exception is only thrown when this makes it impossible to finish the region that has to be accessed first. Waits whose owner cannot be looked up (for example waiting for a `Future` or a `Semaphore`) cannot be resolved automatically. After a timeout, the state of the threads is printed.
+**Mutual waiting**: a plugin may fire an event while holding a lock of its own, while another handler is waiting for the same lock. A thread that waits for the token regularly checks whether the token holder is stuck on a lock that the waiting thread holds. If so, the token and exclusive access are transferred to the waiting thread so that it can finish first, and are then given back. In this case the code of two plugins interleaves. The coordinator cannot prevent that. It can only tell the other side afterwards that the world has changed, so that the core checks again. If this leaves the region that has to be accessed in a half-done state, the API call throws an exception and the name of the plugin is logged. This exception does not occur as long as no plugins wait for each other while holding locks. Waits whose owner cannot be looked up (for example waiting for a `Future` or a `Semaphore`) cannot be resolved automatically. After a timeout, the state of the threads is printed.
 
-The coordinator was tested with random scheduling: about one hundred thousand reproducible scenarios, and three thousand scenarios with real threads, had no deadlock and no access to a region that was half done. We also put in 48 faults on purpose, and the tests caught 47 of them. By our reasoning, the remaining one only makes others wait one more time. The tests do not include code that accesses the world without checking ownership. That part has to be verified on a real server.
+The coordinator has 63 unit tests. Three simulation tests also ran 103,500 seeds with random execution orders without a failure. To check that the tests can find mistakes, 102 faults were planted in the coordinator on purpose and 98 were caught. The 4 that were not caught only make a thread wait longer or wake up later.
 
-### 8.4 Restoring APIs that Folia disables
+### 8.4 Checking again after waiting
+
+While a thread waits for the token, another plugin may have changed what it is working on: an item was taken, a block was replaced, a player left. Using the state from before the wait would duplicate items or overwrite a block that someone else placed. The core avoids this in two ways:
+
+- **Acquire first, then read**: actions that always fire an event acquire the token before they read any state, for example hoppers moving items, furnaces smelting, entities dropping items and mobs changing equipment. They would need the token right afterwards anyway, so it is not acquired more often.
+- **Compare only after waiting**: actions that do not always fire an event compare the state again only if they have waited. If it no longer matches, the action is cancelled. The comparison always comes before the first change.
+
+Every place that fires an event is on a list that says which of the two is used, or why neither is needed. In the tests, "another plugin" takes items, replaces blocks or teleports players away during every single wait, and the total number of items is checked afterwards.
+
+### 8.5 Restoring APIs that Folia disables
 
 In order of importance: the synchronous scheduler, synchronous teleports, scoreboards, creating and unloading worlds at runtime, disabled commands and data pack functions.
 
-### 8.5 Cost
+### 8.6 Cost
 
 Let p be the share of the execution time of a single core that queued plugins take. The speed-up is then limited by plugins to 1/p: at most 10 times at 10%, and at most about 3.3 times at 30%. So we have to keep recording how long each plugin holds the token and makes others wait, to show administrators which one to replace or approve.
 
@@ -335,8 +350,7 @@ These differences cannot be removed completely and have to be written in the use
 - Regions may run at different TPS, so redstone signals or timing across regions look faster or slower on each side.
 - The sequence of random numbers is different. A fixed seed does not give the same result as Paper step by step.
 - Until a queued plugin accesses another region for the first time, that region keeps moving on. It only stops after that.
-- Another handler may run in the middle of a call to a cross-region API. Code that reads a shared variable, calls a cross-region API and then writes the variable back loses updates, without any exception.
-- A cross-region API call throws an exception when it cannot wait safely. This is common when several regions access each other at the same time. If the plugin has already made half of its changes, that operation is not undone automatically: when it takes items from one side and then puts them on the other, the items disappear.
+- When two plugins call the server API while each holds a lock of its own and waits for the other's lock, their code interleaves, and a cross-region API call may throw an exception. Paper has a single main thread, so this cannot happen there.
 - Events run on different threads, so plugins cannot use `ThreadLocal` as a global variable.
 - Plugins that work directly with internal classes of the server may be incompatible.
 - When a plugin listens to teleport events, entities that are not controlled by a player keep moving while waiting for the destination.
@@ -350,5 +364,6 @@ These differences cannot be removed completely and have to be written in the use
 - When a plugin teleports a player to another region inside the dismount event and also cancels that event, the teleport wins: the player arrives at the destination and is no longer on the vehicle.
 - When a plugin teleports a player to another region inside the inventory close event, the items on the cursor and in the crafting grid go back to the inventory. Items that do not fit are dropped where the player was, not at the destination.
 - When a plugin teleports a player to another region inside the inventory open event, or inside the close event of the previous screen, the new screen does not open even if the event was not cancelled.
-
-Of these, "another handler runs in between" and "an exception is thrown" can lose items or data. The plugin compatibility layer will only be merged once both are solved.
+- Selectors with a range, such as `@a[distance=..10]`, do not find a player who is teleporting and has not arrived yet. The player can be selected after arriving.
+- When the global region falls behind and catches up several ticks at once, `#minecraft:tick` functions run only once although the game time advances by several ticks. Data packs that count with such functions run slower than `schedule`.
+- If a region splits while the client has not confirmed a teleport yet, the server sends the same position packet again.

@@ -3,6 +3,7 @@ package lightcone.region;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.mojang.logging.LogUtils;
 import java.util.concurrent.TimeUnit;
+import lightcone.plugin.CrossRegionConflictException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -40,7 +41,7 @@ public final class NotOwnedException extends IllegalStateException {
     public static boolean causedBy(final Throwable thrown) {
         Throwable current = thrown;
         for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; ++depth, current = current.getCause()) {
-            if (current instanceof NotOwnedException) {
+            if (current instanceof NotOwnedException || current instanceof CrossRegionConflictException) {
                 return true;
             }
         }

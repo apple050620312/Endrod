@@ -43,7 +43,7 @@ Speed is ignored because an object at rest can be pushed within the same tick, a
 
 | Item | Endrod | LightCone |
 | --- | --- | --- |
-| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | **Cannot be loaded by the version in this repository.** The compatibility layer is not merged yet |
+| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | Can be loaded. We compared the basic actions of 502 public plugins: Paper could enable 458 of them in our test environment, of which 402 gave the same results as Paper, 49 differed and 7 cannot be enabled yet. Most of their features have not been tested |
 | How plugins are kept apart | Plugins are taken apart at startup. What can run in parallel does, and the rest is queued (4) | Everything is queued: only one plugin runs at a time, and other regions pause before a plugin touches them |
 | Do plugins get faster? | The goal is to let plugins use several cores as well (4) | No. Queueing only aims for the same results as Paper. Running plugins in parallel is an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
 
@@ -62,7 +62,7 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 
 ## What comes next, in order
 
-1. Merge the plugin compatibility layer so that ordinary Paper plugins can be loaded.
+1. Fix the remaining differences between plugins on LightCone and on Paper, and support creating and unloading worlds while the server is running.
 2. Make the light cone smaller, then variable in size.
 3. Spread collision, target search and pathfinding of mobs over several cores.
 4. Use less memory for advancements and recipes, and assign cores by load.

@@ -1,0 +1,230 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:47:47 +0800
+Subject: [PATCH] Match Paper for end gateways, ender pearls and pet teleports
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 折躍門第一次使用時要跨區尋找出口。找到之後送走還在門內的實體，只傳送一次；終界珍珠在這段時間停在門內，門被移除時照常飛行。
+- 找到的出口會標記要存檔，落點高度與尋找外島的步數和 Paper 相同。
+- 終界珍珠與寵物的傳送，在對象與目的地都屬於目前區域、區塊也已載入時當場完成，其他情況照舊排到下一個 tick。
+- 珍珠的傳送門冷卻看珍珠自己的，和平難度不生成終界蟎。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/TamableAnimal.java b/net/minecraft/world/entity/TamableAnimal.java
+index 0dfddd63afea0094bc7bef11ff9a44bde4769d94..672ba3ad5bf0203437781cb31495343afdac9122 100644
+--- a/net/minecraft/world/entity/TamableAnimal.java
++++ b/net/minecraft/world/entity/TamableAnimal.java
+@@ -295,6 +295,13 @@ public abstract class TamableAnimal extends Animal implements OwnableEntity {
+         // also, use teleportAsync so that crossing region boundaries will not blow up
+         org.bukkit.Location finalTo = to;
+         Level sourceWorld = this.level();
++        // LightCone start - 同一區域內當場傳送
++        if (lightcone.world.InstantTravel.isPossible(this, (net.minecraft.server.level.ServerLevel)sourceWorld, new net.minecraft.world.phys.Vec3(to.getX(), to.getY(), to.getZ()))) {
++            this.snapTo(to.getX(), to.getY(), to.getZ(), to.getYaw(), to.getPitch());
++            this.navigation.stop();
++            return true;
++        }
++        // LightCone end - 同一區域內當場傳送
+         this.getBukkitEntity().taskScheduler.schedule((TamableAnimal nmsEntity) -> {
+             if (nmsEntity.level() == sourceWorld) {
+                 nmsEntity.teleportAsync(
+diff --git a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
+index b826e84dc9010d5fb12abe9b4b1621e2efc3568d..cd8efff538cccec17755b908ed771ad998d5436c 100644
+--- a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
++++ b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
+@@ -57,6 +57,7 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {
+         return this.owner != null && this.level() instanceof ServerLevel level ? level.getServer().getPlayerList().getPlayer(this.owner.getUUID()) : null;
+     }
+     // LightCone end - 珍珠和主人可能在不同區域
++    public net.minecraft.world.level.block.entity.@Nullable TheEndGatewayBlockEntity lightcone$gateway; // LightCone - 折躍門第一次使用；正在尋找出口的門
+ 
+     public ThrownEnderpearl(final EntityType<? extends ThrownEnderpearl> type, final Level level) {
+         super(type, level);
+@@ -111,10 +112,11 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {
+ 
+     // Folia start - region threading
+     private static void attemptTeleport(Entity source, Entity enderPearl, ServerLevel checkWorld, net.minecraft.world.phys.Vec3 to) {
+-        final boolean onPortalCooldown = source.isOnPortalCooldown();
+-        // ignore retired callback, in those cases we do not want to teleport
+-        source.getBukkitEntity().taskScheduler.schedule(
++        final boolean onPortalCooldown = enderPearl.isOnPortalCooldown(); // LightCone - 和 Paper 相同，看珍珠自己的冷卻
++        // LightCone start - 同一區域內當場傳送
++        final java.util.function.Consumer<Entity> teleport =
+             (Entity entity) -> {
++        // LightCone end - 同一區域內當場傳送
+                 if (!isAllowedToTeleportOwner(entity, checkWorld)) {
+                     return;
+                 }
+@@ -142,7 +144,7 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {
+                             ServerLevel world = player.level();
+ 
+                             // endermite spawn chance
+-                            if (world.getRandom().nextFloat() < 0.05F && world.isSpawningMonsters()) {
++                            if (world.getRandom().nextFloat() < 0.05F && world.isSpawningMonsters() && world.getDifficulty() != Difficulty.PEACEFUL) { // LightCone - 和 Paper 相同，和平難度不生成
+                                 Endermite entityendermite = EntityTypes.ENDERMITE.create(world, EntitySpawnReason.TRIGGERED);
+ 
+                                 if (entityendermite != null) {
+@@ -178,9 +180,15 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {
+                         }
+                     }
+                 );
+-            },
+-            null, 1L
+-        );
++            };
++        // LightCone start - 同一區域內當場傳送
++        if (lightcone.world.InstantTravel.isPossible(source, checkWorld, to)) {
++            teleport.accept(source);
++            return;
++        }
++        // ignore retired callback, in those cases we do not want to teleport
++        source.getBukkitEntity().taskScheduler.schedule(teleport, null, 1L);
++        // LightCone end - 同一區域內當場傳送
+     }
+     // Folia end - region threading
+ 
+@@ -218,6 +226,7 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {
+                 if (entity != null) {
+                     attemptTeleport(entity, this, (ServerLevel)this.level(), this.oldPosition());
+                 }
++                if (!this.isRemoved()) // LightCone - 傳送事件可能已經移除珍珠
+                 this.discard(org.bukkit.event.entity.EntityRemoveEvent.Cause.HIT);
+                 return;
+             }
+@@ -311,7 +320,8 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {
+                 && !serverPlayer.wonGame
+                 && serverPlayer.level().getGameRules().get(GameRules.ENDER_PEARLS_VANISH_ON_DEATH)) {
+                 this.discard(org.bukkit.event.entity.EntityRemoveEvent.Cause.DESPAWN); // CraftBukkit - add Bukkit remove cause
+-            } else {
++            } else if (this.lightcone$gateway == null || !this.lightcone$gateway.lightcone$isSearching()) { // LightCone - 折躍門第一次使用；找到出口之前停在門內
++                this.lightcone$gateway = null; // LightCone - 折躍門第一次使用
+                 super.tick();
+             }
+ 
+diff --git a/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java b/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
+index b9123aaa31b3745c7298e915d86f1316c95f5a6d..3517a93ecc188726c3227af73b32faee959038fa 100644
+--- a/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
+@@ -41,6 +41,7 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+ 
+     private static final java.util.concurrent.atomic.AtomicLong SEARCHING_FOR_EXIT_ID_GENERATOR = new java.util.concurrent.atomic.AtomicLong(); // Folia - region threading
+     private Long searchingForExitId; // Folia - region threading
++    private final java.util.List<net.minecraft.world.entity.Entity> lightcone$waiting = new java.util.ArrayList<>(); // LightCone - 折躍門第一次使用
+ 
+     public TheEndGatewayBlockEntity(final BlockPos worldPosition, final BlockState blockState) {
+         super(BlockEntityTypes.END_GATEWAY, worldPosition, blockState);
+@@ -158,6 +159,7 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+                 () -> {
+                     // update the exit portal location
+                     TheEndGatewayBlockEntity.this.exitPortal = tpLoc;
++                    TheEndGatewayBlockEntity.this.setChanged(); // LightCone - 折躍門第一次使用
+ 
+                     // remove ticket keeping the gateway loaded
+                     world.moonrise$getChunkTaskScheduler().chunkHolderManager.removeTicketAtLevel(
+@@ -167,6 +169,7 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+                         this.searchingForExitId
+                     );
+                     TheEndGatewayBlockEntity.this.searchingForExitId = null;
++                    TheEndGatewayBlockEntity.this.lightcone$sendWaiting(world); // LightCone - 折躍門第一次使用
+                 }
+             );
+         });
+@@ -174,6 +177,38 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+         findOrCreateValidTeleportPosRegionThreading(world, fromPos, complete);
+     }
+ 
++    // LightCone start - 折躍門第一次使用
++    /** 原版在同一個 tick 找到出口並傳送。這裡要等，完成後送走還在門內的實體，他們不必離開再進來一次。 */
++    private void lightcone$sendWaiting(final ServerLevel world) {
++        final java.util.List<net.minecraft.world.entity.Entity> waiting = java.util.List.copyOf(this.lightcone$waiting);
++        this.lightcone$waiting.clear();
++        final net.minecraft.world.phys.AABB gateway = new net.minecraft.world.phys.AABB(this.worldPosition);
++        for (final net.minecraft.world.entity.Entity entity : waiting) {
++            if (this.isRemoved()) {
++                return;
++            }
++            if (entity.level() != world || !entity.valid || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity)
++                || !entity.canUsePortal(false) || !holds(entity) && !entity.getBoundingBox().intersects(gateway)) {
++                continue;
++            }
++            // 等待期間這兩項可能已經過期，傳送事件要靠它知道是哪一個折躍門
++            entity.portalProcess = new net.minecraft.world.entity.PortalProcessor((net.minecraft.world.level.block.EndGatewayBlock)Blocks.END_GATEWAY, this.worldPosition);
++            entity.portalProcess.setAsInsidePortalThisTick(false); // 接著的 handlePortal() 不可以再傳送一次
++            entity.setPortalCooldown();
++            teleportRegionThreading(world, this.worldPosition, entity, this, net.minecraft.world.level.portal.TeleportTransition.PLACE_PORTAL_TICKET);
++        }
++    }
++
++    /** 終界珍珠飛得快，碰到門的那個 tick 就可能已經在門外，所以停在原地等，不看位置。 */
++    private boolean holds(final net.minecraft.world.entity.Entity entity) {
++        return entity instanceof net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl pearl && pearl.lightcone$gateway == this;
++    }
++
++    public boolean lightcone$isSearching() {
++        return this.searchingForExitId != null && !this.isRemoved();
++    }
++    // LightCone end - 折躍門第一次使用
++
+     public static boolean teleportRegionThreading(ServerLevel portalWorld, BlockPos portalPos,
+                                                   net.minecraft.world.entity.Entity toTeleport,
+                                                   TheEndGatewayBlockEntity portalTile,
+@@ -188,6 +223,8 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+         boolean isExactTeleport = portalTile.exactTeleport;
+ 
+         if (teleportPos == null) {
++            if (!portalTile.lightcone$waiting.contains(toTeleport)) portalTile.lightcone$waiting.add(toTeleport); // LightCone - 折躍門第一次使用
++            if (toTeleport instanceof net.minecraft.world.entity.projectile.throwableitemprojectile.ThrownEnderpearl pearl) pearl.lightcone$gateway = portalTile; // LightCone - 折躍門第一次使用
+             portalTile.trySearchForExit(portalWorld, portalPos);
+             return false;
+         }
+@@ -195,7 +232,7 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+ 
+         // note: we handle the position from the TeleportTransition
+         net.minecraft.world.level.portal.TeleportTransition teleport = net.minecraft.world.level.block.EndGatewayBlock.getTeleportTransition(
+-            portalWorld, toTeleport, Vec3.atCenterOf(teleportPos)
++            portalWorld, toTeleport, Vec3.atBottomCenterOf(teleportPos) // LightCone - 高度和 Paper 相同
+         );
+ 
+ 
+@@ -216,7 +253,7 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+                 teleport, net.minecraft.world.entity.Entity.TELEPORT_FLAG_LOAD_CHUNK | net.minecraft.world.entity.Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS,
+                 (net.minecraft.world.entity.Entity teleportedEntity) -> {
+                     // adjust to the final exit position
+-                    Vec3 adjusted = Vec3.atCenterOf(TheEndGatewayBlockEntity.findExitPosition(portalWorld, teleportPos));
++                    Vec3 adjusted = Vec3.atBottomCenterOf(TheEndGatewayBlockEntity.findExitPosition(portalWorld, teleportPos)); // LightCone - 高度和 Paper 相同
+                     // teleportTo will adjust rider positions
+                     teleportedEntity.teleportTo(adjusted.x, adjusted.y, adjusted.z);
+ 
+@@ -349,19 +386,17 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+         Runnable handle = new Runnable() {
+             @Override
+             public void run() {
+-                if (vars.mode != TheEndGatewayBlockEntity.isChunkEmpty(world, vars.currPos)) {
+-                    vars.i = 0; // fall back to completing
+-                }
+-
+-                // try to load next chunk
+-                if (vars.i-- <= 0) {
+-                    if (vars.mode) {
+-                        complete.complete(vars.currPos);
+-                        return;
+-                    }
++                // LightCone start - 步數和 Paper 相同
++                final boolean empty = TheEndGatewayBlockEntity.isChunkEmpty(world, vars.currPos);
++                if (!vars.mode && (empty || vars.i-- <= 0)) {
+                     vars.mode = true;
+                     vars.i = 16;
+                 }
++                if (vars.mode && (!empty || vars.i-- <= 0)) {
++                    complete.complete(vars.currPos);
++                    return;
++                }
++                // LightCone end - 步數和 Paper 相同
+ 
+                 vars.currPos = vars.currPos.add(posDirFromOrigin.scale(vars.mode ? 16.0 : -16.0));
+                 // schedule next iteration

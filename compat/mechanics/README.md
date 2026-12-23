@@ -83,7 +83,7 @@ The differences below appear on unmodified Folia and are inherent limits of regi
 
 The last two rows depend on when the merges and splits happen: the failing plots may differ from run to run, and `region.tnt` may also not appear at all in a whole round.
 
-In 1 of 6 runs of `portals.edge` on Folia, one item was left behind (all eight groups of items had arrived); the cause has not been found.
+In 1 of 6 runs of `portals.edge` on Folia, there was one extra item (all eight groups of items had arrived). It was a `crimson_roots` item that dropped naturally in the Nether and has nothing to do with the teleport.
 
 ## Confirming that the tests catch errors
 

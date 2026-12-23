@@ -1,0 +1,564 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:25:20 +0800
+Subject: [PATCH] Let queued plugins use the entity lists that regions replaced
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+有些外掛用反射直接讀寫伺服器內部的實體清單，並把礦車與追蹤器換成自己產生的子類別。分區之後這些欄位不存在，外掛無法啟用。
+
+- 補回 ChunkMap.entityMap、ChunkMap.trackerEntities、ServerLevel.entityTickList 與 MinecraftServer.currentTick，讀寫轉到實體所在區域的清單；換掉實體時，區域裡的每一份清單一起換。
+- 核心呼叫外掛類別的 tick、追蹤、碰撞、互動、受傷、移除與乘坐位置時，先取得外掛權杖。
+- 外掛可能逐欄位複製追蹤器，所以每次都重新判斷是不是原生的類別。
+
+外掛可以在自己的執行緒上呼叫 getHandle，之後直接修改物件沒有檢查，和 Paper 相同。直接讀取 currentTick 欄位時，處理事件的途中可能改變；getCurrentTick() 不會。
+
+plugins.allow-unsupported 設為 false，或沒有排隊執行的外掛時，清單欄位是 null，也不會取得權杖。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 3d69b7ee093a0c458d1b096466f095c0ee72218d..97c2ebd74b174949702aba5f1f6c0e008e09b15a 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -270,6 +270,7 @@ public final class RegionizedServer {
+         // LightCone end - 沒有玩家時暫停，只保留登入、主控台與區塊系統
+         this.tickCount = this.tickCount + 1L; // LightCone - 只有全域區域會寫入
+         lightcone.plugin.PluginTick.start((int)this.tickCount); // LightCone - 外掛看到的 tick
++        MinecraftServer.currentTick = (int)this.tickCount; // LightCone - 外掛直接存取的欄位
+         lightcone.plugin.TickEvents.globalStart(this.tickCount); // LightCone - 排隊的外掛每 tick 只收到一次 tick 事件
+         // expire invalid click command callbacks
+         io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.ADVENTURE_CLICK_MANAGER.handleQueue((int)this.tickCount); // Paper // Folia - region threading - moved to global tick
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index dd85def40b06ddff92606c1b67732cb841debc70..6e325d31758676b7696c74644f04f485ef5206c8 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -661,7 +661,8 @@ public final class RegionizedWorldData {
+         return this.loadedEntities;
+     }
+ 
+-    public void addEntityTickingEntity(final Entity entity) {
++    public void addEntityTickingEntity(Entity entity) { // LightCone - 外掛直接存取的欄位
++        entity = lightcone.plugin.EntityViews.current(entity); // LightCone - 外掛直接存取的欄位
+         if (!TickThread.isTickThreadFor(entity)) {
+             throw new IllegalArgumentException("Entity " + entity + " is not under this region's control");
+         }
+@@ -669,6 +670,52 @@ public final class RegionizedWorldData {
+         TickRegions.RegionStats.updateCurrentRegion();
+     }
+ 
++    // LightCone start - 外掛直接存取的欄位
++    /** 追蹤途中走訪的是原本的清單，要移除時先換成複本。 */
++    public ReferenceList<Entity> lightcone$modifyTrackerEntities() {
++        if (this.iteratingTrackerEntities) {
++            this.trackerEntities = this.trackerEntities.copy();
++            this.iteratingTrackerEntities = false;
++        }
++        return this.trackerEntities;
++    }
++
++    public boolean lightcone$setTicking(final Entity entity, final boolean ticking) {
++        if (!ticking) {
++            return this.entityTickList.remove(entity);
++        }
++        if (!this.entityTickList.add(entity)) {
++            return false;
++        }
++        lightcone.region.TickOrder.stamp(entity);
++        return true;
++    }
++
++    /** 換成代表同一個實體的另一個物件。只取代原本就在的清單，順序和先移除再加入相同。 */
++    public void lightcone$replaceEntity(final Entity old, final Entity now) {
++        if (old == now || !this.allEntities.remove(old)) {
++            return;
++        }
++        this.allEntities.add(now);
++        if (this.loadedEntities.remove(old)) {
++            this.loadedEntities.add(now);
++        }
++        if (this.entityTickList.remove(old)) {
++            this.lightcone$setTicking(now, true);
++        }
++        if (this.trackerEntities.contains(old)) {
++            this.lightcone$modifyTrackerEntities().remove(old);
++            this.trackerEntities.add(now);
++        }
++        if (old instanceof final Mob oldMob && this.navigatingMobs.remove(oldMob) && now instanceof final Mob mob) {
++            this.navigatingMobs.add(mob);
++        }
++        if (this.misplacedEntities.remove(old)) {
++            this.misplacedEntities.add(now);
++        }
++    }
++    // LightCone end - 外掛直接存取的欄位
++
+     public boolean hasEntityTickingEntity(final Entity entity) {
+         return this.entityTickList.contains(entity);
+     }
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 9d446b1069161b7e6ac59f0552a52bb2aa3fce78..ecf384c30399fd2d81fa6f183d6bf37b56dd7fc5 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -314,7 +314,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     public org.bukkit.craftbukkit.CraftServer server;
+     public joptsimple.OptionSet options;
+     public org.bukkit.command.ConsoleCommandSender console;
+-    //public static int currentTick; // Paper - improve tick loop // Folia - region threading
++    public static volatile int currentTick; // Paper - improve tick loop // LightCone - 外掛直接存取的欄位，由全域 tick 更新
+     public java.util.Queue<Runnable> processQueue = lightcone.plugin.MainTasks.queue(); // LightCone - 外掛提交的主執行緒工作由全域 tick 執行
+     public int autosavePeriod;
+     // Paper - don't store the vanilla dispatcher
+diff --git a/net/minecraft/server/commands/DamageCommand.java b/net/minecraft/server/commands/DamageCommand.java
+index 23779a4b998f7330ceae02a388608750e22af55d..ed2788db5b3ccc0d9d0a69289e0361ff7f477daf 100644
+--- a/net/minecraft/server/commands/DamageCommand.java
++++ b/net/minecraft/server/commands/DamageCommand.java
+@@ -115,7 +115,7 @@ public class DamageCommand {
+         target.getBukkitEntity().taskScheduler.scheduleOrExecute((Entity newTarget) -> {
+             try {
+                 // Folia end - region threading
+-        if (newTarget.hurtServer(stack.getLevel(), source, amount)) { // Folia - region threading
++        if (lightcone.plugin.PluginEntities.hurt(newTarget, stack.getLevel(), source, amount)) { /* LightCone - 外掛的類別要排隊執行 */ // Folia - region threading
+             stack.sendSuccess(() -> Component.translatable("commands.damage.success", amount, newTarget.getDisplayName()), true); // Folia - region threading
+             lightcone$run.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         } else {
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index 3c413e40bc8e24f8ea076f5ee8fcdc1ad0fa5ffa..31d3302270afc3ee872d71c4d0ede87ec636eff8 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -138,7 +138,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+     private final ChunkStatusUpdateListener chunkStatusListener;
+     private final ChunkMap.DistanceManager distanceManager;
+     //private final PlayerMap playerMap = new PlayerMap(); // Folia - region threading
+-    //public final Int2ObjectMap<ChunkMap.TrackedEntity> entityMap = new Int2ObjectOpenHashMap<>(); // Folia - region threading
++    public final it.unimi.dsi.fastutil.ints.Int2ObjectMap<ChunkMap.TrackedEntity> entityMap; // LightCone - 外掛直接存取的欄位，核心使用實體上的追蹤器
+     private final Long2ByteMap chunkTypeCache = new Long2ByteOpenHashMap();
+     // Paper - rewrite chunk system
+     public int serverViewDistance;
+@@ -194,6 +194,10 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+         );
+         Path storageFolder = levelStorage.getDimensionPath(level.dimension());
+         this.level = level;
++        // LightCone start - 外掛直接存取的欄位
++        this.entityMap = lightcone.plugin.EntityViews.trackers(level);
++        this.trackerEntities = lightcone.plugin.EntityViews.tracked(level);
++        // LightCone end - 外掛直接存取的欄位
+         RegistryAccess registryAccess = level.registryAccess();
+         long levelSeed = level.getSeed();
+         // CraftBukkit start - SPIGOT-7051: It's a rigged game! Use delegate for random state creation, otherwise it is not so random.
+@@ -1016,7 +1020,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                         }
+                         // Folia end - region threading
+                         if (e.entity != player) {
+-                            e.updatePlayer(player);
++                            lightcone.plugin.PluginEntities.track(e, player, true); // LightCone - 外掛的類別要排隊執行
+                         }
+                     }
+                 }
+@@ -1036,14 +1040,19 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                     continue;
+                 }
+                 // Folia end - region threading
+-                trackedEntity.removePlayer(player);
++                lightcone.plugin.PluginEntities.track(trackedEntity, player, false); // LightCone - 外掛的類別要排隊執行
+             }
+             // Folia end - region threading
+         }
+ 
+         ChunkMap.TrackedEntity trackedEntity = entity.moonrise$getTrackedEntity(); // Folia - region threading
+         if (trackedEntity != null) {
++            // LightCone start - 外掛的類別要排隊執行
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterObject(trackedEntity.lightcone$pluginObject());
++            try {
+             trackedEntity.broadcastRemoved();
++            } finally { lightcone.plugin.PluginCalls.exit(queued); }
++            // LightCone end - 外掛的類別要排隊執行
+         }
+         // Paper start - optimise entity tracker
+         ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerEntity)entity).moonrise$setTrackedEntity(null);
+@@ -1088,17 +1097,12 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+     // Paper end - rewrite chunk system
+     // Paper start - optimise entity tracker
+     private static final Entity[] EMPTY_ENTITY_ARRAY = new Entity[0];
++    private ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.world.entity.Entity> trackerEntities; // LightCone - 外掛直接存取的欄位，核心使用各區域的清單
+     // Folia - region threading - move to regionized world data
+     // Folia - region threading - move to regionized world data
+ 
+     private void checkIteratingTrackerEntities() {
+-        final io.papermc.paper.threadedregions.RegionizedWorldData worldData = this.level.getCurrentWorldData(); // Folia - region threading
+-        if (!worldData.iteratingTrackerEntities) { // Folia - region threading
+-            return;
+-        }
+-
+-        worldData.trackerEntities = worldData.trackerEntities.copy(); // Folia - region threading
+-        worldData.iteratingTrackerEntities = false; // Folia - region threading
++        this.level.getCurrentWorldData().lightcone$modifyTrackerEntities(); // Folia - region threading // LightCone - 換掉實體時也要用
+     }
+ 
+     private void newTrackerTick() {
+@@ -1122,6 +1126,11 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                 if (tracker == null) {
+                     continue;
+                 }
++                // LightCone start - 外掛的類別要排隊執行
++                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterObject(tracker.lightcone$pluginObject());
++                try {
++                if (queued != null && entity.moonrise$getTrackedEntity() != tracker) continue; // 等待期間換掉了
++                // LightCone end - 外掛的類別要排隊執行
+                 if (lightcone.plugin.RegionAccess.hasLeft(worldData, entity) || lightconePass != null && lightconePass.hasLeft(entity, worldData.trackerEntities)) continue; // LightCone - 外掛在前面的事件裡把它移到別的區域
+                 if (lightconePass == null || !lightconePass.update(i, tracker)) // LightCone - 平行計算實體追蹤
+                 ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$tick(nearbyPlayers.getChunk(entity.chunkPosition())); // Folia - region threading
+@@ -1131,6 +1140,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                     if (lightconePass != null) lightconePass.beforeSendChanges(entity); // LightCone - 平行計算實體追蹤
+                     tracker.serverEntity.sendChanges();
+                 }
++                } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 外掛的類別要排隊執行
+             }
+         } finally {
+             worldData.iteratingTrackerEntities = false; // Folia - region threading
+@@ -1305,7 +1315,18 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+ 
+         // LightCone start - 平行計算實體追蹤
+         /** 外掛自訂的實體或追蹤器可能覆寫可見性判斷，不能在平行階段呼叫。 */
+-        private final boolean lightcone$ownClass;
++        private boolean lightcone$ownClass() {
++            return this.lightcone$pluginObject().getClass().getClassLoader() == ChunkMap.class.getClassLoader();
++        }
++
++        /** 外掛可能直接換掉實體，或逐欄位複製出子類別，所以每次都要重新判斷。都不是外掛的類別時回傳任何一個都可以。 */
++        public final Object lightcone$pluginObject() {
++            return this.getClass() != TrackedEntity.class ? this : this.serverEntity.getClass() != ServerEntity.class ? this.serverEntity : this.entity;
++        }
++
++        public final Entity lightcone$entity() {
++            return this.entity;
++        }
+ 
+         /**
+          * 找出需要更新的玩家，順序和 {@link #moonrise$tick} 相同。平行階段呼叫，不可以寫入，也不可以呼叫會檢查執行緒的方法。
+@@ -1314,7 +1335,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+          */
+         public final ServerPlayer @Nullable [] lightcone$findChanges(final ca.spottedleaf.moonrise.common.misc.NearbyPlayers.TrackedChunk chunk) {
+             final ca.spottedleaf.moonrise.common.list.ReferenceList<ServerPlayer> players = chunk == null ? null : chunk.getPlayers(ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.VIEW_DISTANCE);
+-            if (!this.lightcone$ownClass) {
++            if (!this.lightcone$ownClass()) {
+                 return lightcone.tracker.TrackerPass.PLUGIN_CLASS;
+             }
+             if (players == null) {
+@@ -1449,7 +1470,6 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             this.entity = entity;
+             this.range = range;
+             this.lastSectionPos = SectionPos.of(entity);
+-            this.lightcone$ownClass = this.getClass() == TrackedEntity.class && entity.getClass().getClassLoader() == ChunkMap.class.getClassLoader(); // LightCone - 平行計算實體追蹤
+         }
+ 
+         @Override
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 5df624c6db64ac6ab2fff9a8aec0a0b33e7ca6f7..24cc2e678507a104b04cbeacb83d966ae7516a29 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -197,7 +197,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     private final ServerChunkCache chunkSource;
+     private final MinecraftServer server;
+     public final io.papermc.paper.world.saveddata.PaperLevelOverrides serverLevelData; // Paper - type
+-    //private final EntityTickList entityTickList = new EntityTickList(); // Folia - region threading
++    private final EntityTickList entityTickList = lightcone.plugin.EntityViews.ticking(this); // LightCone - 外掛直接存取的欄位，核心使用各區域的清單
+     private final ServerWaypointManager waypointManager;
+     private EnvironmentAttributeSystem environmentAttributes;
+     // Paper - rewrite chunk system
+@@ -1531,7 +1531,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         try {
+         // Folia end - profiler
+         if (isActive) { // Paper - EAR 2
+-        entity.tick();
++        lightcone.plugin.PluginEntities.tick(entity, false); // LightCone - 外掛的類別要排隊執行
+         if (entity.pendingMotion != null && lightcone.handoff.Transit.depart(entity)) return; // LightCone - 剩下的移動與 tick 在別的區域完成
+         // Folia start - region threading
+         if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity)) {
+@@ -1588,7 +1588,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             entity.commonTick();
+             // Paper start - EAR 2
+             if (isActive) {
+-            entity.rideTick();
++            lightcone.plugin.PluginEntities.tick(entity, true); // LightCone - 外掛的類別要排隊執行
+             // Folia start - region threading
+             if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity)) {
+                 // removed from region while ticking
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 101452c30f307958e66a17c8a9d5f082d5f81f58..41cb1281e049da82186d1c216ac815a7e577bbcf 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -757,7 +757,7 @@ public abstract class Entity
+     }
+ 
+     public void kill(final ServerLevel level) {
+-        this.remove(Entity.RemovalReason.KILLED, org.bukkit.event.entity.EntityRemoveEvent.Cause.DEATH); // CraftBukkit - add Bukkit remove cause
++        lightcone.plugin.PluginEntities.remove(this, Entity.RemovalReason.KILLED, org.bukkit.event.entity.EntityRemoveEvent.Cause.DEATH); // CraftBukkit - add Bukkit remove cause // LightCone - 外掛的類別要排隊執行
+         this.gameEvent(GameEvent.ENTITY_DIE);
+     }
+ 
+@@ -767,7 +767,7 @@ public abstract class Entity
+     }
+ 
+     public final void discard(org.bukkit.event.entity.EntityRemoveEvent.@Nullable Cause cause) {
+-        this.remove(Entity.RemovalReason.DISCARDED, cause);
++        lightcone.plugin.PluginEntities.remove(this, Entity.RemovalReason.DISCARDED, cause); // LightCone - 外掛的類別要排隊執行
+         // CraftBukkit end
+     }
+ 
+@@ -2645,13 +2645,13 @@ public abstract class Entity
+     @Deprecated
+     public final void hurt(final DamageSource source, final float damage) {
+         if (this.level instanceof ServerLevel serverLevel) {
+-            this.hurtServer(serverLevel, source, damage);
++            lightcone.plugin.PluginEntities.hurt(this, serverLevel, source, damage); // LightCone - 外掛的類別要排隊執行
+         }
+     }
+ 
+     @Deprecated
+     public final boolean hurtOrSimulate(final DamageSource source, final float damage) {
+-        return this.level instanceof ServerLevel serverLevel ? this.hurtServer(serverLevel, source, damage) : this.hurtClient(source);
++        return this.level instanceof ServerLevel serverLevel ? lightcone.plugin.PluginEntities.hurt(this, serverLevel, source, damage) : this.hurtClient(source); // LightCone - 外掛的類別要排隊執行
+     }
+ 
+     public abstract boolean hurtServer(ServerLevel level, DamageSource source, float damage);
+@@ -3483,9 +3483,14 @@ public abstract class Entity
+     }
+ 
+     public final void positionRider(final Entity passenger) {
++        // LightCone start - 外掛的類別要排隊執行
++        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterObject(this);
++        try {
++        // LightCone end - 外掛的類別要排隊執行
+         if (this.hasPassenger(passenger)) {
+             this.positionRider(passenger, Entity::setPos);
+         }
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 外掛的類別要排隊執行
+     }
+ 
+     protected void positionRider(final Entity passenger, final Entity.MoveFunction moveFunction) {
+@@ -4130,7 +4135,7 @@ public abstract class Entity
+             }
+         }
+ 
+-        if (!this.hurtServer(level, damageSource, 5.0F)) { // Paper - fix DamageSource API
++        if (!lightcone.plugin.PluginEntities.hurt(this, level, damageSource, 5.0F)) { /* LightCone - 外掛的類別要排隊執行 */ // Paper - fix DamageSource API
+             return;
+         }
+         // CraftBukkit end
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 51c0dd25357a9f2018fd0306cf0088965176ba19..b036bb6196e09a8b41ede6496386938719104554 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -3644,7 +3644,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             float postEnchantmentDamage = EnchantmentHelper.modifyDamage(serverLevel, weaponItem, target, damageSource, baseDamage);
+             Vec3 oldMovement = target.getDeltaMovement();
+             boolean affected = dealsKnockback;
+-            boolean dealtDamage = dealsDamage && target.hurtServer(serverLevel, damageSource, postEnchantmentDamage);
++            boolean dealtDamage = dealsDamage && lightcone.plugin.PluginEntities.hurt(target, serverLevel, damageSource, postEnchantmentDamage); // LightCone - 外掛的類別要排隊執行
+             affected |= dealtDamage;
+             if (dealsKnockback) {
+                 this.causeExtraKnockback(target, 0.4F, oldMovement, damageSource, postEnchantmentDamage, false);
+@@ -4111,7 +4111,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     }
+ 
+     protected void doPush(final Entity entity) {
+-        entity.push(this);
++        lightcone.plugin.PluginEntities.push(entity, this); // LightCone - 外掛的類別要排隊執行
+     }
+ 
+     protected void doAutoAttackOnTouch(final LivingEntity entity) {
+diff --git a/net/minecraft/world/entity/decoration/ArmorStand.java b/net/minecraft/world/entity/decoration/ArmorStand.java
+index 0b97f7d795f559cf0c424bd2148857c3cde645d7..ef831cd2dbb6814ef014a2c2c442789f063b1bdc 100644
+--- a/net/minecraft/world/entity/decoration/ArmorStand.java
++++ b/net/minecraft/world/entity/decoration/ArmorStand.java
+@@ -209,7 +209,7 @@ public class ArmorStand extends LivingEntity {
+         if (!this.level().paperConfig().entities.armorStands.doCollisionEntityLookups) return; // Paper - Option to prevent armor stands from doing entity lookups
+         for (Entity entity : this.level().getEntitiesOfClass(AbstractMinecart.class, this.getBoundingBox(), RIDABLE_MINECARTS)) { // Paper - optimise collisions
+             if (this.distanceToSqr(entity) <= 0.2) {
+-                entity.push(this);
++                lightcone.plugin.PluginEntities.push(entity, this); // LightCone - 外掛的類別要排隊執行
+             }
+         }
+     }
+diff --git a/net/minecraft/world/entity/monster/Ravager.java b/net/minecraft/world/entity/monster/Ravager.java
+index 4fb7d304e5f7d0bb26f2e180716ed3ad4596b285..57670a4f30c96ae7fb7e3e66b3eb7dd2a403edd5 100644
+--- a/net/minecraft/world/entity/monster/Ravager.java
++++ b/net/minecraft/world/entity/monster/Ravager.java
+@@ -219,7 +219,7 @@ public class Ravager extends Raider {
+                 this.stunnedTick = 40;
+                 this.playSound(SoundEvents.RAVAGER_STUNNED, 1.0F, 1.0F);
+                 this.level().broadcastEntityEvent(this, EntityEvent.RAVAGER_STUNNED);
+-                defender.push(this);
++                lightcone.plugin.PluginEntities.push(defender, this); // LightCone - 外掛的類別要排隊執行
+             } else {
+                 this.strongKnockback(defender);
+             }
+diff --git a/net/minecraft/world/entity/player/Player.java b/net/minecraft/world/entity/player/Player.java
+index 09fef629ff1d5e311f2d81fb25883bcfe94e2023..fbb53b56f35cacbac999d63c0878dcc3773e4c33 100644
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -968,7 +968,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+         } else {
+             ItemStack itemStack = this.getItemInHand(hand);
+             ItemStack itemStackClone = itemStack.copy();
+-            InteractionResult interact = entity.interact(this, hand, location);
++            InteractionResult interact = lightcone.plugin.PluginEntities.interact(entity, this, hand, location); // LightCone - 外掛的類別要排隊執行
+             if (interact.consumesAction()) {
+                 if (this.hasInfiniteMaterials() && itemStack == this.getItemInHand(hand) && itemStack.getCount() < itemStackClone.getCount()) {
+                     itemStack.setCount(itemStackClone.getCount());
+diff --git a/net/minecraft/world/entity/projectile/LlamaSpit.java b/net/minecraft/world/entity/projectile/LlamaSpit.java
+index 021c574ad559a4098e5cb257c95e5f90bc765b9f..1873b98f7aa3ebc3d81e0ceb5618930bf9f0925d 100644
+--- a/net/minecraft/world/entity/projectile/LlamaSpit.java
++++ b/net/minecraft/world/entity/projectile/LlamaSpit.java
+@@ -77,7 +77,7 @@ public class LlamaSpit extends Projectile {
+         if (this.getOwner() instanceof LivingEntity livingOwner) {
+             Entity target = hitResult.getEntity();
+             DamageSource damageSource = this.damageSources().spit(this, livingOwner);
+-            if (this.level() instanceof ServerLevel serverLevel && target.hurtServer(serverLevel, damageSource, 1.0F)) {
++            if (this.level() instanceof ServerLevel serverLevel && lightcone.plugin.PluginEntities.hurt(target, serverLevel, damageSource, 1.0F)) { // LightCone - 外掛的類別要排隊執行
+                 EnchantmentHelper.doPostAttackEffects(serverLevel, target, damageSource);
+             }
+         }
+diff --git a/net/minecraft/world/entity/projectile/hurtingprojectile/LargeFireball.java b/net/minecraft/world/entity/projectile/hurtingprojectile/LargeFireball.java
+index 8195ab561d12abb33f4359a68b3c1579ce284242..02362a7a6a0ada6bf1a1c9015f12cd4685a73c91 100644
+--- a/net/minecraft/world/entity/projectile/hurtingprojectile/LargeFireball.java
++++ b/net/minecraft/world/entity/projectile/hurtingprojectile/LargeFireball.java
+@@ -52,7 +52,7 @@ public class LargeFireball extends Fireball {
+             Entity var6 = hitResult.getEntity();
+             Entity owner = this.getOwner();
+             DamageSource damageSource = this.damageSources().fireball(this, owner);
+-            var6.hurtServer(serverLevel, damageSource, 6.0F);
++            lightcone.plugin.PluginEntities.hurt(var6, serverLevel, damageSource, 6.0F); // LightCone - 外掛的類別要排隊執行
+             EnchantmentHelper.doPostAttackEffects(serverLevel, var6, damageSource);
+         }
+     }
+diff --git a/net/minecraft/world/entity/projectile/hurtingprojectile/SmallFireball.java b/net/minecraft/world/entity/projectile/hurtingprojectile/SmallFireball.java
+index ea2ed37063a5f62ad2ade39e9f39f2c2ba6f1772..a3ef2fb77a900e2b5218bd6f279979b69e19a973 100644
+--- a/net/minecraft/world/entity/projectile/hurtingprojectile/SmallFireball.java
++++ b/net/minecraft/world/entity/projectile/hurtingprojectile/SmallFireball.java
+@@ -51,7 +51,7 @@ public class SmallFireball extends Fireball {
+             }
+             // CraftBukkit end
+             DamageSource damageSource = this.damageSources().fireball(this, owner);
+-            if (!var7.hurtServer(serverLevel, damageSource, 5.0F)) {
++            if (!lightcone.plugin.PluginEntities.hurt(var7, serverLevel, damageSource, 5.0F)) { // LightCone - 外掛的類別要排隊執行
+                 var7.setRemainingFireTicks(remainingFireTicks);
+             } else {
+                 EnchantmentHelper.doPostAttackEffects(serverLevel, var7, damageSource);
+diff --git a/net/minecraft/world/entity/projectile/hurtingprojectile/WitherSkull.java b/net/minecraft/world/entity/projectile/hurtingprojectile/WitherSkull.java
+index 2ca5fefa798af814e7e3d59def71df921b2afd54..d3d0021288dd7b11d1a45ffae1bde1ebcb03b62e 100644
+--- a/net/minecraft/world/entity/projectile/hurtingprojectile/WitherSkull.java
++++ b/net/minecraft/world/entity/projectile/hurtingprojectile/WitherSkull.java
+@@ -63,7 +63,7 @@ public class WitherSkull extends AbstractHurtingProjectile {
+             boolean wasHurt;
+             if (this.getOwner() instanceof LivingEntity livingOwner) {
+                 DamageSource damageSource = this.damageSources().witherSkull(this, livingOwner);
+-                wasHurt = var8.hurtServer(serverLevel, damageSource, 8.0F);
++                wasHurt = lightcone.plugin.PluginEntities.hurt(var8, serverLevel, damageSource, 8.0F); // LightCone - 外掛的類別要排隊執行
+                 if (wasHurt) {
+                     if (var8.isAlive()) {
+                         EnchantmentHelper.doPostAttackEffects(serverLevel, var8, damageSource);
+@@ -72,7 +72,7 @@ public class WitherSkull extends AbstractHurtingProjectile {
+                     }
+                 }
+             } else {
+-                wasHurt = var8.hurtServer(serverLevel, this.damageSources().magic().eventEntityDamager(this), 5.0F); // Paper - Fire EntityDamageByEntityEvent for unowned wither skulls // Paper - fix DamageSource API
++                wasHurt = lightcone.plugin.PluginEntities.hurt(var8, serverLevel, this.damageSources().magic().eventEntityDamager(this), 5.0F); /* LightCone - 外掛的類別要排隊執行 */ // Paper - Fire EntityDamageByEntityEvent for unowned wither skulls // Paper - fix DamageSource API
+             }
+ 
+             if (wasHurt && var8 instanceof LivingEntity livingEntity) {
+diff --git a/net/minecraft/world/entity/projectile/hurtingprojectile/windcharge/AbstractWindCharge.java b/net/minecraft/world/entity/projectile/hurtingprojectile/windcharge/AbstractWindCharge.java
+index 654fdca39db9f559ad8fdce874e9d425441b4bf1..5c9def08bda97e60b36105443423e8294a6aed97 100644
+--- a/net/minecraft/world/entity/projectile/hurtingprojectile/windcharge/AbstractWindCharge.java
++++ b/net/minecraft/world/entity/projectile/hurtingprojectile/windcharge/AbstractWindCharge.java
+@@ -81,7 +81,7 @@ public abstract class AbstractWindCharge extends AbstractHurtingProjectile imple
+             }
+ 
+             DamageSource source = this.damageSources().windCharge(this, owner);
+-            if (entity.hurtServer(serverLevel, source, 1.0F) && entity instanceof LivingEntity mob) {
++            if (lightcone.plugin.PluginEntities.hurt(entity, serverLevel, source, 1.0F) /* LightCone - 外掛的類別要排隊執行 */ && entity instanceof LivingEntity mob) {
+                 EnchantmentHelper.doPostAttackEffects(serverLevel, mob, source);
+             }
+ 
+diff --git a/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java b/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
+index eacf2358d0eeb9a4b07181bb01e78e781c2d069d..3248471d5dca5d46a24b1cc3a2507db09f120131 100644
+--- a/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
++++ b/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
+@@ -571,7 +571,7 @@ public class NewMinecartBehavior extends MinecartBehavior {
+                             }
+                         }
+                         // CraftBukkit end
+-                        entity.push(this.minecart);
++                        lightcone.plugin.PluginEntities.push(entity, this.minecart); // LightCone - 外掛的類別要排隊執行
+                         pushed = true;
+                     }
+                 }
+@@ -588,7 +588,7 @@ public class NewMinecartBehavior extends MinecartBehavior {
+                         continue;
+                     }
+                     // CraftBukkit end
+-                    entity.push(this.minecart);
++                    lightcone.plugin.PluginEntities.push(entity, this.minecart); // LightCone - 外掛的類別要排隊執行
+                     pushed = true;
+                 }
+             }
+diff --git a/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java b/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
+index eece08119c52628d0918d90b595276210062b5ed..876c85d004f83b9dbf1e6dc5a8986b5ebfc218e6 100644
+--- a/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
++++ b/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
+@@ -383,7 +383,7 @@ public class OldMinecartBehavior extends MinecartBehavior {
+                             if (!collisionEvent.callEvent()) continue;
+                         }
+                         // CraftBukkit end
+-                        entity.push(this.minecart);
++                        lightcone.plugin.PluginEntities.push(entity, this.minecart); // LightCone - 外掛的類別要排隊執行
+                     }
+                 }
+             }
+@@ -396,7 +396,7 @@ public class OldMinecartBehavior extends MinecartBehavior {
+                     );
+                     if (!collisionEvent.callEvent()) continue;
+                     // CraftBukkit end
+-                    entity.push(this.minecart);
++                    lightcone.plugin.PluginEntities.push(entity, this.minecart); // LightCone - 外掛的類別要排隊執行
+                 }
+             }
+         }
+diff --git a/net/minecraft/world/level/ServerExplosion.java b/net/minecraft/world/level/ServerExplosion.java
+index fdac3d94073c35030438e5bbf0ef6cf35c0815d0..7f6fc13993affa807a69c24ace889007d1606549 100644
+--- a/net/minecraft/world/level/ServerExplosion.java
++++ b/net/minecraft/world/level/ServerExplosion.java
+@@ -519,7 +519,7 @@ public class ServerExplosion implements Explosion {
+                                     }
+                                 }
+                             } else {
+-                                entity.hurtServer(this.level, this.damageSource, this.damageCalculator.getEntityDamageAmount(this, entity, exposure));
++                                lightcone.plugin.PluginEntities.hurt(entity, this.level, /* LightCone - 外掛的類別要排隊執行 */ this.damageSource, this.damageCalculator.getEntityDamageAmount(this, entity, exposure));
+                             }
+ 
+                             if (entity.lastDamageCancelled) { // SPIGOT-5339, SPIGOT-6252, SPIGOT-6777: Skip entity if damage event was cancelled
+diff --git a/net/minecraft/world/level/entity/EntityTickList.java b/net/minecraft/world/level/entity/EntityTickList.java
+index a30409eddfaded878a3ac54bb526fd2e4b887c57..f32aea910ffba0f1812a6051744caf733bf2e5c3 100644
+--- a/net/minecraft/world/level/entity/EntityTickList.java
++++ b/net/minecraft/world/level/entity/EntityTickList.java
+@@ -9,7 +9,17 @@ import net.minecraft.world.entity.Entity;
+ import org.jspecify.annotations.Nullable;
+ 
+ public class EntityTickList {
+-    private final ca.spottedleaf.moonrise.common.list.IteratorSafeOrderedReferenceSet<net.minecraft.world.entity.Entity> entities = new ca.spottedleaf.moonrise.common.list.IteratorSafeOrderedReferenceSet<>(); // Paper - rewrite chunk system
++    private final ca.spottedleaf.moonrise.common.list.IteratorSafeOrderedReferenceSet<net.minecraft.world.entity.Entity> entities; // Paper - rewrite chunk system // LightCone - 外掛直接存取的欄位
++
++    // LightCone start - 外掛直接存取的欄位
++    public EntityTickList() {
++        this(new ca.spottedleaf.moonrise.common.list.IteratorSafeOrderedReferenceSet<>());
++    }
++
++    public EntityTickList(final ca.spottedleaf.moonrise.common.list.IteratorSafeOrderedReferenceSet<Entity> entities) {
++        this.entities = entities;
++    }
++    // LightCone end - 外掛直接存取的欄位
+ 
+     private void ensureActiveIsNotIterated() {
+         // Paper - rewrite chunk system

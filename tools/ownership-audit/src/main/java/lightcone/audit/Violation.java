@@ -12,8 +12,9 @@ final class Violation {
     static final int PHASE = 8;
     static final int HALFWAY = 16;
     static final int READ = 32;
+    static final int NOTIFYING = 64;
 
-    private static final String[] NAMES = {"沒有擁有權", "區域正由別的執行緒執行", "同時寫入", "平行階段寫入", "對方停在操作中途", "沒有擁有權的讀取"};
+    private static final String[] NAMES = {"沒有擁有權", "區域正由別的執行緒執行", "同時寫入", "平行階段寫入", "對方停在操作中途", "沒有擁有權的讀取", "對方停在通知外掛之前"};
 
     private Violation() {}
 

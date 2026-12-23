@@ -4,6 +4,9 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManage
 import ca.spottedleaf.moonrise.patches.chunk_system.ticket.ChunkSystemTicketType;
 import io.papermc.paper.threadedregions.RegionizedWorldData;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import lightcone.command.Functions;
+import lightcone.plugin.RegionAccess;
 import net.minecraft.network.Connection;
 import net.minecraft.network.PacketProcessor;
 import net.minecraft.server.level.ServerPlayer;
@@ -58,8 +61,10 @@ public final class EndCredits {
                 continue;
             }
             final PacketProcessor packets = player.getBukkitEntity().packetProcessor;
-            while (player.lightcone$creditsPos != null && data.hasConnection(connection) && packets.executeSinglePacket()) {
-                // 離開片尾後，剩下的封包由新的區域處理
+            final BooleanSupplier owned = () -> player.lightcone$creditsPos != null && data.hasConnection(connection);
+            while (owned.getAsBoolean() && packets.executeSinglePacket(owned)) {
+                Functions.runDeferred();
+                RegionAccess.safepoint(); // 離開片尾後，剩下的封包由新的區域處理
             }
         }
     }

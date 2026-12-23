@@ -1,0 +1,1209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:49:11 +0800
+Subject: [PATCH] Run plugins without region threading support in a queue
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+沒有標示支援區域執行緒的外掛改成排隊執行：同一時間只有一段這類外掛的程式碼在執行，碰到別的區域時先讓其他區域停在安全的位置，再換過去執行，做完換回來。
+
+- 事件處理函式、排程、指令與非同步工作的回呼都排隊；同步傳送、同步載入區塊與跨區修改可以使用。
+- 玩家與背包的 API 會先取得玩家所在的區域；只送封包的方法不必。
+- 呼叫 respawn() 返回時已經重生；詢問伺服器品牌時得到的答案和排隊執行的行為一致。
+
+plugins.allow-unsupported 設為 false 時關閉，這類外掛和原本一樣不能載入。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java b/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
+index 7ef63a5e84f0ca9df7b80c68918e6043915c9d0d..0d479ae65487b746a5862b97ac206660e0ce7773 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
+@@ -56,6 +56,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final BlockPos pos, final String reason) {
+         if (!isTickThreadFor(world, pos)) {
++            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, pos.getX() >> 4, pos.getZ() >> 4)) return; // LightCone - 排隊執行的外掛
+             final String ex = "Thread failed main thread check: " +
+                                reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", block_pos=" + pos;
+             throw lightcone.region.NotOwnedException.report(reason, ex); // LightCone - 擁有權例外不可以刪除實體
+@@ -64,6 +65,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final BlockPos pos, final int blockRadius, final String reason) {
+         if (!isTickThreadFor(world, pos, blockRadius)) {
++            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, (pos.getX() - blockRadius) >> 4, (pos.getZ() - blockRadius) >> 4, (pos.getX() + blockRadius) >> 4, (pos.getZ() + blockRadius) >> 4)) return; // LightCone - 排隊執行的外掛
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", block_pos=" + pos + ", block_radius=" + blockRadius;
+             throw lightcone.region.NotOwnedException.report(reason, ex); // LightCone - 擁有權例外不可以刪除實體
+@@ -72,6 +74,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final ChunkPos pos, final String reason) {
+         if (!isTickThreadFor(world, pos)) {
++            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, pos.x(), pos.z())) return; // LightCone - 排隊執行的外掛
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", chunk_pos=" + pos;
+             throw lightcone.region.NotOwnedException.report(reason, ex); // LightCone - 擁有權例外不可以刪除實體
+@@ -80,6 +83,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final int chunkX, final int chunkZ, final String reason) {
+         if (!isTickThreadFor(world, chunkX, chunkZ)) {
++            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, chunkX, chunkZ)) return; // LightCone - 排隊執行的外掛
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", chunk_pos=" + new ChunkPos(chunkX, chunkZ);
+             throw lightcone.region.NotOwnedException.report(reason, ex); // LightCone - 擁有權例外不可以刪除實體
+@@ -88,6 +92,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Entity entity, final String reason) {
+         if (!isTickThreadFor(entity)) {
++            if (lightcone.plugin.RegionAccess.claim(entity)) return; // LightCone - 排隊執行的外掛
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", entity=" + EntityUtil.dumpEntity(entity);
+             throw lightcone.region.NotOwnedException.report(reason, ex); // LightCone - 擁有權例外不可以刪除實體
+@@ -96,6 +101,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final AABB aabb, final String reason) {
+         if (!isTickThreadFor(world, aabb)) {
++            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, CoordinateUtils.getChunkCoordinate(aabb.minX), CoordinateUtils.getChunkCoordinate(aabb.minZ), CoordinateUtils.getChunkCoordinate(aabb.maxX), CoordinateUtils.getChunkCoordinate(aabb.maxZ))) return; // LightCone - 排隊執行的外掛
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", aabb=" + aabb;
+             throw lightcone.region.NotOwnedException.report(reason, ex); // LightCone - 擁有權例外不可以刪除實體
+@@ -104,12 +110,15 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final double blockX, final double blockZ, final String reason) {
+         if (!isTickThreadFor(world, blockX, blockZ)) {
++            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, CoordinateUtils.getChunkCoordinate(blockX), CoordinateUtils.getChunkCoordinate(blockZ))) return; // LightCone - 排隊執行的外掛
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", block_pos=" + new Vec3(blockX, 0.0, blockZ);
+             throw lightcone.region.NotOwnedException.report(reason, ex); // LightCone - 擁有權例外不可以刪除實體
+         }
+     }
+ 
++    public final lightcone.plugin.PluginContext lightcone$plugins = new lightcone.plugin.PluginContext(); // LightCone - 排隊執行的外掛
++
+     public final int id; /* We don't override getId as the spec requires that it be unique (with respect to all other threads) */
+ 
+     private static final AtomicInteger ID_GENERATOR = new AtomicInteger();
+@@ -167,9 +176,10 @@ public class TickThread extends Thread {
+         final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region =
+             TickRegionScheduler.getCurrentRegion();
+         if (region == null) {
+-            return isShutdownThread();
++            return isShutdownThread() && !lightcone.plugin.PluginContext.inPluginCode(); // LightCone - 排隊執行的外掛
+         }
+-        return ((net.minecraft.server.level.ServerLevel)world).regioniser.getRegionAtUnsynchronised(chunkX, chunkZ) == region;
++        if (((net.minecraft.server.level.ServerLevel)world).regioniser.getRegionAtUnsynchronised(chunkX, chunkZ) == region) return lightcone.plugin.RegionAccess.confirm(region); // LightCone - 排隊執行的外掛
++        return lightcone.plugin.RegionAccess.returnHome() && isTickThreadFor(world, chunkX, chunkZ); // LightCone - 排隊執行的外掛
+     }
+ 
+     public static boolean isTickThreadFor(final Level world, final AABB aabb) {
+@@ -205,7 +215,7 @@ public class TickThread extends Thread {
+         final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region =
+             TickRegionScheduler.getCurrentRegion();
+         if (region == null) {
+-            return isShutdownThread();
++            return isShutdownThread() && !lightcone.plugin.PluginContext.inPluginCode(); // LightCone - 排隊執行的外掛
+         }
+ 
+         final int shift = ((net.minecraft.server.level.ServerLevel)world).regioniser.sectionChunkShift;
+@@ -220,12 +230,13 @@ public class TickThread extends Thread {
+                 final int lowerLeftCX = secX << shift;
+                 final int lowerLeftCZ = secZ << shift;
+                 if (((net.minecraft.server.level.ServerLevel)world).regioniser.getRegionAtUnsynchronised(lowerLeftCX, lowerLeftCZ) != region) {
++                    if (lightcone.plugin.RegionAccess.returnHome()) return isTickThreadFor(world, fromChunkX, fromChunkZ, toChunkX, toChunkZ); // LightCone - 排隊執行的外掛
+                     return false;
+                 }
+             }
+         }
+ 
+-        return true;
++        return lightcone.plugin.RegionAccess.confirm(region); // LightCone - 排隊執行的外掛
+     }
+ 
+     public static boolean isTickThreadFor(final Level world, final int chunkX, final int chunkZ, final int radius) {
+@@ -258,7 +269,7 @@ public class TickThread extends Thread {
+                     return false;
+                 }
+             }
+-            if (isShutdownThread()) {
++            if (isShutdownThread() && !lightcone.plugin.PluginContext.inPluginCode()) { // LightCone - 排隊執行的外掛
+                 return true;
+             }
+             if (entity instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
+@@ -273,6 +284,10 @@ public class TickThread extends Thread {
+             return entity.hasNullCallback() && !entity.isRemoved();
+         }
+ 
++        return lightcone$ownsEntity(entity, region) || lightcone.plugin.RegionAccess.returnHome() && isTickThreadFor(entity); // LightCone - 排隊執行的外掛
++    }
++
++    private static boolean lightcone$ownsEntity(final Entity entity, final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region) { // LightCone - 排隊執行的外掛
+         final Level world = entity.level();
+         if (world != region.regioniser.world) {
+             // world mismatch
+@@ -283,7 +298,7 @@ public class TickThread extends Thread {
+ 
+         // pass through the check if the entity is removed and we own its chunk
+         if (worldData.hasEntity(entity)) {
+-            return true;
++            return lightcone.plugin.RegionAccess.confirm(region); // LightCone - 排隊執行的外掛
+         }
+         // LightCone start - 正在跨過區域邊界的實體，只有處理它的區域能存取
+         final lightcone.handoff.Transit handoff = entity.handoff;
+@@ -294,7 +309,7 @@ public class TickThread extends Thread {
+         
+         if (entity instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
+             net.minecraft.server.network.ServerGamePacketListenerImpl conn = serverPlayer.connection;
+-            return conn != null && worldData.hasConnection(conn.connection);
++            return conn != null && worldData.hasConnection(conn.connection) && lightcone.plugin.RegionAccess.confirm(region); // LightCone - 排隊執行的外掛
+         } else {
+             return ((entity.hasNullCallback() || entity.isRemoved())) && isTickThreadFor((net.minecraft.server.level.ServerLevel)world, entity.chunkPosition());
+         }
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+index 88cba884c8b28dcd02667a70d1529b15ccbbe547..9e8e220964803b6dd0abfa7088e7f47393d06a5e 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -62,6 +62,7 @@ public record ServerBuildInfoImpl(
+ 
+     @Override
+     public boolean isBrandCompatible(final @NotNull Key brandId) {
++        if (lightcone.plugin.PluginTiers.isQueuedCaller()) return brandId.equals(Key.key("papermc", "paper")); // LightCone - 排隊的外掛看到的行為和單一主執行緒相同
+         return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+     }
+ 
+diff --git a/src/main/java/io/papermc/paper/command/brigadier/bukkit/BukkitCommandNode.java b/src/main/java/io/papermc/paper/command/brigadier/bukkit/BukkitCommandNode.java
+index 5c52b1563d20d7e977a5bb958c18b19dec5c365a..c014208e3f5c8eba82ee54351520eb7d8b4ca539 100644
+--- a/src/main/java/io/papermc/paper/command/brigadier/bukkit/BukkitCommandNode.java
++++ b/src/main/java/io/papermc/paper/command/brigadier/bukkit/BukkitCommandNode.java
+@@ -80,7 +80,10 @@ public class BukkitCommandNode extends LiteralCommandNode<CommandSourceStack> {
+             String[] args = org.apache.commons.lang3.StringUtils.split(content, ' '); // fix adjacent spaces (from console/plugins) causing empty array elements
+ 
+             // Note: we don't return the result of target.execute as thats success / failure, we return handled (true) or not handled (false)
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterCommand(this.command); // LightCone - 排隊執行的外掛
++            try { // LightCone - 排隊執行的外掛
+             this.command.execute(sender, this.literal, Arrays.copyOfRange(args, 1, args.length));
++            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+ 
+             // return true as command was handled
+             return 1;
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+index 184dcddc775e9991397ceeca9f094807aa74d7a5..b5682f1905ac7a80ab72d7dbedd12a4701c930af 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+@@ -44,11 +44,16 @@ class PaperEventManager {
+         RegisteredListener[] listeners = handlers.getRegisteredListeners();
+         if (listeners.length != 0) lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 平行計算實體追蹤
+ 
++        // LightCone start - 排隊執行的外掛
++        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterEvent(event, listeners);
++        try {
++        // LightCone end - 排隊執行的外掛
+         for (RegisteredListener registration : listeners) {
+             if (!registration.getPlugin().isEnabled()) {
+                 continue;
+             }
+ 
++            final lightcone.plugin.PluginCalls.Scope listenerScope = lightcone.plugin.PluginCalls.enterListener(queued, registration); // LightCone - 排隊執行的外掛
+             try {
+                 registration.callEvent(event);
+             } catch (AuthorNagException ex) {
+@@ -70,8 +75,9 @@ class PaperEventManager {
+                 if (!(event instanceof ServerExceptionEvent)) { // We don't want to cause an endless event loop
+                     this.callEvent(new ServerExceptionEvent(new ServerEventException(msg, ex, registration.getPlugin(), registration.getListener(), event)));
+                 }
+-            }
++            } finally { lightcone.plugin.PluginCalls.exit(listenerScope); } // LightCone - 排隊執行的外掛
+         }
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     public void registerEvents(@NotNull Listener listener, @NotNull Plugin plugin) {
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+index 455e8c24d98fcd0ae0a349737a0e709a05ed9170..a6ad961f74dafd77f4c90db04b8589e69acbbc55 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+@@ -197,6 +197,7 @@ class PaperPluginInstanceManager {
+                 }
+             } // Paper
+ 
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛
+             try {
+                 jPlugin.setEnabled(true);
+             } catch (Throwable ex) {
+@@ -205,7 +206,7 @@ class PaperPluginInstanceManager {
+                 this.server.getPluginManager().disablePlugin(jPlugin);
+                 return;
+                 // Paper end
+-            }
++            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+ 
+             // Perhaps abort here, rather than continue going, but as it stands,
+             // an abort is not possible the way it's currently written
+@@ -232,11 +233,12 @@ class PaperPluginInstanceManager {
+             plugin.getLogger().info("Disabling %s".formatted(pluginName));
+ 
+             this.server.getPluginManager().callEvent(new PluginDisableEvent(plugin));
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛
+             try {
+                 javaPlugin.setEnabled(false);
+             } catch (Throwable ex) {
+                 this.server.getLogger().log(Level.SEVERE, "Error occurred while disabling " + pluginName, ex);
+-            }
++            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+ 
+             // Flush async appender before unloading, avoids issues when a log message with class context
+             // tries to print after its source has unloaded (i.e., Guice enhanced errors)
+@@ -260,6 +262,16 @@ class PaperPluginInstanceManager {
+         }
+ 
+         // Folia - region threading
++        // LightCone start - 恢復同步排程器
++        if (lightcone.plugin.PluginTiers.isQueued(plugin)) {
++            try {
++                this.server.getScheduler().cancelTasks(plugin);
++            } catch (Throwable ex) {
++                this.handlePluginException("Error occurred (in the plugin loader) while cancelling tasks for "
++                    + pluginName + " (Is it up to date?)", ex, plugin);
++            }
++        }
++        // LightCone end - 恢復同步排程器
+ 
+         // Paper start - Folia schedulers
+         try {
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/type/paper/PaperPluginProviderFactory.java b/src/main/java/io/papermc/paper/plugin/provider/type/paper/PaperPluginProviderFactory.java
+index 6369b13e1fcdbdb25dd9d6e4d3bffdedbee4f739..9abb0cb08e0557da8d44b2ff6884f7ce79969dbf 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/type/paper/PaperPluginProviderFactory.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/type/paper/PaperPluginProviderFactory.java
+@@ -25,7 +25,7 @@ class PaperPluginProviderFactory implements PluginTypeFactory<PaperPluginParent,
+     @Override
+     public PaperPluginParent build(JarFile file, PaperPluginMeta configuration, Path source) {
+         // Folia start - block plugins not marked as supported
+-        if (!configuration.isFoliaSupported()) {
++        if (!lightcone.plugin.PluginTiers.admit(configuration)) { // LightCone - 外掛分級
+             throw new RuntimeException("Could not load plugin '" + configuration.getDisplayName() + "' as it is not marked as supporting Folia!");
+         }
+         // Folia end - block plugins not marked as supported
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
+index 6ef0042a355c65262bdb89dcf151bd644653216d..75223cc3f4661dc991f86be76ac9f5d29625c9bf 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/type/spigot/SpigotPluginProviderFactory.java
+@@ -27,7 +27,7 @@ class SpigotPluginProviderFactory implements PluginTypeFactory<SpigotPluginProvi
+     @Override
+     public SpigotPluginProvider build(JarFile file, PluginDescriptionFile configuration, Path source) throws InvalidDescriptionException {
+         // Folia start - block plugins not marked as supported
+-        if (!configuration.isFoliaSupported()) {
++        if (!lightcone.plugin.PluginTiers.admit(configuration)) { // LightCone - 外掛分級
+             throw new RuntimeException("Could not load plugin '" + configuration.getDisplayName() + "' as it is not marked as supporting Folia!");
+         }
+         // Folia end - block plugins not marked as supported
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+index 45cf8599aa5d5c7f1b44702da26fa9869e952eec..6b0bafd6a14d3c2f0c40e680e6e84e9235592c67 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+@@ -28,11 +28,12 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+                 // don't execute if the plugin is disabled
+                 return;
+             }
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛
+             try {
+                 runnable.run();
+             } catch (final Throwable throwable) {
+                 plugin.getLogger().log(Level.WARNING, "Entity task for " + plugin.getDescription().getFullName() + " generated an exception", throwable);
+-            }
++            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+         };
+     }
+ 
+@@ -162,6 +163,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+ 
+             final boolean retired = entity.isRemoved();
+ 
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.plugin); // LightCone - 排隊執行的外掛
+             try {
+                 if (!retired) {
+                     this.run.accept(this);
+@@ -173,6 +175,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+             } catch (final Throwable throwable) {
+                 this.plugin.getLogger().log(Level.WARNING, "Entity task for " + this.plugin.getDescription().getFullName() + " generated an exception", throwable);
+             } finally {
++                lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+                 boolean reschedule = false;
+                 if (!repeating && !retired) {
+                     this.setStateVolatile(STATE_FINISHED);
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
+index 922d82af5289db65f562da82eb51c0a4eb7a3107..710a11ed92b84b15f5cedb1d323017d9129f62b9 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
+@@ -174,11 +174,13 @@ public class FoliaGlobalRegionScheduler implements GlobalRegionScheduler {
+                 return;
+             }
+ 
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterExclusive(this.plugin); // LightCone - 排隊執行的外掛
+             try {
+                 this.run.accept(this);
+             } catch (final Throwable throwable) {
+                 this.plugin.getLogger().log(Level.WARNING, "Global task for " + this.plugin.getDescription().getFullName() + " generated an exception", throwable);
+             } finally {
++                lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+                 boolean reschedule = false;
+                 if (!repeating) {
+                     this.setStateVolatile(STATE_FINISHED);
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 125c177206666da38bed97b224f38d75ba3b4a0e..9ce79cb5effd2889d512009f702a6117ac798caf 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -249,7 +249,7 @@ public final class CraftServer implements Server {
+     private final String serverVersion;
+     private final String bukkitVersion = Versioning.getBukkitVersion();
+     private final Logger logger = Logger.getLogger("Minecraft");
+-    private final ServicesManager servicesManager = new SimpleServicesManager();
++    private final ServicesManager servicesManager = new lightcone.plugin.PluginServices(); // LightCone - 跨等級的服務呼叫也要排隊
+     private final CraftScheduler scheduler = new CraftScheduler();
+     private final CraftCommandMap commandMap; // Paper - Move down
+     private final SimpleHelpMap helpMap = new SimpleHelpMap(this);
+@@ -928,6 +928,13 @@ public final class CraftServer implements Server {
+                 || rawSender instanceof org.bukkit.craftbukkit.command.CraftRemoteConsoleCommandSender
+                 || rawSender instanceof io.papermc.paper.commands.FeedbackForwardingSender) {
+             io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Dispatching command async");
++        // LightCone start - 排隊執行的外掛
++        } else if (rawSender instanceof org.bukkit.craftbukkit.command.CraftBlockCommandSender block && lightcone.plugin.PluginContext.inPluginCode()) {
++            final org.bukkit.Location location = block.getBlock().getLocation();
++            ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(((CraftWorld)location.getWorld()).getHandle(), location.getBlockX() >> 4, location.getBlockZ() >> 4, "Dispatching command async");
++        } else if (rawSender instanceof org.bukkit.command.ProxiedCommandSender && lightcone.plugin.PluginContext.inPluginCode()) {
++            io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Dispatching command async");
++        // LightCone end - 排隊執行的外掛
+         } else {
+             // huh?
+             throw new UnsupportedOperationException("Dispatching command for " + rawSender);
+@@ -3004,6 +3011,7 @@ public final class CraftServer implements Server {
+ 
+     @Override
+     public int getCurrentTick() {
++        if (lightcone.plugin.PluginCalls.usesGlobalTick()) return (int)io.papermc.paper.threadedregions.RegionizedServer.lightcone$globalTick(); // LightCone - 排隊執行的外掛讀到全伺服器共用的 tick
+         return (int)io.papermc.paper.threadedregions.RegionizedServer.getCurrentTick(); // Folia - region threading
+     }
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index d7430cd471c9fa1b523ab6ad17f0012155f133ab..c5b5f99b3097c564a0199ee476858b1fed374901 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -2098,11 +2098,12 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+     @Override
+     public void getChunkAtAsync(int x, int z, boolean gen, boolean urgent, @NotNull Consumer<? super Chunk> cb) {
+         warnUnsafeChunk("getting a faraway chunk async", x, z); // Paper
++        final Consumer<Chunk> callback = lightcone.plugin.PluginCalls.callback(cb::accept); // LightCone - 排隊執行的外掛
+         ca.spottedleaf.moonrise.common.PlatformHooks.get().scheduleChunkLoad(
+             this.getHandle(), x, z, gen, ChunkStatus.FULL, true,
+             urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+             (ChunkAccess chunk) -> {
+-                cb.accept(chunk == null ? null : new CraftChunk((net.minecraft.world.level.chunk.LevelChunk)chunk));
++                callback.accept(chunk == null ? null : new CraftChunk((net.minecraft.world.level.chunk.LevelChunk)chunk));
+             }
+         );
+ 
+@@ -2112,12 +2113,11 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+     public void getChunksAtAsync(int minX, int minZ, int maxX, int maxZ, boolean urgent, Runnable cb) {
+         warnUnsafeChunk("getting a faraway chunk async", minX, minZ); // Paper
+         warnUnsafeChunk("getting a faraway chunk async", maxX, maxZ); // Paper
++        final Consumer<List<ChunkAccess>> callback = lightcone.plugin.PluginCalls.callback(ignored -> cb.run()); // LightCone - 排隊執行的外掛
+         this.getHandle().loadChunks(
+             minX, minZ, maxX, maxZ,
+             urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+-            (List<ChunkAccess> chunks) -> {
+-                cb.run();
+-            }
++            callback // LightCone - 排隊執行的外掛
+         );
+     }
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 0f29b7d857761c2dfbbccaad7b82a2ac447d2b36..ac2bcf1cd517913e313b6480b78bbc2f7983d1d4 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -228,6 +228,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+             CraftServer.excessiveVelEx = new Exception("Excessive velocity set detected: tried to set velocity of entity " + entity.getScoreboardName() + " id #" + getEntityId() + " to (" + velocity.getX() + "," + velocity.getY() + "," + velocity.getZ() + ").");
+         }
+         // Paper end
++        lightcone.plugin.RegionAccess.beforeEntity(this.entity); // LightCone - 排隊執行的外掛
+         this.entity.setDeltaMovement(CraftVector.toVec3(velocity));
+         this.entity.syncVelocity = true;
+     }
+@@ -327,7 +328,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+ 
+     protected boolean teleport0(Location location, TeleportCause cause, TeleportFlag... flags) {
+         // Folia start - region threading
+-        if (true) {
++        if (!lightcone.plugin.PluginContext.inPluginCode()) { // LightCone - 排隊執行的外掛可以同步傳送
+             throw new UnsupportedOperationException("Must use teleportAsync while in region threading");
+         }
+         // Folia end - region threading
+@@ -343,6 +344,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+             }
+         }
+ 
++        if (true) return lightcone.plugin.PluginTeleports.teleport(entity, location, cause, relativeFlags); // LightCone - 排隊執行的外掛可以同步傳送
+         return this.entity.teleport(new TeleportTransition(
+             ((CraftWorld) location.getWorld()).getHandle(),
+             CraftLocation.toVec3(location),
+@@ -492,11 +494,13 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+ 
+     @Override
+     public void lockFreezeTicks(boolean locked) {
++        lightcone.plugin.RegionAccess.beforeEntity(this.entity); // LightCone - 排隊執行的外掛
+         this.entity.freezeLocked = locked;
+     }
+ 
+     @Override
+     public void remove() {
++        lightcone.plugin.RegionAccess.beforeEntity(this.entity); // LightCone - 排隊執行的外掛
+         this.entity.pluginRemoved = true;
+         this.entity.discard(this.getHandle().generation ? null : EntityRemoveEvent.Cause.PLUGIN);
+     }
+@@ -534,6 +538,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+ 
+     @Override
+     public void setPersistent(boolean persistent) {
++        lightcone.plugin.RegionAccess.beforeEntity(this.entity); // LightCone - 排隊執行的外掛
+         this.entity.persist = persistent;
+     }
+ 
+@@ -1217,6 +1222,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         final Set<net.minecraft.world.entity.Relative> kept = lightcone.event.TravelEvents.relatives(teleportFlags); // LightCone - 傳送時保留速度
+         // Folia start - region threading
+         java.util.concurrent.CompletableFuture<Boolean> ret = new java.util.concurrent.CompletableFuture<>();
++        final java.util.function.Consumer<Boolean> complete = lightcone.plugin.PluginCalls.callback(ret::complete); // LightCone - 排隊執行的外掛
+         java.util.function.Consumer<Entity> run = (Entity nmsEntity) -> {
+             boolean success = nmsEntity.teleportAsync(
+                 ((CraftWorld)locationClone.getWorld()).getHandle(),
+@@ -1228,18 +1234,18 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+                 new lightcone.event.TravelEvents.Completion() {
+                     @Override
+                     public void accept(final Entity entityTp) {
+-                        ret.complete(Boolean.TRUE);
++                        complete.accept(Boolean.TRUE); // LightCone - 排隊執行的外掛
+                     }
+ 
+                     @Override
+                     public void failed() {
+-                        ret.complete(Boolean.FALSE);
++                        complete.accept(Boolean.FALSE); // LightCone - 排隊執行的外掛
+                     }
+                 }
+                 // LightCone end - 延後執行的傳送失敗時也要通知
+             );
+             if (!success) {
+-                ret.complete(Boolean.FALSE);
++                complete.accept(Boolean.FALSE); // LightCone - 排隊執行的外掛
+             }
+         };
+         if (org.bukkit.Bukkit.isOwnedByCurrentRegion(this)) {
+@@ -1251,7 +1257,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+             run,
+             // retired
+             (Entity nmsEntity) -> {
+-                ret.complete(Boolean.FALSE);
++                complete.accept(Boolean.FALSE); // LightCone - 排隊執行的外掛
+             },
+             1L
+         );
+@@ -1351,6 +1357,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         Preconditions.checkNotNull(location, "location cannot be null");
+         Preconditions.checkNotNull(reason, "reason cannot be null");
+         this.entity.setLevel(((CraftWorld) location.getWorld()).getHandle());
++        lightcone.plugin.RegionAccess.beforeEntity(this.entity); // LightCone - 排隊執行的外掛
+         this.entity.setPos(location.getX(), location.getY(), location.getZ());
+         this.entity.setRot(location.getYaw(), location.getPitch());
+         final boolean spawned = !this.entity.valid && this.entity.level().addFreshEntity(this.entity, reason);
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+index d475aea7acf77de30383f1438f1874c27cae26cb..c2335f365569356a2550d9601ff751f8b395ee10 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+@@ -289,9 +289,17 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public ServerPlayer getHandle() {
++        lightcone.plugin.RegionAccess.beforeEntity(this.entity); // LightCone - 排隊執行的外掛
+         return (ServerPlayer) this.entity; // Folia - region threading - no checks for players, as it's a total mess
+     }
+ 
++    // LightCone start - 只送封包或只讀連線的方法不必取得玩家所在的區域
++    @Override
++    public ServerPlayer getHandleRaw() {
++        return (ServerPlayer) this.entity;
++    }
++    // LightCone end - 只送封包或只讀連線的方法不必取得玩家所在的區域
++
+     @Override
+     public boolean equals(Object obj) {
+         // Long-term, this should just use the super equals... for now, check the UUID
+@@ -309,7 +317,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     }
+ 
+     public GameProfile getProfile() {
+-        return this.getHandle().getGameProfile();
++        return this.getHandleRaw().getGameProfile();
+     }
+ 
+     @Override
+@@ -324,7 +332,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public boolean isOp() {
+-        return this.server.getHandle().isOp(this.getHandle().nameAndId());
++        return this.server.getHandle().isOp(this.getHandleRaw().nameAndId());
+     }
+ 
+     @Override
+@@ -348,15 +356,15 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     // Paper start
+     @Override
+     public boolean isConnected() {
+-        return !this.getHandle().hasDisconnected();
++        return !this.getHandleRaw().hasDisconnected();
+     }
+     // Paper end
+ 
+     @Override
+     public SocketAddress getSocketAddress() {
+-        if (this.getHandle().connection == null) return null;
++        if (this.getHandleRaw().connection == null) return null;
+ 
+-        return this.getHandle().connection.getRemoteAddress();
++        return this.getHandleRaw().connection.getRemoteAddress();
+     }
+ 
+     @Override
+@@ -428,10 +436,10 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     public void sendRawMessage(UUID sender, String message) {
+         Preconditions.checkArgument(message != null, "message cannot be null");
+ 
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+         for (Component component : CraftChatMessage.fromString(message)) {
+-            this.getHandle().sendSystemMessage(component);
++            this.getHandleRaw().sendSystemMessage(component);
+         }
+     }
+ 
+@@ -467,16 +475,16 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     @Override
+     @Deprecated
+     public void sendActionBar(BaseComponent[] message) {
+-        if (getHandle().connection == null || message == null) return;
++        if (getHandleRaw().connection == null || message == null) return;
+         net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket packet = new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(org.bukkit.craftbukkit.util.CraftChatMessage.bungeeToVanilla(message));
+-        getHandle().connection.send(packet);
++        getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+     @Deprecated
+     public void sendActionBar(String message) {
+-        if (getHandle().connection == null || message == null || message.isEmpty()) return;
+-        getHandle().connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(CraftChatMessage.fromStringOrNull(message)));
++        if (getHandleRaw().connection == null || message == null || message.isEmpty()) return;
++        getHandleRaw().connection.send(new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(CraftChatMessage.fromStringOrNull(message)));
+     }
+ 
+     @Override
+@@ -513,13 +521,13 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public void setTitleTimes(int fadeInTicks, int stayTicks, int fadeOutTicks) {
+-        getHandle().connection.send(new ClientboundSetTitlesAnimationPacket(fadeInTicks, stayTicks, fadeOutTicks));
++        getHandleRaw().connection.send(new ClientboundSetTitlesAnimationPacket(fadeInTicks, stayTicks, fadeOutTicks));
+     }
+ 
+     @Override
+     public void setSubtitle(BaseComponent[] subtitle) {
+         final ClientboundSetSubtitleTextPacket packet = new ClientboundSetSubtitleTextPacket(org.bukkit.craftbukkit.util.CraftChatMessage.bungeeToVanilla(subtitle));
+-        getHandle().connection.send(packet);
++        getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+@@ -530,7 +538,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     @Override
+     public void showTitle(BaseComponent[] title) {
+         final ClientboundSetTitleTextPacket packet = new ClientboundSetTitleTextPacket(org.bukkit.craftbukkit.util.CraftChatMessage.bungeeToVanilla(title));
+-        getHandle().connection.send(packet);
++        getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+@@ -572,7 +580,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public void hideTitle() {
+-        getHandle().connection.send(new ClientboundClearTitlesPacket(false));
++        getHandleRaw().connection.send(new ClientboundClearTitlesPacket(false));
+     }
+     // Paper end
+ 
+@@ -684,10 +692,10 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     }
+ 
+     private void updatePlayerListHeaderFooter() {
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+         ClientboundTabListPacket packet = new ClientboundTabListPacket(io.papermc.paper.adventure.PaperAdventure.asVanillaNullToEmpty(this.playerListHeader), io.papermc.paper.adventure.PaperAdventure.asVanillaNullToEmpty(this.playerListFooter)); // Paper - adventure
+-        this.getHandle().connection.send(packet);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+@@ -822,24 +830,24 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public void playSound(Location loc, Sound sound, org.bukkit.SoundCategory category, float volume, float pitch) {
+-        this.playSound(loc, sound, category, volume, pitch, this.getHandle().getRandom().nextLong());
++        this.playSound(loc, sound, category, volume, pitch, this.getHandleRaw().getRandom().nextLong());
+     }
+ 
+     @Override
+     public void playSound(Location loc, String sound, org.bukkit.SoundCategory category, float volume, float pitch) {
+-        this.playSound(loc, sound, category, volume, pitch, this.getHandle().getRandom().nextLong());
++        this.playSound(loc, sound, category, volume, pitch, this.getHandleRaw().getRandom().nextLong());
+     }
+ 
+     @Override
+     public void playSound(Location loc, Sound sound, org.bukkit.SoundCategory category, float volume, float pitch, long seed) {
+-        if (loc == null || sound == null || category == null || this.getHandle().connection == null) return;
++        if (loc == null || sound == null || category == null || this.getHandleRaw().connection == null) return;
+ 
+         this.playSound0(loc, CraftSound.bukkitToMinecraftHolder(sound), net.minecraft.sounds.SoundSource.valueOf(category.name()), volume, pitch, seed);
+     }
+ 
+     @Override
+     public void playSound(Location loc, String sound, org.bukkit.SoundCategory category, float volume, float pitch, long seed) {
+-        if (loc == null || sound == null || category == null || this.getHandle().connection == null) return;
++        if (loc == null || sound == null || category == null || this.getHandleRaw().connection == null) return;
+ 
+         this.playSound0(loc, Holder.direct(SoundEvent.createVariableRangeEvent(Identifier.parse(sound))), net.minecraft.sounds.SoundSource.valueOf(category.name()), volume, pitch, seed);
+     }
+@@ -847,32 +855,32 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     private void playSound0(Location loc, Holder<SoundEvent> soundEffectHolder, net.minecraft.sounds.SoundSource categoryNMS, float volume, float pitch, long seed) {
+         Preconditions.checkArgument(loc != null, "Location cannot be null");
+ 
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+         ClientboundSoundPacket packet = new ClientboundSoundPacket(soundEffectHolder, categoryNMS, loc.getX(), loc.getY(), loc.getZ(), volume, pitch, seed);
+-        this.getHandle().connection.send(packet);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+     public void playSound(org.bukkit.entity.Entity entity, Sound sound, org.bukkit.SoundCategory category, float volume, float pitch) {
+-        this.playSound(entity, sound, category, volume, pitch, this.getHandle().getRandom().nextLong());
++        this.playSound(entity, sound, category, volume, pitch, this.getHandleRaw().getRandom().nextLong());
+     }
+ 
+     @Override
+     public void playSound(org.bukkit.entity.Entity entity, String sound, org.bukkit.SoundCategory category, float volume, float pitch) {
+-        this.playSound(entity, sound, category, volume, pitch, this.getHandle().getRandom().nextLong());
++        this.playSound(entity, sound, category, volume, pitch, this.getHandleRaw().getRandom().nextLong());
+     }
+ 
+     @Override
+     public void playSound(org.bukkit.entity.Entity entity, Sound sound, org.bukkit.SoundCategory category, float volume, float pitch, long seed) {
+-        if (!(entity instanceof CraftEntity) || sound == null || category == null || this.getHandle().connection == null) return;
++        if (!(entity instanceof CraftEntity) || sound == null || category == null || this.getHandleRaw().connection == null) return;
+ 
+         this.playSound0(entity, CraftSound.bukkitToMinecraftHolder(sound), net.minecraft.sounds.SoundSource.valueOf(category.name()), volume, pitch, seed);
+     }
+ 
+     @Override
+     public void playSound(org.bukkit.entity.Entity entity, String sound, org.bukkit.SoundCategory category, float volume, float pitch, long seed) {
+-        if (!(entity instanceof CraftEntity) || sound == null || category == null || this.getHandle().connection == null) return;
++        if (!(entity instanceof CraftEntity) || sound == null || category == null || this.getHandleRaw().connection == null) return;
+ 
+         this.playSound0(entity, Holder.direct(SoundEvent.createVariableRangeEvent(Identifier.parse(sound))), net.minecraft.sounds.SoundSource.valueOf(category.name()), volume, pitch, seed);
+     }
+@@ -882,32 +890,32 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+         Preconditions.checkArgument(soundEffectHolder != null, "Holder of SoundEffect cannot be null");
+         Preconditions.checkArgument(categoryNMS != null, "SoundCategory cannot be null");
+ 
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+         if (!(entity instanceof CraftEntity craftEntity)) return;
+ 
+-        ClientboundSoundEntityPacket packet = new ClientboundSoundEntityPacket(soundEffectHolder, categoryNMS, craftEntity.getHandle(), volume, pitch, seed);
+-        this.getHandle().connection.send(packet);
++        ClientboundSoundEntityPacket packet = new ClientboundSoundEntityPacket(soundEffectHolder, categoryNMS, craftEntity.getHandleRaw(), volume, pitch, seed);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+     public void stopSound(String sound, org.bukkit.SoundCategory category) {
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+-        this.getHandle().connection.send(new ClientboundStopSoundPacket(Identifier.parse(sound), category == null ? net.minecraft.sounds.SoundSource.MASTER : net.minecraft.sounds.SoundSource.valueOf(category.name())));
++        this.getHandleRaw().connection.send(new ClientboundStopSoundPacket(Identifier.parse(sound), category == null ? net.minecraft.sounds.SoundSource.MASTER : net.minecraft.sounds.SoundSource.valueOf(category.name())));
+     }
+ 
+     @Override
+     public void stopSound(org.bukkit.SoundCategory category) {
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+-        this.getHandle().connection.send(new ClientboundStopSoundPacket(null, net.minecraft.sounds.SoundSource.valueOf(category.name())));
++        this.getHandleRaw().connection.send(new ClientboundStopSoundPacket(null, net.minecraft.sounds.SoundSource.valueOf(category.name())));
+     }
+ 
+     @Override
+     public void stopAllSounds() {
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+-        this.getHandle().connection.send(new ClientboundStopSoundPacket(null, null));
++        this.getHandleRaw().connection.send(new ClientboundStopSoundPacket(null, null));
+     }
+ 
+     @Override
+@@ -947,18 +955,18 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public void sendBlockChange(Location loc, Material material, byte data) {
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+         ClientboundBlockUpdatePacket packet = new ClientboundBlockUpdatePacket(CraftLocation.toBlockPos(loc), CraftMagicNumbers.getBlock(material, data));
+-        this.getHandle().connection.send(packet);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+     public void sendBlockChange(Location loc, BlockData block) {
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+         ClientboundBlockUpdatePacket packet = new ClientboundBlockUpdatePacket(CraftLocation.toBlockPos(loc), ((CraftBlockData) block).getState());
+-        this.getHandle().connection.send(packet);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+@@ -1343,7 +1351,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     @Override
+     protected boolean teleport0(Location location, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause cause, io.papermc.paper.entity.TeleportFlag... flags) {
+         // Folia start - region threading
+-        if (true) {
++        if (!lightcone.plugin.PluginContext.inPluginCode()) { // LightCone - 排隊執行的外掛可以同步傳送
+             throw new UnsupportedOperationException("Must use teleportAsync while in region threading");
+         }
+         // Folia end - region threading
+@@ -2261,7 +2269,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     @Override
+     public void sendPluginMessage(Plugin source, String channel, byte[] message) {
+         StandardMessenger.validatePluginMessage(this.server.getMessenger(), source, channel, message);
+-        if (this.getHandle().connection == null) return;
++        if (this.getHandleRaw().connection == null) return;
+ 
+         if (this.channels().contains(channel)) {
+             Identifier id = Identifier.parse(StandardMessenger.validateAndCorrectChannel(channel));
+@@ -2271,7 +2279,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     private void sendCustomPayload(Identifier id, byte[] message) {
+         ClientboundCustomPayloadPacket packet = new ClientboundCustomPayloadPacket(new DiscardedPayload(id, message));
+-        this.getHandle().connection.send(packet);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+@@ -2712,23 +2720,23 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     @Override
+     public void sendTitle(String title, String subtitle, int fadeIn, int stay, int fadeOut) {
+         ClientboundSetTitlesAnimationPacket times = new ClientboundSetTitlesAnimationPacket(fadeIn, stay, fadeOut);
+-        this.getHandle().connection.send(times);
++        this.getHandleRaw().connection.send(times);
+ 
+         if (title != null) {
+             ClientboundSetTitleTextPacket packetTitle = new ClientboundSetTitleTextPacket(CraftChatMessage.fromString(title)[0]);
+-            this.getHandle().connection.send(packetTitle);
++            this.getHandleRaw().connection.send(packetTitle);
+         }
+ 
+         if (subtitle != null) {
+             ClientboundSetSubtitleTextPacket packetSubtitle = new ClientboundSetSubtitleTextPacket(CraftChatMessage.fromString(subtitle)[0]);
+-            this.getHandle().connection.send(packetSubtitle);
++            this.getHandleRaw().connection.send(packetSubtitle);
+         }
+     }
+ 
+     @Override
+     public void resetTitle() {
+         ClientboundClearTitlesPacket packet = new ClientboundClearTitlesPacket(true);
+-        this.getHandle().connection.send(packet);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+@@ -2743,7 +2751,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+             count,
+             ClientboundLevelParticlesPacket.RandomizationType.valueOf(randomizationType.name())
+         );
+-        this.getHandle().connection.send(packet);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+@@ -2771,8 +2779,8 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public int getPing() {
+-        if (this.getHandle().connection == null) throw new UnsupportedOperationException("Too early to call this method at this stage");
+-        return this.getHandle().connection.latency();
++        if (this.getHandleRaw().connection == null) throw new UnsupportedOperationException("Too early to call this method at this stage");
++        return this.getHandleRaw().connection.latency();
+     }
+ 
+     @Override
+@@ -2857,18 +2865,18 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public void sendMessage(net.kyori.adventure.text.Component message, net.kyori.adventure.chat.ChatType.Bound boundChatType) {
+-        if (getHandle().connection == null) return;
++        if (getHandleRaw().connection == null) return;
+ 
+         net.minecraft.network.chat.Component component = io.papermc.paper.adventure.PaperAdventure.asVanilla(message);
+-        this.getHandle().sendChatMessage(new net.minecraft.network.chat.OutgoingChatMessage.Disguised(component), this.getHandle().isTextFilteringEnabled(), this.toHandle(boundChatType));
++        this.getHandleRaw().sendChatMessage(new net.minecraft.network.chat.OutgoingChatMessage.Disguised(component), this.getHandleRaw().isTextFilteringEnabled(), this.toHandle(boundChatType));
+     }
+ 
+     @Override
+     public void sendMessage(net.kyori.adventure.chat.SignedMessage signedMessage, net.kyori.adventure.chat.ChatType.Bound boundChatType) {
+-        if (getHandle().connection == null) return;
++        if (getHandleRaw().connection == null) return;
+ 
+         if (signedMessage instanceof PlayerChatMessage.AdventureView view) {
+-            this.getHandle().sendChatMessage(net.minecraft.network.chat.OutgoingChatMessage.create(view.playerChatMessage()), this.getHandle().isTextFilteringEnabled(), this.toHandle(boundChatType));
++            this.getHandleRaw().sendChatMessage(net.minecraft.network.chat.OutgoingChatMessage.create(view.playerChatMessage()), this.getHandleRaw().isTextFilteringEnabled(), this.toHandle(boundChatType));
+             return;
+         }
+         net.kyori.adventure.text.Component message = signedMessage.unsignedContent() == null ? net.kyori.adventure.text.Component.text(signedMessage.message()) : signedMessage.unsignedContent();
+@@ -2885,19 +2893,19 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ //            net.minecraft.network.chat.FilterMask.PASS_THROUGH
+ //        );
+ //
+-//        this.getHandle().sendChatMessage(net.minecraft.network.chat.OutgoingChatMessage.create(playerChatMessage), this.getHandle().isTextFilteringEnabled(), this.toHandle(boundChatType));
++//        this.getHandleRaw().sendChatMessage(net.minecraft.network.chat.OutgoingChatMessage.create(playerChatMessage), this.getHandleRaw().isTextFilteringEnabled(), this.toHandle(boundChatType));
+     }
+ 
+     @Override
+     public void sendMessage(final net.kyori.adventure.text.Component message) {
+-        if (getHandle().connection == null) return;
+-        this.getHandle().connection.send(new net.minecraft.network.protocol.game.ClientboundSystemChatPacket(message, false));
++        if (getHandleRaw().connection == null) return;
++        this.getHandleRaw().connection.send(new net.minecraft.network.protocol.game.ClientboundSystemChatPacket(message, false));
+     }
+ 
+     @Override
+     public void sendActionBar(final net.kyori.adventure.text.Component message) {
+         final net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket packet = new net.minecraft.network.protocol.game.ClientboundSetActionBarTextPacket(io.papermc.paper.adventure.PaperAdventure.asVanillaNullToEmpty(message));
+-        this.getHandle().connection.send(packet);
++        this.getHandleRaw().connection.send(packet);
+     }
+ 
+     @Override
+@@ -2920,7 +2928,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+     }
+ 
+     private void adventure$sendPlayerListHeaderAndFooter() {
+-        final ServerGamePacketListenerImpl connection = this.getHandle().connection;
++        final ServerGamePacketListenerImpl connection = this.getHandleRaw().connection;
+         if (connection == null) return;
+         final ClientboundTabListPacket packet = new ClientboundTabListPacket(
+             io.papermc.paper.adventure.PaperAdventure.asVanillaNullToEmpty(this.playerListHeader),
+@@ -2931,7 +2939,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public void showTitle(final net.kyori.adventure.title.Title title) {
+-        final ServerGamePacketListenerImpl connection = this.getHandle().connection;
++        final ServerGamePacketListenerImpl connection = this.getHandleRaw().connection;
+         final net.kyori.adventure.title.Title.Times times = title.times();
+         if (times != null) {
+             connection.send(new ClientboundSetTitlesAnimationPacket(ticks(times.fadeIn()), ticks(times.stay()), ticks(times.fadeOut())));
+@@ -2948,13 +2956,13 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+         Preconditions.checkArgument(value != null, "value cannot be null");
+         if (part == net.kyori.adventure.title.TitlePart.TITLE) {
+             final ClientboundSetTitleTextPacket tp = new ClientboundSetTitleTextPacket(io.papermc.paper.adventure.PaperAdventure.asVanilla((net.kyori.adventure.text.Component) value));
+-            this.getHandle().connection.send(tp);
++            this.getHandleRaw().connection.send(tp);
+         } else if (part == net.kyori.adventure.title.TitlePart.SUBTITLE) {
+             final ClientboundSetSubtitleTextPacket sp = new ClientboundSetSubtitleTextPacket(io.papermc.paper.adventure.PaperAdventure.asVanilla((net.kyori.adventure.text.Component) value));
+-            this.getHandle().connection.send(sp);
++            this.getHandleRaw().connection.send(sp);
+         } else if (part == net.kyori.adventure.title.TitlePart.TIMES) {
+             final net.kyori.adventure.title.Title.Times times = (net.kyori.adventure.title.Title.Times) value;
+-            this.getHandle().connection.send(new ClientboundSetTitlesAnimationPacket(ticks(times.fadeIn()), ticks(times.stay()), ticks(times.fadeOut())));
++            this.getHandleRaw().connection.send(new ClientboundSetTitlesAnimationPacket(ticks(times.fadeIn()), ticks(times.stay()), ticks(times.fadeOut())));
+         } else {
+             throw new IllegalArgumentException("Unknown TitlePart");
+         }
+@@ -2969,7 +2977,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public void clearTitle() {
+-        this.getHandle().connection.send(new net.minecraft.network.protocol.game.ClientboundClearTitlesPacket(false));
++        this.getHandleRaw().connection.send(new net.minecraft.network.protocol.game.ClientboundClearTitlesPacket(false));
+     }
+ 
+     // resetTitle implemented above
+@@ -3006,31 +3014,31 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public void playSound(final net.kyori.adventure.sound.Sound sound) {
+-        final net.minecraft.world.phys.Vec3 pos = this.getHandle().position();
++        final net.minecraft.world.phys.Vec3 pos = this.getHandleRaw().position();
+         this.playSound(sound, pos.x, pos.y, pos.z);
+     }
+ 
+     @Override
+     public void playSound(final net.kyori.adventure.sound.Sound sound, final double x, final double y, final double z) {
+-        this.getHandle().connection.send(io.papermc.paper.adventure.PaperAdventure.asSoundPacket(sound, x, y, z, sound.seed().orElseGet(this.getHandle().getRandom()::nextLong), null));
++        this.getHandleRaw().connection.send(io.papermc.paper.adventure.PaperAdventure.asSoundPacket(sound, x, y, z, sound.seed().orElseGet(this.getHandleRaw().getRandom()::nextLong), null));
+     }
+ 
+     @Override
+     public void playSound(final net.kyori.adventure.sound.Sound sound, final net.kyori.adventure.sound.Sound.Emitter emitter) {
+         final Entity entity;
+         if (emitter == net.kyori.adventure.sound.Sound.Emitter.self()) {
+-            entity = this.getHandle();
++            entity = this.getHandleRaw();
+         } else if (emitter instanceof CraftEntity craftEntity) {
+-            entity = craftEntity.getHandle();
++            entity = craftEntity.getHandleRaw();
+         } else {
+             throw new IllegalArgumentException("Sound emitter must be an Entity or self(), but was: " + emitter);
+         }
+-        this.getHandle().connection.send(io.papermc.paper.adventure.PaperAdventure.asSoundPacket(sound, entity, sound.seed().orElseGet(this.getHandle().getRandom()::nextLong), null));
++        this.getHandleRaw().connection.send(io.papermc.paper.adventure.PaperAdventure.asSoundPacket(sound, entity, sound.seed().orElseGet(this.getHandleRaw().getRandom()::nextLong), null));
+     }
+ 
+     @Override
+     public void stopSound(final net.kyori.adventure.sound.SoundStop stop) {
+-        this.getHandle().connection.send(new ClientboundStopSoundPacket(
++        this.getHandleRaw().connection.send(new ClientboundStopSoundPacket(
+             io.papermc.paper.adventure.PaperAdventure.asVanillaNullable(stop.sound()),
+             io.papermc.paper.adventure.PaperAdventure.asVanillaNullable(stop.source())
+         ));
+@@ -3097,6 +3105,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+         @Override
+         public void respawn() {
+             if (CraftPlayer.this.getHealth() <= 0 && CraftPlayer.this.isOnline()) {
++                if (lightcone.event.RespawnEvents.now(CraftPlayer.this.getHandle(), org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.PLUGIN)) return; // LightCone - 排隊的外掛返回時已經重生
+                 CraftPlayer.this.getHandle().respawn(null, org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.PLUGIN); // Folia - region threading
+             }
+         }
+@@ -3350,7 +3359,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+ 
+     @Override
+     public PlayerGameConnection getConnection() {
+-        return this.getHandle().connection.playerGameConnection;
++        return this.getHandleRaw().connection.playerGameConnection;
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/inventory/CraftInventory.java b/src/main/java/org/bukkit/craftbukkit/inventory/CraftInventory.java
+index a65075cd9393e935819ac8f07b295017f6a708b3..0a2aa121b18551a5968fbc5f682401f604c2aba3 100644
+--- a/src/main/java/org/bukkit/craftbukkit/inventory/CraftInventory.java
++++ b/src/main/java/org/bukkit/craftbukkit/inventory/CraftInventory.java
+@@ -41,6 +41,7 @@ public class CraftInventory implements Inventory {
+     }
+ 
+     public Container getInventory() {
++        lightcone.plugin.RegionAccess.beforeInventory(this.inventory); // LightCone - 排隊執行的外掛
+         return this.inventory;
+     }
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/inventory/CraftInventoryPlayer.java b/src/main/java/org/bukkit/craftbukkit/inventory/CraftInventoryPlayer.java
+index e0fd81b297b1b9d8313edfdbc612adb85d6f5d2f..590d73195c0aa0cd0b648a4fbb2e9732ea4e6ff8 100644
+--- a/src/main/java/org/bukkit/craftbukkit/inventory/CraftInventoryPlayer.java
++++ b/src/main/java/org/bukkit/craftbukkit/inventory/CraftInventoryPlayer.java
+@@ -20,6 +20,7 @@ public class CraftInventoryPlayer extends CraftInventory implements org.bukkit.i
+ 
+     @Override
+     public Inventory getInventory() {
++        lightcone.plugin.RegionAccess.beforeInventory(this.inventory); // LightCone - 排隊執行的外掛
+         return (Inventory) this.inventory;
+     }
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java b/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
+index a0f77534d1e1da2b077d49752a759d51cce70bc1..74c2dfa9e45890a4b42727fe1c7f5566a6f1534f 100644
+--- a/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
++++ b/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
+@@ -177,6 +177,8 @@ public final class CraftMapView implements MapView {
+ 
+     public RenderData render(CraftPlayer player) {
+         lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 平行計算實體追蹤；只有外掛改過繪製器時才會走到這裡
++        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterOwners(this.renderers); // LightCone - 排隊執行的外掛
++        try { // LightCone - 排隊執行的外掛
+         synchronized (this.worldMap) { // Folia - region threading
+         boolean context = this.isContextual();
+         RenderData render = this.renderCache.get(context ? player : null);
+@@ -221,6 +223,7 @@ public final class CraftMapView implements MapView {
+ 
+         return render;
+         } // Folia - region threading
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
+index c4dcddc4db02ed3641d05fae31ead7c13205f841..e278e727d82e30b81a6220a88cd1cc4509997971 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
++++ b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
+@@ -459,7 +459,19 @@ public class CraftScheduler implements BukkitScheduler {
+         // Paper end
+         final List<CraftTask> temp = this.temp;
+         this.parsePending();
++        // LightCone start - 恢復同步排程器
++        // 同一個 tick 的同步工作共用一次獨占，避免反覆停住所有區域
++        lightcone.plugin.PluginCalls.Scope batch = null;
++        boolean entered = false;
++        try {
+         while (this.isReady(this.currentTick)) {
++            if (!entered && this.pending.peek().getPeriod() >= CraftTask.NO_REPEATING) {
++                entered = true;
++                batch = lightcone.plugin.PluginCalls.enterExclusive(this.pending.peek().getOwner());
++                this.parsePending(); // 等待期間可能有別的執行緒取消工作
++                continue;
++            }
++        // LightCone end - 恢復同步排程器
+             final CraftTask task = this.pending.remove();
+             if (task.getPeriod() < CraftTask.NO_REPEATING) {
+                 if (task.isSync()) {
+@@ -470,6 +482,7 @@ public class CraftScheduler implements BukkitScheduler {
+             }
+             if (task.isSync()) {
+                 this.currentTask = task;
++                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(task.getOwner()); // LightCone - 恢復同步排程器
+                 try {
+                     task.run();
+                 } catch (final Throwable throwable) {
+@@ -486,6 +499,7 @@ public class CraftScheduler implements BukkitScheduler {
+                         new com.destroystokyo.paper.event.server.ServerExceptionEvent(new com.destroystokyo.paper.exception.ServerSchedulerException(logMessage, throwable, task)));
+                     // Paper end
+                 } finally {
++                    lightcone.plugin.PluginCalls.exit(queued); // LightCone - 恢復同步排程器
+                     this.currentTask = null;
+                 }
+                 this.parsePending();
+@@ -503,6 +517,7 @@ public class CraftScheduler implements BukkitScheduler {
+                 this.runners.remove(task.getTaskId());
+             }
+         }
++        } finally { lightcone.plugin.PluginCalls.exit(batch); } // LightCone - 恢復同步排程器
+         this.pending.addAll(temp);
+         temp.clear();
+         //this.debugHead = this.debugHead.getNextHead(this.currentTick); // Paper
+@@ -514,7 +529,10 @@ public class CraftScheduler implements BukkitScheduler {
+     }
+ 
+     protected CraftTask handle(final CraftTask task, final long delay) { // Paper
+-        if (true) throw new UnsupportedOperationException(); // Folia - region threading
++        // LightCone start - 恢復同步排程器
++        // 只給排隊執行的外掛；編號是 -1 的內部工作（取消）沒有所屬外掛
++        if (task.getTaskId() == -1 ? !lightcone.plugin.PluginTiers.isActive() : !lightcone.plugin.PluginTiers.isQueued(task.getOwner())) throw new UnsupportedOperationException(); // Folia - region threading
++        // LightCone end - 恢復同步排程器
+         // Paper start
+         if (!this.isAsyncScheduler && !task.isSync()) {
+             this.asyncScheduler.handle(task, delay);
+diff --git a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboard.java b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboard.java
+index b959fe4311fc6cbae3dcc052ef4710f8c8aefec6..d84b4bf6839c4b4c33fb65cae334c3922a753cd2 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboard.java
++++ b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboard.java
+@@ -32,7 +32,7 @@ public final class CraftScoreboard implements org.bukkit.scoreboard.Scoreboard {
+ 
+     @Override
+     public Objective registerNewObjective(String name, Criteria criteria, net.kyori.adventure.text.Component displayName, RenderType renderType) throws IllegalArgumentException {
+-        if (true) throw new UnsupportedOperationException(); // Folia - not supported yet
++        if (!lightcone.plugin.PluginContext.inPluginCode()) throw new UnsupportedOperationException(); // Folia - not supported yet // LightCone - 只開放給排隊執行的外掛
+         if (displayName == null) {
+             displayName = net.kyori.adventure.text.Component.empty();
+         }
+@@ -178,7 +178,7 @@ public final class CraftScoreboard implements org.bukkit.scoreboard.Scoreboard {
+ 
+     @Override
+     public Team registerNewTeam(String name) {
+-        if (true) throw new UnsupportedOperationException(); // Folia - not supported yet
++        if (!lightcone.plugin.PluginContext.inPluginCode()) throw new UnsupportedOperationException(); // Folia - not supported yet // LightCone - 只開放給排隊執行的外掛
+         Preconditions.checkArgument(name != null, "Team name cannot be null");
+         Preconditions.checkArgument(name.length() <= Short.MAX_VALUE, "Team name '%s' is longer than the limit of 32767 characters (%s)", name, name.length());
+         Preconditions.checkArgument(this.getHandle().getPlayerTeam(name) == null, "Team name '%s' is already in use", name);
+@@ -206,7 +206,7 @@ public final class CraftScoreboard implements org.bukkit.scoreboard.Scoreboard {
+ 
+     @Override
+     public void clearSlot(DisplaySlot slot) {
+-        if (true) throw new UnsupportedOperationException(); // Folia - not supported yet
++        if (!lightcone.plugin.PluginContext.inPluginCode()) throw new UnsupportedOperationException(); // Folia - not supported yet // LightCone - 只開放給排隊執行的外掛
+         Preconditions.checkArgument(slot != null, "Slot cannot be null");
+         this.getHandle().setDisplayObjective(CraftScoreboardTranslations.fromBukkitSlot(slot), null);
+     }
+@@ -230,6 +230,7 @@ public final class CraftScoreboard implements org.bukkit.scoreboard.Scoreboard {
+     }
+ 
+     public Scoreboard getHandle() {
++        lightcone.plugin.RegionAccess.claimShared(); // LightCone - 每個區域都會讀取計分板，排隊執行的外掛存取時要先停住其他區域
+         return this.board;
+     }
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboardManager.java b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboardManager.java
+index ab76c7f9bb0a4980a07a4d08c0d3ecadbca9668b..2754efb156b6274df160abed54d8f0f8dfc00c64 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboardManager.java
++++ b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboardManager.java
+@@ -38,8 +38,9 @@ public final class CraftScoreboardManager implements ScoreboardManager {
+ 
+     @Override
+     public CraftScoreboard getNewScoreboard() {
+-        if (true) throw new UnsupportedOperationException(); // Folia - not supported yet
++        if (!lightcone.plugin.PluginContext.inPluginCode()) throw new UnsupportedOperationException(); // Folia - not supported yet // LightCone - 只開放給排隊執行的外掛
+         org.spigotmc.AsyncCatcher.catchOp("scoreboard creation"); // Spigot
++        lightcone.plugin.RegionAccess.claimShared(); // LightCone - 其他區域更新分數時會走訪清單
+         CraftScoreboard scoreboard = new CraftScoreboard(new ServerScoreboard(this.server));
+         if (io.papermc.paper.configuration.GlobalConfiguration.get().scoreboards.trackPluginScoreboards) {
+             scoreboard.registeredGlobally = true;
+@@ -50,6 +51,7 @@ public final class CraftScoreboardManager implements ScoreboardManager {
+ 
+     public void registerScoreboardForVanilla(CraftScoreboard scoreboard) {
+         org.spigotmc.AsyncCatcher.catchOp("scoreboard registration");
++        lightcone.plugin.RegionAccess.claimShared(); // LightCone - 其他區域更新分數時會走訪清單
+         this.scoreboards.add(scoreboard);
+     }
+ 
+@@ -59,7 +61,7 @@ public final class CraftScoreboardManager implements ScoreboardManager {
+     }
+ 
+     public void setPlayerBoard(CraftPlayer player, CraftScoreboard scoreboard) {
+-        if (true) throw new UnsupportedOperationException(); // Folia - not supported yet
++        if (!lightcone.plugin.PluginContext.inPluginCode()) throw new UnsupportedOperationException(); // Folia - not supported yet // LightCone - 只開放給排隊執行的外掛
+         net.minecraft.world.scores.Scoreboard oldBoard = this.getPlayerBoard(player).getHandle();
+         net.minecraft.world.scores.Scoreboard newBoard = scoreboard.getHandle();
+         if (oldBoard == newBoard) {
+@@ -99,7 +101,8 @@ public final class CraftScoreboardManager implements ScoreboardManager {
+     }
+ 
+     // CraftBukkit method
+-    public void forAllObjectives(ObjectiveCriteria criteria, ScoreHolder holder, Consumer<ScoreAccess> consumer) {
++    public synchronized void forAllObjectives( // LightCone - 多個區域可能同時更新分數
++        ObjectiveCriteria criteria, ScoreHolder holder, Consumer<ScoreAccess> consumer) {
+         for (CraftScoreboard scoreboard : this.scoreboards) {
+             scoreboard.getHandle().forAllObjectives(criteria, holder, consumer);
+         }
+diff --git a/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java b/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
+index 7855e3633a236c846e21a92cf3765506744197b4..8ebc0cc8781bb559fcfacf6201ff368d014e5aa2 100644
+--- a/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
++++ b/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
+@@ -378,7 +378,7 @@ public final class CraftMagicNumbers implements UnsafeValues {
+         }
+ 
+         // Folia start - block plugins not marked as supported
+-        if (!descriptionFile.isFoliaSupported()) {
++        if (!lightcone.plugin.PluginTiers.admit(descriptionFile)) { // LightCone - 外掛分級
+             throw new InvalidPluginException("Plugin " + descriptionFile.getFullName() + " is not marked as supporting regionised multithreading");
+         }
+         // Folia end - block plugins not marked as supported

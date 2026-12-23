@@ -77,7 +77,7 @@ public final class LightConeConfig {
             integer(yaml, "regions.release-delay-ticks", 60, 0, 12_000, "區塊離開範圍後，等幾個 tick 才卸下。太短會反覆分合。")
         );
         this.plugins = new Plugins(
-            bool(yaml, "plugins.allow-unsupported", true, "（plugins 底下的設定尚未生效，外掛相容層完成後才有作用。）允許載入沒有標示支援區域執行緒的外掛。這些外掛會排隊執行，同一時間只有一個在跑。"),
+            bool(yaml, "plugins.allow-unsupported", true, "允許載入沒有標示支援區域執行緒的外掛。這些外掛會排隊執行，同一時間只有一個在跑。"),
             names(yaml, "plugins.native", "確定支援區域執行緒的外掛名稱，不排隊。填錯會造成資料錯誤。"),
             names(yaml, "plugins.queued", "強制排隊的外掛名稱。標示支援卻出問題時使用。"),
             integer(yaml, "plugins.slow-warning-millis", 50, 0, 60_000, "外掛單次執行超過幾毫秒就記錄警告。0 代表不記錄。")

@@ -4,8 +4,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import lightcone.metrics.Metrics;
 import lightcone.metrics.TickMeter;
+import lightcone.plugin.GateStats;
+import lightcone.plugin.PluginCalls;
 import lightcone.world.LoadFailures;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.TextComponent;
@@ -26,7 +29,7 @@ public final class LightConeCommand extends Command {
 
     public LightConeCommand() {
         super("lightcone");
-        this.setUsage("/<command>");
+        this.setUsage("/<command> [plugins]");
         this.setDescription("顯示 LightCone 的狀態。");
         this.setPermission("lightcone.command.status");
     }
@@ -37,6 +40,11 @@ public final class LightConeCommand extends Command {
             return true;
         }
         final TextComponent.Builder text = Component.text();
+        if (args.length == 1 && args[0].equalsIgnoreCase("plugins")) {
+            plugins(text);
+            sender.sendMessage(text.build());
+            return true;
+        }
         final double[] server = Metrics.serverTps();
         line(text, "全伺服器 TPS（1、5、15 分鐘）", format(server[0]) + "、" + format(server[1]) + "、" + format(server[2]), color(server[0]));
 
@@ -59,7 +67,26 @@ public final class LightConeCommand extends Command {
 
     @Override
     public List<String> tabComplete(final CommandSender sender, final String alias, final String[] args) {
-        return List.of();
+        return args.length == 1 && "plugins".startsWith(args[0].toLowerCase(Locale.ROOT)) ? List.of("plugins") : List.of();
+    }
+
+    /** 每個排隊的外掛占用多久、讓別人等多久，用來判斷該更換或放行哪一個。 */
+    private static void plugins(final TextComponent.Builder text) {
+        final Map<String, GateStats.Snapshot> stats = PluginCalls.stats();
+        if (stats.isEmpty()) {
+            text.append(Component.text("沒有排隊執行的外掛"));
+            return;
+        }
+        stats.forEach((plugin, stat) -> line(text, plugin,
+            "呼叫 " + stat.calls() + " 次，執行 " + millis(stat.runNanos()) + "，讓別人等待 " + millis(stat.blockedNanos())
+                + "；中途獨占 " + stat.borrows() + " 次共等 " + millis(stat.borrowWaitNanos())
+                + "，預先獨占 " + stat.reserves() + " 次共等 " + millis(stat.reserveWaitNanos())
+                + "；先取得權杖 " + stat.holds() + "，跟著對象獨占 " + stat.followBorrows() + "，讓別人前進 " + stat.advances() + "，因鎖讓行 " + (stat.lockHandoffs() + stat.lockPasses()) + "，衝突 " + stat.conflicts(),
+            stat.conflicts() == 0 ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
+    }
+
+    private static String millis(final long nanos) {
+        return String.format(Locale.ROOT, "%.1f ms", nanos / 1e6);
     }
 
     private static List<PlayerTps> players() {

@@ -26,10 +26,19 @@ class TravelFlagsTest {
         }
     }
 
+    /** 座標與朝向在傳送之前就算好了；一起帶著的話，送給客戶端時會再加一次。 */
     @Test
-    void 每個方向各有自己的位元() {
-        long used = 0L;
+    void 相對的座標與朝向不算速度() {
         for (final Relative relative : Relative.values()) {
+            assertEquals(Relative.DELTA.contains(relative), TravelEvents.keepVelocity(Set.of(relative)) != 0L, relative.name());
+        }
+        assertEquals(TravelEvents.keepVelocity(Relative.DELTA), TravelEvents.keepVelocity(Relative.ALL));
+    }
+
+    @Test
+    void 每種速度各有自己的位元() {
+        long used = 0L;
+        for (final Relative relative : Relative.DELTA) {
             final long bit = TravelEvents.keepVelocity(Set.of(relative));
             assertNotEquals(0L, bit);
             assertEquals(0L, used & bit);

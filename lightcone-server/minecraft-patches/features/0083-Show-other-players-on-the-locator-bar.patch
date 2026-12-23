@@ -1,0 +1,337 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:42:27 +0800
+Subject: [PATCH] Show other players on the locator bar
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+定位列的加入、更新與移除原本都是空的，玩家看不到任何人的方向。
+
+發送者與接收者可能在不同區域，所以發送者發布不會改變的狀態，接收者只在自己的區域讀取。判斷規則、三種顯示方式與封包都和 Paper 相同，雙方都沒有改變時不檢查也不送封包。
+
+同世界跨區傳送時，移出世界的途中丟出例外也會清除「在同一個世界內移動」的標記。否則玩家之後播放終界片尾離開世界時，不會從別人的定位列移除。
+
+遊戲規則 locator_bar 設為 false 就關閉。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 051173a1585147e2bde829887ce315141839dd58..34d82879d79ef2be550788da124a3a6e7f7d4c9e 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -3102,12 +3102,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         } else if (rule == GameRules.LOCATOR_BAR) {
+             // this.getAllLevels().forEach(level -> { // Paper - per-world game rules
+                 ServerWaypointManager waypointManager = level.getWaypointManager();
+-                waypointManager.locatorBarEnabled = (Boolean) value; // Paper - optimize ServerWaypointManager with locator bar disabled
+-                if ((Boolean)value) {
+-                    level.players().forEach(waypointManager::updatePlayer);
+-                } else {
+-                    waypointManager.breakAllConnections();
+-                }
++                waypointManager.lightcone$setEnabled((Boolean) value); // LightCone - 定位列
+             // }); // Paper - per-world game rules
+         } else if (rule == GameRules.SPAWN_MONSTERS) {
+             level.setSpawnSettings(level.isSpawningMonsters()); // Paper - per-world game rules
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 5d849c4a7f9398617459912a28890afaaca33829..5df624c6db64ac6ab2fff9a8aec0a0b33e7ca6f7 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -3316,9 +3316,6 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     private final class EntityCallbacks implements LevelCallback<Entity> {
+         @Override
+         public void onCreated(final Entity entity) {
+-            if (entity instanceof WaypointTransmitter waypoint && waypoint.isTransmittingWaypoint()) {
+-                ServerLevel.this.getWaypointManager().trackWaypoint(waypoint);
+-            }
+             entity.setOldPosAndRot(); // Paper - update old pos / rot for new entities as it will default to Vec3.ZERO
+         }
+ 
+@@ -3354,16 +3351,10 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             // ServerLevel.this.getChunkSource().addEntity(entity); // Paper - ignore and warn about illegal addEntity calls instead of crashing server; moved down below valid=true
+             if (entity instanceof ServerPlayer player) {
+                 ServerLevel.this.players.add(player);
+-                if (player.isReceivingWaypoints()) {
+-                    ServerLevel.this.getWaypointManager().addPlayer(player);
+-                }
+-
+                 ServerLevel.this.updateSleepingPlayerList();
+             }
+ 
+-            if (entity instanceof WaypointTransmitter waypoint && waypoint.isTransmittingWaypoint()) {
+-                ServerLevel.this.getWaypointManager().trackWaypoint(waypoint);
+-            }
++            if (entity instanceof net.minecraft.world.entity.LivingEntity living) ServerLevel.this.getWaypointManager().lightcone$enter(living); // LightCone - 定位列
+ 
+             if (entity instanceof Mob mob) {
+                 if (false && ServerLevel.this.isUpdatingNavigations) { // Paper - Remove unnecessary onTrackingStart during navigation warning
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index eba807101eccd26e3cae8e06474587a046e53961..0eb9cd329a2fab450ebf563ab72a63204439b715 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -994,6 +994,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public volatile lightcone.region.PlayerView lightcone$view;
+     public final lightcone.region.PlayerInbox lightcone$inbox = new lightcone.region.PlayerInbox();
+     // LightCone end - 主人與擊殺者在別的區域
++    // LightCone start - 定位列
++    public final lightcone.waypoint.WaypointReceiver lightcone$waypoints = new lightcone.waypoint.WaypointReceiver(new lightcone.waypoint.Waypoints.PlayerViewer(this));
++    public boolean lightcone$movingInWorld;
++    // LightCone end - 定位列
+ 
+     public void doTick() {
+         // LightCone start - 主人與擊殺者在別的區域
+@@ -2015,7 +2019,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     protected ServerPlayer transformForAsyncTeleport(ServerLevel destination, Vec3 pos, Float yaw, Float pitch, Vec3 velocity) {
+         // must be manually removed from connections
+         this.level().getCurrentWorldData().removeConnection(this);
++        this.lightcone$movingInWorld = destination == this.level(); // LightCone - 定位列
++        try { // LightCone - 定位列
+         this.level().removePlayerImmediately(this, Entity.RemovalReason.CHANGED_DIMENSION);
++        } finally { this.lightcone$movingInWorld = false; } // LightCone - 定位列
+ 
+         this.setServerLevel(destination);
+         this.transform(pos, yaw, pitch, velocity);
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 25e07ec59573bd0b634fcd774c8d2a344ce6e088..b484b0ab46f64e49261f6cdcbbae1d87bf21df9b 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -418,6 +418,7 @@ public class ServerGamePacketListenerImpl
+         }
+         // LightCone end - 處理函式把玩家傳走後就不可以再動他
+         this.player.absSnapTo(this.firstGoodX, this.firstGoodY, this.firstGoodZ, this.player.getYRot(), this.player.getXRot());
++        lightcone.waypoint.Waypoints.tick(this.player); // LightCone - 定位列
+         this.tickCount++;
+         this.knownMovePacketCount = this.receivedMovePacketCount;
+         if (this.clientIsFloating && !this.player.isSleeping() && !this.player.isPassenger() && !this.player.isDeadOrDying()) {
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 3e1393abd402134aded57b9342ac88c426320a83..eca994248ac916f5b3343eded79172a5999f8666 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -601,7 +601,9 @@ public abstract class PlayerList {
+         lightcone$attempt(player, "leave the vehicle", player::unRide); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         player.unlinkVehicle(); // LightCone - 外掛取消下坐騎事件時，也不可以留在對方的乘客清單
+ 
++        try { // LightCone - 定位列
+         level.removePlayerImmediately(player, Entity.RemovalReason.UNLOADED_WITH_PLAYER);
++        } finally { lightcone$attempt(player, "remove the player from the locator bar", () -> lightcone.waypoint.Waypoints.disconnected(player)); } // LightCone - 定位列；移出世界失敗也不可以留在名單
+         lightcone$attempt(player, "retire the scheduler", player::retireScheduler); // Paper - Folia schedulers // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         lightcone$attempt(player, "close the packet queue", () -> player.getBukkitEntity().packetProcessor.close()); // Folia - region threading // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         lightcone$attempt(player, "clear the advancement triggers", () -> player.getAdvancements().clearTriggers()); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+diff --git a/net/minecraft/server/waypoints/ServerWaypointManager.java b/net/minecraft/server/waypoints/ServerWaypointManager.java
+index b455050c16946f54fc1d9893173777e39baf4290..42ce803cbd49940d8dc3765ae5ef216a7fe9a1ad 100644
+--- a/net/minecraft/server/waypoints/ServerWaypointManager.java
++++ b/net/minecraft/server/waypoints/ServerWaypointManager.java
+@@ -1,127 +1,79 @@
+ package net.minecraft.server.waypoints;
+ 
+-import com.google.common.collect.HashBasedTable;
+-import com.google.common.collect.ImmutableSet;
+-import com.google.common.collect.Sets;
+-import com.google.common.collect.Table;
+-import com.google.common.collect.Tables;
+-import com.google.common.collect.Sets.SetView;
+-import java.util.HashSet;
+-import java.util.Map;
+ import java.util.Set;
+-import java.util.Map.Entry;
+ import net.minecraft.server.level.ServerPlayer;
++import net.minecraft.world.entity.LivingEntity;
+ import net.minecraft.world.level.gamerules.GameRules;
+ import net.minecraft.world.waypoints.WaypointManager;
+ import net.minecraft.world.waypoints.WaypointTransmitter;
+ 
++// LightCone start - 定位列
++/** 發送者與接收者可能在不同區域，實際的判斷在 {@link lightcone.waypoint.WaypointReceiver}。 */
+ public class ServerWaypointManager implements WaypointManager<WaypointTransmitter> {
+-    private final Set<WaypointTransmitter> waypoints = new HashSet<>();
+-    private final Set<ServerPlayer> players = new HashSet<>();
+-    private final Table<ServerPlayer, WaypointTransmitter, WaypointTransmitter.Connection> connections = HashBasedTable.create();
+-    // Paper start - optimize ServerWaypointManager with locator bar disabled
+-    public boolean locatorBarEnabled; // Avoid a gamerule lookup for each player
++    private final lightcone.waypoint.WaypointBoard board;
+ 
+     public ServerWaypointManager(net.minecraft.server.level.ServerLevel serverLevel) {
+-        this.locatorBarEnabled = serverLevel.getGameRules().get(GameRules.LOCATOR_BAR);
++        this.board = new lightcone.waypoint.WaypointBoard(serverLevel.getGameRules().get(GameRules.LOCATOR_BAR));
+     }
+-    // Paper end - optimize ServerWaypointManager with locator bar disabled
++
++    public void lightcone$setEnabled(final boolean enabled) {
++        this.board.setEnabled(enabled);
++    }
++
++    /** 實體加入世界。這時還沒有標記成 {@code valid}。 */
++    public void lightcone$enter(final LivingEntity entity) {
++        if (entity instanceof ServerPlayer player && player.isReceivingWaypoints()) {
++            player.lightcone$waypoints.join(this.board);
++        }
++        if (entity.isTransmittingWaypoint()) {
++            lightcone.waypoint.Waypoints.show(this.board, entity);
++        }
++    }
++
++    // 屬性在實體加入世界之前也會改變，那時不可以加入名單，否則沒有加入世界的實體會一直留著
+ 
+     @Override
+     public void trackWaypoint(final WaypointTransmitter waypoint) {
+-        // Folia - region threading
++        if (waypoint instanceof LivingEntity entity && entity.valid && !entity.isRemoved()) {
++            lightcone.waypoint.Waypoints.show(this.board, entity);
++        }
+     }
+ 
+     @Override
+     public void updateWaypoint(final WaypointTransmitter waypoint) {
+-        if (!this.locatorBarEnabled) return; // Paper - optimize ServerWaypointManager with locator bar disabled
+-        if (this.waypoints.contains(waypoint)) {
+-            Map<ServerPlayer, WaypointTransmitter.Connection> playerConnection = Tables.transpose(this.connections).row(waypoint);
+-            SetView<ServerPlayer> potentialPlayers = Sets.difference(this.players, playerConnection.keySet());
+-
+-            for (Entry<ServerPlayer, WaypointTransmitter.Connection> waypointConnection : ImmutableSet.copyOf(playerConnection.entrySet())) {
+-                this.updateConnection(waypointConnection.getKey(), waypoint, waypointConnection.getValue());
+-            }
+-
+-            for (ServerPlayer player : potentialPlayers) {
+-                this.createConnection(player, waypoint);
+-            }
++        if (waypoint instanceof LivingEntity entity) {
++            lightcone.waypoint.Waypoints.moved(entity);
+         }
+     }
+ 
+     @Override
+     public void untrackWaypoint(final WaypointTransmitter waypoint) {
+-        this.connections.column(waypoint).forEach((player, connection) -> connection.disconnect());
+-        Tables.transpose(this.connections).row(waypoint).clear();
+-        this.waypoints.remove(waypoint);
++        if (waypoint instanceof LivingEntity entity) {
++            lightcone.waypoint.Waypoints.hide(entity);
++        }
+     }
+ 
+     public void addPlayer(final ServerPlayer player) {
+-        // Folia - region threading
++        if (player.valid && !player.isRemoved()) {
++            this.lightcone$enter(player);
++        }
+     }
+ 
+     public void updatePlayer(final ServerPlayer player) {
+-        // Folia - region threading
++        player.lightcone$waypoints.changed();
+     }
+ 
+     public void removePlayer(final ServerPlayer player) {
+-        // Folia - region threading
+-    }
+-
+-    public void breakAllConnections() {
+-        this.connections.values().forEach(WaypointTransmitter.Connection::disconnect);
+-        this.connections.clear();
++        lightcone.waypoint.Waypoints.removePlayer(player);
+     }
+ 
++    /** 可以由任何執行緒呼叫。 */
+     public void remakeConnections(final WaypointTransmitter waypoint) {
+-        if (!this.locatorBarEnabled) return; // Paper - optimize ServerWaypointManager with locator bar disabled
+-        for (ServerPlayer player : this.players) {
+-            this.createConnection(player, waypoint);
+-        }
++        lightcone.waypoint.Waypoints.iconChanged(waypoint);
+     }
+ 
+     public Set<WaypointTransmitter> transmitters() {
+-        return this.waypoints;
+-    }
+-
+-    // Paper start - optimize ServerWaypointManager with locator bar disabled
+-    // Avoid a gamerule lookup for each player
+-    private boolean isLocatorBarEnabledFor(final ServerPlayer player) {
+-        return locatorBarEnabled;
+-    // Paper end - optimize ServerWaypointManager with locator bar disabled
+-    }
+-
+-    private void createConnection(final ServerPlayer player, final WaypointTransmitter waypoint) {
+-        if (player != waypoint) {
+-            if (isLocatorBarEnabledFor(player)) {
+-                waypoint.makeWaypointConnectionWith(player).ifPresentOrElse(connection -> {
+-                    this.connections.put(player, waypoint, connection);
+-                    connection.connect();
+-                }, () -> {
+-                    WaypointTransmitter.Connection connection = this.connections.remove(player, waypoint);
+-                    if (connection != null) {
+-                        connection.disconnect();
+-                    }
+-                });
+-            }
+-        }
+-    }
+-
+-    private void updateConnection(final ServerPlayer player, final WaypointTransmitter waypoint, final WaypointTransmitter.Connection connection) {
+-        if (player != waypoint) {
+-            if (isLocatorBarEnabledFor(player)) {
+-                if (!connection.isBroken()) {
+-                    connection.update();
+-                } else {
+-                    waypoint.makeWaypointConnectionWith(player).ifPresentOrElse(newConnection -> {
+-                        newConnection.connect();
+-                        this.connections.put(player, waypoint, newConnection);
+-                    }, () -> {
+-                        connection.disconnect();
+-                        this.connections.remove(player, waypoint);
+-                    });
+-                }
+-            }
+-        }
++        return lightcone.waypoint.Waypoints.transmitters(this.board);
+     }
+ }
++// LightCone end - 定位列
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 8b54b6a382b57d6cc70a3cf618a934bb84d9d517..dd1f3ef381350bd611ad25b0a39d42304fd72138 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -309,6 +309,7 @@ public abstract class Entity
+     protected boolean wasEyeInWater;
+     private int invulnerableTime;
+     protected boolean firstTick = true;
++    public final boolean lightcone$isFirstTick() { return this.firstTick; } // LightCone - 定位列
+     protected final SynchedEntityData entityData;
+     protected static final EntityDataAccessor<Byte> DATA_SHARED_FLAGS_ID = SynchedEntityData.defineId(Entity.class, EntityDataSerializers.BYTE);
+     protected static final int FLAG_ONFIRE = 0;
+@@ -6443,13 +6444,7 @@ public abstract class Entity
+ 
+             this.levelCallback.onMove();
+             if (!this.firstTick && this.level instanceof ServerLevel serverLevel && !this.isRemoved()) {
+-                if (this instanceof WaypointTransmitter waypoint && waypoint.isTransmittingWaypoint()) {
+-                    serverLevel.getWaypointManager().updateWaypoint(waypoint);
+-                }
+-
+-                if (this instanceof ServerPlayer player && player.isReceivingWaypoints() && player.connection != null) {
+-                    serverLevel.getWaypointManager().updatePlayer(player);
+-                }
++                lightcone.waypoint.Waypoints.moved(this); // LightCone - 定位列
+             }
+             // Paper start - Fix MC-44654
+             if (!this.getType().hasUpdateInterval()) {
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 4e109f40c87455e2945446bc4a441539c8e127c9..51c0dd25357a9f2018fd0306cf0088965176ba19 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -293,6 +293,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     );
+     protected final EntityEquipment equipment;
+     private Waypoint.Icon locatorBarIcon = new Waypoint.Icon();
++    public lightcone.waypoint.@Nullable WaypointSource lightcone$waypoint; // LightCone - 定位列；從來沒有發送過時是 null
+     public @Nullable Vec3 currentImpulseImpactPos;
+     // CraftBukkit start
+     public int expToDrop;
+@@ -479,6 +480,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+ 
+         super.baseTick();
+         if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++        if (this.lightcone$waypoint != null) lightcone.waypoint.Waypoints.tick(this); // LightCone - 定位列
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("livingEntityBaseTick");
+         if (this.isAlive() && this.level() instanceof ServerLevel level) {

@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:25:30 +0800
+Subject: [PATCH] Keep the tick count steady while a plugin runs
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛用 Bukkit.getCurrentTick() 判斷兩件事是不是發生在同一個 tick。全域區域和其他區域同時進行，直接讀全域的 tick 數時，處理一個事件的途中就可能改變，也會比這個 tick 的同步工作先前進。
+
+排隊執行的外掛取得權杖時記下 tick 數，歸還之前不再改變。全域執行緒開始執行外掛，或做完這個 tick 的同步工作時才前進。
+
+標示支援區域執行緒的外掛不受影響。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 04afc10dfacd2fe1938aa524e3c9c924c9d65833..3d69b7ee093a0c458d1b096466f095c0ee72218d 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -269,6 +269,7 @@ public final class RegionizedServer {
+         }
+         // LightCone end - 沒有玩家時暫停，只保留登入、主控台與區塊系統
+         this.tickCount = this.tickCount + 1L; // LightCone - 只有全域區域會寫入
++        lightcone.plugin.PluginTick.start((int)this.tickCount); // LightCone - 外掛看到的 tick
+         lightcone.plugin.TickEvents.globalStart(this.tickCount); // LightCone - 排隊的外掛每 tick 只收到一次 tick 事件
+         // expire invalid click command callbacks
+         io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.ADVENTURE_CLICK_MANAGER.handleQueue((int)this.tickCount); // Paper // Folia - region threading - moved to global tick
+@@ -278,6 +279,7 @@ public final class RegionizedServer {
+         if (lightcone.plugin.PluginTiers.isActive()) ((org.bukkit.craftbukkit.scheduler.CraftScheduler)Bukkit.getScheduler()).mainThreadHeartbeat(); // LightCone - 恢復同步排程器
+         lightcone.plugin.MainTasks.tick(); // LightCone - 外掛提交的主執行緒工作
+         ((FoliaGlobalRegionScheduler)Bukkit.getGlobalRegionScheduler()).tick();
++        lightcone.plugin.PluginTick.advance(); // LightCone - 外掛看到的 tick
+         lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+ 
+         // LightCone start - tick freeze 與資料包函式

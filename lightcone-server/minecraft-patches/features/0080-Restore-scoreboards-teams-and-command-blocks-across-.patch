@@ -1,0 +1,640 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:12:28 +0800
+Subject: [PATCH] Restore scoreboards, teams and command blocks across regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+補回 scoreboard、team、teammsg、tag、trigger、bossbar、waypoint、dialog 指令，以及指令方塊與指令方塊礦車。會讀寫整個世界共用資料的指令，執行期間停住其他區域；指令方塊的整串連鎖在同一次獨占內執行。
+
+計分板的分數與隊伍成員會由各區域更新，所以改動時使用計分板自己的鎖。查詢隊伍與追蹤條件很頻繁，改讀不可變的集合，不上鎖。
+
+友傷、隊伍碰撞、發光顏色與看見隱形隊友因此恢復作用。玩家登入時送出整份計分板，非玩家實體死亡時清除分數與隊伍。
+
+plugins.allow-unsupported 設為 false 時不提供這些指令，隊伍的作用不受影響。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index 2f4422a858b62a67c0e5d39c082a2b1117874b53..4cf814f327e27b4858f87ddda448e5026199247a 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -206,7 +206,7 @@ public class Commands {
+         AdvancementCommands.register(this.dispatcher);
+         AttributeCommand.register(this.dispatcher, context);
+         ExecuteCommand.register(this.dispatcher, context);
+-        //BossBarCommands.register(this.dispatcher, context); // Folia - region threading - TODO
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) BossBarCommands.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         ClearInventoryCommands.register(this.dispatcher, context);
+         //CloneCommands.register(this.dispatcher, context); // Folia - region threading - TODO
+         //ComputeCommand.register(this.dispatcher, context); // Folia - region threading - TODO
+@@ -215,7 +215,7 @@ public class Commands {
+         //DataPackCommand.register(this.dispatcher, context); // Folia - region threading - TODO
+         //DebugCommand.register(this.dispatcher); // Folia - region threading - TODO
+         DefaultGameModeCommands.register(this.dispatcher);
+-        //DialogCommand.register(this.dispatcher, context); // Folia - region threading - TODO
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) DialogCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         DifficultyCommand.register(this.dispatcher);
+         EffectCommands.register(this.dispatcher, context);
+         EmoteCommands.register(this.dispatcher);
+@@ -250,7 +250,7 @@ public class Commands {
+         RotateCommand.register(this.dispatcher);
+         SayCommand.register(this.dispatcher);
+         //ScheduleCommand.register(this.dispatcher); // Folia - region threading
+-        //ScoreboardCommand.register(this.dispatcher, context); // Folia - region threading
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) ScoreboardCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         SeedCommand.register(this.dispatcher, commandSelection != Commands.CommandSelection.INTEGRATED);
+         VersionCommand.register(this.dispatcher, commandSelection != Commands.CommandSelection.INTEGRATED);
+         SetBlockCommand.register(this.dispatcher, context);
+@@ -261,17 +261,17 @@ public class Commands {
+         StopSoundCommand.register(this.dispatcher);
+         StopwatchCommand.register(this.dispatcher);
+         SummonCommand.register(this.dispatcher, context);
+-        //TagCommand.register(this.dispatcher); // Folia - region threading - TODO later
+-        //TeamCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
+-        //TeamMsgCommand.register(this.dispatcher); // Folia - region threading - TODO later
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) TagCommand.register(this.dispatcher); // LightCone - 在獨占下執行
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) TeamCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) TeamMsgCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+         TeleportCommand.register(this.dispatcher);
+         TellRawCommand.register(this.dispatcher, context);
+         //TestCommand.register(this.dispatcher, context); // Folia - region threading
+         //TickCommand.register(this.dispatcher); // Folia - region threading - TODO later
+         TimeCommand.register(this.dispatcher, context);
+         TitleCommand.register(this.dispatcher, context);
+-        //TriggerCommand.register(this.dispatcher); // Folia - region threading - TODO later
+-        //WaypointCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) TriggerCommand.register(this.dispatcher); // LightCone - 在獨占下執行
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) WaypointCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         WeatherCommand.register(this.dispatcher);
+         WorldBorderCommand.register(this.dispatcher);
+         if (JvmProfiler.INSTANCE.isAvailable()) {
+@@ -385,8 +385,10 @@ public class Commands {
+         ContextChain<CommandSourceStack> commandChain = finishParsing(command, commandString, sender);
+ 
+         final lightcone.plugin.PluginCalls.Scope queued = commandChain == null || CURRENT_EXECUTION_CONTEXT.get() != null ? null : lightcone.plugin.PluginCalls.enterTypedCommand(sender, commandChain.getTopContext(), typed); // LightCone - 排隊執行的外掛
++        lightcone.plugin.PluginCalls.Scope exclusive = null; // LightCone - 會碰到整個世界的指令
+         try {
+             if (commandChain != null) {
++                exclusive = lightcone.plugin.ExclusiveCommands.enter(commandChain.getTopContext(), typed); // LightCone - 會碰到整個世界的指令
+                 executeCommandInContext(
+                     sender,
+                     executionContext -> ExecutionContext.queueInitialCommandExecution(
+@@ -418,6 +420,7 @@ public class Commands {
+                 LOGGER.error("'/{}' threw an exception", commandString, e);
+             }
+         } finally {
++            lightcone.plugin.PluginCalls.exit(exclusive); // LightCone - 會碰到整個世界的指令
+             lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+             Profiler.get().pop();
+         }
+diff --git a/net/minecraft/commands/arguments/selector/EntitySelector.java b/net/minecraft/commands/arguments/selector/EntitySelector.java
+index 6c05b9276bdc267a36376f6c64592a50e4b2b36e..7ef91bd51eab9d1fb343619a46e0a44300cd20d4 100644
+--- a/net/minecraft/commands/arguments/selector/EntitySelector.java
++++ b/net/minecraft/commands/arguments/selector/EntitySelector.java
+@@ -184,6 +184,11 @@ public class EntitySelector {
+     private void addEntities(final List<Entity> result, final ServerLevel level, final @Nullable AABB absoluteAABB, final Predicate<Entity> predicate) {
+         int limit = this.getResultLimit();
+         if (result.size() < limit) {
++            // LightCone start - 指令的選取範圍可以涵蓋整個世界
++            if (absoluteAABB != null && lightcone.plugin.ExclusiveCommands.isHeld()) {
++                level.lightcone$getEntitiesUnchecked(this.type, absoluteAABB, predicate, result, limit);
++            } else
++            // LightCone end - 指令的選取範圍可以涵蓋整個世界
+             if (absoluteAABB != null) {
+                 level.getEntities(this.type, absoluteAABB, predicate, result, limit);
+             } else {
+diff --git a/net/minecraft/commands/execution/tasks/ExecuteCommand.java b/net/minecraft/commands/execution/tasks/ExecuteCommand.java
+index 91c6eaf63efc580569efee79e1c1a1c48397ff2a..8ec2f8fc5a3f4543d26b2bd64b4ea2203645c69a 100644
+--- a/net/minecraft/commands/execution/tasks/ExecuteCommand.java
++++ b/net/minecraft/commands/execution/tasks/ExecuteCommand.java
+@@ -31,6 +31,7 @@ public class ExecuteCommand<T extends ExecutionCommandSource<T>> implements Unbo
+             int result;
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterCommand(this.executionContext);
+             try {
++                lightcone.plugin.ExclusiveCommands.moveTo(sender);
+                 result = ContextChain.runExecutable(this.executionContext, sender, ExecutionCommandSource.resultConsumer(), this.modifiers.isForked());
+             } finally {
+                 lightcone.plugin.PluginCalls.exit(queued);
+diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
+index 973f6a7528afacc7bda83d7f1bcf9ead0a819941..d9a0a5593a7ec6660d81bdfd14108df70267ca5d 100644
+--- a/net/minecraft/server/Main.java
++++ b/net/minecraft/server/Main.java
+@@ -111,6 +111,7 @@ public class Main {
+             }
+ 
+             lightcone.config.LightConeConfig.load(((File) options.valueOf("paper-settings-directory")).toPath().resolve("lightcone.yml")); // LightCone - 設定檔
++            lightcone.plugin.ExclusiveCommands.activate(); // LightCone - 要在建立指令表之前決定哪些指令可以用
+             io.papermc.paper.plugin.PluginInitializerManager.load(options); // Paper
+             Bootstrap.bootStrap();
+             Bootstrap.validate();
+diff --git a/net/minecraft/server/ServerScoreboard.java b/net/minecraft/server/ServerScoreboard.java
+index 93508c26a2767b9757c296cd81117abca055ef8d..4068278120028641d0362f47639aa66cf0c424dc 100644
+--- a/net/minecraft/server/ServerScoreboard.java
++++ b/net/minecraft/server/ServerScoreboard.java
+@@ -92,7 +92,7 @@ public class ServerScoreboard extends Scoreboard {
+     }
+ 
+     @Override
+-    public void setDisplayObjective(final DisplaySlot slot, final @Nullable Objective objective) {
++    public synchronized void setDisplayObjective(final DisplaySlot slot, final @Nullable Objective objective) { // LightCone - 多個區域可能同時更新分數
+         Objective old = this.getDisplayObjective(slot);
+         super.setDisplayObjective(slot, objective);
+         if (old != objective && old != null) {
+@@ -115,7 +115,7 @@ public class ServerScoreboard extends Scoreboard {
+     }
+ 
+     @Override
+-    public boolean addPlayerToTeam(final String player, final PlayerTeam team) {
++    public synchronized boolean addPlayerToTeam(final String player, final PlayerTeam team) { // LightCone - 各區域會同時更新分數與隊伍
+         if (super.addPlayerToTeam(player, team)) {
+             this.broadcastAll(ClientboundSetPlayerTeamPacket.createPlayerPacket(team, player, ClientboundSetPlayerTeamPacket.Action.ADD)); // CraftBukkit
+             this.updatePlayerWaypoint(player);
+@@ -127,7 +127,7 @@ public class ServerScoreboard extends Scoreboard {
+     }
+ 
+     // Paper start - Multiple Entries with Scoreboards
+-    public boolean addPlayersToTeam(java.util.Collection<String> players, PlayerTeam team) {
++    public synchronized boolean addPlayersToTeam(java.util.Collection<String> players, PlayerTeam team) { // LightCone - 各區域會同時更新分數與隊伍
+         boolean anyAdded = false;
+         for (String playerName : players) {
+             if (super.addPlayerToTeam(playerName, team)) {
+@@ -146,7 +146,7 @@ public class ServerScoreboard extends Scoreboard {
+     // Paper end - Multiple Entries with Scoreboards
+ 
+     @Override
+-    public void removePlayerFromTeam(final String player, final PlayerTeam team) {
++    public synchronized void removePlayerFromTeam(final String player, final PlayerTeam team) { // LightCone - 各區域會同時更新分數與隊伍
+         super.removePlayerFromTeam(player, team);
+         this.broadcastAll(ClientboundSetPlayerTeamPacket.createPlayerPacket(team, player, ClientboundSetPlayerTeamPacket.Action.REMOVE)); // CraftBukkit
+         this.updatePlayerWaypoint(player);
+@@ -154,7 +154,7 @@ public class ServerScoreboard extends Scoreboard {
+     }
+ 
+     // Paper start - Multiple Entries with Scoreboards
+-    public void removePlayersFromTeam(java.util.Collection<String> players, PlayerTeam team) {
++    public synchronized void removePlayersFromTeam(java.util.Collection<String> players, PlayerTeam team) { // LightCone - 各區域會同時更新分數與隊伍
+         for (String playerName : players) {
+             super.removePlayerFromTeam(playerName, team);
+         }
+@@ -171,7 +171,7 @@ public class ServerScoreboard extends Scoreboard {
+     }
+ 
+     @Override
+-    public void onObjectiveChanged(final Objective objective) {
++    public synchronized void onObjectiveChanged(final Objective objective) { // LightCone - 多個區域可能同時更新分數
+         super.onObjectiveChanged(objective);
+         if (this.trackedObjectives.contains(objective)) {
+             this.broadcastAll(new ClientboundSetObjectivePacket(objective, ClientboundSetObjectivePacket.METHOD_CHANGE)); // CraftBukkit
+@@ -224,7 +224,7 @@ public class ServerScoreboard extends Scoreboard {
+     }
+     // LightCone end - 定期儲存共用資料
+ 
+-    public void storeToSaveDataIfDirty(final ScoreboardSaveData saveData) {
++    public synchronized void storeToSaveDataIfDirty(final ScoreboardSaveData saveData) { // LightCone - 各區域會同時更新分數與隊伍
+         if (this.dirty) {
+             this.dirty = false;
+             saveData.setData(this.store());
+diff --git a/net/minecraft/server/commands/WaypointCommand.java b/net/minecraft/server/commands/WaypointCommand.java
+index 1a826c3d697ab01a84a4b182d4185b1001b8d0fa..06bd99eac3e92da96281b639fb27690970895ce9 100644
+--- a/net/minecraft/server/commands/WaypointCommand.java
++++ b/net/minecraft/server/commands/WaypointCommand.java
+@@ -129,7 +129,12 @@ public class WaypointCommand {
+ 
+     private static int listWaypoints(final CommandSourceStack source) {
+         ServerLevel level = source.getLevel();
+-        Set<WaypointTransmitter> waypoints = level.getWaypointManager().transmitters();
++        // LightCone start - 各區域的定位標記沒有集中登記，列出時才逐一查詢
++        Set<WaypointTransmitter> waypoints = new java.util.LinkedHashSet<>();
++        for (net.minecraft.world.entity.Entity entity : level.getAllEntities()) {
++            if (entity instanceof WaypointTransmitter transmitter && transmitter.isTransmittingWaypoint()) waypoints.add(transmitter);
++        }
++        // LightCone end - 各區域的定位標記沒有集中登記，列出時才逐一查詢
+         String dimension = level.dimension().identifier().toString();
+         if (waypoints.isEmpty()) {
+             source.sendSuccess(() -> Component.translatable("commands.waypoint.list.empty", dimension), false);
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 0cb60956c7fa73fd291c54a5047145495a28884f..3ce302f6ac104a8a16a5a0f53a55296a0c7073d8 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -3318,7 +3318,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                 ServerLevel.this.getWaypointManager().untrackWaypoint(waypoint);
+             }
+ 
+-            //ServerLevel.this.getScoreboard().entityRemoved(entity); // Folia - region threading
++            ServerLevel.this.getScoreboard().entityRemoved(entity); // LightCone - 計分板可以跨區域更新
+         }
+ 
+         @Override
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index fd9363dab0fd18ceb757754ff9529158a69e73fe..fba2a3a07888c9a65caaba32d531bf5f6138b7b5 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -273,13 +273,11 @@ public abstract class PlayerList {
+         this.sendPlayerPermissionLevel(player);
+         player.getStats().markAllDirty();
+         player.getRecipeBook().sendInitialRecipeBook(player);
+-        // LightCone start - 排隊執行的外掛可以使用計分板；其他區域可能同時更新分數
+-        if (lightcone.plugin.PluginTiers.isActive()) {
+-            synchronized (this.cserver.getScoreboardManager()) {
+-                this.updateEntireScoreboard(level.getScoreboard(), player);
+-            }
+-        }
+-        // LightCone end - 排隊執行的外掛可以使用計分板；其他區域可能同時更新分數
++        // LightCone start - 其他區域可能同時更新分數
++        synchronized (this.cserver.getScoreboardManager()) { synchronized (level.getScoreboard()) {
++            this.updateEntireScoreboard(level.getScoreboard(), player);
++        } }
++        // LightCone end - 其他區域可能同時更新分數
+         this.server.invalidateStatus();
+         MutableComponent component;
+         if (player.getGameProfile().name().equalsIgnoreCase(oldName)) {
+@@ -391,7 +389,7 @@ public abstract class PlayerList {
+         // Paper start - Configurable player collision; Add to collideRule team if needed
+         final net.minecraft.world.scores.Scoreboard scoreboard = this.getServer().getLevel(Level.OVERWORLD).getScoreboard();
+         final PlayerTeam collideRuleTeam = scoreboard.getPlayerTeam(this.collideRuleTeamName);
+-        if (false && this.collideRuleTeamName != null && collideRuleTeam != null && player.getTeam() == null) { // Folia - region threading
++        if (this.collideRuleTeamName != null && collideRuleTeam != null && player.getTeam() == null) { // LightCone - 隊伍可以跨區域更新
+             scoreboard.addPlayerToTeam(player.getScoreboardName(), collideRuleTeam);
+         }
+         // Paper end - Configurable player collision
+@@ -554,7 +552,7 @@ public abstract class PlayerList {
+         // CraftBukkit end
+ 
+         // Paper start - Configurable player collision; Remove from collideRule team if needed
+-        if (false && this.collideRuleTeamName != null) { // Folia - region threading
++        if (this.collideRuleTeamName != null) { // LightCone - 隊伍可以跨區域更新
+             final net.minecraft.world.scores.Scoreboard scoreBoard = this.server.getLevel(Level.OVERWORLD).getScoreboard();
+             final PlayerTeam team = scoreBoard.getPlayersTeam(this.collideRuleTeamName);
+             if (player.getTeam() == team && team != null) {
+@@ -1222,7 +1220,7 @@ public abstract class PlayerList {
+         // CraftBukkit end
+ 
+         // Paper start - Configurable player collision; Remove collideRule team if it exists
+-        if (false && this.collideRuleTeamName != null) { // Folia - region threading
++        if (this.collideRuleTeamName != null) { // LightCone - 隊伍可以跨區域更新
+             final net.minecraft.world.scores.Scoreboard scoreboard = this.getServer().getLevel(Level.OVERWORLD).getScoreboard();
+             final PlayerTeam team = scoreboard.getPlayersTeam(this.collideRuleTeamName);
+             if (team != null) scoreboard.removePlayerTeam(team);
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 57b76652ea2804169b20ffe88f6405af9cc9b94f..0a28cf8a0aa1327d1ff565ea4e41b13f72320b45 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4010,11 +4010,7 @@ public abstract class Entity
+     }
+ 
+     public @Nullable PlayerTeam getTeam() {
+-        // Folia start - region threading
+-        if (true) {
+-            return null;
+-        }
+-        // Folia end - region threading
++        // LightCone - 隊伍成員的查詢不上鎖，各區域可以同時讀取
+         if (!this.level().paperConfig().scoreboards.allowNonPlayerEntitiesOnScoreboards && !(this instanceof Player)) { return null; } // Paper - Perf: Disable Scoreboards for non players by default
+         return this.level().getScoreboard().getPlayersTeam(this.getScoreboardName());
+     }
+diff --git a/net/minecraft/world/level/BaseCommandBlock.java b/net/minecraft/world/level/BaseCommandBlock.java
+index 664422d93449a11b545832558326dfbe8f2cefd7..d2420f0636123f2cd2ca17e751fb4507d4d2ab80 100644
+--- a/net/minecraft/world/level/BaseCommandBlock.java
++++ b/net/minecraft/world/level/BaseCommandBlock.java
+@@ -91,7 +91,24 @@ public abstract class BaseCommandBlock {
+     }
+ 
+     public boolean performCommand(final ServerLevel level) {
+-        if (true) return false; // Folia - region threading
++        // LightCone start - 在獨占下執行；連鎖指令方塊與礦車也從這裡進入，外層可能已經取得
++        if (!lightcone.plugin.ExclusiveCommands.isEnabled()) return false; // Folia - region threading
++        if (!level.isCommandBlockEnabled() || StringUtil.isNullOrEmpty(this.command)) return this.lightcone$performCommand(level);
++        final lightcone.plugin.PluginCalls.Scope exclusive;
++        try {
++            exclusive = lightcone.plugin.ExclusiveCommands.enter(false);
++        } catch (lightcone.plugin.CrossRegionConflictException ex) {
++            return false; // 另一條執行緒卡在鎖上，這次不執行；不可以讓整個區域停止
++        }
++        try {
++            return this.lightcone$performCommand(level);
++        } finally {
++            lightcone.plugin.PluginCalls.exit(exclusive);
++        }
++    }
++
++    private boolean lightcone$performCommand(final ServerLevel level) {
++        // LightCone end - 在獨占下執行；連鎖指令方塊與礦車也從這裡進入，外層可能已經取得
+         if (level.getGameTime() == this.lastExecution) {
+             return false;
+         }
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 160ba2117f7fb03bf4c0aabec90052ae8bfc7241..6b1c5f5e501c1fa9728edf9a586d82e6a60cb2f9 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1912,9 +1912,23 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public <T extends Entity> void getEntities(final EntityTypeTest<Entity, T> entityTypeTest,
+                                                final AABB boundingBox, final Predicate<? super T> predicate,
+                                                final List<? super T> into, final int maxCount) {
+-        final boolean lightcone$clip = lightcone.region.OwnedQueries.mustClip((ServerLevel)this, boundingBox); // Folia - region threading // LightCone - 範圍超出區域時只查自己的部分
++        // LightCone start - 範圍超出區域時只查自己的部分
++        if (lightcone.region.OwnedQueries.mustClip((ServerLevel)this, boundingBox)) { // Folia - region threading
++            Profiler.get().incrementCounter("getEntities");
++            lightcone.region.OwnedQueries.getEntities((ServerLevel)this, entityTypeTest, null, boundingBox, predicate, into, maxCount);
++            return;
++        }
++        // LightCone end - 範圍超出區域時只查自己的部分
++        // LightCone start - 指令的選取範圍可以涵蓋整個世界
++        this.lightcone$getEntitiesUnchecked(entityTypeTest, boundingBox, predicate, into, maxCount);
++    }
++
++    /** 不檢查也不取得範圍內的區域，否則會在沒有載入的地方建立大量區域。只能在持有獨占時呼叫，而且只能讀取。 */
++    public <T extends Entity> void lightcone$getEntitiesUnchecked(final EntityTypeTest<Entity, T> entityTypeTest,
++                                               final AABB boundingBox, final Predicate<? super T> predicate,
++                                               final List<? super T> into, final int maxCount) {
++        // LightCone end - 指令的選取範圍可以涵蓋整個世界
+         Profiler.get().incrementCounter("getEntities");
+-        if (lightcone$clip) { lightcone.region.OwnedQueries.getEntities((ServerLevel)this, entityTypeTest, null, boundingBox, predicate, into, maxCount); return; } // LightCone - 範圍超出區域時只查自己的部分
+ 
+         if (entityTypeTest instanceof net.minecraft.world.entity.EntityType<T> byType) {
+             if (maxCount != Integer.MAX_VALUE) {
+diff --git a/net/minecraft/world/level/block/CommandBlock.java b/net/minecraft/world/level/block/CommandBlock.java
+index 5cdf7439fd303e2d0ada2b773551bebde693944b..a227ec049ccaa928594ebb049072eed2b378f922 100644
+--- a/net/minecraft/world/level/block/CommandBlock.java
++++ b/net/minecraft/world/level/block/CommandBlock.java
+@@ -80,6 +80,23 @@ public class CommandBlock extends BaseEntityBlock implements GameMasterBlock {
+ 
+     @Override
+     protected void tick(final BlockState state, final ServerLevel level, final BlockPos pos, final RandomSource random) {
++        // LightCone start - 整串連鎖在同一次獨占內執行，中間不會有別的區域插進來
++        if (!lightcone.plugin.ExclusiveCommands.isEnabled() || !level.isCommandBlockEnabled()) {
++            this.lightcone$tick(state, level, pos);
++            return;
++        }
++        final lightcone.plugin.PluginCalls.Scope exclusive = lightcone.plugin.ExclusiveCommands.enter(true);
++        try {
++            final BlockState current = level.getBlockState(pos); // 等待期間可能被別的區域的指令換掉
++            if (current.is(this)) this.lightcone$tick(current, level, pos);
++        } finally {
++            lightcone.plugin.PluginCalls.exit(exclusive);
++        }
++        lightcone.plugin.RegionAccess.safepoint(); // 排程方塊之間沒有安全點，不在這裡歸還的話，其他區域要等到全部做完
++    }
++
++    private void lightcone$tick(final BlockState state, final ServerLevel level, final BlockPos pos) {
++        // LightCone end - 整串連鎖在同一次獨占內執行，中間不會有別的區域插進來
+         if (level.getBlockEntity(pos) instanceof CommandBlockEntity commandBlock) {
+             BaseCommandBlock baseCommandBlock = commandBlock.getCommandBlock();
+             boolean commandSet = !StringUtil.isNullOrEmpty(baseCommandBlock.getCommand());
+diff --git a/net/minecraft/world/scores/PlayerTeam.java b/net/minecraft/world/scores/PlayerTeam.java
+index 2bdbb8451974f0b8d6e94d390ac735f4ccffd954..43425e64a493c7cc62905b7470c34c7aedc8c1ab 100644
+--- a/net/minecraft/world/scores/PlayerTeam.java
++++ b/net/minecraft/world/scores/PlayerTeam.java
+@@ -25,16 +25,18 @@ public class PlayerTeam extends Team {
+     private static final byte BIT_SEE_INVISIBLES = 2;
+     private final Scoreboard scoreboard;
+     private final String name;
+-    private final Set<String> players = Sets.newHashSet();
+-    private Component displayName;
+-    private Component playerPrefix = CommonComponents.EMPTY;
+-    private Component playerSuffix = CommonComponents.EMPTY;
+-    private boolean allowFriendlyFire = true;
+-    private boolean seeFriendlyInvisibles = true;
+-    private Team.Visibility nameTagVisibility = Team.Visibility.ALWAYS;
+-    private Team.Visibility deathMessageVisibility = Team.Visibility.ALWAYS;
+-    private Optional<TeamColor> color = Optional.empty();
+-    private Team.CollisionRule collisionRule = Team.CollisionRule.ALWAYS;
++    private final Set<String> players = java.util.concurrent.ConcurrentHashMap.newKeySet(); // LightCone - 各區域會同時加入與移除實體
++    // LightCone start - 各區域不上鎖直接讀取
++    private volatile Component displayName;
++    private volatile Component playerPrefix = CommonComponents.EMPTY;
++    private volatile Component playerSuffix = CommonComponents.EMPTY;
++    private volatile boolean allowFriendlyFire = true;
++    private volatile boolean seeFriendlyInvisibles = true;
++    private volatile Team.Visibility nameTagVisibility = Team.Visibility.ALWAYS;
++    private volatile Team.Visibility deathMessageVisibility = Team.Visibility.ALWAYS;
++    private volatile Optional<TeamColor> color = Optional.empty();
++    private volatile Team.CollisionRule collisionRule = Team.CollisionRule.ALWAYS;
++    // LightCone end - 各區域不上鎖直接讀取
+     private final Style displayNameStyle;
+ 
+     public PlayerTeam(final Scoreboard scoreboard, final String name) {
+diff --git a/net/minecraft/world/scores/Scoreboard.java b/net/minecraft/world/scores/Scoreboard.java
+index ccff13ea50431fbde5b1e0238a8534fab06aa786..7980bb2689050c4e006661f30aec302dddd2982b 100644
+--- a/net/minecraft/world/scores/Scoreboard.java
++++ b/net/minecraft/world/scores/Scoreboard.java
+@@ -35,13 +35,13 @@ public class Scoreboard {
+     private final Map<String, PlayerScores> playerScores = new Object2ObjectOpenHashMap<>(16, 0.5F);
+     private final Map<DisplaySlot, Objective> displayObjectives = new EnumMap<>(DisplaySlot.class);
+     private final Object2ObjectMap<String, PlayerTeam> teamsByName = new Object2ObjectOpenHashMap<>();
+-    private final Object2ObjectMap<String, PlayerTeam> teamsByPlayer = new Object2ObjectOpenHashMap<>();
++    private final Map<String, PlayerTeam> teamsByPlayer = new java.util.concurrent.ConcurrentHashMap<>(); // LightCone - 碰撞與追蹤隨時會查詢，不可以為了讀取而上鎖
+ 
+-    public @Nullable Objective getObjective(final @Nullable String name) {
++    public synchronized @Nullable Objective getObjective(final @Nullable String name) { // LightCone - 各區域會同時更新分數與隊伍
+         return this.objectivesByName.get(name);
+     }
+ 
+-    public Objective addObjective(
++    public synchronized Objective addObjective( // LightCone - 各區域會同時更新分數與隊伍
+         final String name,
+         final ObjectiveCriteria criteria,
+         final Component displayName,
+@@ -55,12 +55,29 @@ public class Scoreboard {
+ 
+         Objective objective = new Objective(this, name, criteria, displayName, renderType, displayAutoUpdate, numberFormat);
+         this.objectivesByCriteria.computeIfAbsent(criteria, k -> Lists.newArrayList()).add(objective);
++        this.lightcone$updateTracked(criteria); // LightCone - 多個區域可能同時更新分數
+         this.objectivesByName.put(name, objective);
+         this.onObjectiveAdded(objective);
+         return objective;
+     }
+ 
+-    public final void forAllObjectives(final ObjectiveCriteria criteria, final ScoreHolder name, final Consumer<ScoreAccess> operation) {
++    // LightCone start - 多個區域可能同時更新分數
++    // 讀取時不上鎖，所以不可以直接查 objectivesByCriteria：新增目標時它可能正在擴充，已有的條件會查不到
++    private volatile java.util.Set<ObjectiveCriteria> lightcone$tracked = java.util.Set.of();
++
++    public final boolean lightcone$tracks(final ObjectiveCriteria criteria) {
++        return this.lightcone$tracked.contains(criteria);
++    }
++
++    private void lightcone$updateTracked(final ObjectiveCriteria criteria) {
++        final java.util.Set<ObjectiveCriteria> next = new java.util.HashSet<>(this.lightcone$tracked);
++        if (this.objectivesByCriteria.getOrDefault(criteria, Collections.emptyList()).isEmpty() ? next.remove(criteria) : next.add(criteria)) {
++            this.lightcone$tracked = java.util.Set.copyOf(next);
++        }
++    }
++    // LightCone end - 多個區域可能同時更新分數
++
++    public final synchronized void forAllObjectives(final ObjectiveCriteria criteria, final ScoreHolder name, final Consumer<ScoreAccess> operation) { // LightCone - 各區域會同時更新分數與隊伍
+         this.objectivesByCriteria.getOrDefault(criteria, Collections.emptyList()).forEach(o -> operation.accept(this.getOrCreatePlayerScore(name, o, true)));
+     }
+ 
+@@ -72,7 +89,7 @@ public class Scoreboard {
+         return this.getOrCreatePlayerScore(holder, objective, false);
+     }
+ 
+-    public ScoreAccess getOrCreatePlayerScore(final ScoreHolder scoreHolder, final Objective objective, final boolean forceWritable) {
++    public synchronized ScoreAccess getOrCreatePlayerScore(final ScoreHolder scoreHolder, final Objective objective, final boolean forceWritable) { // LightCone - 各區域會同時更新分數與隊伍
+         final boolean canModify = forceWritable || !objective.getCriteria().isReadOnly();
+         PlayerScores playerScore = this.getOrCreatePlayerInfo(scoreHolder.getScoreboardName());
+         final MutableBoolean requiresSync = new MutableBoolean();
+@@ -158,12 +175,12 @@ public class Scoreboard {
+         };
+     }
+ 
+-    public @Nullable ReadOnlyScoreInfo getPlayerScoreInfo(final ScoreHolder name, final Objective objective) {
++    public synchronized @Nullable ReadOnlyScoreInfo getPlayerScoreInfo(final ScoreHolder name, final Objective objective) { // LightCone - 各區域會同時更新分數與隊伍
+         PlayerScores playerScore = this.playerScores.get(name.getScoreboardName());
+         return playerScore != null ? playerScore.get(objective) : null;
+     }
+ 
+-    public Collection<PlayerScoreEntry> listPlayerScores(final Objective objective) {
++    public synchronized Collection<PlayerScoreEntry> listPlayerScores(final Objective objective) { // LightCone - 各區域會同時更新分數與隊伍
+         List<PlayerScoreEntry> result = new ArrayList<>();
+         this.playerScores.forEach((player, scores) -> {
+             Score score = scores.get(objective);
+@@ -174,26 +191,26 @@ public class Scoreboard {
+         return result;
+     }
+ 
+-    public Collection<Objective> getObjectives() {
+-        return this.objectivesByName.values();
++    public synchronized Collection<Objective> getObjectives() { // LightCone - 各區域會同時更新分數與隊伍
++        return java.util.List.copyOf(this.objectivesByName.values());
+     }
+ 
+-    public Collection<String> getObjectiveNames() {
+-        return this.objectivesByName.keySet();
++    public synchronized Collection<String> getObjectiveNames() { // LightCone - 各區域會同時更新分數與隊伍
++        return java.util.List.copyOf(this.objectivesByName.keySet());
+     }
+ 
+-    public Collection<ScoreHolder> getTrackedPlayers() {
++    public synchronized Collection<ScoreHolder> getTrackedPlayers() { // LightCone - 各區域會同時更新分數與隊伍
+         return this.playerScores.keySet().stream().map(ScoreHolder::forNameOnly).toList();
+     }
+ 
+-    public void resetAllPlayerScores(final ScoreHolder player) {
++    public synchronized void resetAllPlayerScores(final ScoreHolder player) { // LightCone - 各區域會同時更新分數與隊伍
+         PlayerScores removed = this.playerScores.remove(player.getScoreboardName());
+         if (removed != null) {
+             this.onPlayerRemoved(player);
+         }
+     }
+ 
+-    public void resetSinglePlayerScore(final ScoreHolder player, final Objective objective) {
++    public synchronized void resetSinglePlayerScore(final ScoreHolder player, final Objective objective) { // LightCone - 各區域會同時更新分數與隊伍
+         PlayerScores scores = this.playerScores.get(player.getScoreboardName());
+         if (scores != null) {
+             boolean hasRemoved = scores.remove(objective);
+@@ -208,12 +225,12 @@ public class Scoreboard {
+         }
+     }
+ 
+-    public Object2IntMap<Objective> listPlayerScores(final ScoreHolder player) {
++    public synchronized Object2IntMap<Objective> listPlayerScores(final ScoreHolder player) { // LightCone - 各區域會同時更新分數與隊伍
+         PlayerScores scores = this.playerScores.get(player.getScoreboardName());
+         return scores != null ? scores.listScores() : Object2IntMaps.emptyMap();
+     }
+ 
+-    public void removeObjective(final Objective objective) {
++    public synchronized void removeObjective(final Objective objective) { // LightCone - 各區域會同時更新分數與隊伍
+         this.objectivesByName.remove(objective.getName());
+ 
+         for (DisplaySlot value : DisplaySlot.values()) {
+@@ -225,6 +242,7 @@ public class Scoreboard {
+         List<Objective> objectives = this.objectivesByCriteria.get(objective.getCriteria());
+         if (objectives != null) {
+             objectives.remove(objective);
++            this.lightcone$updateTracked(objective.getCriteria()); // LightCone - 多個區域可能同時更新分數
+         }
+ 
+         for (PlayerScores playerScore : this.playerScores.values()) {
+@@ -242,11 +260,11 @@ public class Scoreboard {
+         return this.displayObjectives.get(slot);
+     }
+ 
+-    public @Nullable PlayerTeam getPlayerTeam(final String name) {
++    public synchronized @Nullable PlayerTeam getPlayerTeam(final String name) { // LightCone - 各區域會同時更新分數與隊伍
+         return this.teamsByName.get(name);
+     }
+ 
+-    public PlayerTeam addPlayerTeam(final String name) {
++    public synchronized PlayerTeam addPlayerTeam(final String name) { // LightCone - 各區域會同時更新分數與隊伍
+         PlayerTeam team = this.getPlayerTeam(name);
+         if (team != null) {
+             LOGGER.warn("Requested creation of existing team '{}'", name);
+@@ -259,7 +277,7 @@ public class Scoreboard {
+         }
+     }
+ 
+-    public void removePlayerTeam(final PlayerTeam team) {
++    public synchronized void removePlayerTeam(final PlayerTeam team) { // LightCone - 各區域會同時更新分數與隊伍
+         this.teamsByName.remove(team.getName());
+ 
+         for (String player : team.getPlayers()) {
+@@ -270,7 +288,7 @@ public class Scoreboard {
+         team.getPlayers().clear(); // Paper - Clear scoreboard team entries on unregister
+     }
+ 
+-    public boolean addPlayerToTeam(final String player, final PlayerTeam team) {
++    public synchronized boolean addPlayerToTeam(final String player, final PlayerTeam team) { // LightCone - 各區域會同時更新分數與隊伍
+         if (this.getPlayersTeam(player) != null) {
+             this.removePlayerFromTeam(player);
+         }
+@@ -279,7 +297,7 @@ public class Scoreboard {
+         return team.getPlayers().add(player);
+     }
+ 
+-    public boolean removePlayerFromTeam(final String player) {
++    public synchronized boolean removePlayerFromTeam(final String player) { // LightCone - 各區域會同時更新分數與隊伍
+         PlayerTeam team = this.getPlayersTeam(player);
+         if (team != null) {
+             this.removePlayerFromTeam(player, team);
+@@ -289,7 +307,7 @@ public class Scoreboard {
+         }
+     }
+ 
+-    public void removePlayerFromTeam(final String player, final PlayerTeam team) {
++    public synchronized void removePlayerFromTeam(final String player, final PlayerTeam team) { // LightCone - 各區域會同時更新分數與隊伍
+         if (this.getPlayersTeam(player) != team) {
+             throw new IllegalStateException("Player is either on another team or not on any team. Cannot remove from team '" + team.getName() + "'.");
+         }
+@@ -298,16 +316,16 @@ public class Scoreboard {
+         team.getPlayers().remove(player);
+     }
+ 
+-    public Collection<String> getTeamNames() {
+-        return this.teamsByName.keySet();
++    public synchronized Collection<String> getTeamNames() { // LightCone - 各區域會同時更新分數與隊伍
++        return java.util.List.copyOf(this.teamsByName.keySet());
+     }
+ 
+-    public Collection<PlayerTeam> getPlayerTeams() {
+-        return this.teamsByName.values();
++    public synchronized Collection<PlayerTeam> getPlayerTeams() { // LightCone - 各區域會同時更新分數與隊伍
++        return java.util.List.copyOf(this.teamsByName.values());
+     }
+ 
+     public @Nullable PlayerTeam getPlayersTeam(final String name) {
+-        return this.teamsByPlayer.get(name);
++        return name == null ? null : this.teamsByPlayer.get(name); // LightCone - 不接受 null
+     }
+ 
+     public void onObjectiveAdded(final Objective objective) {
+@@ -347,7 +365,7 @@ public class Scoreboard {
+         }
+     }
+ 
+-    protected List<Scoreboard.PackedScore> packPlayerScores() {
++    protected synchronized List<Scoreboard.PackedScore> packPlayerScores() { // LightCone - 各區域會同時更新分數與隊伍
+         return this.playerScores
+             .entrySet()
+             .stream()
+@@ -364,7 +382,7 @@ public class Scoreboard {
+             .toList();
+     }
+ 
+-    protected void loadPlayerScore(final Scoreboard.PackedScore score) {
++    protected synchronized void loadPlayerScore(final Scoreboard.PackedScore score) { // LightCone - 各區域會同時更新分數與隊伍
+         Objective objective = this.getObjective(score.objective);
+         if (objective == null) {
+             LOGGER.error("Unknown objective {} for name {}, ignoring", score.objective, score.owner);

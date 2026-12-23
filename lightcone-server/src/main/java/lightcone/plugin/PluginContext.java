@@ -1,0 +1,67 @@
+package lightcone.plugin;
+
+import ca.spottedleaf.moonrise.common.util.TickThread;
+import io.papermc.paper.threadedregions.RegionizedWorldData;
+import io.papermc.paper.threadedregions.ThreadedRegionizer.ThreadedRegion;
+import io.papermc.paper.threadedregions.TickRegions.TickRegionData;
+import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ServerLevel;
+
+/** 一條 tick 執行緒執行外掛時的狀態，只有自己會存取。 */
+public final class PluginContext {
+
+    /** 目前在第幾層排隊的外掛程式碼內。 */
+    int depth;
+    /** 正在執行標示支援區域執行緒的監聽者：不論外層是不是排隊的外掛，它都只能存取目前的區域。 */
+    boolean suspended;
+    /** 持有幾把區塊系統的區域鎖。持有時不可以等待：協調器查不到這種鎖的擁有者。 */
+    int areaLocks;
+
+    /** 這條執行緒等待過幾次權杖。只用來比較前後是否相同，溢位沒有影響。 */
+    int waits;
+    /** 取得權杖時的 tick，見 {@link PluginTick}。 */
+    int tick;
+    /** 正在執行的排隊外掛；都結束後是最後一個。只在診斷時使用。 */
+    String plugin;
+
+    /** 下一個執行的指令由玩家或主控台直接輸入，不是從 API 呼叫。 */
+    boolean typed;
+
+    /** 是否在協調器登記為正在執行區域。 */
+    boolean inUnit;
+    /** 登記時的區域；全域區域、啟動與停服執行緒是 null。 */
+    ThreadedRegion<TickRegionData, TickRegionSectionData> home;
+
+    /** 這個工作單位內取得過別的區域，獨占會保留到工作單位結束。 */
+    boolean retained;
+    /** 這個工作單位內標記為執行中的其他區域，依取得順序。 */
+    final List<ThreadedRegion<TickRegionData, TickRegionSectionData>> borrowed = new ArrayList<>();
+    /** 這個工作單位內，每個世界最近一次取得的區域。 */
+    final Map<ServerLevel, ThreadedRegion<TickRegionData, TickRegionSectionData>> latest = new Reference2ObjectOpenHashMap<>();
+    /** 為了在沒有區域的位置建立區域而加的工作參照。 */
+    final List<Reference> references = new ArrayList<>();
+
+    /** 這個操作留到安全點的事件，見 {@link TrackingEvents}。 */
+    final ArrayDeque<TrackingEvents.Untracked> untracked = new ArrayDeque<>();
+    final ArrayDeque<ChunkMap.TrackedEntity> unpaired = new ArrayDeque<>();
+
+    /** 啟動與停服執行緒沒有自己的區域欄位，切換後的區域放在這裡。 */
+    public ThreadedRegion<TickRegionData, TickRegionSectionData> region;
+    public RegionizedWorldData worldData;
+
+    record Reference(ServerLevel world, long chunkKey) {}
+
+    static PluginContext current() {
+        return ((TickThread)Thread.currentThread()).lightcone$plugins;
+    }
+
+    public static boolean inPluginCode() {
+        return Thread.currentThread() instanceof TickThread thread && thread.lightcone$plugins.depth != 0 && !thread.lightcone$plugins.suspended;
+    }
+}

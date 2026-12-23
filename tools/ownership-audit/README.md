@@ -54,6 +54,7 @@ The targets are entities, block entities and chunks (including sections, heightm
 | `同時寫入` (simultaneous write) | Another thread wrote the same object within a tick that has not ended yet. Uses no ownership information at all |
 | `平行階段寫入` (write during a parallel phase) | The region is doing read-only parallel computation |
 | `對方停在操作中途` (the other side stopped mid-operation) | A thread with exclusive access writes to a region whose own thread is stopped partway through a unit of work |
+| `對方停在通知外掛之前` (the other side stopped before notifying a plugin) | Same as above, but the thread is waiting for the token right before it notifies a plugin. The coordinator allows a thread with exclusive access to use such a region, so this kind is on the allow list |
 | `沒有擁有權的讀取` (read without ownership) | The object being read does not belong to the thread's current region. Only checked with `reads=true` |
 
 One write can match several kinds at once. The first two look up the regionizer's data directly and do not call `TickThread.isTickThreadFor`, so they still catch problems when that check is written wrongly.

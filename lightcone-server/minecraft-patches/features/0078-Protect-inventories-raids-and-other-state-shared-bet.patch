@@ -1,0 +1,494 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:01:15 +0800
+Subject: [PATCH] Protect inventories, raids and other state shared between
+ regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛建立的物品欄不屬於任何區域，不同區域的玩家同時操作時物品會多出或消失。每個物品欄加一把鎖，點擊、配方書、選單按鈕、合成器的格子開關與收納袋選取，整次操作都拿著。這對所有外掛都有效，沒有開關。
+
+排隊執行的外掛可以讓玩家打開別的區域的背包、終界箱、箱子或礦車。只要選單裡有一個容器不屬於目前的區域，就先停住其他區域再處理這次操作，不會和主人或漏斗同時改同一格。
+
+關閉這種畫面時，觀看名單與箱蓋人數交給容器所在的區域更新。容器的主人離線或區塊卸載時，由觀看者的區域關閉畫面，在那之前的操作沒有作用，已經存檔的物品不會再被拿走。
+
+一直等不到容器的主人時，放棄這次操作並重送畫面。主人同時在改內容而沒辦法同步畫面時，下個 tick 再送，不會讓玩家斷線。關閉交易畫面只結束同一位玩家的交易，不影響之後開始交易的人。
+
+排隊執行的外掛可以留著襲擊、方塊實體或結構的資料容器，之後在別的區域才讀寫，所以每次存取都先停住擁有它的區域。
+
+襲擊勝利時，和襲擊在同一個區域的英雄在 RaidFinishEvent 之前就得到效果與統計，和 Paper 的順序相同；在別的區域時交給他的區域。
+
+玩家登記的外掛頻道改用可以同時讀寫的集合。
+
+排隊執行的外掛可以在非同步執行緒讀取方塊、屬性、裝備與強制載入清單，修改仍然丟出例外。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 4741a4b26032bace959c8f0713b78d65f8947297..0cb60956c7fa73fd291c54a5047145495a28884f 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -237,7 +237,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     //public boolean hasPhysicsEvent = true; // Paper - BlockPhysicsEvent // Folia - region threading - move to regionised world data
+     //public boolean hasEntityMoveEvent; // Paper - Add EntityMoveEvent // Folia - region threading - move to regionised world data
+     private static final org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry DATA_TYPE_REGISTRY = new org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry();
+-    public final org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer persistentDataContainer = new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(DATA_TYPE_REGISTRY);
++    public final org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer persistentDataContainer = new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(DATA_TYPE_REGISTRY) { @Override protected void lightcone$beforeAccess() { lightcone.plugin.RegionAccess.claimShared(); } }; // LightCone - 排隊執行的外掛，存檔可能同時在讀
+     //private final alternate.current.wire.WireHandler wireHandler = new alternate.current.wire.WireHandler(this); // Paper - optimize redstone (Alternate Current) // Folia - region threading - move to regionised world data
+ 
+     @Override
+@@ -1857,6 +1857,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                 // chests for example can apply physics to the world
+                 // so instead we just change the active container and call the event
+                 for (org.bukkit.entity.HumanEntity human : Lists.newArrayList(((net.minecraft.world.Container) blockEntity).getViewers())) {
++                    if (lightcone.plugin.SharedInventories.detach(blockEntity, human, org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED)) continue; // LightCone - 主人在別的區域
+                     ((org.bukkit.craftbukkit.entity.CraftHumanEntity) human).getHandle().closeUnloadedInventory(org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED); // Paper - Inventory close reason
+                 }
+                 // Paper end - this area looks like it can load chunks, change the behavior
+@@ -3403,10 +3404,12 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             if (entity.getBukkitEntity() instanceof org.bukkit.inventory.InventoryHolder && (!(entity instanceof ServerPlayer) || entity.getRemovalReason() != Entity.RemovalReason.KILLED)) { // SPIGOT-6876: closeInventory clears death message
+                 // Paper start - Fix merchant inventory not closing on entity removal
+                 if (entity.getBukkitEntity() instanceof org.bukkit.inventory.Merchant merchant && merchant.getTrader() != null) {
++                    if (!lightcone.plugin.SharedInventories.detach(entity, merchant.getTrader(), org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED)) // LightCone - 主人在別的區域
+                     merchant.getTrader().closeInventory(org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED);
+                 }
+                 // Paper end - Fix merchant inventory not closing on entity removal
+                 for (org.bukkit.entity.HumanEntity h : Lists.newArrayList(((org.bukkit.inventory.InventoryHolder) entity.getBukkitEntity()).getInventory().getViewers())) {
++                    if (lightcone.plugin.SharedInventories.detach(entity, h, org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED)) continue; // LightCone - 主人在別的區域
+                     h.closeInventory(org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED); // Paper - Inventory close reason
+                 }
+             }
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 5fda9c9b54d6d0b8abb911be1e85a62f2a93863f..b277ef98ec6d4b55791b1a78f9713e0e8765dfb8 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -896,9 +896,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             this.damageCooldownTime--;
+         }
+ 
++        // LightCone start - 主人在別的區域
++        if (this.containerMenu.lightcone$detached != null) {
++            lightcone.plugin.SharedInventories.closeDetached(this);
++            if (this.lightcone$leftRegion()) return; // 處理函式把玩家傳走後就不可以再動他
++        }
++        // LightCone end - 主人在別的區域
+         // Paper start - Configurable container update tick rate
+-        if (--this.containerUpdateDelay <= 0) {
+-            this.containerMenu.broadcastChanges();
++        if (--this.containerUpdateDelay <= 0 && lightcone.plugin.SharedInventories.broadcastChanges(this)) { // LightCone - 主人在別的區域
+             // Broadcast equipment and crafting slots when the player is in a container, fixes MC-297508
+             if (this.containerMenu != this.inventoryMenu) {
+                 this.inventoryMenu.broadcastNonContainerSlotChanges();
+diff --git a/net/minecraft/server/network/CommonListenerCookie.java b/net/minecraft/server/network/CommonListenerCookie.java
+index da63706a8199ecfa9cd9de87bef20c8d1898a950..b5e5110f147e8f708ab1eafd2053b6e4cdfe9ec3 100644
+--- a/net/minecraft/server/network/CommonListenerCookie.java
++++ b/net/minecraft/server/network/CommonListenerCookie.java
+@@ -5,6 +5,6 @@ import net.minecraft.server.level.ClientInformation;
+ 
+ public record CommonListenerCookie(GameProfile gameProfile, int latency, ClientInformation clientInformation, boolean transferred, @org.jspecify.annotations.Nullable String clientBrand, java.util.Set<String> channels, io.papermc.paper.util.KeepAlive keepAlive) { // Paper // Paper
+     public static CommonListenerCookie createInitial(final GameProfile gameProfile, final boolean transferred) {
+-        return new CommonListenerCookie(gameProfile, 0, ClientInformation.createDefault(), transferred, null, new java.util.HashSet<>(), new io.papermc.paper.util.KeepAlive()); // Paper // Paper
++        return new CommonListenerCookie(gameProfile, 0, ClientInformation.createDefault(), transferred, null, java.util.concurrent.ConcurrentHashMap.newKeySet(), new io.papermc.paper.util.KeepAlive()); // Paper // Paper // LightCone - 其他區域會讀取
+     }
+ }
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 54c58eac56a719d4dfc303cb558cc4e4c227922d..25e07ec59573bd0b634fcd774c8d2a344ce6e088 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -905,6 +905,14 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleBundleItemSelectedPacket(final ServerboundSelectBundleItemPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        // LightCone start - 不同區域的玩家可以同時打開同一個物品欄
++        try (lightcone.plugin.SharedInventories.Use lightcone$use = lightcone.plugin.SharedInventories.enterClick(this.player)) {
++            if (!lightcone.plugin.SharedInventories.isRefused(lightcone$use)) this.lightcone$handleBundleItemSelectedPacket(packet);
++        }
++    }
++
++    private void lightcone$handleBundleItemSelectedPacket(final ServerboundSelectBundleItemPacket packet) {
++        // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         CraftEventFactory.callPlayerBundleItemSelectEvent(this.player, packet.slotId(), packet.selectedItemIndex()); // Paper - PlayerBundleItemSelectEvent
+         this.player.containerMenu.setSelectedBundleItemIndex(packet.slotId(), packet.selectedItemIndex());
+     }
+@@ -1531,6 +1539,14 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleContainerSlotStateChanged(final ServerboundContainerSlotStateChangedPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        // LightCone start - 不同區域的玩家可以同時打開同一個物品欄
++        try (lightcone.plugin.SharedInventories.Use lightcone$use = lightcone.plugin.SharedInventories.enterClick(this.player)) {
++            if (!lightcone.plugin.SharedInventories.isRefused(lightcone$use)) this.lightcone$handleContainerSlotStateChanged(packet);
++        }
++    }
++
++    private void lightcone$handleContainerSlotStateChanged(final ServerboundContainerSlotStateChangedPacket packet) {
++        // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         if (!this.player.isSpectator() && packet.containerId() == this.player.containerMenu.containerId) {
+             if (this.player.containerMenu instanceof CrafterMenu crafterMenu && crafterMenu.getContainer() instanceof CrafterBlockEntity crafterBlockEntity) {
+                 crafterBlockEntity.setSlotState(packet.slotId(), packet.newState());
+@@ -3324,6 +3340,14 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleContainerClick(final ServerboundContainerClickPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        // LightCone start - 不同區域的玩家可以同時打開同一個物品欄
++        try (lightcone.plugin.SharedInventories.Use lightcone$use = lightcone.plugin.SharedInventories.enterClick(this.player)) {
++            if (!lightcone.plugin.SharedInventories.isRefused(lightcone$use)) this.lightcone$handleContainerClick(packet);
++        }
++    }
++
++    private void lightcone$handleContainerClick(final ServerboundContainerClickPacket packet) {
++        // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         if (this.player.isImmobile()) return; // CraftBukkit
+         this.player.resetLastActionTime();
+         if (this.player.containerMenu.containerId == packet.containerId() && this.player.containerMenu.stillValid(this.player)) { // CraftBukkit
+@@ -3670,6 +3694,14 @@ public class ServerGamePacketListenerImpl
+         }
+         // Paper end - auto recipe limit
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        // LightCone start - 不同區域的玩家可以同時打開同一個物品欄
++        try (lightcone.plugin.SharedInventories.Use lightcone$use = lightcone.plugin.SharedInventories.enterClick(this.player)) {
++            if (!lightcone.plugin.SharedInventories.isRefused(lightcone$use)) this.lightcone$handlePlaceRecipe(packet);
++        }
++    }
++
++    private void lightcone$handlePlaceRecipe(final ServerboundPlaceRecipePacket packet) {
++        // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         this.player.resetLastActionTime();
+         if (!this.player.isSpectator() && this.player.containerMenu.containerId == packet.containerId()) {
+             if (!this.player.containerMenu.stillValid(this.player)) {
+@@ -3736,6 +3768,14 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleContainerButtonClick(final ServerboundContainerButtonClickPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        // LightCone start - 不同區域的玩家可以同時打開同一個物品欄
++        try (lightcone.plugin.SharedInventories.Use lightcone$use = lightcone.plugin.SharedInventories.enterClick(this.player)) {
++            if (!lightcone.plugin.SharedInventories.isRefused(lightcone$use)) this.lightcone$handleContainerButtonClick(packet);
++        }
++    }
++
++    private void lightcone$handleContainerButtonClick(final ServerboundContainerButtonClickPacket packet) {
++        // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         if (this.player.isImmobile()) return; // CraftBukkit
+         this.player.resetLastActionTime();
+         if (this.player.containerMenu.containerId == packet.containerId() && !this.player.isSpectator()) {
+diff --git a/net/minecraft/world/entity/raid/Raid.java b/net/minecraft/world/entity/raid/Raid.java
+index 4fa9ef73aadbed3105765d70aab17382aa1aa9a4..a19f6f33ad2a106a96fc4914e5d756a763925efc 100644
+--- a/net/minecraft/world/entity/raid/Raid.java
++++ b/net/minecraft/world/entity/raid/Raid.java
+@@ -67,7 +67,7 @@ public class Raid {
+     // Paper start
+     private static final String PDC_NBT_KEY = "BukkitValues";
+     private static final org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry PDC_TYPE_REGISTRY = new org.bukkit.craftbukkit.persistence.CraftPersistentDataTypeRegistry();
+-    public final org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer persistentDataContainer;
++    public final org.bukkit.craftbukkit.persistence.DirtyCraftPersistentDataContainer persistentDataContainer; // LightCone - 排隊執行的外掛
+     public int idOrNegativeOne = -1;
+     // Paper end
+     public static final SpawnPlacementType RAVAGER_SPAWN_PLACEMENT_TYPE = SpawnPlacements.getPlacementType(EntityTypes.RAVAGER);
+@@ -147,7 +147,7 @@ public class Raid {
+         this.center = center;
+         this.numGroups = this.getNumGroups(difficulty);
+         this.status = Raid.RaidStatus.ONGOING;
+-        this.persistentDataContainer = new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(PDC_TYPE_REGISTRY); // Paper - add persistent data container
++        this.persistentDataContainer = new org.bukkit.craftbukkit.persistence.DirtyCraftPersistentDataContainer(PDC_TYPE_REGISTRY); // Paper - add persistent data container // LightCone - 排隊執行的外掛
+     }
+ 
+     private Raid(
+@@ -177,7 +177,10 @@ public class Raid {
+         this.numGroups = numGroups;
+         this.status = status;
+         this.heroesOfTheVillage.addAll(heroesOfTheVillage);
+-        this.persistentDataContainer = persistentDataContainer.orElseGet(() -> new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(PDC_TYPE_REGISTRY)); // Paper - add persistent data container
++        // LightCone start - 排隊執行的外掛
++        this.persistentDataContainer = new org.bukkit.craftbukkit.persistence.DirtyCraftPersistentDataContainer(PDC_TYPE_REGISTRY); // Paper - add persistent data container
++        persistentDataContainer.ifPresent(saved -> this.persistentDataContainer.putAll(saved.getRaw()));
++        // LightCone end - 排隊執行的外掛
+     }
+ 
+     public boolean isOver() {
+@@ -437,13 +440,20 @@ public class Raid {
+                                     winners.add(playerHero.getBukkitEntity()); // CraftBukkit
+                                 }
+                                 // Folia start - Fix off region raid heroes
+-                                hero.getBukkitEntity().taskScheduler.schedule((LivingEntity lv) -> {
++                                final java.util.function.Consumer<LivingEntity> reward = (LivingEntity lv) -> { // LightCone - 同一個區域的英雄在事件之前就要拿到獎勵
+                                     lv.addEffect(new MobEffectInstance(MobEffects.HERO_OF_THE_VILLAGE, 48000, this.raidOmenLevel - 1, false, false, true));
+                                     if (lv instanceof ServerPlayer serverPlayer) {
+                                         serverPlayer.awardStat(Stats.RAID_WIN);
+                                         CriteriaTriggers.RAID_WIN.trigger(serverPlayer);
+                                     }
+-                                }, null, 1L);
++                                // LightCone start - 同一個區域的英雄在事件之前就要拿到獎勵
++                                };
++                                if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(hero)) {
++                                    reward.accept(hero);
++                                } else {
++                                    hero.getBukkitEntity().taskScheduler.schedule(reward, null, 1L);
++                                }
++                                // LightCone end - 同一個區域的英雄在事件之前就要拿到獎勵
+                                 // Folia end - Fix off region raid heroes
+                             }
+                         }
+diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
+index eb5ce87777a5a4e151015ac691bdb97d92b8efa9..4c94a79f5e5f866bb2589afba2783e886e9e3056 100644
+--- a/net/minecraft/world/entity/raid/Raids.java
++++ b/net/minecraft/world/entity/raid/Raids.java
+@@ -202,12 +202,19 @@ public class Raids extends SavedData {
+     }
+ 
+     public @Nullable Raid getNearbyRaid(final ServerLevel world, final BlockPos pos, final int maxDistSqr) { // Folia - make raids thread-safe - add ServerLevel param
++        // LightCone start - 排隊執行的外掛
++        return this.lightcone$getNearbyRaid(world, pos, maxDistSqr, false);
++    }
++
++    /** @param everyRegion 包含別的區域的襲擊，只有外掛的查詢可以使用；核心只處理自己區域的襲擊 */
++    public @Nullable Raid lightcone$getNearbyRaid(final ServerLevel world, final BlockPos pos, final int maxDistSqr, final boolean everyRegion) {
++        // LightCone end - 排隊執行的外掛
+         Raid closest = null;
+         double closestDistanceSqr = maxDistSqr;
+ 
+         for (Raid raid : this.raidMap.values()) {
+             // Folia start - make raids thread-safe
+-            if (!raid.ownsRaid(world)) {
++            if (!everyRegion && !raid.ownsRaid(world)) { // LightCone - 排隊執行的外掛
+                 continue;
+             }
+             // Folia end - make raids thread-safe
+diff --git a/net/minecraft/world/inventory/AbstractContainerMenu.java b/net/minecraft/world/inventory/AbstractContainerMenu.java
+index 872718d5bb32fcc4555335002906b6a4b296ca5e..18aeaaa285a5a98d49df8813cd5e1968d50f1391 100644
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -82,12 +82,24 @@ public abstract class AbstractContainerMenu {
+         }
+         // LightCone end - 處理函式把玩家傳走後就不可以再動他
+         org.bukkit.inventory.InventoryView source = this.getBukkitView(), destination = other.getBukkitView();
+-        ((org.bukkit.craftbukkit.inventory.CraftInventory) source.getTopInventory()).getInventory().onClose(player);
+-        ((org.bukkit.craftbukkit.inventory.CraftInventory) source.getBottomInventory()).getInventory().onClose(player);
+-        ((org.bukkit.craftbukkit.inventory.CraftInventory) destination.getTopInventory()).getInventory().onOpen(player);
+-        ((org.bukkit.craftbukkit.inventory.CraftInventory) destination.getBottomInventory()).getInventory().onOpen(player);
++        // LightCone start - 主人在別的區域
++        lightcone$notify(source.getTopInventory(), player, false);
++        lightcone$notify(source.getBottomInventory(), player, false);
++        lightcone$notify(destination.getTopInventory(), player, true);
++        lightcone$notify(destination.getBottomInventory(), player, true);
+     }
+ 
++    /** 內容的主人離開了世界，由觀看者的區域關上畫面；在那之前的點擊都沒有作用。 */
++    public volatile org.bukkit.event.inventory.InventoryCloseEvent.@Nullable Reason lightcone$detached;
++
++    private static void lightcone$notify(final org.bukkit.inventory.Inventory inventory, final org.bukkit.craftbukkit.entity.CraftHumanEntity viewer, final boolean open) {
++        final Container container = ((org.bukkit.craftbukkit.inventory.CraftInventory) inventory).getInventory();
++        lightcone.plugin.SharedInventories.atHolder(container, viewer.getHandleRaw(), () -> {
++            if (open) container.onOpen(viewer); else container.onClose(viewer);
++        });
++    }
++    // LightCone end - 主人在別的區域
++
+     private net.minecraft.network.chat.@Nullable Component title;
+     public final net.minecraft.network.chat.Component getTitle() {
+         // Paper start - return chat component with empty text instead of throwing error
+@@ -197,6 +209,14 @@ public abstract class AbstractContainerMenu {
+     }
+ 
+     public void sendAllDataToRemote() {
++        // LightCone start - 不同區域的玩家可以同時打開同一個物品欄
++        try (lightcone.plugin.SharedInventories.Use lightcone$use = lightcone.plugin.SharedInventories.enter(this)) {
++            this.lightcone$sendAllDataToRemote();
++        }
++    }
++
++    private void lightcone$sendAllDataToRemote() {
++        // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         List<ItemStack> itemsToSend = new ArrayList<>(this.slots.size());
+         int i = 0;
+ 
+@@ -269,6 +289,14 @@ public abstract class AbstractContainerMenu {
+     }
+ 
+     public void broadcastChanges() {
++        // LightCone start - 不同區域的玩家可以同時打開同一個物品欄
++        try (lightcone.plugin.SharedInventories.Use lightcone$use = lightcone.plugin.SharedInventories.enter(this)) {
++            this.lightcone$broadcastChanges();
++        }
++    }
++
++    private void lightcone$broadcastChanges() {
++        // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         for (int i = 0; i < this.slots.size(); i++) {
+             ItemStack current = this.slots.get(i).getItem();
+             Supplier<ItemStack> currentCopy = Suppliers.memoize(current::copy);
+@@ -290,6 +318,14 @@ public abstract class AbstractContainerMenu {
+     }
+ 
+     public void broadcastFullState() {
++        // LightCone start - 不同區域的玩家可以同時打開同一個物品欄
++        try (lightcone.plugin.SharedInventories.Use lightcone$use = lightcone.plugin.SharedInventories.enter(this)) {
++            this.lightcone$broadcastFullState();
++        }
++    }
++
++    private void lightcone$broadcastFullState() {
++        // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         for (int i = 0; i < this.slots.size(); i++) {
+             ItemStack current = this.slots.get(i).getItem();
+             this.triggerSlotListeners(i, current, current::copy);
+diff --git a/net/minecraft/world/inventory/AbstractMountInventoryMenu.java b/net/minecraft/world/inventory/AbstractMountInventoryMenu.java
+index e74abc338396e1765e7adff978d0346a7802a75f..aa4459c384a278ebea56dfdad7fd73f88f22bc17 100644
+--- a/net/minecraft/world/inventory/AbstractMountInventoryMenu.java
++++ b/net/minecraft/world/inventory/AbstractMountInventoryMenu.java
+@@ -50,7 +50,7 @@ public abstract class AbstractMountInventoryMenu extends AbstractContainerMenu {
+     @Override
+     public void removed(final Player player) {
+         super.removed(player);
+-        this.mountContainer.stopOpen(player);
++        lightcone.plugin.SharedInventories.atHolder(this.mountContainer, player, () -> this.mountContainer.stopOpen(player)); // LightCone - 主人在別的區域
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/inventory/ChestMenu.java b/net/minecraft/world/inventory/ChestMenu.java
+index e77bfcd31cdcfd5836dc5db561e3fe2bc552a4b1..824ecd66d128ec875e3962873c8bb8afb2fd214b 100644
+--- a/net/minecraft/world/inventory/ChestMenu.java
++++ b/net/minecraft/world/inventory/ChestMenu.java
+@@ -131,7 +131,7 @@ public class ChestMenu extends AbstractContainerMenu {
+     @Override
+     public void removed(final Player player) {
+         super.removed(player);
+-        this.container.stopOpen(player);
++        lightcone.plugin.SharedInventories.atHolder(this.container, player, () -> this.container.stopOpen(player)); // LightCone - 主人在別的區域
+     }
+ 
+     public Container getContainer() {
+diff --git a/net/minecraft/world/inventory/DispenserMenu.java b/net/minecraft/world/inventory/DispenserMenu.java
+index dd81046e4ed435b9ce13242041ee5cff42e520f8..b02741fbb58cba9a87bf080bae65e08d32d05314 100644
+--- a/net/minecraft/world/inventory/DispenserMenu.java
++++ b/net/minecraft/world/inventory/DispenserMenu.java
+@@ -83,7 +83,7 @@ public class DispenserMenu extends AbstractContainerMenu {
+     @Override
+     public void removed(final Player player) {
+         super.removed(player);
+-        this.dispenser.stopOpen(player);
++        lightcone.plugin.SharedInventories.atHolder(this.dispenser, player, () -> this.dispenser.stopOpen(player)); // LightCone - 主人在別的區域
+     }
+ 
+     // CraftBukkit start
+diff --git a/net/minecraft/world/inventory/HopperMenu.java b/net/minecraft/world/inventory/HopperMenu.java
+index 88495d19e30e5c0fcca205603472e0240d8c2ab0..2961cd637f400212c760b4b5657a350e2416d81e 100644
+--- a/net/minecraft/world/inventory/HopperMenu.java
++++ b/net/minecraft/world/inventory/HopperMenu.java
+@@ -77,6 +77,6 @@ public class HopperMenu extends AbstractContainerMenu {
+     @Override
+     public void removed(final Player player) {
+         super.removed(player);
+-        this.hopper.stopOpen(player);
++        lightcone.plugin.SharedInventories.atHolder(this.hopper, player, () -> this.hopper.stopOpen(player)); // LightCone - 主人在別的區域
+     }
+ }
+diff --git a/net/minecraft/world/inventory/MerchantContainer.java b/net/minecraft/world/inventory/MerchantContainer.java
+index 7c2ab4868dc5bed6a2e444975ef48c68e9a0b6cf..ccbc48526d735ff9311af8854e06226743d2e992 100644
+--- a/net/minecraft/world/inventory/MerchantContainer.java
++++ b/net/minecraft/world/inventory/MerchantContainer.java
+@@ -30,7 +30,7 @@ public class MerchantContainer implements Container {
+ 
+     public void onClose(org.bukkit.craftbukkit.entity.CraftHumanEntity player) {
+         this.transaction.remove(player);
+-        this.merchant.setTradingPlayer(null); // SPIGOT-4860
++        lightcone.plugin.SharedInventories.stopTrading(this.merchant, player.getHandleRaw()); // SPIGOT-4860 // LightCone - 主人在別的區域
+     }
+ 
+     public java.util.List<org.bukkit.entity.HumanEntity> getViewers() {
+diff --git a/net/minecraft/world/inventory/MerchantMenu.java b/net/minecraft/world/inventory/MerchantMenu.java
+index 200f7b44a0677b2df08c0fafc8c15797101614b4..f00ccb05098fab7b4f100f586dab898481d98857 100644
+--- a/net/minecraft/world/inventory/MerchantMenu.java
++++ b/net/minecraft/world/inventory/MerchantMenu.java
+@@ -185,7 +185,7 @@ public class MerchantMenu extends AbstractContainerMenu {
+     @Override
+     public void removed(final Player player) {
+         super.removed(player);
+-        this.trader.setTradingPlayer(null);
++        lightcone.plugin.SharedInventories.atHolder(this.tradeContainer, player, () -> lightcone.plugin.SharedInventories.stopTrading(this.trader, player)); // LightCone - 主人在別的區域
+         if (!this.trader.isClientSide()) {
+             if (!player.isAlive() || player instanceof ServerPlayer serverPlayer && serverPlayer.hasDisconnected()) {
+                 ItemStack itemStack = this.tradeContainer.removeItemNoUpdate(0);
+diff --git a/net/minecraft/world/inventory/ShulkerBoxMenu.java b/net/minecraft/world/inventory/ShulkerBoxMenu.java
+index cb4c8e1f42511ed91ab0fdffddd45b85da0457d8..2d2cb15734852c2a00a60cb01a10e4cbffcc21fd 100644
+--- a/net/minecraft/world/inventory/ShulkerBoxMenu.java
++++ b/net/minecraft/world/inventory/ShulkerBoxMenu.java
+@@ -85,6 +85,6 @@ public class ShulkerBoxMenu extends AbstractContainerMenu {
+     @Override
+     public void removed(final Player player) {
+         super.removed(player);
+-        this.container.stopOpen(player);
++        lightcone.plugin.SharedInventories.atHolder(this.container, player, () -> this.container.stopOpen(player)); // LightCone - 主人在別的區域
+     }
+ }
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index bca7faf15075bd820d7e44054b68189715f3faff..160ba2117f7fb03bf4c0aabec90052ae8bfc7241 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1015,7 +1015,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     @Nullable
+     public final BlockState getBlockStateIfLoaded(BlockPos pos) {
+         // CraftBukkit start - tree generation
+-        if (this.lightcone$worldDataAt(pos).captureTreeGeneration) { // Folia - region threading
++        if (this.lightcone$capturesTree(pos)) { // Folia - region threading
+             CraftBlockState previous = this.getCurrentWorldData().capturedBlockStates.get(pos); // Folia - region threading
+             if (previous != null) {
+                 return previous.getHandle();
+@@ -1399,7 +1399,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     @Override
+     public BlockState getBlockState(final BlockPos pos) {
+         // CraftBukkit start - tree generation
+-        if (this.lightcone$worldDataAt(pos).captureTreeGeneration) { // Folia - region threading
++        if (this.lightcone$capturesTree(pos)) { // Folia - region threading
+             CraftBlockState previous = this.getCurrentWorldData().capturedBlockStates.get(pos); // Paper // Folia - region threading
+             if (previous != null) {
+                 return previous.getHandle();
+@@ -2061,6 +2061,19 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     }
+     // LightCone end - 排隊執行的外掛讀取方塊時，目前區域可能是空的或屬於別的世界
+ 
++    // LightCone start - 排隊執行的外掛可以在自己的執行緒上讀取
++    private boolean lightcone$capturesTree(final BlockPos pos) {
++        final io.papermc.paper.threadedregions.RegionizedWorldData current = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
++        return current != null && current.world == this ? current.captureTreeGeneration : this.lightcone$capturesTreeElsewhere(pos);
++    }
++
++    private boolean lightcone$capturesTreeElsewhere(final BlockPos pos) {
++        // 生成樹木時暫存的方塊只屬於正在生成的那個區域，其他執行緒看到的是實際的方塊
++        return (ca.spottedleaf.moonrise.common.util.TickThread.isTickThread() || !lightcone.plugin.PluginTiers.isActive())
++            && this.lightcone$worldDataAt(pos).captureTreeGeneration;
++    }
++    // LightCone end - 排隊執行的外掛可以在自己的執行緒上讀取
++
+     // LightCone start - 排隊執行的外掛可以讀取別的世界的時間
+     private boolean lightcone$timeOnly() {
+         final io.papermc.paper.threadedregions.RegionizedWorldData current = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
+diff --git a/net/minecraft/world/level/block/entity/BlockEntity.java b/net/minecraft/world/level/block/entity/BlockEntity.java
+index 531f5224717d7dd9fddbf721811ebf1a0d9af423..c07eb433c210b0d14d787a24e3bae5470b69f5d3 100644
+--- a/net/minecraft/world/level/block/entity/BlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BlockEntity.java
+@@ -53,6 +53,7 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
+     private BlockState blockState;
+     private DataComponentMap components = DataComponentMap.EMPTY;
+     public boolean real = true; // Paper - mark block entities that aren't actually in the level
++    public lightcone.plugin.SharedInventories.@Nullable Lock lightcone$lock; // LightCone - 外掛建立的物品欄，沒有放在世界裡
+ 
+     // Folia start - region ticking
+     public void updateTicks(final long fromTickOffset, final long fromRedstoneTimeOffset) {
+@@ -65,7 +66,16 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
+         this.worldPosition = worldPosition.immutable();
+         this.validateBlockState(blockState);
+         this.blockState = blockState;
+-        this.persistentDataContainer = new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(DATA_TYPE_REGISTRY); // Paper - always init
++        // LightCone start - 排隊執行的外掛
++        this.persistentDataContainer = new org.bukkit.craftbukkit.persistence.CraftPersistentDataContainer(DATA_TYPE_REGISTRY) { // Paper - always init
++            @Override
++            protected void lightcone$beforeAccess() {
++                if (lightcone.plugin.PluginTiers.isActive() && BlockEntity.this.real && BlockEntity.this.level instanceof final net.minecraft.server.level.ServerLevel world) {
++                    lightcone.plugin.RegionAccess.beforeRead(world, BlockEntity.this.worldPosition.getX() >> 4, BlockEntity.this.worldPosition.getZ() >> 4);
++                }
++            }
++        };
++        // LightCone end - 排隊執行的外掛
+     }
+ 
+     private void validateBlockState(final BlockState blockState) {

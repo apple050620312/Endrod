@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:47:49 +0800
+Subject: [PATCH] Search respawn positions in the vanilla order
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+沒有床時的重生位置原本是完全隨機取點，最多 500 次。改回原版的搜尋：從隨機的一點開始，走遍整個範圍而不重複，找不到才使用出生點。
+
+冒險模式與沒有天空的世界也使用和原版相同的規則。出生點設在其他世界時，會重生在那個世界。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/PlayerSpawnFinder.java b/net/minecraft/server/level/PlayerSpawnFinder.java
+index 7628ef6291434dde824201a9f65533a7ade74ec9..e2bd257acc7d491796f1dc590789533bb3f69233 100644
+--- a/net/minecraft/server/level/PlayerSpawnFinder.java
++++ b/net/minecraft/server/level/PlayerSpawnFinder.java
+@@ -53,7 +53,17 @@ public class PlayerSpawnFinder {
+ 
+     public static CompletableFuture<Vec3> findSpawn(final ServerLevel level, final BlockPos spawnSuggestion) {
+         if (level.serverLevelData.getGameType() == GameType.ADVENTURE) { // CraftBukkit
+-            return CompletableFuture.completedFuture(fixupSpawnHeight(level, spawnSuggestion));
++            // LightCone start - 重生點搜尋順序；呼叫者不一定在出生點的區域
++            CompletableFuture<Vec3> adjusted = new CompletableFuture<>();
++            level.loadChunksForMoveAsync(PLAYER_DIMENSIONS.makeBoundingBox(Vec3.atBottomCenterOf(spawnSuggestion)), ca.spottedleaf.concurrentutil.util.Priority.HIGHER, chunks -> {
++                try {
++                    adjusted.complete(fixupSpawnHeight(level, spawnSuggestion));
++                } catch (Throwable t) {
++                    adjusted.completeExceptionally(t);
++                }
++            });
++            return adjusted;
++            // LightCone end - 重生點搜尋順序
+         }
+ 
+         int radius = Math.max(0, level.getGameRules().get(GameRules.RESPAWN_RADIUS));
+@@ -71,7 +81,15 @@ public class PlayerSpawnFinder {
+         return finder.finishedFuture;
+     }
+ 
++    // LightCone start - 重生點搜尋順序；區塊已經載入時用迴圈檢查，候選點很多也不會遞迴太深
+     private void scheduleNext() {
++        while (this.lightcone$testNext()) {
++        }
++    }
++
++    /** @return 這個候選點不適合，可以立刻檢查下一個 */
++    private boolean lightcone$testNext() {
++        // LightCone end - 重生點搜尋順序
+         int candidateIndex = this.nextCandidateIndex++;
+         if (candidateIndex < this.candidateCount) {
+             int value = (int)((this.offset + (long)this.coprime * candidateIndex) % this.candidateArea); // Paper - Sample respawn candidates from the whole square (MC-302446)
+@@ -79,12 +97,13 @@ public class PlayerSpawnFinder {
+             int deltaZ = value / (this.radius * 2 + 1);
+             int targetX = this.spawnSuggestion.getX() + deltaX - this.radius;
+             int targetZ = this.spawnSuggestion.getZ() + deltaZ - this.radius;
+-            this.scheduleCandidate(targetX, targetZ, candidateIndex, () -> {
++            return this.scheduleCandidate(targetX, targetZ, // LightCone - 重生點搜尋順序
++                 candidateIndex, () -> {
+                 BlockPos spawnPos = getLevelRespawnPos(this.level, targetX, targetZ);
+                 return spawnPos != null && noCollisionNoLiquid(this.level, spawnPos) ? Optional.of(Vec3.atBottomCenterOf(spawnPos)) : Optional.empty();
+             });
+         } else {
+-            this.scheduleCandidate(
++            return this.scheduleCandidate( // LightCone - 重生點搜尋順序
+                 this.spawnSuggestion.getX(), this.spawnSuggestion.getZ(), candidateIndex, () -> Optional.of(fixupSpawnHeight(this.level, this.spawnSuggestion))
+             );
+         }
+@@ -124,43 +143,43 @@ public class PlayerSpawnFinder {
+         // Paper end - Sample respawn candidates from the whole square (MC-302446)
+     }
+ 
+-    private void scheduleCandidate(final int candidateX, final int candidateZ, final int candidateIndex, final Supplier<Optional<Vec3>> candidateChecker) {
+-        if (!this.finishedFuture.isDone()) {
+-            int chunkX = SectionPos.blockToSectionCoord(candidateX);
+-            int chunkZ = SectionPos.blockToSectionCoord(candidateZ);
+-            ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)this.level) // Paper - rewrite chunk system
+-                    // Folia start - region threading
+-                    .moonrise$getChunkTaskScheduler().scheduleChunkLoad( // Paper - rewrite chunk system
+-                            chunkX, chunkZ, net.minecraft.world.level.chunk.status.ChunkStatus.FULL, true,
+-                            ca.spottedleaf.concurrentutil.util.Priority.HIGHER,
+-                            (final net.minecraft.world.level.chunk.ChunkAccess object) -> {
+-                                Throwable throwable = null;
+-                                // Folia end - region threading
+-                    if (throwable == null) {
+-                        try {
+-                            Optional<Vec3> spawnPos = candidateChecker.get();
+-                            if (spawnPos.isPresent()) {
+-                                this.finishedFuture.complete(spawnPos.get());
+-                            } else {
+-                                this.scheduleNext();
+-                            }
+-                        } catch (Throwable t) {
+-                            throwable = t;
+-                        }
+-                    }
+-
+-                    if (throwable != null) {
+-                        CrashReport report = CrashReport.forThrowable(throwable, "Searching for spawn");
+-                        CrashReportCategory details = report.addCategory("Spawn Lookup");
+-                        details.setDetail("Origin", this.spawnSuggestion::toString);
+-                        details.setDetail("Radius", () -> Integer.toString(this.radius));
+-                        details.setDetail("Candidate", () -> "[" + candidateX + "," + candidateZ + "]");
+-                        details.setDetail("Progress", () -> candidateIndex + " out of " + this.candidateCount);
+-                        this.finishedFuture.completeExceptionally(new ReportedException(report));
+-                    }
+-                }); // Paper - rewrite chunk system // Folia - region threading
++    // LightCone start - 重生點搜尋順序；檢查碰撞時也會讀取旁邊的區塊，全部都要載入而且屬於同一區
++    private boolean scheduleCandidate(final int candidateX, final int candidateZ, final int candidateIndex, final Supplier<Optional<Vec3>> candidateChecker) {
++        int minChunkX = SectionPos.blockToSectionCoord(candidateX - 2);
++        int minChunkZ = SectionPos.blockToSectionCoord(candidateZ - 2);
++        int maxChunkX = SectionPos.blockToSectionCoord(candidateX + 2);
++        int maxChunkZ = SectionPos.blockToSectionCoord(candidateZ + 2);
++        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.level, minChunkX, minChunkZ, maxChunkX, maxChunkZ)
++            && this.level.moonrise$areChunksLoaded(minChunkX, minChunkZ, maxChunkX, maxChunkZ)) {
++            return this.lightcone$test(candidateX, candidateZ, candidateIndex, candidateChecker);
++        }
++        this.level.moonrise$loadChunksAsync(minChunkX, maxChunkX, minChunkZ, maxChunkZ, ca.spottedleaf.concurrentutil.util.Priority.HIGHER, chunks -> {
++            if (this.lightcone$test(candidateX, candidateZ, candidateIndex, candidateChecker)) {
++                this.scheduleNext();
++            }
++        });
++        return false;
++    }
++
++    private boolean lightcone$test(final int candidateX, final int candidateZ, final int candidateIndex, final Supplier<Optional<Vec3>> candidateChecker) {
++        try {
++            Optional<Vec3> spawnPos = candidateChecker.get();
++            if (spawnPos.isEmpty()) {
++                return true;
++            }
++            this.finishedFuture.complete(spawnPos.get());
++        } catch (Throwable throwable) {
++            CrashReport report = CrashReport.forThrowable(throwable, "Searching for spawn");
++            CrashReportCategory details = report.addCategory("Spawn Lookup");
++            details.setDetail("Origin", this.spawnSuggestion::toString);
++            details.setDetail("Radius", () -> Integer.toString(this.radius));
++            details.setDetail("Candidate", () -> "[" + candidateX + "," + candidateZ + "]");
++            details.setDetail("Progress", () -> candidateIndex + " out of " + this.candidateCount);
++            this.finishedFuture.completeExceptionally(new ReportedException(report));
+         }
++        return false;
+     }
++    // LightCone end - 重生點搜尋順序
+ 
+     public static @Nullable BlockPos getLevelRespawnPos(final ServerLevel level, final int x, final int z) { // Folia - public
+         boolean caveWorld = level.dimensionType().hasCeiling();
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 0eb9cd329a2fab450ebf563ab72a63204439b715..50baeee8dbf357e7317f6c2b1861fe92d43c1907 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -625,6 +625,25 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     public static void fudgeSpawnLocation(ServerLevel world, ca.spottedleaf.concurrentutil.completable.CallbackCompletable<org.bukkit.Location> toComplete) { // Folia - region threading
++        // LightCone start - 重生點搜尋順序
++        fudgeSpawnLocation(world, world.getRespawnData().pos(), toComplete);
++    }
++
++    /** 和原版使用相同的搜尋順序與範圍。 */
++    public static void fudgeSpawnLocation(ServerLevel world, BlockPos suggestion, ca.spottedleaf.concurrentutil.completable.CallbackCompletable<org.bukkit.Location> toComplete) {
++        if (true) {
++            PlayerSpawnFinder.findSpawn(world, suggestion).whenComplete((position, failure) -> {
++                if (failure != null) {
++                    // 沒有結果的話玩家會永遠停在重生畫面
++                    LOGGER.error("搜尋重生點失敗，改用出生點 {}", suggestion, failure);
++                    position = Vec3.atBottomCenterOf(suggestion);
++                }
++                net.minecraft.world.level.storage.LevelData.RespawnData data = world.getRespawnData();
++                toComplete.complete(io.papermc.paper.util.MCUtil.toLocation(world, position, data.yaw(), data.pitch()));
++            });
++            return;
++        }
++        // LightCone end - 重生點搜尋順序
+         if (world.dimensionType().hasSkyLight() && world.serverLevelData.getGameType() != GameType.ADVENTURE) { // CraftBukkit
+             selectSpawn(world, world.getRandom(), new int[1], 500, toComplete);
+         } else {
+@@ -1901,7 +1920,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         // find and modify respawn block state
+         if (respawnWorld == null || respawnConfig == null) {
+             // default to regular spawn
+-            fudgeSpawnLocation(this.server.getLevel(Level.OVERWORLD), spawnPosComplete);
++            fudgeSpawnLocation(this.server.findRespawnDimension(), spawnPosComplete); // LightCone - 和 Paper 使用相同的世界
+         } else {
+             // load chunk for block
+             // give at least 1 radius of loaded chunks so that we do not sync load anything
+@@ -1921,7 +1940,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                             null, false, com.destroystokyo.paper.event.player.PlayerSetSpawnEvent.Cause.PLAYER_RESPAWN
+                         );
+                         // default to regular spawn
+-                        fudgeSpawnLocation(this.server.getLevel(Level.OVERWORLD), spawnPosComplete);
++                        fudgeSpawnLocation(this.server.findRespawnDimension(), spawnPosComplete); // LightCone - 和 Paper 使用相同的世界
+                         return;
+                     }
+ 
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index bea6bf4a36fa9f4a4243f8bdcdc24d5081230055..983aa60142abe8b65e16021a5a517714d710242f 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -119,7 +119,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+                             }
+                         }
+                 );
+-                ServerPlayer.fudgeSpawnLocation(spawnLevel, spawnComplete);
++                ServerPlayer.fudgeSpawnLocation(spawnLevel, respawnData.pos(), spawnComplete); // LightCone - 重生點搜尋順序
+             }
+             // Folia end - region threading
+             // Paper end - move logic in Entity to here, to use bukkit supplied world UUID & reset to main world spawn if no valid world is found

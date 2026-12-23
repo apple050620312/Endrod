@@ -75,6 +75,11 @@ public final class SyncCalls {
         }
     }
 
+    /** 停服後不會再有區域或全域 tick 執行工作。 */
+    public static boolean isClosed() {
+        return closed;
+    }
+
     private static void run(final Runnable work) {
         try {
             work.run();

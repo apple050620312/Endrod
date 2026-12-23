@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 03:05:56 +0800
+Subject: [PATCH] Finish the respawn even when a handler heals the player
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+重生事件與下車事件之後，原本用玩家是不是活著判斷要不要重生。處理函式在事件裡補血時，玩家會以活著的狀態留在死亡地點，重生錨的電量照扣，之後要求重生也沒有反應。
+
+現在事件觸發之後一定重生完，不看血量；玩家被傳走時，由他所在的區域繼續。事件之前就被外掛復活的仍然不重生。
+
+重生錨的電量看有沒有真的重生到那裡。途中丟出例外時會清掉進行中的記號，之後可以再重生。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index e20373e14cf0077b5981ba6dd1df1cbe327e6670..88829c79ae9c3ba2ca3f232c6c763b34c6768d29 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1785,6 +1785,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             return;
+         }
+         this.lightcone$travel = null; // 死亡之前還在找門的話，重生後不可以再傳過去
++        this.lightcone$respawning.set(null); // 外掛剛好停用，由這個流程接手
+         // LightCone end - 重生事件
+ 
+         if (!this.hasNullCallback()) {
+@@ -1899,21 +1900,28 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     // LightCone start - 重生事件
++    /** 進行中的重生。傳送會清掉 lightcone$travel，所以要分開。 */
++    public final java.util.concurrent.atomic.AtomicReference<lightcone.event.RespawnTurn> lightcone$respawning = new java.util.concurrent.atomic.AtomicReference<>();
++
+     /**
+      * 重生點已經決定，移出世界、重設狀態，再放到重生點。
+      *
+-     * @return {@code false} 代表下車事件的處理函式改變了玩家的狀態，不需要或不能重生
++     * @return {@code false} 代表下車事件的處理函式把玩家傳走了，要到他所在的區域再做一次。補血不影響重生
+      */
+     public boolean lightcone$respawnAt(org.bukkit.Location to, boolean missingBlock, java.util.function.Consumer<Entity> complete) {
+         final boolean credits = this.lightcone$creditsPos != null; // 播放片尾時已經離開世界，也不重設狀態
+         if (!credits) {
+             this.removeVehicle(true);
+             for (final Entity passenger : this.getPassengers()) {
++                if (!lightcone.event.TravelEvents.intact(this)) {
++                    return false;
++                }
+                 passenger.stopRiding(true);
+             }
+-            if (this.isAlive() || this.isPassenger() || !lightcone.event.TravelEvents.intact(this)) {
++            if (!lightcone.event.TravelEvents.intact(this)) {
+                 return false;
+             }
++            this.unlinkVehicle(); // 處理函式可能又讓他坐上別的載具
+             this.detachPassengers(); // 處理函式可能又讓別的實體騎上來，它們留在原地
+         }
+         final ServerLevel origin = this.level();
+@@ -1926,6 +1934,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         } else {
+             this.wonGame = false;
+         }
++        lightcone.event.RespawnTurn.use(this.lightcone$respawning); // 已經補滿血，不會再重複要求重生
+         // reset() 會檢查執行緒，所以之後才能從連線清單移除
+         origin.getCurrentWorldData().removeConnection(this);
+         lightcone.world.EndCredits.end(this);

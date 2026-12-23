@@ -7,6 +7,7 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManage
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler;
 import ca.spottedleaf.moonrise.patches.starlight.light.StarLightInterface;
 import java.util.function.BooleanSupplier;
+import lightcone.plugin.AreaLock;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 
@@ -31,7 +32,7 @@ public final class RegionReferences {
     public static void addOnce(final ServerLevel world, final long chunkKey, final BooleanSupplier needed, final Runnable added) {
         final int chunkX = CoordinateUtils.getChunkX(chunkKey);
         final int chunkZ = CoordinateUtils.getChunkZ(chunkKey);
-        final ReentrantAreaLock lock = world.moonrise$getChunkTaskScheduler().chunkHolderManager.ticketLockArea;
+        final AreaLock lock = world.moonrise$getChunkTaskScheduler().chunkHolderManager.ticketLockArea;
         final ReentrantAreaLock.Node node = lock.lock(chunkX, chunkZ);
         try {
             if (needed.getAsBoolean()) {
@@ -46,7 +47,7 @@ public final class RegionReferences {
     public static void remove(final ServerLevel world, final long chunkKey) {
         final int chunkX = CoordinateUtils.getChunkX(chunkKey);
         final int chunkZ = CoordinateUtils.getChunkZ(chunkKey);
-        final ReentrantAreaLock lock = world.moonrise$getChunkTaskScheduler().chunkHolderManager.ticketLockArea;
+        final AreaLock lock = world.moonrise$getChunkTaskScheduler().chunkHolderManager.ticketLockArea;
         final ReentrantAreaLock.Node node = lock.lock(chunkX, chunkZ);
         try {
             world.regioniser.removeReference(chunkX, chunkZ);

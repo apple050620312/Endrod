@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 17:04:38 +0800
+Subject: [PATCH] Run management server requests on the global region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+伺服器管理協定的請求原本要送到主執行緒，而區域化之後沒有主執行緒，幾乎所有方法都會失敗。改成在全域執行緒執行，沒有玩家而暫停時也會處理，停服時會放行還在等待的連線，停服的通知只送一次。
+
+server/save 會等每個區域存完玩家與區塊。正在傳送或換了區域的玩家，由他所在的區域補存；等 10 秒仍沒有進入任何區域時，回傳失敗並寫進記錄。
+
+登入事件與管理請求觸發外掛之後先歸還權杖，再處理主控台指令與區塊工作。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 4a44919047f3472edfd8d53d05464cfb3fe4b846..04afc10dfacd2fe1938aa524e3c9c924c9d65833 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -257,6 +257,7 @@ public final class RegionizedServer {
+             lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             this.tickPlayerSample();
+             lightcone.schedule.SyncCalls.tick(); // 登入執行緒在等，不執行就沒有人能進來解除暫停
++            lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             for (final ServerLevel world : this.worlds) {
+                 world.taskQueueRegionData.drainGlobalChunkTasks();
+                 world.transits.tickGlobal(); // 途中的實體不屬於任何區塊，走完才存得到檔
+@@ -294,6 +295,7 @@ public final class RegionizedServer {
+         }
+         // LightCone end - 落後時和遊戲時間補上相同的刻數，擲骰的時刻才不會被跳過
+         lightcone.schedule.SyncCalls.tick(); // LightCone - 登入執行緒等待中的同步事件
++        lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+ 
+         // commands
+         ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 34d82879d79ef2be550788da124a3a6e7f7d4c9e..9d446b1069161b7e6ac59f0552a52bb2aa3fce78 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1364,6 +1364,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             // Folia start - region threading
+             if (true) {
+                 io.papermc.paper.threadedregions.RegionizedServer.getInstance().init(); // Folia - region threading - only after loading worlds
++                this.isReady = true; // LightCone - 伺服器管理協定；原版在第一個 tick 之後設定
+                 final long actualDoneTimeMs = System.currentTimeMillis() - org.bukkit.craftbukkit.Main.BOOT_TIME.toEpochMilli(); // Paper - Improve startup message
+                 LOGGER.info("Done ({})! For help, type \"help\"", String.format(java.util.Locale.ROOT, "%.3fs", actualDoneTimeMs / 1000.00D)); // Paper - Improve startup message
+                 for (;;) {
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index 68e4041efd9aa50042a8c25030e97deee2cc5713..022f2fca0777f6a3fd1aa9e860e7cf82f2516562 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -919,6 +919,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+ 
+     @Override
+     public void stopServer() { // Folia - region threading - public
++        if (!ca.spottedleaf.moonrise.common.util.TickThread.isShutdownThread()) // LightCone - 伺服器管理協定；關閉執行緒會再呼叫一次，只通知第一次
+         this.notificationManager().serverShuttingDown();
+         super.stopServer();
+         //Util.shutdownExecutors(); // Paper - Improved watchdog support; moved into super
+diff --git a/net/minecraft/server/jsonrpc/IncomingRpcMethods.java b/net/minecraft/server/jsonrpc/IncomingRpcMethods.java
+index 357aeb4ca6302e18ac1f912d61cf6e45079a3029..7243afbdcedb92cfc30395d7558270774369196b 100644
+--- a/net/minecraft/server/jsonrpc/IncomingRpcMethods.java
++++ b/net/minecraft/server/jsonrpc/IncomingRpcMethods.java
+@@ -152,6 +152,7 @@ public class IncomingRpcMethods {
+             .response("status", Schema.SERVER_STATE_SCHEMA.asRef())
+             .register(methodRegistry, "server/status");
+         IncomingRpcMethod.method(ServerStateService::save)
++            .notOnMainThread() // LightCone - 伺服器管理協定；要等每個區域存檔，不可以佔住全域執行緒
+             .description("Save server state")
+             .param("flush", Schema.BOOL_SCHEMA)
+             .response("saving", Schema.BOOL_SCHEMA)
+diff --git a/net/minecraft/server/jsonrpc/internalapi/MinecraftExecutorServiceImpl.java b/net/minecraft/server/jsonrpc/internalapi/MinecraftExecutorServiceImpl.java
+index 81d21b23932fb7b4887cfcc16381d348385a3bf8..fae824d57d160b93e421af3e8f191941fc6909df 100644
+--- a/net/minecraft/server/jsonrpc/internalapi/MinecraftExecutorServiceImpl.java
++++ b/net/minecraft/server/jsonrpc/internalapi/MinecraftExecutorServiceImpl.java
+@@ -19,11 +19,16 @@ public class MinecraftExecutorServiceImpl implements MinecraftExecutorService {
+ 
+     @Override
+     public <V> CompletableFuture<V> submit(final Supplier<V> supplier) {
+-        return this.server().submit(supplier);
++        return lightcone.schedule.ManagementCalls.submit(supplier); // LightCone - 伺服器管理協定
+     }
+ 
+     @Override
+     public CompletableFuture<Void> submit(final Runnable runnable) {
+-        return this.server().submit(runnable);
++        // LightCone start - 伺服器管理協定
++        return lightcone.schedule.ManagementCalls.submit(() -> {
++            runnable.run();
++            return null;
++        });
++        // LightCone end - 伺服器管理協定
+     }
+ }
+diff --git a/net/minecraft/server/jsonrpc/internalapi/MinecraftServerStateServiceImpl.java b/net/minecraft/server/jsonrpc/internalapi/MinecraftServerStateServiceImpl.java
+index be6db3be2353a97d66c1cafc4e98032610220d28..f5101039fa948d32d9f0eed9de522e703950b910 100644
+--- a/net/minecraft/server/jsonrpc/internalapi/MinecraftServerStateServiceImpl.java
++++ b/net/minecraft/server/jsonrpc/internalapi/MinecraftServerStateServiceImpl.java
+@@ -34,7 +34,7 @@ public class MinecraftServerStateServiceImpl implements MinecraftServerStateServ
+     @Override
+     public boolean saveEverything(final boolean suppressLogs, final boolean flush, final boolean force, final ClientInfo clientInfo) {
+         this.jsonrpcLogger.log(clientInfo, "Save everything. SuppressLogs: {}, flush: {}, force: {}", suppressLogs, flush, force);
+-        return this.server().saveEverything(suppressLogs, flush, force);
++        return lightcone.world.FullSave.run(this.server(), suppressLogs, flush, force); // LightCone - 伺服器管理協定
+     }
+ 
+     @Override
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index eca994248ac916f5b3343eded79172a5999f8666..4ba967b28981014efa53f2dc531be86bd4a8dc11 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -500,7 +500,7 @@ public abstract class PlayerList {
+         }
+     }
+ 
+-    protected void save(final ServerPlayer player) {
++    public void save(final ServerPlayer player) { // LightCone - public，管理協定的存檔
+         // LightCone start - 離線時已經存好的資料不可以再被蓋掉
+         this.lightcone$save(player);
+     }

@@ -155,7 +155,8 @@ class AuditTest {
         "exceptionWhileParked, 沒有擁有權＋區域正由別的執行緒執行, fake.Thing#number, 1",
         "phaseWrite, 平行階段寫入, fake.Thing#number, 1",
         "phaseWorkerWrite, 沒有擁有權＋區域正由別的執行緒執行＋平行階段寫入, fake.Thing#number, 1",
-        "exclusiveHalfway, 對方停在操作中途, fake.Thing#number, 1"
+        "exclusiveHalfway, 對方停在操作中途, fake.Thing#number, 1",
+        "exclusiveNotifying, 對方停在通知外掛之前, fake.Thing#number, 1"
     })
     void reportsIllegalWrites(final String name, final String kinds, final String target, final int count) {
         final String text = run(name);

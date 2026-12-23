@@ -11,6 +11,7 @@ import io.papermc.paper.threadedregions.TickRegionScheduler;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import lightcone.plugin.TrackingEvents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
@@ -107,6 +108,7 @@ public final class Transit {
             transit.abandon();
         }
         world.transits.add(transit);
+        TrackingEvents.finish(); // 目的地可能馬上又讓同一位玩家看到，停止看到的事件要先通知
         transit.proceed();
         return true;
     }

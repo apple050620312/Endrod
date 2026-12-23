@@ -1,0 +1,1932 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:12:43 +0800
+Subject: [PATCH] Restore functions and commands that touch several regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+補回 data、item、loot、clone、spreadplayers、function、schedule、reload、datapack、save-all、debug function，以及 tick 的 freeze、step、rate 與 query。
+
+可能讀寫多個區域的指令在獨占下執行，存取每個位置之前先換到對應的區域。在函式、execute 與指令方塊裡，其他指令也會立刻執行，回傳值與錯誤訊息和單一主執行緒的伺服器相同。
+
+資料包函式由全域區域執行，沒有函式要執行時不停住其他區域。schedule 依世界的遊戲時間判斷到期。
+
+tick step 由每個區域各自計數，tick rate 改變所有區域共用的間隔，tick query 回報最慢的區域。不提供 tick sprint，因為各區域前進的速度不同，跑完後時間會不一致。
+
+plugins.allow-unsupported 設為 false 時不提供這些指令，函式也不會執行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 96c251b682f1a60585e47127577ce421f18e20bf..8e7c9d9321ac9d1a6a100d2a44919d5ad81111ff 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -348,6 +348,7 @@ public final class ChunkHolderManager {
+     public void saveAllChunks(final boolean flush, final boolean shutdown, final boolean logProgress,
+                               final boolean emergency) {
+         // Folia start - region threading
++        if (!shutdown && lightcone.command.WorldEdits.saveChunks(this, this.world, flush)) return; // LightCone - save-all
+         this.saveAllChunksRegionised(flush, shutdown, logProgress, emergency, true, true, true);
+     }
+     public void saveAllChunksRegionised(final boolean flush, final boolean shutdown, final boolean logProgress,
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index dd7f144f452658d2fca7f8b98534492f03aaa8f2..2f94b2500ff098473135505a81c9a3faa52ad88a 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -279,9 +279,14 @@ public final class RegionizedServer {
+         ((FoliaGlobalRegionScheduler)Bukkit.getGlobalRegionScheduler()).tick();
+         lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+ 
++        // LightCone start - tick freeze 與資料包函式
++        lightcone.command.Functions.tick(MinecraftServer.getServer());
++        final boolean runs = MinecraftServer.getServer().tickRateManager().runsNormally();
++        // LightCone end - tick freeze 與資料包函式
++
+         // clock tick
+-        // LightCone start - 落後時和遊戲時間補上相同的刻數，擲骰的時刻才不會被跳過
+-        for (long i = 0L; i < tickCount; ++i) {
++        // LightCone start - 落後時和遊戲時間補上相同的刻數，擲骰的時刻才不會被跳過；凍結時都不前進
++        for (long i = 0L; runs && i < tickCount; ++i) {
+             this.tickClocks();
+             for (final ServerLevel world : this.worlds) {
+                 lightcone.world.WorldSpawners.tick(world);
+@@ -410,11 +415,12 @@ public final class RegionizedServer {
+ 
+         world.transits.tickGlobal(); // LightCone - 移動中的實體跨過區域邊界
+ 
++        final boolean runs = MinecraftServer.getServer().tickRateManager().runsNormally(); // LightCone - tick freeze
+         // worldborder tick
+-        this.tickWorldBorder(world);
++        if (runs) this.tickWorldBorder(world); // LightCone - tick freeze
+ 
+         // weather cycle
+-        this.advanceWeatherCycle(world);
++        if (runs) this.advanceWeatherCycle(world); // LightCone - tick freeze
+ 
+         // sleep status
+         this.checkNightSkip(world);
+@@ -426,7 +432,7 @@ public final class RegionizedServer {
+         this.updateSkyBrightness(world);
+ 
+         // time ticking (TODO API synchronisation?)
+-        this.tickTime(world, tickCount);
++        if (runs) this.tickTime(world, tickCount); // LightCone - tick freeze
+ 
+         world.updateTickData();
+ 
+@@ -468,6 +474,7 @@ public final class RegionizedServer {
+     private void tickTime(final ServerLevel world, final long tickCount) {
+         if (world.tickTime) {
+             world.serverLevelData.setGameTime(world.serverLevelData.getGameTime() + tickCount);
++            lightcone.command.Functions.tickSchedule(world, tickCount); // LightCone - 資料包函式
+         }
+     }
+ 
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 2ddb7c3def56baf9b1e321da7239703921a1bc5a..7aae704e6db17e001bf0ce714543cf86a9323cc2 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -80,9 +80,25 @@ public final class RegionizedWorldData {
+     }
+     // LightCone end - 沒有移動的玩家也要保留生怪範圍
+ 
++    // LightCone start - tick freeze
++    /** 凍結期間還要執行的 tick 數，每個區域各自計算。 */
++    public volatile int lightcone$steps;
++    /** 目前這個 tick 是否執行遊戲內容；tick 開始時決定，途中不變。 */
++    public boolean lightcone$runs = true;
++
++    public void lightcone$beginTick(final boolean frozen) {
++        final int steps = this.lightcone$steps;
++        this.lightcone$runs = !frozen || steps > 0;
++        if (steps > 0) {
++            this.lightcone$steps = steps - 1;
++        }
++    }
++    // LightCone end - tick freeze
++
+     public static final RegionizedData.RegioniserCallback<RegionizedWorldData> REGION_CALLBACK = new RegionizedData.RegioniserCallback<>() {
+         @Override
+         public void merge(final RegionizedWorldData from, final RegionizedWorldData into, final long fromTickOffset) {
++            into.lightcone$steps = Math.max(into.lightcone$steps, from.lightcone$steps); // LightCone - tick step
+             // connections
+             for (final Connection conn : from.connections) {
+                 into.connections.add(conn);
+@@ -174,6 +190,7 @@ public final class RegionizedWorldData {
+         public void split(final RegionizedWorldData from, final int chunkToRegionShift,
+                           final Long2ReferenceOpenHashMap<RegionizedWorldData> regionToData,
+                           final ReferenceOpenHashSet<RegionizedWorldData> dataSet) {
++            for (final RegionizedWorldData into : dataSet) into.lightcone$steps = from.lightcone$steps; // LightCone - tick step
+             // connections
+             for (final Connection conn : from.connections) {
+                 final ServerPlayer player = conn.getPlayer();
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index b0879e4638c4023410b9a9bea6c4e3371c3c6102..f7b6cc1bab45e1f2a8dcd0230c7539cf7dd06a64 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -42,6 +42,7 @@ public final class TickRegionScheduler {
+ 
+     public static final int TICK_RATE = 20;
+     public static final long TIME_BETWEEN_TICKS = 1_000_000_000L / TICK_RATE; // ns
++    public static volatile long lightcone$tickInterval = TIME_BETWEEN_TICKS; // LightCone - tick rate - 所有區域共用
+     // Folia start - watchdog
+     public static final FoliaWatchdogThread WATCHDOG_THREAD = new FoliaWatchdogThread();
+     static {
+@@ -383,7 +384,7 @@ public final class TickRegionScheduler {
+             this.region = region;
+ 
+             this.setScheduledStart(firstStart);
+-            this.tickSchedule = new Schedule(firstStart == TimeUtil.DEADLINE_NOT_SET ? firstStart : firstStart - TIME_BETWEEN_TICKS);
++            this.tickSchedule = new Schedule(firstStart == TimeUtil.DEADLINE_NOT_SET ? firstStart : firstStart - lightcone$tickInterval); // LightCone - tick rate
+         }
+ 
+         /**
+@@ -392,7 +393,7 @@ public final class TickRegionScheduler {
+          */
+         protected final void updateScheduledStart(final long to) {
+             this.setScheduledStart(to);
+-            this.tickSchedule.setLastPeriod(to == TimeUtil.DEADLINE_NOT_SET ? to : to - TIME_BETWEEN_TICKS);
++            this.tickSchedule.setLastPeriod(to == TimeUtil.DEADLINE_NOT_SET ? to : to - lightcone$tickInterval); // LightCone - tick rate
+         }
+ 
+         public final void markNonSchedulable() {
+@@ -513,7 +514,8 @@ public final class TickRegionScheduler {
+             final long tickStart = System.nanoTime();
+ 
+             // use max(), don't assume that tickStart >= scheduledStart
+-            final long tickCount = lightcone.schedule.CatchUp.ticksToConsume(this.tickSchedule.getPeriodsAhead(TIME_BETWEEN_TICKS, tickStart)); // LightCone - misc.catchup-ticks
++            final long interval = lightcone$tickInterval; // LightCone - tick rate - 這個 tick 內不變
++            final long tickCount = lightcone.schedule.CatchUp.ticksToConsume(this.tickSchedule.getPeriodsAhead(interval, tickStart)); // LightCone - misc.catchup-ticks、tick rate
+ 
+             if (!this.tryMarkTicking()) {
+                 if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
+@@ -537,7 +539,7 @@ public final class TickRegionScheduler {
+             this.lastTickStart = tickStart;
+ 
+             final long scheduledStart = this.getScheduledStart();
+-            final long scheduledEnd = scheduledStart + TIME_BETWEEN_TICKS;
++            final long scheduledEnd = scheduledStart + interval; // LightCone - tick rate
+ 
+             final long intermediateTaskTime;
+             final long intermediateTaskTimeCPU;
+@@ -576,8 +578,8 @@ public final class TickRegionScheduler {
+                 // in order to ensure all regions get their chance at scheduling, we have to ensure that regions
+                 // that exceed the max tick time are not always prioritised over everything else. Thus, we use the greatest
+                 // of the current time and "ideal" next tick start.
+-                this.tickSchedule.advanceBy(tickCount, TIME_BETWEEN_TICKS);
+-                this.setScheduledStart(TimeUtil.getGreatestTime(tickEnd, this.tickSchedule.getDeadline(TIME_BETWEEN_TICKS)));
++                this.tickSchedule.advanceBy(tickCount, interval); // LightCone - tick rate
++                this.setScheduledStart(TimeUtil.getGreatestTime(tickEnd, this.tickSchedule.getDeadline(lightcone$tickInterval))); // LightCone - tick rate
+ 
+                 final TickTime time = new TickTime(
+                     lastTickStart, scheduledStart, tickStart, cpuStart, tickEnd, cpuEnd,
+@@ -609,8 +611,8 @@ public final class TickRegionScheduler {
+                 this.tickTimes15s.addDataFrom(time);
+                 this.tickTimes1m.addDataFrom(time);
+                 // LightCone start - 固定記憶體的長時間 TPS
+-                this.tickRate5m.add(time.tickStart(), time.differenceFromLastTick(TIME_BETWEEN_TICKS));
+-                this.tickRate15m.add(time.tickStart(), time.differenceFromLastTick(TIME_BETWEEN_TICKS));
++                this.tickRate5m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval)); // LightCone - tick rate
++                this.tickRate15m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval)); // LightCone - tick rate
+                 // LightCone end - 固定記憶體的長時間 TPS
+             }
+         }
+@@ -633,19 +635,19 @@ public final class TickRegionScheduler {
+ 
+         public final TickData.TickReportData getTickReport5s(final long currTime) {
+             synchronized (this) {
+-                return this.tickTimes5s.generateTickReport(this.adjustCurrentTickData(currTime), currTime, TIME_BETWEEN_TICKS);
++                return this.tickTimes5s.generateTickReport(this.adjustCurrentTickData(currTime), currTime, lightcone$tickInterval); // LightCone - tick rate
+             }
+         }
+ 
+         public final TickData.TickReportData getTickReport15s(final long currTime) {
+             synchronized (this) {
+-                return this.tickTimes15s.generateTickReport(this.adjustCurrentTickData(currTime), currTime, TIME_BETWEEN_TICKS);
++                return this.tickTimes15s.generateTickReport(this.adjustCurrentTickData(currTime), currTime, lightcone$tickInterval); // LightCone - tick rate
+             }
+         }
+ 
+         public final TickData.TickReportData getTickReport1m(final long currTime) {
+             synchronized (this) {
+-                return this.tickTimes1m.generateTickReport(this.adjustCurrentTickData(currTime), currTime, TIME_BETWEEN_TICKS);
++                return this.tickTimes1m.generateTickReport(this.adjustCurrentTickData(currTime), currTime, lightcone$tickInterval); // LightCone - tick rate
+             }
+         }
+ 
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index 4cf814f327e27b4858f87ddda448e5026199247a..92bbff1c6671f2b5d9c20cf0e4cc9bbe318dda76 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -208,12 +208,12 @@ public class Commands {
+         ExecuteCommand.register(this.dispatcher, context);
+         if (lightcone.plugin.ExclusiveCommands.isEnabled()) BossBarCommands.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         ClearInventoryCommands.register(this.dispatcher, context);
+-        //CloneCommands.register(this.dispatcher, context); // Folia - region threading - TODO
+-        //ComputeCommand.register(this.dispatcher, context); // Folia - region threading - TODO
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) CloneCommands.register(this.dispatcher, context); // LightCone - 在獨占下執行
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) ComputeCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         DamageCommand.register(this.dispatcher, context);
+-        //DataCommands.register(this.dispatcher, context); // Folia - region threading - TODO
+-        //DataPackCommand.register(this.dispatcher, context); // Folia - region threading - TODO
+-        //DebugCommand.register(this.dispatcher); // Folia - region threading - TODO
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) DataCommands.register(this.dispatcher, context); // LightCone - 在獨占下執行
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) DataPackCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) DebugCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+         DefaultGameModeCommands.register(this.dispatcher);
+         if (lightcone.plugin.ExclusiveCommands.isEnabled()) DialogCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         DifficultyCommand.register(this.dispatcher);
+@@ -224,17 +224,17 @@ public class Commands {
+         FillCommand.register(this.dispatcher, context);
+         FillBiomeCommand.register(this.dispatcher, context);
+         ForceLoadCommand.register(this.dispatcher);
+-        //FunctionCommand.register(this.dispatcher); // Folia - region threading - TODO
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) FunctionCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+         GameModeCommand.register(this.dispatcher);
+         GameRuleCommand.register(this.dispatcher, context);
+         GiveCommand.register(this.dispatcher, context);
+         HelpCommand.register(this.dispatcher);
+-        //ItemCommands.register(this.dispatcher, context); // Folia - region threading - TODO later
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) ItemCommands.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         KickCommand.register(this.dispatcher);
+         KillCommand.register(this.dispatcher);
+         ListPlayersCommand.register(this.dispatcher);
+         LocateCommand.register(this.dispatcher, context);
+-        //LootCommand.register(this.dispatcher, context); // Folia - region threading - TODO later
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) LootCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         MsgCommand.register(this.dispatcher);
+         SwingCommand.register(this.dispatcher);
+         ParticleCommand.register(this.dispatcher, context);
+@@ -242,22 +242,22 @@ public class Commands {
+         PlaySoundCommand.register(this.dispatcher);
+         PostEffectCommand.register(this.dispatcher);
+         RandomCommand.register(this.dispatcher);
+-        //ReloadCommand.register(this.dispatcher); // Folia - region threading
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) ReloadCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+         RecipeCommand.register(this.dispatcher);
+         FetchProfileCommand.register(this.dispatcher);
+-        //ReturnCommand.register(this.dispatcher); // Folia - region threading
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) ReturnCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+         RideCommand.register(this.dispatcher);
+         RotateCommand.register(this.dispatcher);
+         SayCommand.register(this.dispatcher);
+-        //ScheduleCommand.register(this.dispatcher); // Folia - region threading
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) ScheduleCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+         if (lightcone.plugin.ExclusiveCommands.isEnabled()) ScoreboardCommand.register(this.dispatcher, context); // LightCone - 在獨占下執行
+         SeedCommand.register(this.dispatcher, commandSelection != Commands.CommandSelection.INTEGRATED);
+         VersionCommand.register(this.dispatcher, commandSelection != Commands.CommandSelection.INTEGRATED);
+         SetBlockCommand.register(this.dispatcher, context);
+         SetSpawnCommand.register(this.dispatcher);
+         SetWorldSpawnCommand.register(this.dispatcher);
+-        //SpectateCommand.register(this.dispatcher); // Folia - region threading - TODO later
+-        //SpreadPlayersCommand.register(this.dispatcher); // Folia - region threading - TODO later
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) SpectateCommand.register(this.dispatcher); // LightCone - 在獨占下執行
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) SpreadPlayersCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+         StopSoundCommand.register(this.dispatcher);
+         StopwatchCommand.register(this.dispatcher);
+         SummonCommand.register(this.dispatcher, context);
+@@ -267,7 +267,7 @@ public class Commands {
+         TeleportCommand.register(this.dispatcher);
+         TellRawCommand.register(this.dispatcher, context);
+         //TestCommand.register(this.dispatcher, context); // Folia - region threading
+-        //TickCommand.register(this.dispatcher); // Folia - region threading - TODO later
++        if (lightcone.plugin.ExclusiveCommands.isEnabled()) TickCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+         TimeCommand.register(this.dispatcher, context);
+         TitleCommand.register(this.dispatcher, context);
+         if (lightcone.plugin.ExclusiveCommands.isEnabled()) TriggerCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+@@ -303,7 +303,7 @@ public class Commands {
+             PardonCommand.register(this.dispatcher);
+             PardonIpCommand.register(this.dispatcher);
+             //PerfCommand.register(this.dispatcher); // Folia - region threading - TODO later
+-            //SaveAllCommand.register(this.dispatcher); // Folia - region threading - TODO later
++            if (lightcone.plugin.ExclusiveCommands.isEnabled()) SaveAllCommand.register(this.dispatcher); // LightCone - 在獨占下執行
+             SaveOffCommand.register(this.dispatcher);
+             SaveOnCommand.register(this.dispatcher);
+             SetPlayerIdleTimeoutCommand.register(this.dispatcher);
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 928fff0b445ebf153d7658c1034902b6fb99ce19..d65483712de0098cc8004f0c072096f09a27537d 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1962,6 +1962,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             profiler.push("tick");
+ 
+             try {
++                regionizedWorldData.lightcone$beginTick(this.tickRateManager.isFrozen()); // LightCone - tick freeze
+                 foliaProfiler.startTimer(level.tickTimerId); try { // Folia - profiler
+                 level.tick(haveTime, region); // Folia - region threading
+                 } finally { foliaProfiler.stopTimer(level.tickTimerId); } // Folia - profiler
+@@ -2459,13 +2460,14 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         final Collection<String> packsToEnable, final io.papermc.paper.event.server.ServerResourcesReloadedEvent.Cause cause
+     ) {
+         // Paper end - Add ServerResourcesReloadedEvent
++        final lightcone.command.Functions.ReloadExecutor lightcone$executor = new lightcone.command.Functions.ReloadExecutor(); // LightCone - 重新載入資料包
+         CompletableFuture<Void> result = CompletableFuture.<ImmutableList>supplyAsync(
+                 () -> packsToEnable.stream()
+                     .map(this.packRepository::getPack)
+                     .filter(Objects::nonNull)
+                     .flatMap(Pack::open)
+                     .collect(ImmutableList.toImmutableList()),
+-                this
++                lightcone$executor // LightCone - 重新載入資料包
+             )
+             .thenCompose(
+                 packsToLoad -> {
+@@ -2479,7 +2481,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                             this.isDedicatedServer() ? Commands.CommandSelection.DEDICATED : Commands.CommandSelection.INTEGRATED,
+                             this.getFunctionCompilationPermissions(),
+                             this.executor,
+-                            this
++                            lightcone$executor // LightCone - 重新載入資料包
+                             , io.papermc.paper.plugin.lifecycle.event.registrar.ReloadableRegistrarEvent.Cause.RELOAD // Paper - add registrar event cause
+                         )
+                         .whenComplete((unit, throwable) -> {
+@@ -2499,7 +2501,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                 this.worldData.setDataConfiguration(newConfig);
+                 this.resources.managers.updateComponentsAndStaticRegistryTags();
+                 this.resources.managers.getRecipeManager().finalizeRecipeLoading(this.worldData.enabledFeatures());
+-                if (Thread.currentThread() != this.serverThread) return; // Paper
++                if (!lightcone.plugin.ExclusiveCommands.isHeld()) return; // Paper // LightCone - 重新載入資料包
+                 // Paper start - we don't need to save everything, just advancements
+                 // this.getPlayerList().saveAll();
+                 for (final ServerPlayer player : this.getPlayerList().getPlayers()) {
+@@ -2520,10 +2522,8 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                 this.server.syncCommands(); // Refresh commands after event
+                 // Paper end
+                 new io.papermc.paper.event.server.ServerResourcesReloadedEvent(cause).callEvent(); // Paper - Add ServerResourcesReloadedEvent; fire after everything has been reloaded
+-            }, this);
+-        if (this.isSameThread()) {
+-            this.managedBlock(result::isDone);
+-        }
++            }, lightcone$executor); // LightCone - 重新載入資料包
++        lightcone$executor.await(result); // LightCone - 重新載入資料包
+ 
+         return result;
+     }
+diff --git a/net/minecraft/server/ServerFunctionManager.java b/net/minecraft/server/ServerFunctionManager.java
+index d4d2947a57ec8ae12b796da9b2ef7f73ec92534f..3c36760079e895ba7fc3979759648217ae5d0337 100644
+--- a/net/minecraft/server/ServerFunctionManager.java
++++ b/net/minecraft/server/ServerFunctionManager.java
+@@ -38,6 +38,12 @@ public class ServerFunctionManager {
+         return this.server.getCommands().getDispatcher();
+     }
+ 
++    // LightCone start - 資料包函式
++    public boolean lightcone$hasWork() {
++        return !this.ticking.isEmpty() || this.postReload && !this.library.getTag(LOAD_FUNCTION_TAG).isEmpty();
++    }
++    // LightCone end - 資料包函式
++
+     public void tick() {
+         if (this.server.tickRateManager().runsNormally()) {
+             if (this.postReload) {
+@@ -61,6 +67,12 @@ public class ServerFunctionManager {
+     }
+ 
+     public void execute(final CommandFunction<CommandSourceStack> functionIn, final CommandSourceStack sender) {
++        // LightCone start - 資料包函式
++        lightcone.command.Functions.run(() -> this.lightcone$execute(functionIn, sender));
++    }
++
++    private void lightcone$execute(final CommandFunction<CommandSourceStack> functionIn, final CommandSourceStack sender) {
++        // LightCone end - 資料包函式
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push(() -> "function " + functionIn.id());
+ 
+diff --git a/net/minecraft/server/ServerTickRateManager.java b/net/minecraft/server/ServerTickRateManager.java
+index eeb2f88723b37bb3cada04bf3098dd46f0ed7316..41df5e9cb5ce15742ba1024208dfd17545cdd06f 100644
+--- a/net/minecraft/server/ServerTickRateManager.java
++++ b/net/minecraft/server/ServerTickRateManager.java
+@@ -21,6 +21,20 @@ public class ServerTickRateManager extends TickRateManager {
+         this.server = server;
+     }
+ 
++    // LightCone start - 各區域各自計算凍結期間的 tick
++    @Override
++    public boolean runsNormally() {
++        final io.papermc.paper.threadedregions.RegionizedWorldData region = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
++        return region == null ? super.runsNormally() : region.lightcone$runs;
++    }
++
++    private void lightcone$setSteps(final int steps) {
++        for (final net.minecraft.server.level.ServerLevel level : this.server.getAllLevels()) {
++            level.regioniser.computeForAllRegionsUnsynchronised(region -> region.getData().lightcone$worldData().lightcone$steps = steps);
++        }
++    }
++    // LightCone end - 各區域各自計算凍結期間的 tick
++
+     public boolean isSprinting() {
+         return this.scheduledCurrentSprintTicks > 0L;
+     }
+@@ -45,6 +59,7 @@ public class ServerTickRateManager extends TickRateManager {
+         }
+ 
+         this.frozenTicksToRun = ticks;
++        this.lightcone$setSteps(ticks); // LightCone - 各區域各自計算凍結期間的 tick
+         this.updateStepTicks();
+         return true;
+     }
+@@ -52,6 +67,7 @@ public class ServerTickRateManager extends TickRateManager {
+     public boolean stopStepping() {
+         if (this.frozenTicksToRun > 0) {
+             this.frozenTicksToRun = 0;
++            this.lightcone$setSteps(0); // LightCone - 各區域各自計算凍結期間的 tick
+             this.updateStepTicks();
+             return true;
+         } else {
+@@ -125,6 +141,7 @@ public class ServerTickRateManager extends TickRateManager {
+     @Override
+     public void setTickRate(final float rate) {
+         super.setTickRate(rate);
++        io.papermc.paper.threadedregions.TickRegionScheduler.lightcone$tickInterval = this.nanosecondsPerTick; // LightCone - tick rate
+         this.server.onTickRateChanged();
+         this.updateStateToClients();
+     }
+diff --git a/net/minecraft/server/commands/AdvancementCommands.java b/net/minecraft/server/commands/AdvancementCommands.java
+index 078adce62ba6b2e447eed1c72b7897d1045df154..ede286d103a3cf6b494f4933981f2520eca7ebb3 100644
+--- a/net/minecraft/server/commands/AdvancementCommands.java
++++ b/net/minecraft/server/commands/AdvancementCommands.java
+@@ -240,6 +240,7 @@ public class AdvancementCommands {
+         CommandResponseTracker<ServerPlayer> tracker = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { tracker.track(player, action.perform(player, advancements, showAdvancements)); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             // do I care? NO
+             tracker.track(player);
+@@ -279,6 +280,7 @@ public class AdvancementCommands {
+         CommandResponseTracker<ServerPlayer> tracker = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { tracker.track(player, action.performCriterion(player, holder, criterion)); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             tracker.track(player);
+             player.getBukkitEntity().taskScheduler.scheduleOrExecute((ServerPlayer newPlayer) -> {
+diff --git a/net/minecraft/server/commands/AttributeCommand.java b/net/minecraft/server/commands/AttributeCommand.java
+index 55ca9994b01366dac21903dc8251691c03f1a899..ae5e7bb9024ca3d4b56c342122ee3062d7c827dc 100644
+--- a/net/minecraft/server/commands/AttributeCommand.java
++++ b/net/minecraft/server/commands/AttributeCommand.java
+@@ -259,6 +259,7 @@ public class AttributeCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+@@ -273,13 +274,13 @@ public class AttributeCommand {
+         source.sendSuccess(
+             () -> Component.translatable("commands.attribute.value.get.success", getAttributeDescription(attribute), newTarget.getDisplayName(), result), false // Folia - region threading
+         );
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result((int)(result * scale)); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -294,13 +295,13 @@ public class AttributeCommand {
+             () -> Component.translatable("commands.attribute.base_value.get.success", getAttributeDescription(attribute), newTarget.getDisplayName(), result), // Folia - region threading
+             false
+         );
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result((int)(result * scale)); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -328,13 +329,13 @@ public class AttributeCommand {
+             ),
+             false
+         );
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result((int)(result * scale)); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -353,13 +354,13 @@ public class AttributeCommand {
+             () -> Component.translatable("commands.attribute.base_value.set.success", getAttributeDescription(attribute), newTarget.getDisplayName(), value), // Folia - region threading
+             false
+         );
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -378,13 +379,13 @@ public class AttributeCommand {
+             () -> Component.translatable("commands.attribute.base_value.reset.success", getAttributeDescription(attribute), newTarget.getDisplayName(), value), // Folia - region threading
+             false
+         );
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -413,13 +414,13 @@ public class AttributeCommand {
+             ),
+             false
+         );
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -436,7 +437,7 @@ public class AttributeCommand {
+                 ),
+                 false
+             );
+-            return; // Folia - region threading
++            lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         } else {
+             throw ERROR_NO_SUCH_MODIFIER.create(newTarget.getDisplayName(), getAttributeDescription(attribute), id); // Folia - region threading
+         }
+@@ -445,7 +446,7 @@ public class AttributeCommand {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+diff --git a/net/minecraft/server/commands/ClearInventoryCommands.java b/net/minecraft/server/commands/ClearInventoryCommands.java
+index 6797266947515ae1b7cecfa86dd28ccc720dba8b..fd10a48a3391806a28474a4a52d9d4ff57791cbe 100644
+--- a/net/minecraft/server/commands/ClearInventoryCommands.java
++++ b/net/minecraft/server/commands/ClearInventoryCommands.java
+@@ -77,6 +77,16 @@ public class ClearInventoryCommands {
+         boolean countingOnly = maxCount == 0;
+ 
+         for (ServerPlayer player : players) {
++            // LightCone start - 獨占時立刻執行
++            if (lightcone.command.CommandTasks.sync(player)) {
++                tracker.track(player, player.getInventory().clearOrCountMatchingItems(predicate, countingOnly, maxCount, player.inventoryMenu.getCraftSlots()));
++                if (!countingOnly) {
++                    player.containerMenu.broadcastChanges();
++                    player.inventoryMenu.slotsChanged(player.getInventory());
++                }
++                continue;
++            }
++            // LightCone end - 獨占時立刻執行
+             // Folia start - region threading
+             tracker.track(player);
+             player.getBukkitEntity().taskScheduler.scheduleOrExecute((ServerPlayer newPlayer) -> {
+diff --git a/net/minecraft/server/commands/CloneCommands.java b/net/minecraft/server/commands/CloneCommands.java
+index 50d671bc5a8860883239590c030881043c791ca1..9ed672d9e892d730e88f68c661497a2db5ec0af3 100644
+--- a/net/minecraft/server/commands/CloneCommands.java
++++ b/net/minecraft/server/commands/CloneCommands.java
+@@ -290,7 +290,7 @@ public class CloneCommands {
+                 }
+             }
+ 
+-            toDimension.getBlockTicks().copyAreaFrom(fromDimension.getBlockTicks(), from, offset);
++            lightcone.command.WorldEdits.copyTicks(fromDimension, toDimension, from, offset, ServerLevel::getBlockTicks); // LightCone - 範圍可能跨越多個區域
+         } catch (Throwable var36) {
+             try {
+                 reporter.close();
+diff --git a/net/minecraft/server/commands/DamageCommand.java b/net/minecraft/server/commands/DamageCommand.java
+index 6f837759d77f2461898be62974b72dd5bb4c79d9..9f7343025c91fe99713e2273d02d73e6af4a4a57 100644
+--- a/net/minecraft/server/commands/DamageCommand.java
++++ b/net/minecraft/server/commands/DamageCommand.java
+@@ -105,6 +105,7 @@ public class DamageCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+@@ -116,7 +117,7 @@ public class DamageCommand {
+                 // Folia end - region threading
+         if (newTarget.hurtServer(stack.getLevel(), source, amount)) { // Folia - region threading
+             stack.sendSuccess(() -> Component.translatable("commands.damage.success", amount, newTarget.getDisplayName()), true); // Folia - region threading
+-            return; // Folia - region threading
++            lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         } else {
+             throw ERROR_INVULNERABLE.create();
+         }
+@@ -125,7 +126,7 @@ public class DamageCommand {
+             sendMessage(stack, ex);
+         }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ }
+diff --git a/net/minecraft/server/commands/DebugCommand.java b/net/minecraft/server/commands/DebugCommand.java
+index 812659bc14a356bde510d245557f94746bc576cc..7db454fcb73d523038398c1a78116fb68548dd05 100644
+--- a/net/minecraft/server/commands/DebugCommand.java
++++ b/net/minecraft/server/commands/DebugCommand.java
+@@ -56,8 +56,7 @@ public class DebugCommand {
+         dispatcher.register(
+             Commands.literal("debug")
+                 .requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+-                .then(Commands.literal("start").executes(c -> start(c.getSource())))
+-                .then(Commands.literal("stop").executes(c -> stop(c.getSource())))
++                // LightCone - 效能分析器只支援單一主執行緒，這裡不提供 start 與 stop，改用 /profiler
+                 .then(
+                     Commands.literal("function")
+                         .requires(Commands.hasPermission(Commands.LEVEL_ADMINS))
+diff --git a/net/minecraft/server/commands/EffectCommands.java b/net/minecraft/server/commands/EffectCommands.java
+index c345f0641b8abba4d7e8de4e9212e500599a0cac..14a83391ab9779e114ffbf1716f52fdea72fbadf 100644
+--- a/net/minecraft/server/commands/EffectCommands.java
++++ b/net/minecraft/server/commands/EffectCommands.java
+@@ -184,6 +184,7 @@ public class EffectCommands {
+         for (Entity entity : entities) {
+             if (entity instanceof LivingEntity livingEntity) {
+                 MobEffectInstance instance = new MobEffectInstance(effectHolder, duration, amplifier, false, particles);
++                if (lightcone.command.CommandTasks.sync(livingEntity)) { tracker.track(livingEntity, livingEntity.addEffect(instance, source.getEntity(), org.bukkit.event.entity.EntityPotionEffectEvent.Cause.COMMAND)); continue; } // LightCone - 獨占時立刻執行
+                 // Folia start - region threading
+                 entity.getBukkitEntity().taskScheduler.scheduleOrExecute((LivingEntity newEntity) -> {
+                     newEntity.addEffect(instance, source.getEntity(), org.bukkit.event.entity.EntityPotionEffectEvent.Cause.COMMAND);
+@@ -213,6 +214,7 @@ public class EffectCommands {
+ 
+         for (Entity entity : entities) {
+             if (entity instanceof LivingEntity livingEntity) {
++                if (lightcone.command.CommandTasks.sync(livingEntity)) { tracker.track(livingEntity, livingEntity.removeAllEffects(org.bukkit.event.entity.EntityPotionEffectEvent.Cause.COMMAND)); continue; } // LightCone - 獨占時立刻執行
+                 // Folia start - region threading
+                 entity.getBukkitEntity().taskScheduler.scheduleOrExecute((LivingEntity newEntity) -> {
+                     newEntity.removeAllEffects(org.bukkit.event.entity.EntityPotionEffectEvent.Cause.COMMAND);
+@@ -231,6 +233,7 @@ public class EffectCommands {
+ 
+         for (Entity entity : entities) {
+             if (entity instanceof LivingEntity livingEntity) {
++                if (lightcone.command.CommandTasks.sync(livingEntity)) { tracker.track(livingEntity, livingEntity.removeEffect(effectHolder, org.bukkit.event.entity.EntityPotionEffectEvent.Cause.COMMAND)); continue; } // LightCone - 獨占時立刻執行
+                 // Folia start - region threading
+                 entity.getBukkitEntity().taskScheduler.scheduleOrExecute((LivingEntity newEntity) -> {
+                     newEntity.removeEffect(effectHolder, org.bukkit.event.entity.EntityPotionEffectEvent.Cause.COMMAND);
+diff --git a/net/minecraft/server/commands/EnchantCommand.java b/net/minecraft/server/commands/EnchantCommand.java
+index c9a9d4db247878e0ee6e0ae9be0ba4ccafc5843c..461b550e99707e20877ae538e2a1497ec6ff8d52 100644
+--- a/net/minecraft/server/commands/EnchantCommand.java
++++ b/net/minecraft/server/commands/EnchantCommand.java
+@@ -88,6 +88,30 @@ public class EnchantCommand {
+             throw ERROR_LEVEL_TOO_HIGH.create(level, enchantment.getMaxLevel());
+         } else {
+             final CommandResponseTracker<Component> tracker = CommandResponseTracker.create(); // Folia - region threading
++            // LightCone start - 獨占時立刻執行
++            if (lightcone.plugin.ExclusiveCommands.isHeld()) {
++                for (Entity entity : targets) {
++                    lightcone.command.CommandTasks.sync(entity);
++                    if (entity instanceof LivingEntity target) {
++                        ItemStack item = target.getMainHandItem();
++                        if (!item.isEmpty()) {
++                            if (enchantment.canEnchant(item)
++                                && EnchantmentHelper.isEnchantmentCompatible(EnchantmentHelper.getEnchantmentsForCrafting(item).keySet(), enchantmentHolder)) {
++                                item.enchant(enchantmentHolder, level);
++                                tracker.track(entity.getDisplayName());
++                            } else if (targets.size() == 1) {
++                                throw ERROR_INCOMPATIBLE.create(item.getHoverName().getString());
++                            }
++                        } else if (targets.size() == 1) {
++                            throw ERROR_NO_ITEM.create(target.getDisplayName().getString());
++                        }
++                    } else if (targets.size() == 1) {
++                        throw ERROR_NOT_LIVING_ENTITY.create(entity.getDisplayName().getString());
++                    }
++                }
++                return tracker.sendFeedback(source, true, RESPONSE_ENCHANT, enchantmentHolder, level);
++            }
++            // LightCone end - 獨占時立刻執行
+             final java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger(targets.size()); // Folia - region threading
+ 
+             for (Entity entity : targets) {
+diff --git a/net/minecraft/server/commands/ExperienceCommand.java b/net/minecraft/server/commands/ExperienceCommand.java
+index 436542bb3b28ee8665ff79ea16ae7a45d29f107b..0ebddca8dc5d2c6c752085f656cadb266fbfdf23 100644
+--- a/net/minecraft/server/commands/ExperienceCommand.java
++++ b/net/minecraft/server/commands/ExperienceCommand.java
+@@ -127,9 +127,9 @@ public class ExperienceCommand {
+         target.getBukkitEntity().taskScheduler.scheduleOrExecute((ServerPlayer newTarget) -> {
+             int result = type.query.applyAsInt(newTarget);
+             source.sendSuccess(() -> type.queryResponse(newTarget, result), false);
+-            return;
++            lightcone.command.CommandTasks.result(result); // LightCone - 獨占時立刻執行
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -139,9 +139,9 @@ public class ExperienceCommand {
+         CommandResponseTracker<ServerPlayer> tracker = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
+-            player.getBukkitEntity().taskScheduler.schedule((ServerPlayer newPlayer) -> { // Folia - region threading
++            lightcone.command.CommandTasks.entity(player, (ServerPlayer newPlayer) -> { // Folia - region threading // LightCone - 獨占時立刻執行
+             type.add.accept(newPlayer, amount); // Folia - region threading
+-            }, null, 1L); // Folia - region threading
++            }, null); // Folia - region threading
+             tracker.track(player);
+         }
+ 
+@@ -154,6 +154,7 @@ public class ExperienceCommand {
+         CommandResponseTracker<ServerPlayer> tracker = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { tracker.track(player, type.set.test(player, amount)); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             tracker.track(player);
+             player.getBukkitEntity().taskScheduler.schedule((ServerPlayer newPlayer) -> {
+diff --git a/net/minecraft/server/commands/FillBiomeCommand.java b/net/minecraft/server/commands/FillBiomeCommand.java
+index b47c7491662c0d91369278531b3b684b6f443c99..97e6bfa0bd7c397a78de006e9fbd5ae1068fd2f7 100644
+--- a/net/minecraft/server/commands/FillBiomeCommand.java
++++ b/net/minecraft/server/commands/FillBiomeCommand.java
+@@ -115,6 +115,7 @@ public class FillBiomeCommand {
+     // Folia start - region threading
+     private static void sendMessage(Consumer<Supplier<Component>> src, Supplier<Either<Integer, CommandSyntaxException>> supplier) {
+         Either<Integer, CommandSyntaxException> either = supplier.get();
++        if (lightcone.plugin.ExclusiveCommands.isHeld()) { lightcone.command.CommandTasks.result(either); return; } // LightCone - 獨占時的回傳值
+         CommandSyntaxException ex = either == null ? null : either.right().orElse(null);
+         if (ex != null) {
+             src.accept(() -> (Component)ex.getRawMessage());
+@@ -141,7 +142,7 @@ public class FillBiomeCommand {
+ 
+         // Folia start - region threading
+         int buffer = 0; // no buffer, we do not touch neighbours
+-        level.moonrise$loadChunksAsync(
++        lightcone.command.CommandTasks.loadChunks(level, // LightCone - 獨占時立刻執行
+                 (region.minX() - buffer) >> 4,
+                 (region.maxX() + buffer) >> 4,
+                 (region.minZ() - buffer) >> 4,
+@@ -200,7 +201,7 @@ public class FillBiomeCommand {
+        // Folia start - region threading
+                     }); // sendMessage
+                 }); // loadChunksAsync
+-        return Either.left(Integer.valueOf(0));
++        return lightcone.command.CommandTasks.finish(Either.left(Integer.valueOf(0))); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+diff --git a/net/minecraft/server/commands/FillCommand.java b/net/minecraft/server/commands/FillCommand.java
+index f6188bc9ef4b019ac21bf7c8c0443a7437a56edc..2d1fc725a9d233b469d39e95df072ee456f598e0 100644
+--- a/net/minecraft/server/commands/FillCommand.java
++++ b/net/minecraft/server/commands/FillCommand.java
+@@ -157,6 +157,7 @@ public class FillCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+@@ -186,7 +187,7 @@ public class FillCommand {
+         // Folia start - region threading
+         int buffer = 32;
+         // physics may spill into neighbour chunks, so use a buffer
+-        level.moonrise$loadChunksAsync(
++        lightcone.command.CommandTasks.loadChunks(level, // LightCone - 獨占時立刻執行
+                 (region.minX() - buffer) >> 4,
+                 (region.maxX() + buffer) >> 4,
+                 (region.minZ() - buffer) >> 4,
+@@ -237,11 +238,11 @@ public class FillCommand {
+ 
+         int finalCount = count;
+         source.sendSuccess(() -> Component.translatable("commands.fill.success", finalCount), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(finalCount); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+-            }}); return 0;
++            }}); return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+diff --git a/net/minecraft/server/commands/ForceLoadCommand.java b/net/minecraft/server/commands/ForceLoadCommand.java
+index 2e9a3f63afa75c1100d057190613279a8dcee31d..71e58d438205d8e8c32f2171a4dd957803f8462d 100644
+--- a/net/minecraft/server/commands/ForceLoadCommand.java
++++ b/net/minecraft/server/commands/ForceLoadCommand.java
+@@ -114,13 +114,14 @@ public class ForceLoadCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+ 
+     private static int queryForceLoad(final CommandSourceStack source, final ColumnPos pos) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+         // Folia end - region threading
+         ChunkPos chunkPos = pos.toChunkPos();
+@@ -134,7 +135,7 @@ public class ForceLoadCommand {
+                 ),
+                 false
+             );
+-            return; // Folia - region threading
++            lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         } else {
+             throw ERROR_NOT_TICKING.create(chunkPos, dimension.identifier());
+         }
+@@ -143,13 +144,13 @@ public class ForceLoadCommand {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int listForceLoad(final CommandSourceStack source) {
+         ServerLevel level = source.getLevel();
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         ResourceKey<Level> dimension = level.dimension();
+         LongSet forcedChunks = level.getForceLoadedChunks();
+         int chunkCount = forcedChunks.size();
+@@ -168,15 +169,16 @@ public class ForceLoadCommand {
+         } else {
+             source.sendFailure(Component.translatable("commands.forceload.added.none", Component.translationArg(dimension.identifier())));
+         }
++        lightcone.command.CommandTasks.result(chunkCount); // LightCone - 獨占時的回傳值
+         }); // Folia - region threading
+ 
+-        return 1; // Folia - region threading
++        return lightcone.command.CommandTasks.finish(1); // Folia - region threading // LightCone - 獨占時立刻執行
+     }
+ 
+     private static int removeAll(final CommandSourceStack source) {
+         ServerLevel level = source.getLevel();
+         ResourceKey<Level> dimension = level.dimension();
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         LongSet forcedChunks = level.getForceLoadedChunks();
+         forcedChunks.forEach(chunk -> level.setChunkForced(ChunkPos.getX(chunk), ChunkPos.getZ(chunk), false));
+         source.sendSuccess(() -> Component.translatable("commands.forceload.removed.all", Component.translationArg(dimension.identifier())), true);
+@@ -186,7 +188,7 @@ public class ForceLoadCommand {
+ 
+     private static int changeForceLoad(final CommandSourceStack source, final ColumnPos from, final ColumnPos to, final boolean add) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         int minX = Math.min(from.x(), to.x());
+@@ -213,10 +215,10 @@ public class ForceLoadCommand {
+                 }
+             }
+ 
+-            tracker.sendFeedback( // Folia - region threading
++            final int sent = tracker.sendFeedback( // Folia - region threading
+                 source, true, add ? RESPONSE_ADD : RESPONSE_REMOVE, new ForceLoadCommand.ForceLoadParams(dimension, minChunkX, minChunkZ, maxChunkX, maxChunkZ)
+             );
+-            return; // Folia - region threading
++            lightcone.command.CommandTasks.result(sent); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         } else {
+             throw BlockPosArgument.ERROR_OUT_OF_WORLD.create();
+         }
+@@ -225,7 +227,7 @@ public class ForceLoadCommand {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+diff --git a/net/minecraft/server/commands/GameModeCommand.java b/net/minecraft/server/commands/GameModeCommand.java
+index 8816b0a7a1a5a4be875aa06cd843660807b164a0..18bd682cb24f9204eff08eef1f31c2982a541196 100644
+--- a/net/minecraft/server/commands/GameModeCommand.java
++++ b/net/minecraft/server/commands/GameModeCommand.java
+@@ -50,6 +50,7 @@ public class GameModeCommand {
+         int count = 0;
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { if (setGameMode(context.getSource(), player, type)) ++count; continue; } // LightCone - 獨占時立刻執行
+             ++count; player.getBukkitEntity().taskScheduler.scheduleOrExecute((ServerPlayer newPlayer) -> { // Folia - region threading
+             if (setGameMode(context.getSource(), newPlayer, type)) { // Folia - region threading
+                 //count++; // Folia - region threading
+diff --git a/net/minecraft/server/commands/LootCommand.java b/net/minecraft/server/commands/LootCommand.java
+index d8797a5455faacf3dc4e36af45bec1db623a14b6..93549c39f1e083bc65f30b4589a914648a28e3e5 100644
+--- a/net/minecraft/server/commands/LootCommand.java
++++ b/net/minecraft/server/commands/LootCommand.java
+@@ -337,6 +337,7 @@ public class LootCommand {
+     private static void playerGive(final Collection<ServerPlayer> players, final List<ItemStack> drops, final CommandResponseTracker<ItemStack> usedItems) {
+         for (ItemStack drop : drops) {
+             for (ServerPlayer player : players) {
++                lightcone.plugin.RegionAccess.beforeEntity(player); // LightCone - 換到實體所在的區域
+                 if (player.getInventory().add(drop.copy())) {
+                     usedItems.track(drop);
+                 }
+@@ -364,6 +365,7 @@ public class LootCommand {
+         final CommandResponseTracker<ItemStack> usedItems
+     ) {
+         for (Entity entity : entities) {
++            lightcone.plugin.RegionAccess.beforeEntity(entity); // LightCone - 換到實體所在的區域
+             if (entity instanceof ServerPlayer player) {
+                 setSlots(entity, drops, startSlot, count, usedItems);
+                 player.containerMenu.broadcastChanges();
+@@ -419,6 +421,7 @@ public class LootCommand {
+     }
+ 
+     private static int dropKillLoot(final CommandContext<CommandSourceStack> context, final Entity target, final LootCommand.DropConsumer output) throws CommandSyntaxException {
++        lightcone.plugin.RegionAccess.beforeEntity(target); // LightCone - 換到實體所在的區域
+         Optional<ResourceKey<LootTable>> lootTableId = target.getLootTable();
+         if (lootTableId.isEmpty()) {
+             throw ERROR_NO_ENTITY_LOOT_TABLE.create(target.getDisplayName());
+diff --git a/net/minecraft/server/commands/PlaceCommand.java b/net/minecraft/server/commands/PlaceCommand.java
+index a7cc0a6513d15d44bf121d479e14f2ae189070bb..428f1ad9a6dd05638b9b13d00206b0ebd31a2865 100644
+--- a/net/minecraft/server/commands/PlaceCommand.java
++++ b/net/minecraft/server/commands/PlaceCommand.java
+@@ -257,6 +257,7 @@ public class PlaceCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+@@ -267,7 +268,7 @@ public class PlaceCommand {
+         ChunkPos chunkPos = ChunkPos.containing(pos);
+         checkLoaded(level, new ChunkPos(chunkPos.x() - 1, chunkPos.z() - 1), new ChunkPos(chunkPos.x() + 1, chunkPos.z() + 1));
+         // Folia start - region threading
+-        level.moonrise$loadChunksAsync(
++        lightcone.command.CommandTasks.loadChunks(level, // LightCone - 獨占時立刻執行
+                 pos, 16, net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                 ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+                 (java.util.List<net.minecraft.world.level.chunk.ChunkAccess> _chunks) -> {
+@@ -292,7 +293,7 @@ public class PlaceCommand {
+                 }
+             }
+         );
+-        return Command.SINGLE_SUCCESS;
++        return lightcone.command.CommandTasks.finish(Command.SINGLE_SUCCESS); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -303,7 +304,7 @@ public class PlaceCommand {
+         ChunkPos chunk = ChunkPos.containing(pos);
+         checkLoaded(level, chunk, chunk);
+         // Folia start - region threading
+-        level.moonrise$loadChunksAsync(
++        lightcone.command.CommandTasks.loadChunks(level, // LightCone - 獨占時立刻執行
+                 pos, 16, net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                 ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+                 (java.util.List<net.minecraft.world.level.chunk.ChunkAccess> _chunks) -> {
+@@ -321,7 +322,7 @@ public class PlaceCommand {
+                 }
+             }
+         );
+-        return Command.SINGLE_SUCCESS;
++        return lightcone.command.CommandTasks.finish(Command.SINGLE_SUCCESS); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -330,7 +331,7 @@ public class PlaceCommand {
+         Structure structure = structureHolder.value();
+         ChunkGenerator chunkGenerator = level.getChunkSource().getGenerator();
+         // Folia start - region threading
+-        level.moonrise$loadChunksAsync(
++        lightcone.command.CommandTasks.loadChunks(level, // LightCone - 獨占時立刻執行
+                 pos, 16, net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                 ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+                 (java.util.List<net.minecraft.world.level.chunk.ChunkAccess> _chunks) -> {
+@@ -381,7 +382,7 @@ public class PlaceCommand {
+                 }
+             }
+         );
+-        return Command.SINGLE_SUCCESS;
++        return lightcone.command.CommandTasks.finish(Command.SINGLE_SUCCESS); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -397,7 +398,7 @@ public class PlaceCommand {
+     ) throws CommandSyntaxException {
+         ServerLevel level = source.getLevel();
+         // Folia start - region threading
+-        level.moonrise$loadChunksAsync(
++        lightcone.command.CommandTasks.loadChunks(level, // LightCone - 獨占時立刻執行
+                 pos, 16, net.minecraft.world.level.chunk.status.ChunkStatus.FULL,
+                 ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+                 (java.util.List<net.minecraft.world.level.chunk.ChunkAccess> _chunks) -> {
+@@ -440,7 +441,7 @@ public class PlaceCommand {
+                 }
+             }
+         );
+-        return Command.SINGLE_SUCCESS;
++        return lightcone.command.CommandTasks.finish(Command.SINGLE_SUCCESS); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+diff --git a/net/minecraft/server/commands/PostEffectCommand.java b/net/minecraft/server/commands/PostEffectCommand.java
+index 50ff0ee2e0f9a0e513f97ffa6ee615825cabb588..01057845ab9547b3176e293b7a4f68575bdeb83f 100644
+--- a/net/minecraft/server/commands/PostEffectCommand.java
++++ b/net/minecraft/server/commands/PostEffectCommand.java
+@@ -100,6 +100,7 @@ public class PostEffectCommand {
+         CommandResponseTracker<ServerPlayer> tracker = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { tracker.track(player, player.addPostEffect(posteffect)); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             player.getBukkitEntity().taskScheduler.scheduleOrExecute((ServerPlayer target) -> target.addPostEffect(posteffect));
+             tracker.track(player);
+@@ -113,6 +114,7 @@ public class PostEffectCommand {
+         CommandResponseTracker<ServerPlayer> tracker = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { tracker.track(player, player.clearPostEffects()); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             player.getBukkitEntity().taskScheduler.scheduleOrExecute((ServerPlayer target) -> target.clearPostEffects());
+             tracker.track(player);
+@@ -133,8 +135,9 @@ public class PostEffectCommand {
+             source.sendSuccess(() -> Component.translatable("commands.posteffect.list.success", target.getDisplayName(), postEffects.size(), names), false);
+         }
+ 
++        lightcone.command.CommandTasks.result(postEffects.size()); // LightCone - 獨占時的回傳值
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -142,6 +145,7 @@ public class PostEffectCommand {
+         CommandResponseTracker<ServerPlayer> tracker = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { tracker.track(player, player.removePostEffect(posteffect)); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             player.getBukkitEntity().taskScheduler.scheduleOrExecute((ServerPlayer target) -> target.removePostEffect(posteffect));
+             tracker.track(player);
+diff --git a/net/minecraft/server/commands/RecipeCommand.java b/net/minecraft/server/commands/RecipeCommand.java
+index bd103f4ac125ff9ba1956525771e881683c662d8..a4d88b5de26716f42ac498fdd0ac96b3258a52fe 100644
+--- a/net/minecraft/server/commands/RecipeCommand.java
++++ b/net/minecraft/server/commands/RecipeCommand.java
+@@ -94,6 +94,7 @@ public class RecipeCommand {
+         CommandResponseTracker<ServerPlayer> response = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { response.track(player, player.awardRecipes(recipes)); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             response.track(player);
+             player.getBukkitEntity().taskScheduler.schedule((ServerPlayer newPlayer) -> {
+@@ -109,6 +110,7 @@ public class RecipeCommand {
+         CommandResponseTracker<ServerPlayer> response = CommandResponseTracker.create();
+ 
+         for (ServerPlayer player : players) {
++            if (lightcone.command.CommandTasks.sync(player)) { response.track(player, player.resetRecipes(recipes)); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             response.track(player);
+             player.getBukkitEntity().taskScheduler.schedule((ServerPlayer newPlayer) -> {
+diff --git a/net/minecraft/server/commands/RideCommand.java b/net/minecraft/server/commands/RideCommand.java
+index 2f6c0784126e1ab22ca7e138452325ebc425001c..a206a2e443eba9121f6f8c894804b4c26aebedcf 100644
+--- a/net/minecraft/server/commands/RideCommand.java
++++ b/net/minecraft/server/commands/RideCommand.java
+@@ -53,6 +53,7 @@ public class RideCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+@@ -62,7 +63,7 @@ public class RideCommand {
+         targetOld.getBukkitEntity().taskScheduler.scheduleOrExecute((Entity target) -> {
+             try {
+                 Entity vehicle = vehicleOld.getBukkitEntity().getHandleRaw();
+-                if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(vehicle)) {
++                if (!lightcone.command.CommandTasks.sync(vehicle) && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(vehicle)) {
+                     source.sendFailure(Component.literal("Cannot mount entities cross-region"));
+                     return;
+                 }
+@@ -84,24 +85,25 @@ public class RideCommand {
+             throw ERROR_WRONG_DIMENSION.create();
+         }
+ 
++        lightcone.command.WorldEdits.gather(target, vehicle); // LightCone - 可能在不同區域
+         if (!target.startRiding(vehicle, true, true)) {
+             throw ERROR_MOUNT_FAILED.create(target.getDisplayName(), vehicle.getDisplayName());
+         }
+ 
+         source.sendSuccess(() -> Component.translatable("commands.ride.mount.success", target.getDisplayName(), vehicle.getDisplayName()), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     // Folia start - region threading
+     private static int dismount(final CommandSourceStack source, final Entity targetOld) throws CommandSyntaxException {
+-        targetOld.getBukkitEntity().taskScheduler.schedule((Entity target) -> {
++        lightcone.command.CommandTasks.entity(targetOld, (Entity target) -> {
+             try {
+                 // Folia end - region threading
+         Entity vehicle = target.getVehicle();
+@@ -111,13 +113,13 @@ public class RideCommand {
+ 
+         target.stopRiding();
+         source.sendSuccess(() -> Component.translatable("commands.ride.dismount.success", target.getDisplayName(), vehicle.getDisplayName()), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+-        }, null, 1L);
+-        return 0;
++        }, null);
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ }
+diff --git a/net/minecraft/server/commands/ScheduleCommand.java b/net/minecraft/server/commands/ScheduleCommand.java
+index 779e26e83c5c960ed794cb66409f6d54b884867f..c2196d88e497b1c5bdd7156ee6b20d819a654446 100644
+--- a/net/minecraft/server/commands/ScheduleCommand.java
++++ b/net/minecraft/server/commands/ScheduleCommand.java
+@@ -100,7 +100,7 @@ public class ScheduleCommand {
+             throw ERROR_SAME_TICK.create();
+         }
+ 
+-        long tickTime = source.getLevel().getGameTime() + time;
++        long tickTime = source.getLevel().serverLevelData.getGameTime() + time; // LightCone - 各區域的時間不同，用全域的遊戲時間
+         Identifier callbackId = callback.getFirst();
+         TimerQueue<MinecraftServer> queue = source.getLevel().scheduledEvents; // CraftBukkit - SPIGOT-6667: Use world specific function timer
+         Optional<CommandFunction<CommandSourceStack>> function = callback.getSecond().left();
+diff --git a/net/minecraft/server/commands/SetBlockCommand.java b/net/minecraft/server/commands/SetBlockCommand.java
+index b7ee694217a252ab4b50c46e926c0044bbad7651..b06b91a9365e4cde6b69094338c04fdec531c3d6 100644
+--- a/net/minecraft/server/commands/SetBlockCommand.java
++++ b/net/minecraft/server/commands/SetBlockCommand.java
+@@ -100,6 +100,7 @@ public class SetBlockCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+@@ -114,7 +115,7 @@ public class SetBlockCommand {
+     ) throws CommandSyntaxException {
+         ServerLevel level = source.getLevel();
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueOrExecuteTickTask(
++        lightcone.command.CommandTasks.region( // LightCone - 獨占時立刻執行
+                 level, pos.getX() >> 4, pos.getZ() >> 4, () -> {
+                     try {
+                         // Folia end - region threading
+@@ -145,13 +146,13 @@ public class SetBlockCommand {
+         }
+ 
+         source.sendSuccess(() -> Component.translatable("commands.setblock.success", pos.getX(), pos.getY(), pos.getZ()), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+                 } catch (CommandSyntaxException ex) {
+                     sendMessage(source, ex);
+                 }
+             });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+diff --git a/net/minecraft/server/commands/SetSpawnCommand.java b/net/minecraft/server/commands/SetSpawnCommand.java
+index b14aa96fa3fc6e958f31138618c1a9c6721a4caa..8bed3f859d1e5934b88ed4d473c9e26b252b2483 100644
+--- a/net/minecraft/server/commands/SetSpawnCommand.java
++++ b/net/minecraft/server/commands/SetSpawnCommand.java
+@@ -103,6 +103,7 @@ public class SetSpawnCommand {
+ 
+         for (ServerPlayer target : targets) {
+             // Paper start - Add PlayerSetSpawnEvent
++            if (lightcone.command.CommandTasks.sync(target)) { if (target.setRespawnPosition(respawnConfig, false, com.destroystokyo.paper.event.player.PlayerSetSpawnEvent.Cause.COMMAND)) tracker.track(target); continue; } // LightCone - 獨占時立刻執行
+             // Folia start - region threading
+             target.getBukkitEntity().taskScheduler.scheduleOrExecute((ServerPlayer newTarget) -> {
+                 newTarget.setRespawnPosition(respawnConfig, false, com.destroystokyo.paper.event.player.PlayerSetSpawnEvent.Cause.COMMAND);
+diff --git a/net/minecraft/server/commands/SummonCommand.java b/net/minecraft/server/commands/SummonCommand.java
+index 0ee600db2ca117d6ac3f2f1cc0dc9b885e46de6e..9e1bb364389a26332c841882a28b614dcaf48196 100644
+--- a/net/minecraft/server/commands/SummonCommand.java
++++ b/net/minecraft/server/commands/SummonCommand.java
+@@ -98,6 +98,18 @@ public class SummonCommand {
+             throw ERROR_FAILED.create();
+         }
+ 
++        // LightCone start - 獨占時立刻執行
++        if (lightcone.plugin.ExclusiveCommands.isHeld()) {
++            lightcone.plugin.RegionAccess.claim(level, entity.chunkPosition().x(), entity.chunkPosition().z());
++            if (finalize && entity instanceof Mob mob) {
++                mob.finalizeSpawn(level, level.getCurrentDifficultyAt(entity.blockPosition()), EntitySpawnReason.COMMAND, null);
++            }
++            if (!level.tryAddFreshEntityWithPassengers(entity, org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.COMMAND)) {
++                throw ERROR_DUPLICATE_UUID.create();
++            }
++            return entity;
++        }
++        // LightCone end - 獨占時立刻執行
+         // Folia start - region threading
+         io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueOrExecuteTickTask(
+                 level, entity.chunkPosition().x(), entity.chunkPosition().z(), () -> {
+diff --git a/net/minecraft/server/commands/TeleportCommand.java b/net/minecraft/server/commands/TeleportCommand.java
+index 45c5419390cafcdef4c66c88c976d6bbf733c977..eee30feab753b3247931fe2d5f5f0fb1a7064034 100644
+--- a/net/minecraft/server/commands/TeleportCommand.java
++++ b/net/minecraft/server/commands/TeleportCommand.java
+@@ -164,6 +164,14 @@ public class TeleportCommand {
+         CommandResponseTracker<Entity> tracker = CommandResponseTracker.create();
+ 
+         for (Entity entity : entities) {
++            // LightCone start - 獨占時立刻執行
++            if (lightcone.command.CommandTasks.sync(entity)) {
++                performTeleport(source, entity, (ServerLevel)destination.level(), destination.getX(), destination.getY(), destination.getZ(),
++                    EnumSet.noneOf(Relative.class), destination.getYRot(), destination.getXRot(), null);
++                tracker.track(entity);
++                continue;
++            }
++            // LightCone end - 獨占時立刻執行
+             io.papermc.paper.threadedregions.TeleportUtils.teleport(entity, false, destination, Float.valueOf(destination.getYRot()), Float.valueOf(destination.getXRot()), Entity.TELEPORT_FLAG_LOAD_CHUNK, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND, null); // Folia - region threading
+             tracker.track(entity);
+         }
+@@ -233,7 +241,7 @@ public class TeleportCommand {
+         float newYRot = Mth.wrapDegrees(relativeOrAbsoluteYRot);
+         float newXRot = Mth.wrapDegrees(relativeOrAbsoluteXRot);
+         // Folia start - region threading
+-        if (true) {
++        if (!lightcone.plugin.ExclusiveCommands.isHeld()) { // LightCone - 獨占時立刻執行
+             Vec3 posFinal = new Vec3(x, y, z);
+             Float yawFinal = Float.valueOf(newYRot);
+             Float pitchFinal = Float.valueOf(newXRot);
+diff --git a/net/minecraft/server/commands/TickCommand.java b/net/minecraft/server/commands/TickCommand.java
+index a3cc2a2d02d516f04631525c5f454ec7c4cd7efd..52930308324bd55f5a09b822278ac567ece072b3 100644
+--- a/net/minecraft/server/commands/TickCommand.java
++++ b/net/minecraft/server/commands/TickCommand.java
+@@ -52,15 +52,7 @@ public class TickCommand {
+                                 .executes(c -> step(c.getSource(), IntegerArgumentType.getInteger(c, "time")))
+                         )
+                 )
+-                .then(
+-                    Commands.literal("sprint")
+-                        .then(Commands.literal("stop").executes(c -> stopSprinting(c.getSource())))
+-                        .then(
+-                            Commands.argument("time", TimeArgument.time(1))
+-                                .suggests((c, b) -> SharedSuggestionProvider.suggest(new String[]{"60s", "1d", "3d"}, b))
+-                                .executes(c -> sprint(c.getSource(), IntegerArgumentType.getInteger(c, "time")))
+-                        )
+-                )
++                // LightCone - 不提供 sprint：各區域會以不同的速度前進，跑完後時間不一致
+                 .then(Commands.literal("unfreeze").executes(c -> setFreeze(c.getSource(), false)))
+                 .then(Commands.literal("freeze").executes(c -> setFreeze(c.getSource(), true)))
+         );
+@@ -80,7 +72,11 @@ public class TickCommand {
+ 
+     private static int tickQuery(final CommandSourceStack source) {
+         ServerTickRateManager manager = source.getServer().tickRateManager();
+-        String busyTime = nanosToMilisString(source.getServer().getAverageTickTimeNanos());
++        // LightCone start - 各區域各自計時，回報最慢的區域
++        final long[] samples = lightcone.command.TickTimes.slowest(source.getServer());
++        final long average = (long)Arrays.stream(samples).average().orElse(0.0);
++        String busyTime = nanosToMilisString(average);
++        // LightCone end - 各區域各自計時，回報最慢的區域
+         float tickRate = manager.tickrate();
+         String tickRateString = String.format(Locale.ROOT, "%.1f", tickRate);
+         if (manager.isSprinting()) {
+@@ -89,7 +85,7 @@ public class TickCommand {
+         } else {
+             if (manager.isFrozen()) {
+                 source.sendSuccess(() -> Component.translatable("commands.tick.status.frozen"), false);
+-            } else if (manager.nanosecondsPerTick() < source.getServer().getAverageTickTimeNanos()) {
++            } else if (manager.nanosecondsPerTick() < average) {
+                 source.sendSuccess(() -> Component.translatable("commands.tick.status.lagging"), false);
+             } else {
+                 source.sendSuccess(() -> Component.translatable("commands.tick.status.running"), false);
+@@ -99,8 +95,6 @@ public class TickCommand {
+             source.sendSuccess(() -> Component.translatable("commands.tick.query.rate.running", tickRateString, busyTime, milliSecondsPerTickTarget), false);
+         }
+ 
+-        long[] samples = Arrays.copyOf(source.getServer().getTickTimesNanos(), source.getServer().getTickTimesNanos().length);
+-        Arrays.sort(samples);
+         String p50 = nanosToMilisString(samples[samples.length / 2]);
+         String p95 = nanosToMilisString(samples[(int)(samples.length * 0.95)]);
+         String p99 = nanosToMilisString(samples[(int)(samples.length * 0.99)]);
+diff --git a/net/minecraft/server/commands/TimeCommand.java b/net/minecraft/server/commands/TimeCommand.java
+index ccc82abf6b1b9043f877294e175cfe68315e64ed..d4040b25679d7e64264e07fa2eeee4f3bf3bb7a3 100644
+--- a/net/minecraft/server/commands/TimeCommand.java
++++ b/net/minecraft/server/commands/TimeCommand.java
+@@ -133,6 +133,7 @@ public class TimeCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+@@ -164,11 +165,12 @@ public class TimeCommand {
+ 
+     private static int queryTime(final CommandSourceStack source, final Holder<WorldClock> clock) {
+         ServerClockManager clockManager = source.getLevel().clockManager(); // Paper - per-world time
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         long totalTicks = clockManager.getInstance(clock).totalTicks();
+         source.sendSuccess(() -> Component.translatable("commands.time.query.absolute", clock.getRegisteredName(), totalTicks), false);
++        lightcone.command.CommandTasks.result(wrapTime(totalTicks)); // LightCone - 獨占時的回傳值
+         }); // Folia - region threading
+-        return 0; // Folia - region threading
++        return lightcone.command.CommandTasks.finish(0); // Folia - region threading // LightCone - 獨占時立刻執行
+     }
+ 
+     private static int queryTimelineTicks(final CommandSourceStack source, final Holder<WorldClock> clock, final Holder<Timeline> timeline) throws CommandSyntaxException {
+@@ -177,11 +179,12 @@ public class TimeCommand {
+         }
+ 
+         ServerClockManager clockManager = source.getLevel().clockManager(); // Paper - per-world time
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         long currentTicks = timeline.value().getCurrentTicks(clockManager);
+         source.sendSuccess(() -> Component.translatable("commands.time.query.timeline", timeline.getRegisteredName(), currentTicks), false);
++        lightcone.command.CommandTasks.result(wrapTime(currentTicks)); // LightCone - 獨占時的回傳值
+         }); // Folia - region threading
+-        return 0; // Folia - region threading
++        return lightcone.command.CommandTasks.finish(0); // Folia - region threading // LightCone - 獨占時立刻執行
+     }
+ 
+     private static int queryTimelineRepetitions(final CommandSourceStack source, final Holder<WorldClock> clock, final Holder<Timeline> timeline) throws CommandSyntaxException {
+@@ -190,16 +193,17 @@ public class TimeCommand {
+         }
+ 
+         ServerClockManager clockManager = source.getLevel().clockManager(); // Paper - per-world time
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         long repetitions = timeline.value().getPeriodCount(clockManager);
+         source.sendSuccess(() -> Component.translatable("commands.time.query.timeline.repetitions", timeline.getRegisteredName(), repetitions), false);
++        lightcone.command.CommandTasks.result(wrapTime(repetitions)); // LightCone - 獨占時的回傳值
+         }); // Folia - region threading
+-        return 0; // Folia - region threading
++        return lightcone.command.CommandTasks.finish(0); // Folia - region threading // LightCone - 獨占時立刻執行
+     }
+ 
+     private static int setTotalTicks(final CommandSourceStack source, final Holder<WorldClock> clock, final int totalTicks) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         // Paper start - per-world time
+@@ -219,21 +223,21 @@ public class TimeCommand {
+ 
+         if (!cancelled) clockManager.setTotalTicks(clock, newTotalTicks);
+         source.sendSuccess(() -> Component.translatable("commands.time.set.absolute", clock.getRegisteredName(), newTotalTicks), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(wrapTime(newTotalTicks)); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Paper end - per-world time
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int addTime(final CommandSourceStack source, final Holder<WorldClock> clock, final int time) {
+         // Paper start - per-world time
+         ServerClockManager clockManager = source.getLevel().clockManager();
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         org.bukkit.event.world.ClockTimeSkipEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.createTimeSkipEvent(source, clock, time);
+         if (event.callEvent()) {
+             clockManager.addTicks(clock, event.getSkipAmount());
+@@ -241,13 +245,14 @@ public class TimeCommand {
+         // Paper end - per-world time
+         long totalTicks = clockManager.getInstance(clock).totalTicks();
+         source.sendSuccess(() -> Component.translatable("commands.time.set.absolute", clock.getRegisteredName(), totalTicks), true);
++        lightcone.command.CommandTasks.result(wrapTime(totalTicks)); // LightCone - 獨占時的回傳值
+         }); // Folia - region threading
+-        return 0; // Folia - region threading
++        return lightcone.command.CommandTasks.finish(0); // Folia - region threading // LightCone - 獨占時立刻執行
+     }
+ 
+     private static int setTimeToTimeMarker(final CommandSourceStack source, final Holder<WorldClock> clock, final ResourceKey<ClockTimeMarker> timeMarkerId) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         ServerClockManager clockManager = source.getLevel().clockManager(); // Paper - per-world time
+@@ -262,14 +267,14 @@ public class TimeCommand {
+             case MOVED:
+                 source.sendSuccess(() -> Component.translatable("commands.time.set.time_marker", clockName, timeMarkerName), true);
+             default:
+-                return; // Folia - region threading
++                lightcone.command.CommandTasks.result(wrapTime(clockManager.getInstance(clock).totalTicks())); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         }
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 0;
++        return lightcone.command.CommandTasks.finish(0); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+@@ -289,7 +294,7 @@ public class TimeCommand {
+ 
+     private static int setPaused(final CommandSourceStack source, final Holder<WorldClock> clock, final boolean paused) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         ServerClockManager clockManager = source.getLevel().clockManager(); // Paper - per-world time
+@@ -303,20 +308,20 @@ public class TimeCommand {
+         } else {
+             clockManager.setPaused(clock, paused);
+             source.sendSuccess(() -> Component.translatable(paused ? "commands.time.pause" : "commands.time.resume", clockName), true);
+-            return; // Folia - region threading
++            lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         }
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return Command.SINGLE_SUCCESS;
++        return lightcone.command.CommandTasks.finish(Command.SINGLE_SUCCESS); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int setRate(final CommandSourceStack source, final Holder<WorldClock> clock, final float rate) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         ServerClockManager clockManager = source.getLevel().clockManager(); // Paper - per-world time
+@@ -326,13 +331,13 @@ public class TimeCommand {
+ 
+         clockManager.setRate(clock, rate);
+         source.sendSuccess(() -> Component.translatable("commands.time.rate", clock.getRegisteredName(), rate), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(1); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return Command.SINGLE_SUCCESS;
++        return lightcone.command.CommandTasks.finish(Command.SINGLE_SUCCESS); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+diff --git a/net/minecraft/server/commands/WeatherCommand.java b/net/minecraft/server/commands/WeatherCommand.java
+index d0826acd4de70a7030d408faeb42903900bbbb74..4d1def417b1c3232f4049b795db12521d4705c6a 100644
+--- a/net/minecraft/server/commands/WeatherCommand.java
++++ b/net/minecraft/server/commands/WeatherCommand.java
+@@ -48,7 +48,7 @@ public class WeatherCommand {
+     }
+ 
+     private static int setClear(final CommandSourceStack source, final int duration) {
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         source.getServer().setWeatherParameters(source.getLevel(), getDuration(source, duration, ServerLevel.RAIN_DELAY), 0, false, false); // CraftBukkit - SPIGOT-7680: per-world
+         source.sendSuccess(() -> Component.translatable("commands.weather.set.clear"), true);
+         }); // Folia - region threading
+@@ -56,7 +56,7 @@ public class WeatherCommand {
+     }
+ 
+     private static int setRain(final CommandSourceStack source, final int duration) {
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         source.getServer().setWeatherParameters(source.getLevel(), 0, getDuration(source, duration, ServerLevel.RAIN_DURATION), true, false); // CraftBukkit - SPIGOT-7680: per-world
+         source.sendSuccess(() -> Component.translatable("commands.weather.set.rain"), true);
+         }); // Folia - region threading
+@@ -64,7 +64,7 @@ public class WeatherCommand {
+     }
+ 
+     private static int setThunder(final CommandSourceStack source, final int duration) {
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> { // Folia - region threading
++        lightcone.command.CommandTasks.global(() -> { // Folia - region threading
+         source.getServer().setWeatherParameters(source.getLevel(), 0, getDuration(source, duration, ServerLevel.THUNDER_DURATION), true, true); // CraftBukkit - SPIGOT-7680: per-world
+         source.sendSuccess(() -> Component.translatable("commands.weather.set.thunder"), true);
+         }); // Folia - region threading
+diff --git a/net/minecraft/server/commands/WorldBorderCommand.java b/net/minecraft/server/commands/WorldBorderCommand.java
+index 5b998967b38800101d0b78ca5b6414c2fcf6921b..33efe0fd42790ead5eae696201e044e53f6ca2ca 100644
+--- a/net/minecraft/server/commands/WorldBorderCommand.java
++++ b/net/minecraft/server/commands/WorldBorderCommand.java
+@@ -128,13 +128,14 @@ public class WorldBorderCommand {
+ 
+     // Folia start - region threading
+     private static void sendMessage(CommandSourceStack src, CommandSyntaxException ex) {
++        if (lightcone.command.CommandTasks.fail(ex)) return; // LightCone - 獨占時由指令丟出
+         src.sendFailure((Component)ex.getRawMessage());
+     }
+     // Folia end - region threading
+ 
+     private static int setDamageBuffer(final CommandSourceStack source, final float distance) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         WorldBorder border = source.getLevel().getWorldBorder();
+@@ -144,19 +145,19 @@ public class WorldBorderCommand {
+ 
+         border.setSafeZone(distance);
+         source.sendSuccess(() -> Component.translatable("commands.worldborder.damage.buffer.success", String.format(Locale.ROOT, "%.2f", distance)), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result((int)distance); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int setDamageAmount(final CommandSourceStack source, final float damagePerBlock) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         WorldBorder border = source.getLevel().getWorldBorder();
+@@ -166,19 +167,19 @@ public class WorldBorderCommand {
+ 
+         border.setDamagePerBlock(damagePerBlock);
+         source.sendSuccess(() -> Component.translatable("commands.worldborder.damage.amount.success", String.format(Locale.ROOT, "%.2f", damagePerBlock)), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result((int)damagePerBlock); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int setWarningTime(final CommandSourceStack source, final int ticks) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         WorldBorder border = source.getLevel().getWorldBorder();
+@@ -188,19 +189,19 @@ public class WorldBorderCommand {
+ 
+         border.setWarningTime(ticks);
+         source.sendSuccess(() -> Component.translatable("commands.worldborder.warning.time.success", formatTicksToSeconds(ticks)), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(ticks); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int setWarningDistance(final CommandSourceStack source, final int distance) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         WorldBorder border = source.getLevel().getWorldBorder();
+@@ -210,32 +211,32 @@ public class WorldBorderCommand {
+ 
+         border.setWarningBlocks(distance);
+         source.sendSuccess(() -> Component.translatable("commands.worldborder.warning.distance.success", distance), true);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(distance); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int getSize(final CommandSourceStack source) {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             // Folia end - region threading
+         double size = source.getLevel().getWorldBorder().getSize();
+         source.sendSuccess(() -> Component.translatable("commands.worldborder.get", String.format(Locale.ROOT, "%.0f", size)), false);
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result(Mth.floor(size + 0.5)); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int setCenter(final CommandSourceStack source, final Vec2 center) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         WorldBorder border = source.getLevel().getWorldBorder();
+@@ -249,7 +250,7 @@ public class WorldBorderCommand {
+                 ),
+                 true
+             );
+-            return; // Folia - region threading
++            lightcone.command.CommandTasks.result(0); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         } else {
+             throw ERROR_TOO_FAR_OUT.create();
+         }
+@@ -258,13 +259,13 @@ public class WorldBorderCommand {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+     private static int setSize(final CommandSourceStack source, final double distance, final long ticks) throws CommandSyntaxException {
+         // Folia start - region threading
+-        io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(() -> {
++        lightcone.command.CommandTasks.global(() -> {
+             try {
+                 // Folia end - region threading
+         ServerLevel level = source.getLevel();
+@@ -295,13 +296,13 @@ public class WorldBorderCommand {
+             source.sendSuccess(() -> Component.translatable("commands.worldborder.set.immediate", formattedDistance), true);
+         }
+ 
+-        return; // Folia - region threading
++        lightcone.command.CommandTasks.result((int)(distance - current)); return; // Folia - region threading // LightCone - 獨占時的回傳值
+         // Folia start - region threading
+             } catch (CommandSyntaxException ex) {
+                 sendMessage(source, ex);
+             }
+         });
+-        return 1;
++        return lightcone.command.CommandTasks.finish(1); // LightCone - 獨占時立刻執行
+         // Folia end - region threading
+     }
+ 
+diff --git a/net/minecraft/server/commands/data/BlockDataAccessor.java b/net/minecraft/server/commands/data/BlockDataAccessor.java
+index 9542b4cd6f049a52dedd17a5f58bd90921867295..a3667c571f278c488e34df1286a4c78f7d8177bd 100644
+--- a/net/minecraft/server/commands/data/BlockDataAccessor.java
++++ b/net/minecraft/server/commands/data/BlockDataAccessor.java
+@@ -45,6 +45,7 @@ public class BlockDataAccessor implements DataAccessor {
+ 
+     @Override
+     public void setData(final CompoundTag tag) {
++        ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.entity.getLevel(), this.pos, "Cannot modify block data asynchronously"); // LightCone - 換到方塊所在的區域
+         BlockState state = this.entity.getLevel().getBlockState(this.pos);
+ 
+         try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(this.entity.problemPath(), LOGGER)) {
+diff --git a/net/minecraft/server/commands/data/EntityDataAccessor.java b/net/minecraft/server/commands/data/EntityDataAccessor.java
+index d8cacf975c2c35e5fe7370bd5b007fbe0d4bd031..eae1a9abe8f796bba4deb679905a7e10736e8235 100644
+--- a/net/minecraft/server/commands/data/EntityDataAccessor.java
++++ b/net/minecraft/server/commands/data/EntityDataAccessor.java
+@@ -41,7 +41,7 @@ public class EntityDataAccessor implements DataAccessor {
+         UUID uuid = this.entity.getUUID();
+ 
+         try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(this.entity.problemPath(), LOGGER)) {
+-            this.entity.load(TagValueInput.create(reporter, this.entity.registryAccess(), tag));
++            lightcone.command.WorldEdits.load(this.entity, tag, data -> this.entity.load(TagValueInput.create(reporter, this.entity.registryAccess(), data))); // LightCone - 座標可能在別的區域
+             this.entity.setUUID(uuid);
+             this.entity.postDataManipulated();
+         }
+@@ -49,6 +49,7 @@ public class EntityDataAccessor implements DataAccessor {
+ 
+     @Override
+     public CompoundTag getData() {
++        lightcone.plugin.RegionAccess.beforeEntity(this.entity); // LightCone - 換到實體所在的區域
+         return NbtPredicate.getEntityTagToCompare(this.entity);
+     }
+ 
+diff --git a/net/minecraft/server/commands/item/BlockItemAccessor.java b/net/minecraft/server/commands/item/BlockItemAccessor.java
+index 1be0095d09f1512688ef57058980d8ef93a0dd3e..01bf457d7cfcc51548e14594f19e487ba3b4d92d 100644
+--- a/net/minecraft/server/commands/item/BlockItemAccessor.java
++++ b/net/minecraft/server/commands/item/BlockItemAccessor.java
+@@ -64,6 +64,7 @@ public record BlockItemAccessor(BlockPos pos) implements ItemAccessor<BlockPos>
+     }
+ 
+     public static Container getContainer(final CommandSourceStack source, final BlockPos pos, final Dynamic3CommandExceptionType exceptionType) throws CommandSyntaxException {
++        ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(source.getLevel(), pos, "Cannot access container asynchronously"); // LightCone - 換到方塊所在的區域
+         if (source.getLevel().getBlockEntity(pos) instanceof Container container) {
+             return container;
+         } else {
+diff --git a/net/minecraft/server/commands/item/EntityItemAccessor.java b/net/minecraft/server/commands/item/EntityItemAccessor.java
+index 83494b342ecda35134a8e8e2c2a9c30e336a0d2f..6cbc54d6e77ac57ed0f7395a6f2d2de8df90a89d 100644
+--- a/net/minecraft/server/commands/item/EntityItemAccessor.java
++++ b/net/minecraft/server/commands/item/EntityItemAccessor.java
+@@ -46,6 +46,7 @@ public record EntityItemAccessor(Collection<? extends Entity> entities) implemen
+         List<SlotCollection> slotCollections = new ArrayList<>();
+ 
+         for (Entity entity : this.entities) {
++            lightcone.plugin.RegionAccess.beforeEntity(entity); // LightCone - 換到實體所在的區域
+             SlotCollection slots = ItemCommands.getSlotsFromProvider(source, entity, slotSource);
+             slotCollections.add(slots);
+         }
+@@ -56,6 +57,7 @@ public record EntityItemAccessor(Collection<? extends Entity> entities) implemen
+     @Override
+     public void setItems(final CommandSourceStack source, final SlotSource slotSource, final ItemAccessor.SetterFunction<Entity> function) {
+         for (Entity entity : this.entities) {
++            lightcone.plugin.RegionAccess.beforeEntity(entity); // LightCone - 換到實體所在的區域
+             SlotCollection targetSlots = ItemCommands.getSlotsFromProvider(source, entity, slotSource);
+             int updatedSlots = function.apply(entity, targetSlots);
+             if (updatedSlots > 0 && entity instanceof ServerPlayer serverPlayer) {
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 3ce302f6ac104a8a16a5a0f53a55296a0c7073d8..36541e323b9ca0c4128cb45412a4f477b4606e67 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -2846,7 +2846,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     public boolean setChunkForced(final int chunkX, final int chunkZ, final boolean forced) {
+         boolean updated = this.chunkSource.updateChunkForced(new ChunkPos(chunkX, chunkZ), forced);
+         if (forced && updated) {
+-            //this.getChunk(chunkX, chunkZ); // Folia - region threading - we must let the chunk load asynchronously
++            if (lightcone.plugin.ExclusiveCommands.isHeld()) this.getChunk(chunkX, chunkZ); // Folia - region threading - we must let the chunk load asynchronously // LightCone - 獨占時可以同步載入
+         }
+ 
+         return updated;
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index b277ef98ec6d4b55791b1a78f9713e0e8765dfb8..064897d0f9ddf6040aa630dea578b2f144e4722a 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -2149,6 +2149,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+     @Override
+     public @Nullable ServerPlayer teleport(TeleportTransition transition) { // Paper - make non-final
++        if (lightcone.plugin.ExclusiveCommands.isHeld()) return lightcone.command.WorldEdits.teleport(this, transition) ? this : null; // LightCone - 指令在獨占下執行，可以同步傳送
+         // Folia start - region threading
+         if (true) {
+             throw new UnsupportedOperationException("Must use teleportAsync while in region threading");
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index fba2a3a07888c9a65caaba32d531bf5f6138b7b5..f0dc99e16fc8b3a8239287d7938393587892646c 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -1073,7 +1073,7 @@ public abstract class PlayerList {
+             final long timeInterval = (long)interval * io.papermc.paper.threadedregions.TickRegionScheduler.TIME_BETWEEN_TICKS; // Folia - region threading
+             for (final ServerPlayer player : this.players) {
+             // Folia start - region threading
+-            if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player)) {
++            if (!lightcone.command.CommandTasks.sync(player) && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player)) { // LightCone - save-all
+                 continue;
+             }
+             // Folia end - region threading
+diff --git a/net/minecraft/world/TickRateManager.java b/net/minecraft/world/TickRateManager.java
+index fbd04bd1e21fe5930ad02b7527a72281b5784b3a..3c90902ccb33c608f27ec936a3c689170602343f 100644
+--- a/net/minecraft/world/TickRateManager.java
++++ b/net/minecraft/world/TickRateManager.java
+@@ -9,8 +9,8 @@ public class TickRateManager {
+     protected float tickrate = 20.0F;
+     protected long nanosecondsPerTick = TimeUtil.NANOSECONDS_PER_SECOND / 20L;
+     protected int frozenTicksToRun = 0;
+-    protected boolean runGameElements = true;
+-    protected boolean isFrozen = false;
++    protected volatile boolean runGameElements = true; // LightCone - 各區域的執行緒都會讀取
++    protected volatile boolean isFrozen = false; // LightCone - 各區域的執行緒都會讀取
+ 
+     public void setTickRate(final float rate) {
+         this.tickrate = Math.max(rate, 1.0F);
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 0a28cf8a0aa1327d1ff565ea4e41b13f72320b45..c0a12efda5411d2105909d2fb4af63f65a00225c 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -5421,6 +5421,7 @@ public abstract class Entity
+     // Folia end - fix passenger desync
+ 
+     public @Nullable Entity teleport(TeleportTransition transition) { // Paper - remove param final
++        if (lightcone.plugin.ExclusiveCommands.isHeld()) return lightcone.command.WorldEdits.teleport(this, transition) ? this : null; // LightCone - 指令在獨占下執行，可以同步傳送
+         // Folia start - region threading
+         if (true) {
+             throw new UnsupportedOperationException("Must use teleportAsync while in region threading");
+diff --git a/net/minecraft/world/level/timers/TimerQueue.java b/net/minecraft/world/level/timers/TimerQueue.java
+index a30a348d359c3e6342330b605467192350bd986f..6484f7a74287ebf9d1c591241d24985cb6b8a0f1 100644
+--- a/net/minecraft/world/level/timers/TimerQueue.java
++++ b/net/minecraft/world/level/timers/TimerQueue.java
+@@ -7,7 +7,6 @@ import com.google.common.primitives.UnsignedLong;
+ import com.mojang.serialization.Codec;
+ import com.mojang.serialization.codecs.RecordCodecBuilder;
+ import java.util.Collection;
+-import java.util.Collections;
+ import java.util.Comparator;
+ import java.util.List;
+ import java.util.PriorityQueue;
+@@ -50,7 +49,9 @@ public class TimerQueue<T> extends SavedData {
+ 
+     public void tick(final T context, final long currentTick) {
+         while (true) {
+-            TimerQueue.Event<T> event = this.queue.peek();
++            TimerQueue.Event<T> event;
++            synchronized (this) { // LightCone - 指令補全與存檔會從其他執行緒讀取
++            event = this.queue.peek();
+             if (event == null || event.triggerTime > currentTick) {
+                 return;
+             }
+@@ -58,11 +59,19 @@ public class TimerQueue<T> extends SavedData {
+             this.queue.remove();
+             this.events.remove(event.id, currentTick);
+             this.setDirty();
++            } // LightCone - 指令補全與存檔會從其他執行緒讀取
+             event.callback.handle(context, this, currentTick);
+         }
+     }
+ 
+-    public void schedule(final String id, final long time, final TimerCallback<T> callback) {
++    // LightCone start - 資料包函式
++    public synchronized boolean lightcone$isDue(final long currentTick) {
++        final TimerQueue.Event<T> event = this.queue.peek();
++        return event != null && event.triggerTime <= currentTick;
++    }
++    // LightCone end - 資料包函式
++
++    public synchronized void schedule(final String id, final long time, final TimerCallback<T> callback) {
+         if (!this.events.contains(id, time)) {
+             this.sequentialId = this.sequentialId.plus(UnsignedLong.ONE);
+             TimerQueue.Event<T> newEvent = new TimerQueue.Event<>(time, this.sequentialId, id, callback);
+@@ -72,7 +81,7 @@ public class TimerQueue<T> extends SavedData {
+         }
+     }
+ 
+-    public int remove(final String id) {
++    public synchronized int remove(final String id) {
+         Collection<TimerQueue.Event<T>> eventsToRemove = this.events.row(id).values();
+         eventsToRemove.forEach(this.queue::remove);
+         int size = eventsToRemove.size();
+@@ -81,12 +90,12 @@ public class TimerQueue<T> extends SavedData {
+         return size;
+     }
+ 
+-    public Set<String> getEventsIds() {
+-        return Collections.unmodifiableSet(this.events.rowKeySet());
++    public synchronized Set<String> getEventsIds() {
++        return Set.copyOf(this.events.rowKeySet()); // LightCone - 指令補全與存檔會從其他執行緒讀取
+     }
+ 
+     @VisibleForTesting
+-    protected TimerQueue.Packed<T> pack() {
++    protected synchronized TimerQueue.Packed<T> pack() {
+         return new TimerQueue.Packed<>(
+             this.queue.stream().sorted(createComparator()).map(event -> new TimerQueue.Event.Packed<>(event.triggerTime, event.id, event.callback)).toList()
+         );
+diff --git a/net/minecraft/world/ticks/LevelTicks.java b/net/minecraft/world/ticks/LevelTicks.java
+index 9fe304be736e505ba4ca6263b9c6de217122791b..80462176ec32540fdc598ad8376f89f6efec85be 100644
+--- a/net/minecraft/world/ticks/LevelTicks.java
++++ b/net/minecraft/world/ticks/LevelTicks.java
+@@ -320,6 +320,15 @@ public class LevelTicks<T> implements LevelTickAccess<T> {
+         this.copyAreaFrom(this, area, offset);
+     }
+ 
++    // LightCone start - 來源與目的地可能屬於不同區域，由呼叫者換算時間後再排入
++    public void lightcone$collect(final BoundingBox area, final java.util.function.Consumer<ScheduledTick<T>> output) {
++        Predicate<ScheduledTick<T>> tickInsideBB = t -> area.isInside(t.pos());
++        this.alreadyRunThisTick.stream().filter(tickInsideBB).forEach(output);
++        this.toRunThisTick.stream().filter(tickInsideBB).forEach(output);
++        this.forContainersInArea(area, (pos, container) -> container.getAll().filter(tickInsideBB).forEach(output));
++    }
++    // LightCone end - 來源與目的地可能屬於不同區域，由呼叫者換算時間後再排入
++
+     public void copyAreaFrom(final LevelTicks<T> source, final BoundingBox area, final Vec3i offset) {
+         List<ScheduledTick<T>> ticksToAdd = new ArrayList<>();
+         Predicate<ScheduledTick<T>> tickInsideBB = t -> area.isInside(t.pos());

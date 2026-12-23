@@ -7,6 +7,9 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManage
 import io.papermc.paper.event.entity.EntityPortalReadyEvent;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
+import lightcone.plugin.ActionHold;
+import lightcone.plugin.PluginTeleports;
+import lightcone.plugin.PluginTiers;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
@@ -34,6 +37,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.feature.EndPlatformFeature;
 import net.minecraft.world.level.portal.TeleportTransition;
 import net.minecraft.world.level.storage.LevelData;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.bukkit.Location;
 import org.bukkit.PortalType;
@@ -71,9 +75,12 @@ public final class PortalTravel {
 
     private PortalTravel() {}
 
-    /** 只看這組實體會觸發的事件，所以外掛只監聽玩家的事件時，其他實體仍走原本的流程。 */
+    /**
+     * 只看這組實體會觸發的事件，所以外掛只監聽玩家的事件時，其他實體仍走原本的流程。原本的流程在尋找目的地期間會先把
+     * 實體移出世界，排隊的外掛這時就不能操作它，所以有排隊的外掛時一律使用這裡的流程。
+     */
     public static boolean wanted(final Entity entity) {
-        if (TravelEvents.heard(EntityPortalReadyEvent.getHandlerList()) || TravelEvents.heard(PortalCreateEvent.getHandlerList()) || heard(entity)) {
+        if (PluginTiers.isActive() || TravelEvents.heard(EntityPortalReadyEvent.getHandlerList()) || TravelEvents.heard(PortalCreateEvent.getHandlerList()) || heard(entity)) {
             return true;
         }
         for (final Entity passenger : entity.getIndirectPassengers()) {
@@ -99,6 +106,9 @@ public final class PortalTravel {
     public static boolean nether(final Entity entity, final BlockPos portalPos) {
         if (entity.lightcone$travel != null || !entity.canPortalAsync(null, true)) {
             return false;
+        }
+        if (movedWhileHolding(entity)) {
+            return hasLeft(entity);
         }
         final ServerLevel origin = (ServerLevel)entity.level();
         final Entry entry = netherEntry(entity, origin, portalPos);
@@ -175,6 +185,7 @@ public final class PortalTravel {
                 for (final ChunkAccess chunk : chunks) {
                     holders.removeTicketAtLevel(TicketType.NETHER_PORTAL_DOUBLE_CHECK, chunk.getPos(), ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
                 }
+                ActionHold.beforeAction(ActionHold.ANY); // 蓋門會先列出要換掉的方塊、觸發事件，再換掉
                 // 載入期間可能有別的對象先蓋好了
                 final BlockUtil.FoundRectangle other = NetherPortalBlock.findPortalAround(world, target, world.getWorldBorder(), result.searchRadius());
                 found.accept(other != null ? other : world.getPortalForcer().createPortal(target, entry.axis(), entity, result.createRadius()).orElse(null));
@@ -187,6 +198,9 @@ public final class PortalTravel {
     public static boolean end(final Entity entity) {
         if (entity.lightcone$travel != null || !entity.canPortalAsync(null, true)) {
             return false;
+        }
+        if (movedWhileHolding(entity)) {
+            return hasLeft(entity);
         }
         final ServerLevel origin = (ServerLevel)entity.level();
         if (origin.getTypeKey() != LevelStem.END) {
@@ -224,14 +238,23 @@ public final class PortalTravel {
         holders.addTicketAtLevel(TicketType.TELEPORT_HOLD_TICKET, chunk, ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
         final ServerLevel.PendingTeleport waiting = new ServerLevel.PendingTeleport(travelers, from);
         origin.pushPendingTeleport(waiting);
-        end.moonrise$loadChunksAsync(ServerLevel.END_SPAWN_POINT, 16, Priority.HIGH, chunks -> {
+        final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
+        final Runnable enter = () -> {
+            // 會先列出要換掉的方塊、觸發事件，再換掉。等待期間排隊的外掛可能先完成這次傳送，所以要在判斷之前取得
+            ActionHold.beforeAction(ActionHold.ANY);
+            if (!started.compareAndSet(false, true)) {
+                return; // 排隊的外掛已經先完成這次傳送
+            }
             EndPlatformFeature.createEndPlatform(end, ServerLevel.END_SPAWN_POINT.below(), true, travelers.root);
             if (!origin.removePendingTeleport(waiting)) {
                 return; // 停服時已經放回原本的世界
             }
             holders.removeTicketAtLevel(TicketType.TELEPORT_HOLD_TICKET, chunk, ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
+            PluginTeleports.arrived(travelers.getFullTree());
             next.run();
-        });
+        };
+        PluginTeleports.traveling(travelers, end, Vec3.atCenterOf(ServerLevel.END_SPAWN_POINT), new AABB(ServerLevel.END_SPAWN_POINT).inflate(16.0), enter);
+        end.moonrise$loadChunksAsync(ServerLevel.END_SPAWN_POINT, 16, Priority.HIGH, chunks -> enter.run());
     }
 
     private static void leaveEnd(final Entity entity, final LevelData.RespawnData respawn) {
@@ -298,6 +321,9 @@ public final class PortalTravel {
         if (entity.lightcone$travel != null) {
             return false;
         }
+        if (movedWhileHolding(entity)) {
+            return hasLeft(entity);
+        }
         // 出口周圍已經載入才能先算出落點，否則和原本的流程一樣，到了再調整
         final int minX = exit.getX() - 16 >> 4, minZ = exit.getZ() - 16 >> 4, maxX = exit.getX() + 16 >> 4, maxZ = exit.getZ() + 16 >> 4;
         final boolean known = exact || TickThread.isTickThreadFor(world, minX, minZ, maxX, maxZ) && world.moonrise$areChunksLoaded(minX, minZ, maxX, maxZ);
@@ -317,6 +343,19 @@ public final class PortalTravel {
     }
 
     // ───── 共用 ─────
+
+    /**
+     * 開始之前先取得外掛權杖，之後觸發的事件之間不會有別的外掛執行。
+     *
+     * @return 等待期間對象已經離開原地，不可以再從這個門出發；還站在門裡時，下一個 tick 會重新進門
+     */
+    private static boolean movedWhileHolding(final Entity entity) {
+        final Vec3 before = entity.position();
+        final ServerLevel world = (ServerLevel)entity.level();
+        return ActionHold.beforeAction(ActionHold.ANY)
+            && (!TravelEvents.intact(entity) || !entity.isAlive() || entity.level() != world || !entity.position().equals(before)
+                || entity.lightcone$travel != null || !entity.canPortalAsync(null, true));
+    }
 
     private static void arrive(
         final Entity entity, final TeleportTransition transition, final PortalProcessor portal, final long teleportFlags, final Consumer<Entity> adjust
@@ -351,11 +390,20 @@ public final class PortalTravel {
 
     /** 從目的地的區域回到對象所在的區域。這段期間對象傳送走、死亡後重生或離開世界，就改執行 {@code dropped}。 */
     static void back(final Entity entity, final Object travel, final Consumer<Entity> next, final Runnable dropped) {
+        back(entity, travel, next, dropped, 5);
+    }
+
+    /** @param moves 等待期間最多可以跟著對象換幾次區域，超過就不先取得權杖，直接繼續 */
+    private static void back(final Entity entity, final Object travel, final Consumer<Entity> next, final Runnable dropped, final int moves) {
         final boolean scheduled = entity.getBukkitEntity().taskScheduler.schedule((final Entity current) -> {
-            if (current.lightcone$travel == travel) {
-                next.accept(current);
-            } else {
+            final boolean waited = moves > 0 && current.lightcone$travel == travel && ActionHold.beforeUnit(ActionHold.ANY);
+            final boolean moved = waited && !TravelEvents.intact(current);
+            if (current.lightcone$travel != travel || waited && current.isRemoved()) {
                 dropped.run();
+            } else if (moved) {
+                back(current, travel, next, dropped, moves - 1); // 等待期間搬到別的區域，由那裡繼續
+            } else {
+                next.accept(current);
             }
         }, (final Entity retired) -> dropped.run(), 1L);
         if (!scheduled) {

@@ -1,0 +1,314 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:29:31 +0800
+Subject: [PATCH] Let plugins teleport and mount entities across regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊執行的外掛以為傳送與乘坐都是當場完成，下一行就會使用結果。
+
+- 在加入事件裡傳送玩家時立刻放到目的地，剩下的加入步驟在那裡做完。
+- 實體正在加入或移出區塊、不能馬上移動時，外掛讀到的位置與世界先換成目的地，之後只執行最後一次傳送。
+- 對象還在等前一次傳送的目的地載入時，先完成前一次再傳送。
+- 讓遠處的實體乘坐時，事件都通過後重新取得雙方，先把乘客帶到載具旁邊；處理函式把其中一方移除，或已經把玩家傳走時就不乘坐。
+- 指令的相對傳送先換算成絕對座標，伺服器一律使用算好的位置；事件沒有改變目的地時，封包仍照指令的相對寫法送出，視角與移動不會被拉回。
+- 放到目的地的途中丟出例外時，先清掉所有登記再重新加入目的地，實體與連線不會分屬兩個區域；玩家會中斷連線，位置與物品照常儲存。
+
+沒有排隊執行的外掛，或 plugins.allow-unsupported 是 false 時，跨區乘坐仍然會被拒絕。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+index 8a859d415a5832fb37c760574147ed7deb07d721..b371066441df41ee11e66eeff3ae15891671c288 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+@@ -619,17 +619,80 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+             () -> this.removeEntityCallback(entity),
+             () -> worldData.removeEntity(entity)
+         };
++        cleanUp(entity, "handoff", steps);
++        ((ChunkSystemEntity)entity).moonrise$setSectionX(Integer.MIN_VALUE);
++        ((ChunkSystemEntity)entity).moonrise$setSectionY(Integer.MIN_VALUE);
++        ((ChunkSystemEntity)entity).moonrise$setSectionZ(Integer.MIN_VALUE);
++        entity.setLevelCallback(NoOpCallback.INSTANCE);
++    }
++
++    private static void cleanUp(final Entity entity, final String failed, final Runnable... steps) {
+         for (final Runnable step : steps) {
+             try {
+                 step.run();
+             } catch (final Throwable thr) {
+-                LOGGER.error("Failed to clean up entity " + entity + " after a failed handoff", thr);
++                LOGGER.error("Failed to clean up entity " + entity + " after a failed " + failed, thr);
++            }
++        }
++    }
++
++    /**
++     * 加入世界做到一半失敗之後，清掉實體留下的所有東西，回到還沒加入的狀態，座標在 {@code at}。不會丟出例外。
++     *
++     * <p>失敗之前座標可能已經被改掉，登記到別的區域的區塊，所以呼叫者要能取得別的區域。做完時目前區域是 {@code at} 所在的區域。
++     */
++    public void abandonForPlacement(final Entity entity, final net.minecraft.world.phys.Vec3 at) {
++        final int sectionX = ((ChunkSystemEntity)entity).moonrise$getSectionX();
++        final int sectionY = ((ChunkSystemEntity)entity).moonrise$getSectionY();
++        final int sectionZ = ((ChunkSystemEntity)entity).moonrise$getSectionZ();
++        final boolean listed = entity.getLevelCallback() != NoOpCallback.INSTANCE;
++        final net.minecraft.server.level.ServerLevel level = (net.minecraft.server.level.ServerLevel)this.world;
++        cleanUp(entity, "placement",
++            () -> {
++                if (listed && lightcone.plugin.RegionAccess.claim(level, sectionX, sectionZ)) {
++                    final ChunkEntitySlices slices = this.getChunk(sectionX, sectionZ);
++                    if (slices != null) {
++                        slices.removeEntity(entity, sectionY);
++                    }
++                    if (entity instanceof net.minecraft.server.level.ServerPlayer player) {
++                        level.getCurrentWorldData().removeConnection(player);
++                    }
++                }
++            },
++            () -> lightcone.plugin.RegionAccess.claim(level, Mth.floor(at.x) >> 4, Mth.floor(at.z) >> 4),
++            () -> {
++                // 沒有登記的實體改變座標時不會再動到任何區塊
++                entity.setLevelCallback(NoOpCallback.INSTANCE);
++                entity.setPosRaw(at.x, at.y, at.z);
+             }
++        );
++        if (listed) {
++            final io.papermc.paper.threadedregions.RegionizedWorldData worldData = level.getCurrentWorldData();
++            cleanUp(entity, "placement",
++                () -> this.worldCallback.onTickingEnd(entity),
++                () -> this.worldCallback.onTrackingEnd(entity),
++                () -> {
++                    synchronized (this.accessibleEntities) {
++                        this.accessibleEntities.remove(entity);
++                    }
++                },
++                () -> this.removeEntityCallback(entity),
++                () -> worldData.removeEntity(entity),
++                () -> {
++                    if (entity instanceof net.minecraft.server.level.ServerPlayer player) {
++                        worldData.removeConnection(player);
++                    }
++                }
++            );
+         }
++        // 只移除自己，別的實體可能已經用了相同的 id 或 UUID
++        if (this.entityById.get(entity.getId()) == entity) {
++            this.entityById.remove(entity.getId(), entity);
++        }
++        this.entityByUUID.computeIfPresent(entity.getUUID(), (final UUID uuid, final Entity mapped) -> mapped == entity ? null : mapped);
+         ((ChunkSystemEntity)entity).moonrise$setSectionX(Integer.MIN_VALUE);
+         ((ChunkSystemEntity)entity).moonrise$setSectionY(Integer.MIN_VALUE);
+         ((ChunkSystemEntity)entity).moonrise$setSectionZ(Integer.MIN_VALUE);
+-        entity.setLevelCallback(NoOpCallback.INSTANCE);
+     }
+     // LightCone end - 移動中的實體跨過區域邊界
+ 
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 923a8add903af7b510edfcb4caa7a3846f0b7bb9..9724c4f7928837581abbeb1cd8b1b61311014a6b 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -1867,6 +1867,13 @@ public final class ChunkHolderManager {
+         return ret;
+     }
+ 
++    // LightCone start - 排隊執行的外掛可以同步傳送
++    /** 目前的執行緒正在卸載區塊或更新實體登記，這時不能載入區塊。 */
++    public boolean lightcone$ticketUpdatesBlocked() {
++        return BLOCK_TICKET_UPDATES.get() == Boolean.TRUE;
++    }
++    // LightCone end - 排隊執行的外掛可以同步傳送
++
+     public void unblockTicketUpdates(final Boolean before) {
+         BLOCK_TICKET_UPDATES.set(before);
+     }
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index f9c0c53e4733b2a3ed11cb438a20ea99dffcbab0..55c188a5b4e30110cdc328d5938ca0ba69b8895c 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1023,7 +1023,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+ 
+     protected void removeEntity(final Entity entity) {
+         org.spigotmc.AsyncCatcher.catchOp("entity untrack"); // Spigot
+-        if (entity instanceof ServerPlayer player) {
++        if (entity instanceof ServerPlayer player && !player.suppressTrackerForLogin) { // LightCone - 加入事件期間還沒登記，外掛在這時同步傳送
+             this.updatePlayerStatus(player, false);
+ 
+             // Folia start - region threading
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index d418d4aa4d34ec1a76568216a78848aea6be8680..59545a828208f1c1b7f0a5383844048c24e9f1c6 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1902,6 +1902,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+     }
+ 
++    /** 正在執行的相對傳送，送出位置時取用。 */
++    public lightcone.event.TravelEvents.@Nullable Request lightcone$teleportRequest; // LightCone - 傳送時保留速度
++
+     // LightCone start - 重生事件
+     /** 死亡處理還沒做完。這時不可以離開目前的世界，後面的步驟還會用到。 */
+     public boolean lightcone$dying;
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index f7e0afff048520db0441d07c4d63e37283d942e6..5f206ad393941255acb319f27a40c7fe08204412 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2053,6 +2053,13 @@ public class ServerGamePacketListenerImpl
+     }
+ 
+     public void internalTeleport(PositionMoveRotation destination, Set<Relative> relatives) {
++        // LightCone start - 傳送時保留速度
++        this.lightcone$internalTeleport(destination, relatives, null, relatives);
++    }
++
++    /** @param sent 送給客戶端的內容，和 {@code sentRelatives} 一起解讀；{@code null} 代表和伺服器使用的相同 */
++    public void lightcone$internalTeleport(PositionMoveRotation destination, Set<Relative> relatives, final @Nullable PositionMoveRotation sent, final Set<Relative> sentRelatives) {
++        // LightCone end - 傳送時保留速度
+         org.spigotmc.AsyncCatcher.catchOp("teleport"); // Paper
+         // Paper start - Prevent teleporting dead entities
+         if (this.player.isRemoved() || this.player.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+@@ -2084,7 +2091,7 @@ public class ServerGamePacketListenerImpl
+         this.lastYRot = this.player.getYRot();
+         this.lastXRot = this.player.getXRot();
+         // CraftBukkit end
+-        this.send(ClientboundPlayerPositionPacket.of(this.awaitingTeleport, destination, relatives));
++        this.send(ClientboundPlayerPositionPacket.of(this.awaitingTeleport, sent == null ? destination : sent, sentRelatives)); // LightCone - 傳送時保留速度
+     }
+ 
+     @Override
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 49ed4521388c2c91c610b3ee818566c3db72191f..fd9363dab0fd18ceb757754ff9529158a69e73fe 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -322,6 +322,7 @@ public abstract class PlayerList {
+ 
+         org.bukkit.event.player.PlayerJoinEvent playerJoinEvent = new org.bukkit.event.player.PlayerJoinEvent(bukkitPlayer, io.papermc.paper.adventure.PaperAdventure.asAdventure(component)); // Paper - Adventure
+         this.cserver.getPluginManager().callEvent(playerJoinEvent);
++        lightcone.plugin.RegionAccess.follow(player); // LightCone - 外掛可能已經把玩家傳到別的區域，剩下的步驟在那裡做完
+ 
+         if (!player.connection.isAcceptingMessages()) {
+             //return; // Folia - region threading - must still allow the player to connect, as we must add to chunk map before handling disconnect
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 24bb421cddae6458f489b1e45bdbfc9ba0795f4b..75695182d99130ec2ae96bb0469ec71a776f4b0a 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -333,6 +333,12 @@ public abstract class Entity
+     public boolean syncPosition;
+     public boolean syncVelocity;
+     public @Nullable PortalProcessor portalProcess;
++    // LightCone start - 排隊執行的外掛可以同步傳送
++    /** 已經決定、但要等目前的區塊操作做完才能執行的傳送。只由擁有實體的執行緒寫入。 */
++    public volatile lightcone.plugin.PluginTeleports.@Nullable Deferred lightcone$deferred;
++    /** 已經離開世界、正在等目的地載入時，立刻完成這次傳送。不在途中時是 null。 */
++    public volatile @Nullable Runnable lightcone$arrive;
++    // LightCone end - 排隊執行的外掛可以同步傳送
+     public @Nullable Object lightcone$travel; // LightCone - 還在找目的地的傳送門或重生流程
+     private int portalCooldown;
+     private boolean permanentlyInvulnerable;
+@@ -3530,7 +3536,10 @@ public abstract class Entity
+             return false;
+         }
+ 
+-        if (!lightcone.region.RiderRegions.canRide(this, entityToRide)) return false; // LightCone - 互相乘坐的實體一定在同一個區域
++        // LightCone start - 互相乘坐的實體一定在同一個區域
++        final boolean apart = !lightcone.region.RiderRegions.canRide(this, entityToRide);
++        if (apart && !lightcone.plugin.PluginContext.inPluginCode()) return false; // 排隊的外掛觸發完事件後，會把乘客帶到載具旁邊
++        // LightCone end - 互相乘坐的實體一定在同一個區域
+ 
+         if (!entityToRide.couldAcceptPassenger()) {
+             return false;
+@@ -3547,6 +3556,7 @@ public abstract class Entity
+         }
+ 
+         if (force || this.canRide(entityToRide) && entityToRide.canAddPassenger(this)) {
++            final boolean fired = this.valid; // LightCone - 事件可能移動或移除兩者
+             if (this.valid) { // Folia - region threading - suppress entire event logic during worldgen
+             // CraftBukkit start
+             if (entityToRide.getBukkitEntity() instanceof org.bukkit.entity.Vehicle vehicle && this instanceof LivingEntity entered) {
+@@ -3569,13 +3579,23 @@ public abstract class Entity
+                 return false;
+             }
+             // CraftBukkit end
+-            if (this.lightcone$leftRegion() || entityToRide.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             } // Folia - region threading - suppress entire event logic during worldgen
++            // LightCone start - 互相乘坐的實體一定在同一個區域
++            if (fired) return lightcone.plugin.PluginTeleports.mount(this, entityToRide, sendEventAndTriggers);
+             if (this.isPassenger()) {
+                 this.stopRiding();
+             }
+             if (this.lightcone$leftRegion() || entityToRide.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
++            return this.lightcone$mount(entityToRide, sendEventAndTriggers);
++        } else {
++            return false;
++        }
++    }
+ 
++    /** 事件都觸發過了，直接乘坐。兩者必須在同一個區域。 */
++    public final boolean lightcone$mount(final Entity entityToRide, final boolean sendEventAndTriggers) {
++        {
++            // LightCone end - 互相乘坐的實體一定在同一個區域
+             this.setPose(Pose.STANDING);
+             this.vehicle = entityToRide;
+             this.vehicle.addPassenger(this);
+@@ -3587,8 +3607,6 @@ public abstract class Entity
+             }
+ 
+             return true;
+-        } else {
+-            return false;
+         }
+     }
+ 
+@@ -4573,7 +4591,12 @@ public abstract class Entity
+     // LightCone start - 實體正在加入或移出區塊時，等這次操作做完再傳送
+     /** 實體正在加入或移出區塊時不能再移動，做到一半才發現會留下不一致的狀態。 */
+     public final boolean lightcone$canLeaveChunk() {
+-        if (this instanceof ServerPlayer player && player.suppressTrackerForLogin) {
++        return this.lightcone$canLeaveChunk(false);
++    }
++
++    /** @param sync 返回前就會放到目的地，加入流程可以接著做完 */
++    public final boolean lightcone$canLeaveChunk(boolean sync) {
++        if (!sync && this instanceof ServerPlayer player && player.suppressTrackerForLogin) {
+             return false; // 加入事件期間還沒登記到區塊載入器與追蹤器，移出世界會丟例外並讓伺服器停止
+         }
+         final ca.spottedleaf.moonrise.patches.chunk_system.level.entity.EntityLookup lookup = ((ServerLevel)this.level).moonrise$getEntityLookup();
+@@ -4650,6 +4673,7 @@ public abstract class Entity
+                     );
+                     passengerTree.lightcone$checkPlayers(); // LightCone - 抵達時核對玩家的座標與載具
+                     List<EntityTreeNode> fullTree = passengerTree.getFullTree();
++                    lightcone.plugin.PluginTeleports.arrived(fullTree); // LightCone - 排隊執行的外掛可以同步傳送
+                     for (EntityTreeNode node : fullTree) {
+                         node.root.placeSingleSync(originWorld, destination, node, teleportFlags);
+                     }
+@@ -4674,9 +4698,10 @@ public abstract class Entity
+                 };
+         // LightCone start - 排隊執行的外掛可以同步傳送
+         if ((teleportFlags & TELEPORT_FLAG_SYNC) != 0L) {
+-            lightcone.plugin.PluginTeleports.place(destination, pos, placement);
++            lightcone.plugin.PluginTeleports.place(destination, pos, passengerTree, placement);
+             return;
+         }
++        lightcone.plugin.PluginTeleports.traveling(passengerTree, destination, pos, this.getBoundingBox(), placement);
+         Runnable scheduleEntityJoin = () -> {
+             io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
+                 destination,
+@@ -4846,6 +4871,7 @@ public abstract class Entity
+         }
+         lightcone.event.TravelEvents.forget(this);
+         this.pendingMotion = null; // 還沒走完的移動不可以從傳送後的位置繼續
++        this.lightcone$deferred = null; // 後一次傳送蓋掉前一次
+         // LightCone end - 傳送事件
+ 
+         // check for same region
+@@ -4886,7 +4912,7 @@ public abstract class Entity
+         }
+ 
+         // LightCone start - 實體正在加入或移出區塊時，等這次操作做完再傳送
+-        if (!this.lightcone$canLeaveChunk()) {
++        if (!this.lightcone$canLeaveChunk((teleportFlags & TELEPORT_FLAG_SYNC) != 0L)) {
+             final long laterFlags = (teleportFlags & ~TELEPORT_FLAG_SYNC) | TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAG_NO_EVENT;
+             return this.getBukkitEntity().taskScheduler.schedule((final Entity entity) -> {
+                 if (!entity.teleportAsync(destination, pos, yaw, pitch, velocity, cause, laterFlags, teleportComplete)) {

@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 15:41:27 +0800
+Subject: [PATCH] Give queued plugins one server-wide tick
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊執行的外掛以為只有一個主執行緒，改由全域 tick 負責原本屬於主執行緒的事。
+
+- 用 MinecraftServer 的 execute、submit、executeBlocking 等方法交付的工作，依提交順序執行，每個工作開始前先停住其他區域。停服時等區域都停止後，補做用 execute 交付的部分。
+- ServerTickStartEvent 與 ServerTickEndEvent 每個全域 tick 各送一次，否則外掛的計時會快好幾倍。標示支援區域執行緒的外掛維持每個區域一次。沒有玩家而暫停時不觸發。
+
+沒有排隊執行的外掛，或 plugins.allow-unsupported 是 false 時，維持原本的行為。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 12905c3b0e960b3416025a96505efc073353e1ba..286c1ab1bd94854fdcc8f2057915ea48d999cccf 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -164,6 +164,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+     public final void run() {
+         // await scheduler termination
+         lightcone.plugin.RegionAccess.close(); // LightCone - 排隊執行的外掛 - 等外掛的區域執行緒才不會擋住停服
++        lightcone.plugin.MainTasks.close(); // LightCone - 外掛提交的主執行緒工作
+         LOGGER.info("Awaiting scheduler termination for 60s...");
+         lightcone.schedule.SyncCalls.close(); // LightCone - 登入與聊天執行緒不再等待同步事件
+         if (TickRegions.getScheduler().halt(true, TimeUnit.SECONDS.toNanos(60L))) {
+@@ -173,6 +174,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+             TickRegions.getScheduler().dumpAliveThreadTraces("Did not shut down in time");
+         }
+ 
++        attempt("run submitted tasks", lightcone.plugin.MainTasks::finish); // LightCone - 外掛提交的主執行緒工作
+         attempt("stop the server", MinecraftServer.getServer()::stopServer); // LightCone - 其中一步失敗，後面的資料仍要存檔，程序也要結束 // stop part 1: most logic, kicking players, plugins, etc
+         // halt all chunk systems first so that any in-progress chunk generation stops
+         LOGGER.info("Halting chunk systems...");
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index e95032fa33c21754f530a632679b42f1754fff38..dd7f144f452658d2fca7f8b98534492f03aaa8f2 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -185,7 +185,11 @@ public final class RegionizedServer {
+         protected void tickRegion(final long tickCount, final long startTime, final long scheduledEnd) {
+             this.drainTasks();
+             lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+-            this.server.globalTick(tickCount);
++            // LightCone start - 排隊的外掛每 tick 只收到一次 tick 事件
++            final long busyNanos = this.server.globalTick(tickCount);
++            lightcone.plugin.RegionAccess.safepoint();
++            if (busyNanos >= 0L) lightcone.plugin.TickEvents.globalEnd(this.server.tickCount, busyNanos, scheduledEnd - this.getScheduledStart(), scheduledEnd);
++            // LightCone end - 排隊的外掛每 tick 只收到一次 tick 事件
+         }
+ 
+         private void drainTasks() {
+@@ -242,10 +246,12 @@ public final class RegionizedServer {
+     }
+     // LightCone end - 恢復同步排程器
+ 
+-    private void globalTick(final long tickCount) {
++    /** @return 這個 tick 的全伺服器耗時；沒有玩家而暫停時是 -1 */
++    private long globalTick(final long tickCount) { // LightCone - 排隊的外掛每 tick 只收到一次 tick 事件
+         // LightCone start - 沒有玩家時暫停，只保留登入、主控台與區塊系統
+         if (lightcone.world.EmptyServerPause.update(MinecraftServer.getServer(), tickCount)) {
+             if (lightcone.plugin.PluginTiers.isActive()) ((org.bukkit.craftbukkit.scheduler.CraftScheduler)Bukkit.getScheduler()).mainThreadHeartbeat(); // LightCone - 恢復同步排程器
++            lightcone.plugin.MainTasks.tick(); // LightCone - 外掛提交的主執行緒工作
+             lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
+             lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+@@ -258,16 +264,18 @@ public final class RegionizedServer {
+                 world.moonrise$getChunkTaskScheduler().chunkHolderManager.processTicketUpdates();
+             }
+             this.tickConnections();
+-            return;
++            return -1L;
+         }
+         // LightCone end - 沒有玩家時暫停，只保留登入、主控台與區塊系統
+         this.tickCount = this.tickCount + 1L; // LightCone - 只有全域區域會寫入
++        lightcone.plugin.TickEvents.globalStart(this.tickCount); // LightCone - 排隊的外掛每 tick 只收到一次 tick 事件
+         // expire invalid click command callbacks
+         io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.ADVENTURE_CLICK_MANAGER.handleQueue((int)this.tickCount); // Paper // Folia - region threading - moved to global tick
+         io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.DIALOG_CLICK_MANAGER.handleQueue((int)this.tickCount); // Paper // Folia - region threading - moved to global tick
+ 
+         // scheduler
+         if (lightcone.plugin.PluginTiers.isActive()) ((org.bukkit.craftbukkit.scheduler.CraftScheduler)Bukkit.getScheduler()).mainThreadHeartbeat(); // LightCone - 恢復同步排程器
++        lightcone.plugin.MainTasks.tick(); // LightCone - 外掛提交的主執行緒工作
+         ((FoliaGlobalRegionScheduler)Bukkit.getGlobalRegionScheduler()).tick();
+         lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+ 
+@@ -306,7 +314,7 @@ public final class RegionizedServer {
+ 
+         // player list
+         MinecraftServer.getServer().getPlayerList().tick();
+-        lightcone.metrics.Metrics.globalTick(MinecraftServer.getServer()); // LightCone - 全伺服器 TPS
++        return lightcone.metrics.Metrics.globalTick(MinecraftServer.getServer()); // LightCone - 全伺服器 TPS 與 tick 耗時
+     }
+ 
+     private void tickPlayerSample() {
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 88b5504590e5040351a5daa2c46232a0c1b98f59..928fff0b445ebf153d7658c1034902b6fb99ce19 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -315,7 +315,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     public joptsimple.OptionSet options;
+     public org.bukkit.command.ConsoleCommandSender console;
+     //public static int currentTick; // Paper - improve tick loop // Folia - region threading
+-    public java.util.Queue<Runnable> processQueue = new java.util.concurrent.ConcurrentLinkedQueue<Runnable>();
++    public java.util.Queue<Runnable> processQueue = lightcone.plugin.MainTasks.queue(); // LightCone - 外掛提交的主執行緒工作由全域 tick 執行
+     public int autosavePeriod;
+     // Paper - don't store the vanilla dispatcher
+     public boolean forceTicks;
+@@ -516,6 +516,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+     @Override
+     public <V> CompletableFuture<V> submit(java.util.function.Supplier<V> task) {
++        if (lightcone.plugin.MainTasks.isAvailable()) return lightcone.plugin.MainTasks.submit(task); // LightCone - 外掛提交的主執行緒工作
+         if (true) {
+             throw new UnsupportedOperationException();
+         }
+@@ -524,6 +525,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+     @Override
+     public CompletableFuture<Void> submit(Runnable task) {
++        if (lightcone.plugin.MainTasks.isAvailable()) return lightcone.plugin.MainTasks.submit(() -> { task.run(); return null; }); // LightCone - 外掛提交的主執行緒工作
+         if (true) {
+             throw new UnsupportedOperationException();
+         }
+@@ -532,6 +534,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+     @Override
+     public void schedule(TickTask task) {
++        if (lightcone.plugin.MainTasks.isAvailable()) { lightcone.plugin.MainTasks.schedule(task); return; } // LightCone - 外掛提交的主執行緒工作
+         if (true) {
+             throw new UnsupportedOperationException();
+         }
+@@ -540,6 +543,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+     @Override
+     public void executeBlocking(Runnable runnable) {
++        if (lightcone.plugin.MainTasks.isAvailable()) { lightcone.plugin.MainTasks.executeBlocking(runnable); return; } // LightCone - 外掛提交的主執行緒工作
+         if (true) {
+             throw new UnsupportedOperationException();
+         }
+@@ -548,6 +552,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+     @Override
+     public void execute(Runnable runnable) {
++        if (lightcone.plugin.MainTasks.isAvailable()) { lightcone.plugin.MainTasks.execute(runnable); return; } // LightCone - 外掛提交的主執行緒工作
+         if (true) {
+             throw new UnsupportedOperationException();
+         }
+@@ -2347,7 +2352,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     }
+ 
+     public int getTickCount() {
+-        throw new UnsupportedOperationException(); // Folia - region threading
++        return (int)io.papermc.paper.threadedregions.RegionizedServer.lightcone$globalTick(); // Folia - region threading // LightCone - 全域 tick 數
+     }
+ 
+     public boolean isUnderSpawnProtection(final ServerLevel level, final BlockPos pos, final Player player) {
+@@ -2406,6 +2411,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+     @Override
+     public void executeIfPossible(final Runnable command) {
++        if (lightcone.plugin.MainTasks.isAvailable()) { lightcone.plugin.MainTasks.executeIfPossible(command); return; } // LightCone - 外掛提交的主執行緒工作
+         if (true) throw new UnsupportedOperationException(); // Folia - region threading
+         if (this.isStopped()) {
+             throw new io.papermc.paper.util.ServerStopRejectedExecutionException("Server already shutting down"); // Paper - do not prematurely disconnect players on stop

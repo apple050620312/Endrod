@@ -1,0 +1,480 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 03:37:01 +0800
+Subject: [PATCH] Stop handling a packet once a handler moves the player away
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+處理函式把玩家傳到別的區域之後，封包剩下的步驟仍在原本的區域執行，會同時改到目的地區域正在使用的玩家。物品可能消失，方塊仍被放下，實體仍然扣血，也可能因為世界與座標不符而丟出例外。
+
+- 每個會通知外掛的事件之後，先確認玩家還屬於目前的區域；已經離開就停止，抵達後重新傳送使用中的物品與背包內容。
+- 已經取出、還沒放好的物品（丟出、配方書、背包滿時裝的水桶）在抵達後丟出；圖騰的效果與釣魚的經驗也等抵達後才給。
+- 只改變方塊的動作（按鈕、拉桿、門等）照常完成。
+- 以座標讀取方塊的進度觸發器，在玩家已經離開時略過。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/advancements/triggers/AnyBlockInteractionTrigger.java b/net/minecraft/advancements/triggers/AnyBlockInteractionTrigger.java
+index c0228067d1955a6575e2377552adac2e25cdce64..33491d87330a41a46ae5d00e5d88e184d4a898a2 100644
+--- a/net/minecraft/advancements/triggers/AnyBlockInteractionTrigger.java
++++ b/net/minecraft/advancements/triggers/AnyBlockInteractionTrigger.java
+@@ -26,6 +26,7 @@ public class AnyBlockInteractionTrigger extends SimpleCriterionTrigger<AnyBlockI
+     }
+ 
+     public void trigger(final ServerPlayer player, final BlockPos pos, final ItemInstance tool) {
++        if (player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後，座標不屬於他目前的世界
+         ServerLevel level = player.level();
+         BlockState state = level.getBlockState(pos);
+         BlockEntity blockEntity = level.getBlockEntity(pos);
+diff --git a/net/minecraft/advancements/triggers/DefaultBlockInteractionTrigger.java b/net/minecraft/advancements/triggers/DefaultBlockInteractionTrigger.java
+index 3d24e8aeae6a094906a356f492cdbc77162e2f30..71a07cd00d9f974e54490a504141ef4de46a3890 100644
+--- a/net/minecraft/advancements/triggers/DefaultBlockInteractionTrigger.java
++++ b/net/minecraft/advancements/triggers/DefaultBlockInteractionTrigger.java
+@@ -24,6 +24,7 @@ public class DefaultBlockInteractionTrigger extends SimpleCriterionTrigger<Defau
+     }
+ 
+     public void trigger(final ServerPlayer player, final BlockPos pos) {
++        if (player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後，座標不屬於他目前的世界
+         ServerLevel level = player.level();
+         BlockState state = level.getBlockState(pos);
+         LootParams params = new LootParams.Builder(level)
+diff --git a/net/minecraft/advancements/triggers/ItemUsedOnLocationTrigger.java b/net/minecraft/advancements/triggers/ItemUsedOnLocationTrigger.java
+index ac0c12a80e4203540a451b1423c496e0c7b1edd2..c018f22e745e03cffb74ae9631207f58e5254b2f 100644
+--- a/net/minecraft/advancements/triggers/ItemUsedOnLocationTrigger.java
++++ b/net/minecraft/advancements/triggers/ItemUsedOnLocationTrigger.java
+@@ -37,6 +37,7 @@ public class ItemUsedOnLocationTrigger extends SimpleCriterionTrigger<ItemUsedOn
+     }
+ 
+     public void trigger(final ServerPlayer player, final BlockPos pos, final ItemInstance tool) {
++        if (player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後，座標不屬於他目前的世界
+         ServerLevel level = player.level();
+         BlockState state = level.getBlockState(pos);
+         BlockEntity blockEntity = level.getBlockEntity(pos);
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 88829c79ae9c3ba2ca3f232c6c763b34c6768d29..3e537ab8bb41295b0e2f27896b491a80482c7609 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -2830,6 +2830,20 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+     // LightCone end - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+ 
++    // LightCone start - 處理函式把玩家傳走後就不可以再動他
++    /** 封包處理到一半玩家被傳走時回傳 true。客戶端已經先顯示做完的樣子，所以抵達後重送一次物品。 */
++    public boolean lightcone$stopLeft() {
++        if (!this.lightcone$leftRegion()) {
++            return false;
++        }
++        this.getBukkitEntity().taskScheduler.schedule((ServerPlayer player) -> {
++            player.resyncUsingItem(player);
++            player.containerMenu.sendAllDataToRemote();
++        }, null, 1L);
++        return true;
++    }
++    // LightCone end - 處理函式把玩家傳走後就不可以再動他
++
+     // LightCone start - 使用完成時被傳走，物品仍要消耗
+     /** 途中不能動玩家的物品與效果，等他抵達後，在新的區域做完剩下的部分。 */
+     public void lightcone$finishUsingOnArrival(
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 61940f815f6276969f103bfc021b2927976bee89..7b2986f0a03fa53c0d9f4afd83f8469b46ea0cdb 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -213,6 +213,7 @@ public class ServerPlayerGameMode {
+                 if (!this.level.mayInteract(this.player, pos)) {
+                     // CraftBukkit start - fire PlayerInteractEvent
+                     org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(this.player, org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, pos, direction, this.player.getInventory().getSelectedItem(), InteractionHand.MAIN_HAND);
++                    if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     this.player.connection.send(new ClientboundBlockUpdatePacket(pos, this.level.getBlockState(pos)));
+                     this.debugLogging(pos, false, sequence, "may not interact");
+                     this.capturedBlockEntity = true; // Paper - Send block entities after destroy prediction
+@@ -222,6 +223,7 @@ public class ServerPlayerGameMode {
+ 
+                 // CraftBukkit start
+                 org.bukkit.event.player.PlayerInteractEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(this.player, org.bukkit.event.block.Action.LEFT_CLICK_BLOCK, pos, direction, this.player.getInventory().getSelectedItem(), InteractionHand.MAIN_HAND);
++                if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 if (event.isCancelled()) {
+                     this.capturedBlockEntity = true; // Paper - Send block entities after destroy prediction
+                     return;
+@@ -261,6 +263,7 @@ public class ServerPlayerGameMode {
+                         item -> this.player.onEquippedItemBroken(item, EquipmentSlot.MAINHAND)
+                     );
+                     blockState.attack(this.level, pos, this.player);
++                    if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     progress = blockState.getDestroyProgress(this.player, this.player.level(), pos);
+                 }
+ 
+@@ -272,7 +275,7 @@ public class ServerPlayerGameMode {
+ 
+                 org.bukkit.event.block.BlockDamageEvent blockEvent = org.bukkit.craftbukkit.event.CraftEventFactory.callBlockDamageEvent(this.player, pos, direction, this.player.getInventory().getSelectedItem(), progress >= 1.0f); // Paper - Add BlockFace to BlockDamageEvent
+ 
+-                if (blockEvent.isCancelled()) {
++                if (blockEvent.isCancelled() || this.player.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     return;
+                 }
+ 
+@@ -352,7 +355,7 @@ public class ServerPlayerGameMode {
+     public void destroyAndAck(final BlockPos pos, final int sequence, final String exitId) {
+         if (this.destroyBlock(pos)) {
+             this.debugLogging(pos, true, sequence, exitId);
+-        } else {
++        } else if (!this.player.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+             this.player.connection.send(new ClientboundBlockUpdatePacket(pos, this.level.getBlockState(pos)));
+             this.debugLogging(pos, false, sequence, exitId);
+         }
+@@ -558,6 +561,19 @@ public class ServerPlayerGameMode {
+         this.interactPosition = pos.immutable();
+         this.interactHand = hand;
+         this.interactItemStack = itemStack.copy();
++        // LightCone start - 處理函式把玩家傳走後就不可以再動他
++        if (player.lightcone$leftRegion()) {
++            // 只動到這個方塊的照常做完；會動到物品、畫面或玩家位置的都停下
++            if (event.useInteractedBlock() != org.bukkit.event.Event.Result.DENY
++                && this.gameModeForPlayer != GameType.SPECTATOR
++                && hand == InteractionHand.MAIN_HAND
++                && !(player.isSecondaryUseActive() && !(player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty()))
++                && lightcone$changesOnlyBlock(state.getBlock())) {
++                level.getBlockState(pos).useWithoutItem(level, player, hitResult);
++            }
++            return InteractionResult.PASS;
++        }
++        // LightCone end - 處理函式把玩家傳走後就不可以再動他
+ 
+         if (event.useInteractedBlock() == org.bukkit.event.Event.Result.DENY) {
+             // Block acks will take care of most of it, just handle some special cases here
+@@ -658,6 +674,21 @@ public class ServerPlayerGameMode {
+         }
+     }
+ 
++    // LightCone start - 處理函式把玩家傳走後就不可以再動他
++    /** 空手點擊時只改變方塊本身，不會動到玩家的物品、畫面與位置。 */
++    private static boolean lightcone$changesOnlyBlock(final Block block) {
++        return block instanceof net.minecraft.world.level.block.ButtonBlock
++            || block instanceof net.minecraft.world.level.block.LeverBlock
++            || block instanceof net.minecraft.world.level.block.DoorBlock
++            || block instanceof net.minecraft.world.level.block.TrapDoorBlock
++            || block instanceof net.minecraft.world.level.block.FenceGateBlock
++            || block instanceof net.minecraft.world.level.block.DiodeBlock
++            || block instanceof net.minecraft.world.level.block.DaylightDetectorBlock
++            || block instanceof net.minecraft.world.level.block.NoteBlock
++            || block instanceof net.minecraft.world.level.block.BellBlock;
++    }
++    // LightCone end - 處理函式把玩家傳走後就不可以再動他
++
+     public void setLevel(final ServerLevel newLevel) {
+         this.level = newLevel;
+     }
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 32f1649fecbcd264ac8c8ff741998786b0a3c4c2..ebb3199013a589f156375ed731e50d736c49e9db 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -1168,7 +1168,7 @@ public class ServerGamePacketListenerImpl
+             final io.papermc.paper.event.player.PlayerPickItemEvent event = entity != null
+                 ? new io.papermc.paper.event.player.PlayerPickEntityEvent(bukkitPlayer, entity.getBukkitEntity(), bukkitItem, includeData, targetSlot, sourceSlot)
+                 : new io.papermc.paper.event.player.PlayerPickBlockEvent(bukkitPlayer, org.bukkit.craftbukkit.block.CraftBlock.at(this.player.level(), blockPos), bukkitItem, includeData, targetSlot, sourceSlot);
+-            if (!event.callEvent()) {
++            if (!event.callEvent() || this.player.lightcone$stopLeft()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 return;
+             }
+             slotWithExistingItem = event.getSourceSlot();
+@@ -1400,6 +1400,7 @@ public class ServerGamePacketListenerImpl
+         if (this.player.containerMenu instanceof MerchantMenu menu) {
+             // CraftBukkit start
+             final org.bukkit.event.inventory.TradeSelectEvent tradeSelectEvent = CraftEventFactory.callTradeSelectEvent(selection, menu);
++            if (this.player.lightcone$stopLeft()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (tradeSelectEvent.isCancelled()) {
+                 this.player.containerMenu.sendAllDataToRemote();
+                 return;
+@@ -2119,7 +2120,7 @@ public class ServerGamePacketListenerImpl
+                         org.bukkit.inventory.ItemStack offHand = CraftItemStack.asBukkitMirror(this.player.getItemInHand(InteractionHand.MAIN_HAND));
+                         PlayerSwapHandItemsEvent swapItemsEvent = new PlayerSwapHandItemsEvent(this.getCraftPlayer(), mainHand.clone(), offHand.clone());
+                         this.cserver.getPluginManager().callEvent(swapItemsEvent);
+-                        if (swapItemsEvent.isCancelled()) {
++                        if (swapItemsEvent.isCancelled() || this.player.lightcone$stopLeft()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                             return;
+                         }
+                         if (swapItemsEvent.getOffHandItem().equals(offHand)) {
+@@ -2190,6 +2191,10 @@ public class ServerGamePacketListenerImpl
+                     this.ackBlockChangesUpTo(packet.getSequence());
+                     // Paper start - Send block entities after destroy prediction
+                     this.player.gameMode.captureSentBlockEntities = false;
++                    if (this.player.lightcone$stopLeft()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
++                        this.player.gameMode.capturedBlockEntity = false;
++                        return;
++                    }
+                     // If a block entity was modified speedup the block change ack to avoid the block entity
+                     // being overridden.
+                     if (this.player.gameMode.capturedBlockEntity) {
+@@ -2291,6 +2296,7 @@ public class ServerGamePacketListenerImpl
+                                 // Paper end - Allow using signs inside spawn protection
+                                 this.player.stopUsingItem(); // CraftBukkit - SPIGOT-4706
+                                 InteractionResult interactionResult = this.player.gameMode.useItemOn(this.player, level, itemStack, hand, blockHit);
++                                if (this.player.lightcone$stopLeft()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                                 if (interactionResult.consumesAction()) {
+                                     CriteriaTriggers.ANY_BLOCK_USE.trigger(this.player, blockHit.getBlockPos(), itemStack);
+                                 }
+@@ -2378,6 +2384,7 @@ public class ServerGamePacketListenerImpl
+                     }
+                     this.player.gameMode.firedInteract = false;
+                 }
++                if (this.player.lightcone$stopLeft()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+                 if (cancelled) {
+                     this.player.resyncUsingItem(this.player); // Paper - Properly cancel usable items
+@@ -2395,7 +2402,9 @@ public class ServerGamePacketListenerImpl
+                     return;
+                 }
+                 // CraftBukkit end
+-                if (this.player.gameMode.useItem(this.player, level, itemStack, hand) instanceof InteractionResult.Success success && success.shouldSwing()) {
++                final InteractionResult useResult = this.player.gameMode.useItem(this.player, level, itemStack, hand); // LightCone - 處理函式把玩家傳走後就不可以再動他
++                if (this.player.lightcone$stopLeft()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++                if (useResult instanceof InteractionResult.Success success && success.shouldSwing()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     this.player.swingAndResetAttackStrength(hand, swingAnimation, success.swingSource() != InteractionResult.SwingSource.PREDICTED);
+                 }
+             }
+@@ -2885,10 +2894,11 @@ public class ServerGamePacketListenerImpl
+                 CraftEventFactory.callPlayerInteractEvent(this.player, Action.LEFT_CLICK_AIR, this.player.getInventory().getSelectedItem(), InteractionHand.MAIN_HAND);
+             }
+         } // Paper end - Call interact event
++        if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+         // Arm swing animation
+         io.papermc.paper.event.player.PlayerArmSwingEvent event = new io.papermc.paper.event.player.PlayerArmSwingEvent(this.getCraftPlayer(), org.bukkit.inventory.EquipmentSlot.HAND); // Paper - Add PlayerArmSwingEvent
+-        if (!event.callEvent()) return;
++        if (!event.callEvent() || this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // CraftBukkit end
+         SwingAnimation swingAnimation = this.player.getItemInHand(InteractionHand.MAIN_HAND).getAttackAnimation();
+         this.player.swing(InteractionHand.MAIN_HAND, swingAnimation, false);
+@@ -2925,6 +2935,7 @@ public class ServerGamePacketListenerImpl
+                 case STOP_SLEEPING:
+                     if (this.player.isSleeping()) {
+                         this.player.stopSleepInBed(false, true);
++                        if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                         this.awaitingPositionFromClient = this.player.position();
+                     }
+                     break;
+@@ -3129,6 +3140,7 @@ public class ServerGamePacketListenerImpl
+                             org.bukkit.craftbukkit.util.CraftVector.toBukkit(location), org.bukkit.craftbukkit.CraftEquipmentSlot.getHand(hand)
+                         );
+                         ServerGamePacketListenerImpl.this.cserver.getPluginManager().callEvent(event);
++                        if (this.player.lightcone$stopLeft()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                         final boolean resendData = event.isCancelled() || !ServerGamePacketListenerImpl.this.player.getItemInHand(hand).is(itemType);
+ 
+                         // Entity in bucket - SPIGOT-4048 and SPIGOT-6859
+@@ -3170,7 +3182,9 @@ public class ServerGamePacketListenerImpl
+                             return;
+                         }
+                         // CraftBukkit end
+-                        if (this.player.interactOn(target, hand, location) instanceof InteractionResult.Success success) {
++                        final InteractionResult interactResult = this.player.interactOn(target, hand, location); // LightCone - 處理函式把玩家傳走後就不可以再動他
++                        if (this.player.lightcone$stopLeft()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++                        if (interactResult instanceof InteractionResult.Success success) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                             ItemStack awardedForStack = success.wasItemInteraction() ? usedItemStack : ItemStack.EMPTY;
+                             CriteriaTriggers.PLAYER_INTERACTED_WITH_ENTITY.trigger(this.player, awardedForStack, target);
+                             if (success.shouldSwing()) {
+@@ -3589,6 +3603,10 @@ public class ServerGamePacketListenerImpl
+                         event.setCancelled(cancelled);
+                         net.minecraft.world.inventory.AbstractContainerMenu oldContainer = this.player.containerMenu; // SPIGOT-1224
+                         this.cserver.getPluginManager().callEvent(event);
++                        if (this.player.lightcone$stopLeft()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
++                            oldContainer.resumeRemoteUpdates();
++                            return;
++                        }
+                         if (this.player.containerMenu != oldContainer) {
+                             this.player.containerMenu.resumeRemoteUpdates();
+                             this.player.containerMenu.broadcastFullState();
+@@ -3674,7 +3692,7 @@ public class ServerGamePacketListenerImpl
+                                 recipeName = ((org.bukkit.Keyed) event.getRecipe()).getKey();
+                                 makeAll = event.isShiftClick();
+                             }
+-                            if (!(this.player.containerMenu instanceof RecipeBookMenu)) {
++                            if (!(this.player.containerMenu instanceof RecipeBookMenu) || this.player.lightcone$stopLeft()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                                 return;
+                             }
+                             // Paper end - Add PlayerRecipeBookClickEvent - forward to legacy event
+@@ -3746,6 +3764,7 @@ public class ServerGamePacketListenerImpl
+                 }
+                 InventoryCreativeEvent event = new InventoryCreativeEvent(inventory, type, drop ? net.minecraft.world.inventory.AbstractContainerMenu.SLOT_CLICKED_OUTSIDE : packet.slotNum(), item);
+                 this.cserver.getPluginManager().callEvent(event);
++                if (this.player.lightcone$stopLeft()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+                 itemStack = CraftItemStack.asNMSCopy(event.getCursor());
+ 
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index d3c23a9f9d614b65e95b13f08f3d2230ed0f7aad..82fefcb772291df76610e6a54c00b4a97cb4ec7d 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -869,6 +869,14 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         if (itemStack.isEmpty()) {
+             return null;
+         }
++        // LightCone start - 處理函式把玩家傳走後就不可以再動他
++        if (this.lightcone$leftRegion()) {
++            // 他的位置已經在別的區域，等抵達後再丟，物品才不會消失
++            final ItemStack kept = itemStack.copy();
++            ((ServerPlayer) this).queuePacketTask(() -> this.drop(kept, thrownFromHand, prediction, randomly, callEvent, entityOperation));
++            return null;
++        }
++        // LightCone end - 處理函式把玩家傳走後就不可以再動他
+ 
+         this.swing(InteractionHand.MAIN_HAND, SwingAnimation.DEFAULT, prediction != Prediction.PREDICTED);
+         if (this.level().isClientSide()) {
+@@ -902,7 +910,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 }
+             }
+             // CraftBukkit end
+-            this.level().addFreshEntity(entity);
++            entity.level().addFreshEntity(entity); // LightCone - 處理函式可能已經把玩家傳到另一個世界
+         }
+ 
+         return entity;
+@@ -1849,11 +1857,25 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 // CraftBukkit end
+                 player.awardStat(Stats.ITEM_USED.get(protectionItem.getItem()));
+                 CriteriaTriggers.USED_TOTEM.trigger(player, protectionItem);
++                if (!this.lightcone$leftRegion()) // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 protectionItem.causeUseVibration(this, GameEvent.ITEM_INTERACT_FINISH);
+             }
+ 
+             this.setHealth(1.0F);
+-            if (this.lightcone$leftRegion()) return true; // LightCone - 處理函式把玩家傳走後就不可以再動他
++            // LightCone start - 處理函式把玩家傳走後就不可以再動他
++            if (this.lightcone$leftRegion()) {
++                // 圖騰已經用掉，效果等抵達後再給
++                final DeathProtection used = protection;
++                final ItemStack usedItem = protectionItem;
++                ((ServerPlayer) this).queuePacketTask(() -> {
++                    if (!this.isDeadOrDying()) {
++                        used.applyEffects(usedItem, this);
++                        this.level().broadcastEntityEvent(this, EntityEvent.PROTECTED_FROM_DEATH);
++                    }
++                });
++                return true;
++            }
++            // LightCone end - 處理函式把玩家傳走後就不可以再動他
+             protection.applyEffects(protectionItem, this);
+             this.level().broadcastEntityEvent(this, EntityEvent.PROTECTED_FROM_DEATH);
+         }
+@@ -3626,6 +3648,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     }
+ 
+     public void detectEquipmentUpdates() {
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         Map<EquipmentSlot, ItemStack> changedItems = this.collectEquipmentChanges(this.lastEquipmentItems);
+         if (changedItems != null) {
+             this.handleHandSwap(changedItems);
+@@ -4478,8 +4501,12 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         if (!this.useItem.isEmpty() && ItemStack.isSameItem(itemInUsedHand, this.useItem)) {
+             this.useItem = itemInUsedHand;
+             if (this instanceof ServerPlayer) new io.papermc.paper.event.player.PlayerStopUsingItemEvent((org.bukkit.entity.Player) getBukkitEntity(), CraftItemStack.asBukkitMirror(this.useItem), getTicksUsingItem()).callEvent(); // Paper - Add PlayerStopUsingItemEvent
++            if (this instanceof ServerPlayer player && player.lightcone$stopLeft()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
++                this.stopUsingItem();
++                return;
++            }
+             this.useItem.releaseUsing(this.level(), this, this.getUseItemRemainingTicks());
+-            if (this.useItem.useOnRelease()) {
++            if (this.useItem.useOnRelease() && !this.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 this.updatingUsingItem();
+             }
+         }
+diff --git a/net/minecraft/world/entity/player/Player.java b/net/minecraft/world/entity/player/Player.java
+index 404baa5b8d4f85944601c5e80ac21ce1fb31c4fe..995e148d5e17fbb6530d76f0add34b9992000fa4 100644
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -961,6 +961,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+ 
+                     InteractionResult interactionResult = itemStack.interactLivingEntity(this, livingEntity, hand);
+                     if (interactionResult.consumesAction()) {
++                        if (this.lightcone$leftRegion()) return interactionResult; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                         this.level().gameEvent(GameEvent.ENTITY_INTERACT, entity.position(), GameEvent.Context.of(this));
+                         if (itemStack.isEmpty() && !this.hasInfiniteMaterials()) {
+                             this.setItemInHand(hand, ItemStack.EMPTY);
+@@ -1074,7 +1075,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+             willAttack
+         );
+ 
+-        if (playerAttackEntityEvent.callEvent() && willAttack) { // Logic moved to willAttack local variable.
++        if (playerAttackEntityEvent.callEvent() && willAttack && !this.lightcone$leftRegion()) { // Logic moved to willAttack local variable. // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // Paper end - PlayerAttackEntityEvent
+             float baseDamage = this.isAutoSpinAttack() ? this.autoSpinAttackDmg : (float)this.getAttributeValue(Attributes.ATTACK_DAMAGE);
+             ItemStack attackingItemStack = this.getWeaponItem();
+@@ -1112,6 +1113,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+ 
+                     Vec3 oldMovement = entity.getDeltaMovement();
+                     boolean wasHurt = entity.hurtOrSimulate(damageSource, totalDamage);
++                    if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     if (wasHurt) {
+                         this.causeExtraKnockback(
+                             entity, this.getKnockback(entity, damageSource) + (knockbackAttack ? 0.5F : 0.0F), oldMovement, damageSource, totalDamage, true
+@@ -1362,7 +1364,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+             !cannotAttack
+         );
+ 
+-        if (!playerAttackEntityEvent.callEvent() || cannotAttack) { // Logic moved to cannotAttack local variable.
++        if (!playerAttackEntityEvent.callEvent() || cannotAttack || this.lightcone$leftRegion()) { // Logic moved to cannotAttack local variable. // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // Paper end - PlayerAttackEntityEvent
+             return false;
+         }
+@@ -1388,6 +1390,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+ 
+         Vec3 oldMovement = target.getDeltaMovement();
+         boolean wasHurt = dealsDamage && target.hurtOrSimulate(damageSource, totalDamage);
++        if (this.lightcone$leftRegion()) return wasHurt; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (dealsKnockback) {
+             this.causeExtraKnockback(target, 0.4F, oldMovement, damageSource, totalDamage, false);
+             this.causeExtraKnockback(target, this.getKnockback(target, damageSource), oldMovement, damageSource, totalDamage, true);
+diff --git a/net/minecraft/world/entity/projectile/FishingHook.java b/net/minecraft/world/entity/projectile/FishingHook.java
+index ea1c39665cef582862e19d690708f23f3a28117a..025cb5b12d2ebe373a475153110846d4a3939d0d 100644
+--- a/net/minecraft/world/entity/projectile/FishingHook.java
++++ b/net/minecraft/world/entity/projectile/FishingHook.java
+@@ -547,6 +547,11 @@ public class FishingHook extends Projectile {
+                     double speed = 0.1;
+                     entity.setDeltaMovement(xa * 0.1, ya * 0.1 + Math.sqrt(Math.sqrt(xa * xa + ya * ya + za * za)) * 0.08, za * 0.1);
+                     this.level().addFreshEntity(entity);
++                    if (playerFishEvent.getExpToDrop() > 0 && owner.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他；經驗等他抵達後再給
++                        ((ServerPlayer) owner).queuePacketTask(() -> owner.level().addFreshEntity(new ExperienceOrb(
++                            owner.level(), new net.minecraft.world.phys.Vec3(owner.getX(), owner.getY() + 0.5, owner.getZ() + 0.5), net.minecraft.world.phys.Vec3.ZERO, playerFishEvent.getExpToDrop(), org.bukkit.entity.ExperienceOrb.SpawnReason.FISHING, owner, null
++                        )));
++                    } else
+                     if (playerFishEvent.getExpToDrop() > 0) { // CraftBukkit - custom exp
+                         owner.level()
+                             .addFreshEntity(
+diff --git a/net/minecraft/world/inventory/EnchantmentMenu.java b/net/minecraft/world/inventory/EnchantmentMenu.java
+index 7c98890020d5b20c9c42d1bc1d5dc830e5737cc6..a57dd74d3f7defb7f81d6fa56999398f516297c1 100644
+--- a/net/minecraft/world/inventory/EnchantmentMenu.java
++++ b/net/minecraft/world/inventory/EnchantmentMenu.java
+@@ -226,7 +226,7 @@ public class EnchantmentMenu extends AbstractContainerMenu {
+                     org.bukkit.event.enchantment.EnchantItemEvent event = new org.bukkit.event.enchantment.EnchantItemEvent((org.bukkit.entity.Player) player.getBukkitEntity(), this.getBukkitView(), this.access.getLocation().getBlock(), craftItemStack, this.costs[buttonId], enchants, hintedEnchantment, hintedEnchantmentLevel, buttonId);
+                     level.getCraftServer().getPluginManager().callEvent(event);
+                     int itemLevel = event.getExpLevelCost();
+-                    if (event.isCancelled() || (itemLevel > player.experienceLevel && !player.getAbilities().instabuild) || event.getEnchantsToAdd().isEmpty()) {
++                    if (event.isCancelled() || player.lightcone$leftRegion() || (itemLevel > player.experienceLevel && !player.getAbilities().instabuild) || event.getEnchantsToAdd().isEmpty()) {
+                         return;
+                     }
+                     // CraftBukkit end
+diff --git a/net/minecraft/world/item/component/PiercingWeapon.java b/net/minecraft/world/item/component/PiercingWeapon.java
+index bf520ec9a7db00529f95ed666e69bc4b1f6fe50d..9c8a2ef891e1a7cc14accdfe29f908e4eb74e2ef 100644
+--- a/net/minecraft/world/item/component/PiercingWeapon.java
++++ b/net/minecraft/world/item/component/PiercingWeapon.java
+@@ -79,6 +79,7 @@ public record PiercingWeapon(boolean dealsKnockback, boolean dismounts, Optional
+         for (EntityHitResult hitResult : ProjectileUtil.getHitEntitiesAlong(attacker, attackRange, e1 -> canHitEntity(attacker, e1), ClipContext.Block.COLLIDER)
+             .<Collection<EntityHitResult>>map(a -> List.of(), e -> e)) {
+             hitSomething |= attacker.stabAttack(hand, hitResult.getEntity(), damage, true, this.dealsKnockback, this.dismounts);
++            if (attacker.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         }
+ 
+         attacker.onAttack();
+diff --git a/net/minecraft/world/level/block/SignBlock.java b/net/minecraft/world/level/block/SignBlock.java
+index d5bd562412ac6704554baa79ce894d120019c731..c5e0520c85aafebffcba57efa7a88c5b9e838438 100644
+--- a/net/minecraft/world/level/block/SignBlock.java
++++ b/net/minecraft/world/level/block/SignBlock.java
+@@ -196,6 +196,7 @@ public abstract class SignBlock extends BaseEntityBlock implements SimpleWaterlo
+             return;
+         }
+         } // Paper - Add PlayerOpenSignEvent
++        if (player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         sign.setAllowedPlayerEditor(player.getUUID());
+         player.openTextEdit(sign, slot);
+     }

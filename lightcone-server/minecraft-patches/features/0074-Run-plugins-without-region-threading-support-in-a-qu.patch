@@ -1,0 +1,1233 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:49:11 +0800
+Subject: [PATCH] Run plugins without region threading support in a queue
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+沒有標示支援區域執行緒的外掛原本會被拒絕載入。改成排隊執行：同一時間只有一段這類外掛的程式碼在執行，碰到別的區域時先讓其他區域停在安全的位置，再換過去執行，做完換回來。
+
+事件處理函式、排程、指令與非同步工作的回呼都排隊；同步傳送、同步載入區塊與跨區修改可以使用。
+
+外掛途中把實體傳走之後，原本的呼叫端仍使用原來的世界與區域，掉落物、世界時間與實體追蹤不會出錯。
+
+plugins.allow-unsupported 設為 false 時關閉，這類外掛和原本一樣不能載入。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 23e2c1f139a8be2bad7675f1f24a392f7d24ec7d..923a8add903af7b510edfcb4caa7a3846f0b7bb9 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -83,7 +83,7 @@ public final class ChunkHolderManager {
+     public static final TicketType UNLOAD_COOLDOWN = ChunkSystemTicketType.create("chunk_system:unload_cooldown", null, 5L * 20L);
+ 
+     private static final long NO_TIMEOUT_MARKER = Long.MIN_VALUE;
+-    public final ReentrantAreaLock ticketLockArea;
++    public final lightcone.plugin.AreaLock ticketLockArea; // LightCone - 排隊執行的外掛
+ 
+     private final ConcurrentChainedLong2ReferenceHashTable<TicketSet> tickets = ConcurrentChainedLong2ReferenceHashTable.createWithCapacity(ConcurrentChainedLong2ReferenceHashTable.defaultCapacity(), 0.25f);
+     private final ConcurrentChainedLong2ReferenceHashTable<Long2IntOpenHashMap> sectionToChunkToExpireCount = new ConcurrentChainedLong2ReferenceHashTable<>();
+@@ -177,7 +177,7 @@ public final class ChunkHolderManager {
+     public ChunkHolderManager(final ServerLevel world, final ChunkTaskScheduler taskScheduler) {
+         this.world = world;
+         this.taskScheduler = taskScheduler;
+-        this.ticketLockArea = new ReentrantAreaLock(taskScheduler.getChunkSystemLockShift());
++        this.ticketLockArea = new lightcone.plugin.AreaLock(taskScheduler.getChunkSystemLockShift()); // LightCone - 排隊執行的外掛
+         this.unloadQueue = new ChunkUnloadQueue(((ChunkSystemServerLevel)world).moonrise$getRegionChunkShift());
+         this.releaseQueue = new lightcone.region.RegionReleaseQueue(((ChunkSystemServerLevel)world).moonrise$getRegionChunkShift()); // LightCone - 已降級、等著移出切區的區塊
+     }
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
+index f1952fbdf9cadef9095b5de8777c466f7bbd77a7..262edd2c9124eb71ff484764ccdeefc576e10c3d 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
+@@ -247,7 +247,7 @@ public final class ChunkTaskScheduler {
+     }
+ 
+ 
+-    public final ReentrantAreaLock schedulingLockArea;
++    public final lightcone.plugin.AreaLock schedulingLockArea; // LightCone - 排隊執行的外掛
+     private final int lockShift;
+ 
+     public final int getChunkSystemLockShift() {
+@@ -272,7 +272,7 @@ public final class ChunkTaskScheduler {
+         // the entire section
+         // we just take the max, as we want the smallest shift that satisfies these properties
+         this.lockShift = Math.max(((ChunkSystemServerLevel)world).moonrise$getRegionChunkShift(), ThreadedTicketLevelPropagator.SECTION_SHIFT);
+-        this.schedulingLockArea = new ReentrantAreaLock(this.getChunkSystemLockShift());
++        this.schedulingLockArea = new lightcone.plugin.AreaLock(this.getChunkSystemLockShift()); // LightCone - 排隊執行的外掛
+ 
+         this.parallelGenExecutor = MoonriseCommon.SERVER_GROUP.createExecutor();
+         this.loadExecutor = MoonriseCommon.SERVER_GROUP.createExecutor();
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ThreadedTicketLevelPropagator.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ThreadedTicketLevelPropagator.java
+index 3922616c82a9a38fb51038cd4f4c10d7921b649a..0d0ee290a05ec90a56c01000983b41b9f8a52b31 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ThreadedTicketLevelPropagator.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ThreadedTicketLevelPropagator.java
+@@ -125,7 +125,7 @@ public abstract class ThreadedTicketLevelPropagator {
+                                                      final List<NewChunkHolder> changedFullStatus);
+ 
+     // must hold ticket lock for every position in the sections in one radius around sectionX,sectionZ
+-    public boolean performUpdate(final int sectionX, final int sectionZ, final ReentrantAreaLock schedulingLock,
++    public boolean performUpdate(final int sectionX, final int sectionZ, final lightcone.plugin.AreaLock schedulingLock,
+                                  final List<ChunkProgressionTask> scheduledTasks, final List<NewChunkHolder> changedFullStatus) {
+         if (!this.hasPendingUpdates()) {
+             return false;
+@@ -148,7 +148,7 @@ public abstract class ThreadedTicketLevelPropagator {
+     }
+ 
+     private boolean performUpdate(final Section section, final UpdateQueue.UpdateQueueNode node, final Propagator propagator,
+-                                  final ReentrantAreaLock ticketLock, final ReentrantAreaLock schedulingLock,
++                                  final lightcone.plugin.AreaLock ticketLock, final lightcone.plugin.AreaLock schedulingLock,
+                                   final List<ChunkProgressionTask> scheduledTasks, final List<NewChunkHolder> changedFullStatus) {
+         final int sectionX = section.sectionX;
+         final int sectionZ = section.sectionZ;
+@@ -339,7 +339,7 @@ public abstract class ThreadedTicketLevelPropagator {
+         return ret;
+     }
+ 
+-    public boolean performUpdates(final ReentrantAreaLock ticketLock, final ReentrantAreaLock schedulingLock,
++    public boolean performUpdates(final lightcone.plugin.AreaLock ticketLock, final lightcone.plugin.AreaLock schedulingLock,
+                                   final List<ChunkProgressionTask> scheduledTasks, final List<NewChunkHolder> changedFullStatus) {
+         if (this.updateQueue.isEmpty()) {
+             return false;
+diff --git a/com/mojang/brigadier/CommandDispatcher.java b/com/mojang/brigadier/CommandDispatcher.java
+index 4060bd23ffe0642de31107fcc5bb2e9e763158c3..610afbed6b15d444a4a4247e96261799da3f379d 100644
+--- a/com/mojang/brigadier/CommandDispatcher.java
++++ b/com/mojang/brigadier/CommandDispatcher.java
+@@ -545,7 +545,17 @@ public class CommandDispatcher<S> {
+         for (final CommandNode<S> node : parent.getChildren()) {
+             CompletableFuture<Suggestions> future = Suggestions.empty();
+             try {
+-                if (node.canUse(nodeBeforeCursor.context.getSource())) future = node.listSuggestions(nodeBeforeCursor.context.build(truncatedInput), new SuggestionsBuilder(truncatedInput, truncatedInputLowerCase, start)); // Paper - Don't suggest if the requirement isn't met
++                // LightCone start - 排隊執行的外掛
++                if (node.canUse(nodeBeforeCursor.context.getSource())) { // Paper - Don't suggest if the requirement isn't met
++                    final CommandContext<S> suggestionContext = nodeBeforeCursor.context.build(truncatedInput);
++                    final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterCommand(suggestionContext);
++                    try {
++                        future = node.listSuggestions(suggestionContext, new SuggestionsBuilder(truncatedInput, truncatedInputLowerCase, start));
++                    } finally {
++                        lightcone.plugin.PluginCalls.exit(queued);
++                    }
++                }
++                // LightCone end - 排隊執行的外掛
+             } catch (final CommandSyntaxException ignored) {
+             }
+             futures[i++] = future;
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 9f4ed6748c1d247216086e3071c81d873df00628..12905c3b0e960b3416025a96505efc073353e1ba 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -163,6 +163,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+     @Override
+     public final void run() {
+         // await scheduler termination
++        lightcone.plugin.RegionAccess.close(); // LightCone - 排隊執行的外掛 - 等外掛的區域執行緒才不會擋住停服
+         LOGGER.info("Awaiting scheduler termination for 60s...");
+         lightcone.schedule.SyncCalls.close(); // LightCone - 登入與聊天執行緒不再等待同步事件
+         if (TickRegions.getScheduler().halt(true, TimeUnit.SECONDS.toNanos(60L))) {
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 22a2126a91471880052f605a17780f3eb700bda2..e95032fa33c21754f530a632679b42f1754fff38 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -68,6 +68,7 @@ public final class RegionizedServer {
+         new RegionizedServerInitEvent().callEvent();
+ 
+         // now we can schedule
++        lightcone.plugin.PluginTiers.seal(); // LightCone - 排隊執行的外掛 - 之後改變分級，執行中的區域不會登記
+         this.tickHandle.setInitialStart(System.nanoTime() + TickRegionScheduler.TIME_BETWEEN_TICKS);
+         TickRegions.getScheduler().scheduleRegion(this.tickHandle);
+         TickRegions.start();
+@@ -139,6 +140,7 @@ public final class RegionizedServer {
+ 
+     public static void ensureGlobalTickThread(final String reason) {
+         if (!isGlobalTickThread()) {
++            if (lightcone.plugin.RegionAccess.claimGlobal()) return; // LightCone - 排隊執行的外掛
+             throw new IllegalStateException(reason);
+         }
+     }
+@@ -182,11 +184,12 @@ public final class RegionizedServer {
+         @Override
+         protected void tickRegion(final long tickCount, final long startTime, final long scheduledEnd) {
+             this.drainTasks();
++            lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             this.server.globalTick(tickCount);
+         }
+ 
+         private void drainTasks() {
+-            while (this.runOneTask() || this.runOnePacketTask());
++            while (this.runOneTask() || this.runOnePacketTask()) lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+         }
+ 
+         private boolean runOneTask() {
+@@ -219,6 +222,7 @@ public final class RegionizedServer {
+                 if (!this.runOneTask() && !this.runOnePacketTask() && !this.runGlobalTask()) {
+                     return;
+                 }
++                lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             } while (canContinue.getAsBoolean());
+         }
+ 
+@@ -229,12 +233,22 @@ public final class RegionizedServer {
+     }
+ 
+     private long lastServerStatus;
+-    private long tickCount;
++    private volatile long tickCount; // LightCone - 任何執行緒都能讀
++
++    // LightCone start - 恢復同步排程器
++    /** 全伺服器共用的 tick 數，任何執行緒都可以讀。 */
++    public static long lightcone$globalTick() {
++        return INSTANCE.tickCount;
++    }
++    // LightCone end - 恢復同步排程器
+ 
+     private void globalTick(final long tickCount) {
+         // LightCone start - 沒有玩家時暫停，只保留登入、主控台與區塊系統
+         if (lightcone.world.EmptyServerPause.update(MinecraftServer.getServer(), tickCount)) {
++            if (lightcone.plugin.PluginTiers.isActive()) ((org.bukkit.craftbukkit.scheduler.CraftScheduler)Bukkit.getScheduler()).mainThreadHeartbeat(); // LightCone - 恢復同步排程器
++            lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
++            lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             this.tickPlayerSample();
+             lightcone.schedule.SyncCalls.tick(); // 登入執行緒在等，不執行就沒有人能進來解除暫停
+             for (final ServerLevel world : this.worlds) {
+@@ -247,13 +261,15 @@ public final class RegionizedServer {
+             return;
+         }
+         // LightCone end - 沒有玩家時暫停，只保留登入、主控台與區塊系統
+-        ++this.tickCount;
++        this.tickCount = this.tickCount + 1L; // LightCone - 只有全域區域會寫入
+         // expire invalid click command callbacks
+         io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.ADVENTURE_CLICK_MANAGER.handleQueue((int)this.tickCount); // Paper // Folia - region threading - moved to global tick
+         io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.DIALOG_CLICK_MANAGER.handleQueue((int)this.tickCount); // Paper // Folia - region threading - moved to global tick
+ 
+         // scheduler
++        if (lightcone.plugin.PluginTiers.isActive()) ((org.bukkit.craftbukkit.scheduler.CraftScheduler)Bukkit.getScheduler()).mainThreadHeartbeat(); // LightCone - 恢復同步排程器
+         ((FoliaGlobalRegionScheduler)Bukkit.getGlobalRegionScheduler()).tick();
++        lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+ 
+         // clock tick
+         // LightCone start - 落後時和遊戲時間補上相同的刻數，擲骰的時刻才不會被跳過
+@@ -268,6 +284,7 @@ public final class RegionizedServer {
+ 
+         // commands
+         ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
++        lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+ 
+         // needs
+         // player ping sample
+@@ -331,6 +348,7 @@ public final class RegionizedServer {
+                 continue;
+             }
+ 
++            lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             if (isNotOwnedByGlobalRegion(conn)) {
+                 // we actually require that the owning regions remove the connection for us, as it is possible
+                 // that ownership is transferred back to us
+diff --git a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+index 9fcd9c225a65c79b89f183e614189e926525b85b..f42b492d815465d4e7abf661fc2224ee92b2c147 100644
+--- a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
++++ b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+@@ -306,6 +306,7 @@ public final class RegionizedTaskQueue {
+                 executeTickTasks = executeTickTasks && allowedTickTasks-- > 0 && tickTaskQueue.executeTask();
+                 executeChunkTasks = executeChunkTasks && allowedChunkTasks-- > 0 && chunkTaskQueue.executeTask();
+                 executeGlobalTasks = executeGlobalTasks && this.worldRegionTaskData.executeGlobalChunkTask();
++                lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             } while (executeTickTasks | executeChunkTasks | executeGlobalTasks);
+ 
+             if (allowedChunkTasks > 0) {
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index d19500236d420e8a0696516fc32a371cfcd7f709..407b108c7f2abea1b3445ff31cd76b8b5d19924a 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -555,6 +555,12 @@ public final class RegionizedWorldData {
+         if (org.spigotmc.SpigotConfig.playerShuffle > 0 && RegionizedServer.getCurrentTick() % org.spigotmc.SpigotConfig.playerShuffle == 0) // LightCone - 依設定打亂
+         Collections.shuffle(connections);
+         for (final Connection conn : connections) {
++            // LightCone start - 排隊執行的外掛
++            lightcone.plugin.RegionAccess.safepoint();
++            if (!this.connections.contains(conn)) {
++                continue; // 停在安全點時被外掛傳送到別的區域
++            }
++            // LightCone end - 排隊執行的外掛
+             if (!conn.isConnected()) {
+                 conn.handleDisconnection();
+                 // global tick thread will not remove connections not owned by it, so we need to
+diff --git a/io/papermc/paper/threadedregions/ThreadedRegionizer.java b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+index 1462c1b6582b3dddb3356e9c7dd57a480ac6c4a4..f12e574cf2cdb79e116fd693dac988cca9eb8ba5 100644
+--- a/io/papermc/paper/threadedregions/ThreadedRegionizer.java
++++ b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+@@ -591,6 +591,95 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+     }
+     // LightCone end - 切區計入工作參照
+ 
++    // LightCone start - 借用區域
++    public enum Borrow {
++        /** 由這次呼叫標記，用完必須呼叫 {@link #lightcone$releaseBorrowed}。 */
++        TAKEN,
++        /** 已經標記為執行中，不需要歸還。 */
++        ALREADY_TICKING,
++        /** 區域已經消失，或背景執行緒還沒放開其中的 section，要重新查詢。 */
++        RETRY
++    }
++
++    /**
++     * 把區域標記為執行中，期間不會合併、分割或消失。等待合併的區域也可以借，所以不能直接用
++     * {@link ThreadedRegion#tryMarkTicking}。呼叫者必須確定沒有別的執行緒會同時存取這個區域。
++     */
++    public Borrow lightcone$tryBorrow(final ThreadedRegion<R, S> region) {
++        this.acquireWriteLock();
++        try {
++            if (region.state == ThreadedRegion.STATE_TICKING) {
++                return Borrow.ALREADY_TICKING;
++            }
++            if (region.state == ThreadedRegion.STATE_DEAD || region.reservedSections != 0) {
++                return Borrow.RETRY;
++            }
++            region.borrowed = true;
++            region.activeBeforeBorrow = region.state == ThreadedRegion.STATE_READY;
++            region.state = ThreadedRegion.STATE_TICKING;
++            return Borrow.TAKEN;
++        } finally {
++            this.releaseWriteLock();
++        }
++    }
++
++    public void lightcone$releaseBorrowed(final ThreadedRegion<R, S> region) {
++        this.acquireWriteLock();
++        try {
++            if (!region.borrowed || region.state != ThreadedRegion.STATE_TICKING) {
++                throw new IllegalStateException("Region is not borrowed: " + region);
++            }
++            region.borrowed = false;
++            if (region.activeBeforeBorrow) {
++                if (region.expectingMergeFrom.isEmpty()) {
++                    this.onRegionRelease(region);
++                    return;
++                }
++                // 合併會改動下次執行時間，必須先取消原本的排程
++                this.callbacks.onRegionInactive(region);
++            }
++            this.settle(region);
++        } finally {
++            this.releaseWriteLock();
++        }
++    }
++
++    // 必須持有 regionLock；region 目前沒有排程。做完所有可以做的合併，不再被擋住就恢復執行
++    private void settle(final ThreadedRegion<R, S> region) {
++        region.state = ThreadedRegion.STATE_TICKING; // 合併的目標必須存活
++        this.absorbWaiting(region);
++        for (final ThreadedRegion<R, S> target : region.mergeIntoLater.clone()) {
++            if (!target.isTicking()) {
++                region.state = ThreadedRegion.STATE_TRANSIENT;
++                region.killAndMergeInto(target);
++                this.settle(target);
++                return;
++            }
++        }
++        if (region.isBlocked()) {
++            region.state = ThreadedRegion.STATE_TRANSIENT;
++            return;
++        }
++        this.onRegionRelease(region);
++        if (region.state == ThreadedRegion.STATE_READY) {
++            this.callbacks.onRegionActive(region);
++        }
++    }
++
++    // 併入一個區域時，會接手原本在等它的區域，所以要重複到沒有可以併入的為止
++    private void absorbWaiting(final ThreadedRegion<R, S> region) {
++        boolean merged;
++        do {
++            merged = false;
++            for (final ThreadedRegion<R, S> source : region.expectingMergeFrom.clone()) {
++                if (region.expectingMergeFrom.contains(source) && source.killAndMergeInto(region)) {
++                    merged = true;
++                }
++            }
++        } while (merged);
++    }
++    // LightCone end - 借用區域
++
+     // must hold regionLock
+     private void onRegionRelease(final ThreadedRegion<R, S> region) {
+         if (!region.mergeIntoLater.isEmpty()) {
+@@ -604,12 +693,13 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+             // merge the regions into this one
+             final ReferenceOpenHashSet<ThreadedRegion<R, S>> expectingMergeFrom = region.expectingMergeFrom.clone();
+             for (final ThreadedRegion<R, S> mergeFrom : expectingMergeFrom) {
+-                if (!mergeFrom.killAndMergeInto(region)) {
++                if (!mergeFrom.killAndMergeInto(region) && !mergeFrom.borrowed) { // LightCone - 借用區域 - 歸還時再併入
+                     throw new IllegalStateException("Merge from region " + mergeFrom + " should be killable! Trying to merge into " + region);
+                 }
+             }
+ 
+-            if (!region.expectingMergeFrom.isEmpty()) {
++            for (final ThreadedRegion<R, S> remaining : region.expectingMergeFrom) { // LightCone - 借用區域
++                if (!remaining.borrowed) // LightCone - 借用區域
+                 throw new IllegalStateException("Region " + region + " should no longer have merge requests after mering from " + expectingMergeFrom);
+             }
+ 
+@@ -793,6 +883,10 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+         // 屬於本區域、但背景工作者尚未放開的 section 數量；大於 0 時不可 tick
+         private int reservedSections;
+ 
++        // 只有 STATE_TICKING 時才可能是 true
++        private boolean borrowed;
++        private boolean activeBeforeBorrow;
++
+         private boolean isBlocked() {
+             return this.reservedSections != 0 || !this.mergeIntoLater.isEmpty() || !this.expectingMergeFrom.isEmpty();
+         }
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index 7195ff28908ee5a7ef4a603428380ab1fe3a64dd..b0879e4638c4023410b9a9bea6c4e3371c3c6102 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -153,6 +153,21 @@ public final class TickRegionScheduler {
+         }
+     }
+ 
++    // LightCone start - 排隊執行的外掛
++    /** 換掉目前的區域；{@code worldData} 是 null 時依區域查詢。只給 {@link lightcone.plugin.RegionAccess} 使用。 */
++    public static void lightcone$switchRegion(final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region,
++                                           final RegionizedWorldData worldData) {
++        final ca.spottedleaf.moonrise.common.util.TickThread thread = (ca.spottedleaf.moonrise.common.util.TickThread)Thread.currentThread();
++        if (thread instanceof TickThreadRunner runner) {
++            runner.currentTickingRegion = region;
++            runner.currentTickingWorldRegionizedData = worldData != null || region == null ? worldData : region.regioniser.world.worldRegionData.get();
++        } else {
++            thread.lightcone$plugins.region = region;
++            thread.lightcone$plugins.worldData = worldData != null || region == null ? worldData : region.regioniser.world.worldRegionData.get();
++        }
++    }
++    // LightCone end - 排隊執行的外掛
++
+     // LightCone start - 平行計算期間區域唯讀
+     /** 期間目前的執行緒不擁有任何區域，關閉後恢復。 */
+     public static final class ReadOnlyPhase implements AutoCloseable {
+@@ -198,6 +213,7 @@ public final class TickRegionScheduler {
+     public static ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> getCurrentRegion() {
+         final Thread currThread = Thread.currentThread();
+         if (!(currThread instanceof TickThreadRunner tickThreadRunner)) {
++            if (currThread instanceof ca.spottedleaf.moonrise.common.util.TickThread thread && thread.lightcone$plugins.region != null) return thread.lightcone$plugins.region; // LightCone - 排隊執行的外掛
+             return RegionShutdownThread.getRegion();
+         }
+         return tickThreadRunner.currentTickingRegion;
+@@ -211,6 +227,7 @@ public final class TickRegionScheduler {
+     public static RegionizedWorldData getCurrentRegionizedWorldData() {
+         final Thread currThread = Thread.currentThread();
+         if (!(currThread instanceof TickThreadRunner tickThreadRunner)) {
++            if (currThread instanceof ca.spottedleaf.moonrise.common.util.TickThread thread && thread.lightcone$plugins.worldData != null) return thread.lightcone$plugins.worldData; // LightCone - 排隊執行的外掛
+             return RegionShutdownThread.getWorldData();
+         }
+         return tickThreadRunner.currentTickingWorldRegionizedData;
+@@ -401,8 +418,34 @@ public final class TickRegionScheduler {
+             return this.hasIntermediateTasks();
+         }
+ 
++        // LightCone start - 排隊執行的外掛
++        // 等待必須在標記區域之前：持有獨占的外掛可能正借用這個區域
+         @Override
+         public final boolean runTasks(final BooleanSupplier canContinue) {
++            final boolean registered = !this.cancelled.get() && lightcone.plugin.RegionAccess.beginRegion(this.region == null ? null : this.region.region, this);
++            try {
++                return this.lightcone$runTasks(canContinue);
++            } finally {
++                if (registered) {
++                    lightcone.plugin.RegionAccess.endRegion();
++                }
++            }
++        }
++
++        @Override
++        public final boolean runTick() {
++            final boolean registered = !this.cancelled.get() && lightcone.plugin.RegionAccess.beginRegion(this.region == null ? null : this.region.region, this);
++            try {
++                return this.lightcone$runTick();
++            } finally {
++                if (registered) {
++                    lightcone.plugin.RegionAccess.endRegion();
++                }
++            }
++        }
++        // LightCone end - 排隊執行的外掛
++
++        private boolean lightcone$runTasks(final BooleanSupplier canContinue) { // LightCone - 排隊執行的外掛
+             if (this.cancelled.get()) {
+                 return false;
+             }
+@@ -411,7 +454,7 @@ public final class TickRegionScheduler {
+             final long tickStart = System.nanoTime();
+ 
+             if (!this.tryMarkTicking()) {
+-                if (!this.cancelled.get()) {
++                if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
+                     throw new IllegalStateException("Scheduled region should be acquirable");
+                 }
+                 // region was killed
+@@ -449,6 +492,7 @@ public final class TickRegionScheduler {
+                     this.intermediateTaskTimeCPU += (cpuEnd - cpuStart);
+                 }
+ 
++                lightcone.plugin.RegionAccess.releaseBorrowed(); // LightCone - 排隊執行的外掛
+                 TickRegionScheduler.setTickTask(null);
+                 if (this.region != null) {
+                     TickRegionScheduler.setTickingRegion(null);
+@@ -458,8 +502,7 @@ public final class TickRegionScheduler {
+             return this.markNotTicking() && !this.cancelled.get();
+         }
+ 
+-        @Override
+-        public final boolean runTick() {
++        private boolean lightcone$runTick() { // LightCone - 排隊執行的外掛
+             // Remember, we are supposed use setScheduledStart if we return true here, otherwise
+             // the scheduler will try to schedule for the same time.
+             if (this.cancelled.get()) {
+@@ -473,7 +516,7 @@ public final class TickRegionScheduler {
+             final long tickCount = lightcone.schedule.CatchUp.ticksToConsume(this.tickSchedule.getPeriodsAhead(TIME_BETWEEN_TICKS, tickStart)); // LightCone - misc.catchup-ticks
+ 
+             if (!this.tryMarkTicking()) {
+-                if (!this.cancelled.get()) {
++                if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
+                     throw new IllegalStateException("Scheduled region should be acquirable");
+                 }
+                 // region was killed
+@@ -543,6 +586,7 @@ public final class TickRegionScheduler {
+                 );
+ 
+                 this.addTickTime(time);
++                lightcone.plugin.RegionAccess.releaseBorrowed(); // LightCone - 排隊執行的外掛
+                 TickRegionScheduler.setTickTask(null);
+                 if (this.region != null) {
+                     TickRegionScheduler.setTickingRegion(null);
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index cc60b85a2b5147def28c592a147f85765fcee752..e8260c54bce1ebd04383307c7e9274c036f1e7a2 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -284,6 +284,13 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+ 
+         public volatile lightcone.region.SpawnCounts lightcone$spawnCounts; // LightCone - 生怪上限以整個世界計算
+ 
++        // LightCone start - 排隊執行的外掛
++        /** 必須持有這個區域才能呼叫。 */
++        public RegionizedWorldData lightcone$worldData() {
++            return this.getOrCreateRegionizedData(this.world.worldRegionData);
++        }
++        // LightCone end - 排隊執行的外掛
++
+         <T> T getOrCreateRegionizedData(final RegionizedData<T> regionizedData) {
+             T ret = (T)this.regionizedData.get(regionizedData);
+ 
+@@ -504,6 +511,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+                 executePacketTask = this.region.drainOnePacket();
+ 
+                 processedChunkTask |= executeChunkTask;
++                lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             } while ((executeChunkTask | executeTickTask | executePacketTask) && canContinue.getAsBoolean());
+ 
+             if (processedChunkTask) {
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index aef2f916fd2d28551f9926232bd67406e79622a9..89ef35236430f7761f1d3ce8a8116102319036b8 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -292,6 +292,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+ 
+             for (int i = 0, len = run.size(); i < len; ++i) {
+                 run.get(i).run();
++                lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             }
+         }
+     }
+@@ -349,12 +350,14 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+                 return;
+             }
+ 
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.plugin); // LightCone - 排隊執行的外掛
+             try {
+                 this.run.accept(this);
+             } catch (final Throwable throwable) {
+                 this.plugin.getLogger().log(Level.WARNING, "Location task for " + this.plugin.getDescription().getFullName()
+                     + " in world " + world + " at " + chunkX + ", " + chunkZ + " generated an exception", throwable);
+             } finally {
++                lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+                 boolean reschedule = false;
+                  if (!repeating) {
+                     this.setStateVolatile(STATE_FINISHED);
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index 8db0bf6c5500fab0b278a9afdf8c2c161097a5d3..2f4422a858b62a67c0e5d39c082a2b1117874b53 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -379,10 +379,12 @@ public class Commands {
+     public void performCommand(final ParseResults<CommandSourceStack> command, final String commandString, final boolean throwCommandError) {
+         org.spigotmc.AsyncCatcher.catchOp("Cannot perform command async");
+         // Paper end
++        final boolean typed = lightcone.plugin.PluginCalls.takeTyped(); // LightCone - 排隊執行的外掛
+         CommandSourceStack sender = command.getContext().getSource();
+         Profiler.get().push(() -> "/" + commandString);
+         ContextChain<CommandSourceStack> commandChain = finishParsing(command, commandString, sender);
+ 
++        final lightcone.plugin.PluginCalls.Scope queued = commandChain == null || CURRENT_EXECUTION_CONTEXT.get() != null ? null : lightcone.plugin.PluginCalls.enterTypedCommand(sender, commandChain.getTopContext(), typed); // LightCone - 排隊執行的外掛
+         try {
+             if (commandChain != null) {
+                 executeCommandInContext(
+@@ -416,6 +418,7 @@ public class Commands {
+                 LOGGER.error("'/{}' threw an exception", commandString, e);
+             }
+         } finally {
++            lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+             Profiler.get().pop();
+         }
+     }
+diff --git a/net/minecraft/commands/execution/tasks/ExecuteCommand.java b/net/minecraft/commands/execution/tasks/ExecuteCommand.java
+index cfdb2c3e6c91dc8ac1d81a95b6a9de4fa1be175c..91c6eaf63efc580569efee79e1c1a1c48397ff2a 100644
+--- a/net/minecraft/commands/execution/tasks/ExecuteCommand.java
++++ b/net/minecraft/commands/execution/tasks/ExecuteCommand.java
+@@ -27,7 +27,15 @@ public class ExecuteCommand<T extends ExecutionCommandSource<T>> implements Unbo
+ 
+         try {
+             context.incrementCost();
+-            int result = ContextChain.runExecutable(this.executionContext, sender, ExecutionCommandSource.resultConsumer(), this.modifiers.isForked());
++            // LightCone start - 排隊執行的外掛
++            int result;
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterCommand(this.executionContext);
++            try {
++                result = ContextChain.runExecutable(this.executionContext, sender, ExecutionCommandSource.resultConsumer(), this.modifiers.isForked());
++            } finally {
++                lightcone.plugin.PluginCalls.exit(queued);
++            }
++            // LightCone end - 排隊執行的外掛
+             TraceCallbacks tracer = context.tracer();
+             if (tracer != null) {
+                 tracer.onReturn(frame.depth(), this.commandInput, result);
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index ebad89e2f79b6f4ccefe8928c02287bd28f5f72f..5c88d7728680c1f5fb02f21cf3f21019356e2037 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -460,6 +460,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+     @Override
+     public final void moonrise$executeMidTickTasks() {
++        lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+         io.papermc.paper.threadedregions.RegionizedWorldData worldData = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData(); // Folia - region threading
+         final long startTime = System.nanoTime();
+         if ((startTime - worldData.lastMidTickExecute) <= CHUNK_TASK_QUEUE_BACKOFF_MIN_TIME || (startTime - worldData.lastMidTickExecuteFailure) <= TASK_EXECUTION_FAILURE_BACKOFF) { // Folia - region threading
+@@ -1718,7 +1719,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             // run all player packets
+             for (ServerPlayer player : new java.util.ArrayList<>(region.world.getCurrentWorldData().getLocalPlayers())) {
+                 PacketProcessor packetProcessor = ((org.bukkit.craftbukkit.entity.CraftPlayer)player.getBukkitEntity()).packetProcessor;
+-                while (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) && packetProcessor.executeSinglePacket());
++                while (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) && packetProcessor.executeSinglePacket()) lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             }
+             lightcone.world.EndCredits.handlePackets(region.world.getCurrentWorldData()); // LightCone - 恢復終界片尾
+             } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.PLAYER_PACKET_PROCESSING); } // Folia - profiler
+@@ -1736,6 +1737,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+                 ++tickedEntitySchedulers; // Folia - profiler
+                 scheduler.executeTick();
++                lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             }
+             foliaProfiler.addCounter(ca.spottedleaf.leafprofiler.LProfilerRegistry.ENTITY_SCHEDULERS_TICKED, tickedEntitySchedulers); // Folia - profiler
+             } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.ENTITY_SCHEDULER_TICK); } // Folia - profiler
+@@ -1753,7 +1755,9 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         // Folia end - region threading
+         //this.tickCount++; // Folia - region threading
+         //this.tickRateManager.tick(); // Folia - region threading
++        lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+         this.tickChildren(haveTime, region); // Folia - region threading
++        lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+         if (false && nano - this.lastServerStatus >= STATUS_EXPIRE_TIME_NANOS) { // Folia - region threading
+             this.lastServerStatus = nano;
+             this.status = this.buildServerStatus();
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index 11cea98df2b941274e21d855d2846bebd3e058c3..68e4041efd9aa50042a8c25030e97deee2cc5713 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -574,6 +574,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+             if (event.isCancelled()) continue;
+             input = new ConsoleInput(event.getCommand(), input.source);
+             // CraftBukkit end
++            lightcone.plugin.PluginCalls.markTyped(); // LightCone - 排隊執行的外掛
+             this.getCommands().performPrefixedCommand(input.source, input.msg);
+         }
+     }
+@@ -900,6 +901,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+             if (event.isCancelled()) {
+                 return;
+             }
++            lightcone.plugin.PluginCalls.markTyped(); // LightCone - 排隊執行的外掛
+             this.getCommands().performPrefixedCommand(wrapper, event.getCommand());
+         }; // Folia start - region threading
+         java.util.concurrent.CompletableFuture
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index ec21600fe72526d0b58d00a88c376f86cb8baa28..f9c0c53e4733b2a3ed11cb438a20ea99dffcbab0 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1119,10 +1119,10 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                 if (tracker == null) {
+                     continue;
+                 }
+-                if (lightconePass != null && lightconePass.hasLeft(entity, worldData.trackerEntities)) continue; // LightCone - 平行計算實體追蹤
++                if (lightcone.plugin.RegionAccess.hasLeft(worldData, entity) || lightconePass != null && lightconePass.hasLeft(entity, worldData.trackerEntities)) continue; // LightCone - 外掛在前面的事件裡把它移到別的區域
+                 if (lightconePass == null || !lightconePass.update(i, tracker)) // LightCone - 平行計算實體追蹤
+                 ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$tick(nearbyPlayers.getChunk(entity.chunkPosition())); // Folia - region threading
+-                if (lightconePass != null && lightconePass.hasLeft(entity, worldData.trackerEntities)) continue; // LightCone - 平行計算實體追蹤
++                if (lightcone.plugin.RegionAccess.hasLeft(worldData, entity) || lightconePass != null && lightconePass.hasLeft(entity, worldData.trackerEntities)) continue; // LightCone - 送出變更會清掉標記，要留給新的追蹤器送
+                 if (((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$hasPlayers()
+                     || ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$getChunkStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
+                     if (lightconePass != null) lightconePass.beforeSendChanges(entity); // LightCone - 平行計算實體追蹤
+@@ -1483,6 +1483,13 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             }
+         }
+ 
++        // LightCone start - 排隊執行的外掛
++        /** 外掛在事件裡把實體移走後，由新的追蹤器負責。舊的不可以再送封包，否則會改掉同一位玩家在新位置看到的結果。 */
++        private boolean lightcone$replaced() {
++            return lightcone.plugin.PluginTiers.isActive() && this.entity.moonrise$getTrackedEntity() != this;
++        }
++        // LightCone end - 排隊執行的外掛
++
+         public void broadcastRemoved() {
+             for (ServerPlayerConnection connection : this.seenBy) {
+                 this.serverEntity.removePairing(connection.getPlayer());
+@@ -1491,6 +1498,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+ 
+         public void removePlayer(final ServerPlayer player) {
+             org.spigotmc.AsyncCatcher.catchOp("player tracker clear"); // Spigot
++            if (this.lightcone$replaced()) return; // LightCone - 排隊執行的外掛
+             if (this.seenBy.remove(player.connection)) {
+                 this.serverEntity.removePairing(player);
+                 if (this.seenBy.isEmpty()) {
+@@ -1501,6 +1509,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+ 
+         public void updatePlayer(final ServerPlayer player) {
+             org.spigotmc.AsyncCatcher.catchOp("player tracker update"); // Spigot
++            if (this.lightcone$replaced()) return; // LightCone - 排隊執行的外掛
+             if (player != this.entity) {
+                 // Paper start - remove allocation of Vec3 here
+                 // Vec3 deltaToPlayer = player.position().subtract(this.entity.position());
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index a695ba4d3594caca43ec9aeae08714b8d0d018da..adb68be13ad9fb9a7bfe870356af08c4f0cd49bf 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -102,6 +102,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+     }
+ 
+     private ChunkAccess syncLoad(final int chunkX, final int chunkZ, final ChunkStatus toStatus) {
++        if (lightcone.plugin.RegionAccess.mustVisit(this.level, chunkX, chunkZ)) return lightcone.plugin.RegionAccess.visit(this.level, chunkX, chunkZ, () -> this.syncLoad(chunkX, chunkZ, toStatus)); // LightCone - 排隊執行的外掛
+         // Folia start - region threading
+         if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThread()) {
+             ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.level, chunkX, chunkZ, "Cannot asynchronously load chunks");
+@@ -175,11 +176,18 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         // note: we can use the backing array here because:
+         // 1. we do not care about new additions
+         // 2. _removes_ are impossible at this stage in the tick
+-        final LevelChunk[] raw = entityTickingChunks.getRawDataUnchecked();
++        LevelChunk[] raw = entityTickingChunks.getRawDataUnchecked(); // LightCone - 排隊執行的外掛
+         final int size = entityTickingChunks.size(); foliaProfiler.addCounter(ca.spottedleaf.leafprofiler.LProfilerRegistry.RANDOM_CHUNK_TICK_COUNT, (long)size); // Folia - profiler
+ 
+         java.util.Objects.checkFromToIndex(0, size, raw.length);
+         for (int i = 0; i < size; ++i) {
++            // LightCone start - 排隊執行的外掛
++            // 停在安全點時，別的區域的外掛可能卸載了這裡的區塊
++            if (lightcone.plugin.PluginTiers.isActive()) {
++                if (i >= entityTickingChunks.size()) break;
++                raw = entityTickingChunks.getRawDataUnchecked();
++            }
++            // LightCone end - 排隊執行的外掛
+             world.tickChunk(raw[i], randomTickSpeed);
+ 
+             // call mid-tick tasks for chunk system
+@@ -331,6 +339,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+     @Override
+     public @Nullable LevelChunk getChunkNow(final int x, final int z) {
+         // Paper start - rewrite chunk system
++        lightcone.plugin.RegionAccess.beforeRead(this.level, x, z); // LightCone - 排隊執行的外掛
+         final LevelChunk ret = this.fullChunks.get(ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkKey(x, z));
+         if (!ca.spottedleaf.moonrise.common.PlatformHooks.get().hasCurrentlyLoadingChunk()) {
+             return ret;
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index b851a03af9769302b0671309afb9196346a6877c..9c2c4c183dbfb21549d66602aadf427652ff7cf0 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -949,6 +949,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                                     profiler.push("tick");
+                                     this.guardEntityTick(this::tickNonPassenger, entity);
+                                     profiler.pop();
++                                    lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+                                 }
+                             }
+                         }
+@@ -1803,6 +1804,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             return false;
+         } else {
+             if (entity instanceof net.minecraft.world.entity.item.ItemEntity item && item.getItem().isEmpty()) return false; // Paper - Prevent empty items from being added
++            lightcone.plugin.RegionAccess.beforeQueue(this, entity.blockPosition()); // LightCone - 排隊執行的外掛
+             // Paper start - capture all item additions to the world
+             if (this.getCurrentWorldData().captureDrops != null && entity instanceof net.minecraft.world.entity.item.ItemEntity item) { // Folia - region threading
+                 this.getCurrentWorldData().captureDrops.add(item); // Folia - region threading
+@@ -2058,6 +2060,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+ 
+     @Override
+     public void updateNeighborsAt(final BlockPos pos, final Block sourceBlock) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos); // LightCone - 排隊執行的外掛
+         // CraftBukkit start
+         if (this.getCurrentWorldData().populating) { // Folia - region threading
+             return;
+@@ -2069,6 +2072,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+ 
+     @Override
+     public void updateNeighborsAt(final BlockPos pos, final Block sourceBlock, final @Nullable Orientation orientation) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos); // LightCone - 排隊執行的外掛
+         if (this.getCurrentWorldData().captureBlockStates) { return; } // Paper - Cancel all physics during placement // Folia - region threading
+         this.getCurrentWorldData().neighborUpdater.updateNeighborsAtExceptFromFacing(pos, sourceBlock, null, orientation); // Folia - region threading
+     }
+@@ -2077,11 +2081,13 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     public void updateNeighborsAtExceptFromFacing(
+         final BlockPos pos, final Block blockObject, final Direction skipDirection, final @Nullable Orientation orientation
+     ) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos); // LightCone - 排隊執行的外掛
+         this.getCurrentWorldData().neighborUpdater.updateNeighborsAtExceptFromFacing(pos, blockObject, skipDirection, orientation); // Folia - region threading
+     }
+ 
+     @Override
+     public void neighborChanged(final BlockPos pos, final Block changedBlock, final @Nullable Orientation orientation) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos); // LightCone - 排隊執行的外掛
+         this.getCurrentWorldData().neighborUpdater.neighborChanged(pos, changedBlock, orientation); // Folia - region threading
+     }
+ 
+@@ -2089,6 +2095,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     public void neighborChanged(
+         final BlockState state, final BlockPos pos, final Block changedBlock, final @Nullable Orientation orientation, final boolean movedByPiston
+     ) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos); // LightCone - 排隊執行的外掛
+         this.getCurrentWorldData().neighborUpdater.neighborChanged(state, pos, changedBlock, orientation, movedByPiston); // Folia - region threading
+     }
+ 
+@@ -2201,8 +2208,36 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         return this.getGameRules().get(gameRule) ? Explosion.BlockInteraction.DESTROY_WITH_DECAY : Explosion.BlockInteraction.DESTROY;
+     }
+ 
++    // LightCone start - 排隊執行的外掛：時間與排程清單都取自目前區域，要在取得之前先換過去
++    @Override
++    public void scheduleTick(final BlockPos pos, final Block type, final int tickDelay, final net.minecraft.world.ticks.TickPriority priority) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos);
++        super.scheduleTick(pos, type, tickDelay, priority);
++    }
++
++    @Override
++    public void scheduleTick(final BlockPos pos, final Block type, final int tickDelay) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos);
++        super.scheduleTick(pos, type, tickDelay);
++    }
++
++    @Override
++    public void scheduleTick(final BlockPos pos, final net.minecraft.world.level.material.Fluid type, final int tickDelay, final net.minecraft.world.ticks.TickPriority priority) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos);
++        super.scheduleTick(pos, type, tickDelay, priority);
++    }
++
++    @Override
++    public void scheduleTick(final BlockPos pos, final net.minecraft.world.level.material.Fluid type, final int tickDelay) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos);
++        super.scheduleTick(pos, type, tickDelay);
++    }
++
++    // LightCone end - 排隊執行的外掛
++
+     @Override
+     public void blockEvent(final BlockPos pos, final Block block, final int b0, final int b1) {
++        lightcone.plugin.RegionAccess.beforeQueue(this, pos); // LightCone - 排隊執行的外掛
+         this.getCurrentWorldData().pushBlockEvent(new BlockEventData(pos, block, b0, b1)); // Folia - regionised ticking
+     }
+ 
+@@ -2231,6 +2266,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             } else {
+                 blockEventsToReschedule.add(eventData); // Folia - regionised ticking
+             }
++            lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+         }
+ 
+         worldRegionData.pushBlockEvents(blockEventsToReschedule); // Folia - regionised ticking
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 3e537ab8bb41295b0e2f27896b491a80482c7609..d418d4aa4d34ec1a76568216a78848aea6be8680 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -501,7 +501,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     // Folia start - region threading
+     private static final int SPAWN_RADIUS_SELECTION_SEARCH = 5;
+ 
+-    private static BlockPos getRandomSpawn(ServerLevel world, net.minecraft.util.RandomSource random) {
++    public static BlockPos getRandomSpawn(ServerLevel world, net.minecraft.util.RandomSource random) {
+         BlockPos spawn = world.getLevelData().getRespawnData().pos();
+         double radius = Math.max(0.0, world.getGameRules().get(GameRules.RESPAWN_RADIUS).doubleValue());
+         if (radius <= 0.0) {
+@@ -532,7 +532,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         toComplete.complete(io.papermc.paper.util.MCUtil.toLocation(world, Vec3.atBottomCenterOf(selected), world.getLevelData().getRespawnData().yaw(), world.getLevelData().getRespawnData().pitch()));
+     }
+ 
+-    private static BlockPos findSpawnAround(ServerLevel world, BlockPos selected) {
++    public static BlockPos findSpawnAround(ServerLevel world, BlockPos selected) {
+         // try hard to find, so that we don't attempt another chunk load
+         for (int dz = -SPAWN_RADIUS_SELECTION_SEARCH; dz <= SPAWN_RADIUS_SELECTION_SEARCH; ++dz) {
+             for (int dx = -SPAWN_RADIUS_SELECTION_SEARCH; dx <= SPAWN_RADIUS_SELECTION_SEARCH; ++dx) {
+@@ -1352,6 +1352,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         Component defaultMessage = this.getCombatTracker().getDeathMessage();
+ 
+         this.keepLevel = keepInventory; // SPIGOT-2222: pre-set keepLevel
++        this.lightcone$dying = true; // LightCone - 重生事件
+         org.bukkit.event.entity.PlayerDeathEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerDeathEvent(this, source, loot, io.papermc.paper.adventure.PaperAdventure.asAdventure(defaultMessage), showDeathMessage, keepInventory); // Paper - Adventure; Expand PlayerDeathEvent API
+         // Paper start - cancellable death event
+         if (event.isCancelled()) {
+@@ -1359,6 +1360,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             if (this.getHealth() <= 0) {
+                 this.setHealth((float) event.getReviveHealth());
+             }
++            this.lightcone$dying = false; // LightCone - 重生事件
+             return;
+         }
+         this.gameEvent(GameEvent.ENTITY_DIE); // moved from the top of this method
+@@ -1442,6 +1444,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         this.getCombatTracker().recheckStatus();
+         this.setLastDeathLocation(Optional.of(GlobalPos.of(this.level().dimension(), this.blockPosition())));
+         this.connection.markClientUnloadedAfterDeath();
++        this.lightcone$dying = false; // LightCone - 重生事件
+     }
+ 
+     private void tellNeutralMobsThatIDied() {
+@@ -1900,6 +1903,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     // LightCone start - 重生事件
++    /** 死亡處理還沒做完。這時不可以離開目前的世界，後面的步驟還會用到。 */
++    public boolean lightcone$dying;
++
+     /** 進行中的重生。傳送會清掉 lightcone$travel，所以要分開。 */
+     public final java.util.concurrent.atomic.AtomicReference<lightcone.event.RespawnTurn> lightcone$respawning = new java.util.concurrent.atomic.AtomicReference<>();
+ 
+@@ -1908,7 +1914,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+      *
+      * @return {@code false} 代表下車事件的處理函式把玩家傳走了，要到他所在的區域再做一次。補血不影響重生
+      */
+-    public boolean lightcone$respawnAt(org.bukkit.Location to, boolean missingBlock, java.util.function.Consumer<Entity> complete) {
++    public boolean lightcone$respawnAt(org.bukkit.Location to, boolean missingBlock, long teleportFlags, java.util.function.Consumer<Entity> complete) {
+         final boolean credits = this.lightcone$creditsPos != null; // 播放片尾時已經離開世界，也不重設狀態
+         if (!credits) {
+             this.removeVehicle(true);
+@@ -1945,7 +1951,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
+             this.lightcone$asPresent(() -> this.setRespawnPosition(null, false, com.destroystokyo.paper.event.player.PlayerSetSpawnEvent.Cause.PLAYER_RESPAWN));
+         }
+-        this.placeInAsync(origin, destination, TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAGS_PLAYER_RESPAWN, tree, complete);
++        this.placeInAsync(origin, destination, teleportFlags | TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAGS_PLAYER_RESPAWN, tree, complete);
+         return true;
+     }
+     // LightCone end - 重生事件
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 7b2986f0a03fa53c0d9f4afd83f8469b46ea0cdb..dc9f19904c4c8e1962a742e42ebaf3a70b060609 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -428,7 +428,8 @@ public class ServerPlayerGameMode {
+         final ServerLevel level = this.level; // LightCone - 後面的事件可能把玩家傳到另一個世界，this.level 會跟著改變
+         // CraftBukkit start
+         org.bukkit.block.BlockState bState = bblock.getState();
+-        level.getCurrentWorldData().captureDrops = new java.util.ArrayList<>(); // Folia - region threading
++        final io.papermc.paper.threadedregions.RegionizedWorldData worldData = level.getCurrentWorldData(); // LightCone - 外掛可能在途中把玩家傳到別的世界，結束時仍要還原同一份
++        worldData.captureDrops = new java.util.ArrayList<>(); // Folia - region threading
+         // CraftBukkit end
+         BlockState adjustedState = block.playerWillDestroy(level, pos, state, this.player);
+         boolean changed = level.removeBlock(pos, false);
+@@ -455,8 +456,8 @@ public class ServerPlayerGameMode {
+         } // CraftBukkit
+ 
+         // CraftBukkit start
+-        List<net.minecraft.world.entity.item.ItemEntity> itemsToDrop = level.getCurrentWorldData().captureDrops; // Paper - capture all item additions to the world // Folia - region threading
+-        level.getCurrentWorldData().captureDrops = null; // Paper - capture all item additions to the world; Remove this earlier so that we can actually drop stuff // Folia - region threading
++        List<net.minecraft.world.entity.item.ItemEntity> itemsToDrop = worldData.captureDrops; // Paper - capture all item additions to the world // Folia - region threading
++        worldData.captureDrops = null; // Paper - capture all item additions to the world; Remove this earlier so that we can actually drop stuff // Folia - region threading
+         if (event.isDropItems()) {
+             org.bukkit.craftbukkit.event.CraftEventFactory.handleBlockDropItemEvent(bblock, bState, this.player, itemsToDrop); // Paper - capture all item additions to the world
+         }
+diff --git a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+index 010180899d69d0457dcc9feee4f1c062c5354995..df059f689952bc66b3058a1fec98c1c317a64c39 100644
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -176,7 +176,10 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+                 this.clientBrand = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.wrappedBuffer(data)).readUtf(256);
+             }
+ 
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterMessage(this.cserver.getMessenger(), identifier.toString()); // LightCone - 排隊執行的外掛
++            try { // LightCone - 排隊執行的外掛
+             this.cserver.getMessenger().dispatchIncomingMessage(paperConnection(), identifier.toString(), data);
++            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+         } catch (final Exception e) {
+             LOGGER.error("Couldn't handle custom payload on channel {}", identifier, e);
+             this.disconnect(Component.literal("Invalid custom payload payload!"), io.papermc.paper.connection.DisconnectionReason.INVALID_PAYLOAD); // Paper - kick event cause
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index ebb3199013a589f156375ed731e50d736c49e9db..f7e0afff048520db0441d07c4d63e37283d942e6 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2580,13 +2580,13 @@ public class ServerGamePacketListenerImpl
+                 return;
+             }
+             // CraftBukkit end
+-            this.performUnsignedChatCommand(packet.command());
++            this.performUnsignedChatCommand(packet.command(), true); // LightCone - 排隊執行的外掛
+             this.detectCommandRateSpam(packet.command()); // Spigot - spam exclusions
+         }, true); // CraftBukkit - sync commands
+     }
+ 
+     // CraftBukkit start
+-    private void performUnsignedChatCommand(String command) {
++    private void performUnsignedChatCommand(String command, final boolean typed) { // LightCone - 排隊執行的外掛
+         String prefixedCommand = "/" + command;
+         if (org.spigotmc.SpigotConfig.logCommands) { // Paper - Add missing SpigotConfig logCommands check
+             LOGGER.info("{} issued server command: {}", this.player.getScoreboardName(), prefixedCommand);
+@@ -2607,6 +2607,7 @@ public class ServerGamePacketListenerImpl
+             );
+             this.player.sendSystemMessage(INVALID_COMMAND_SIGNATURE);
+         } else {
++            if (typed) lightcone.plugin.PluginCalls.markTyped(); // LightCone - 排隊執行的外掛
+             this.server.getCommands().performCommand(parsed, command);
+         }
+     }
+@@ -2664,6 +2665,7 @@ public class ServerGamePacketListenerImpl
+ 
+         CommandSigningContext signingContext = new CommandSigningContext.SignedArguments(signedArguments);
+         command = Commands.mapSource(command, source -> source.withSigningContext(signingContext, this.chatMessageChain));
++        lightcone.plugin.PluginCalls.markTyped(); // LightCone - 排隊執行的外掛
+         this.server.getCommands().performCommand(command, commandString); // CraftBukkit
+     }
+ 
+@@ -2801,7 +2803,7 @@ public class ServerGamePacketListenerImpl
+         This method should ONLY be used if you need to execute a command WITHOUT
+         an actual player's input.
+         */
+-        this.performUnsignedChatCommand(command);
++        this.performUnsignedChatCommand(command, false); // LightCone - 排隊執行的外掛
+         // Paper end
+     }
+     // CraftBukkit end
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 438c4d169e8cdcf4c861c42460e8c8bbf17edf36..49ed4521388c2c91c610b3ee818566c3db72191f 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -273,7 +273,13 @@ public abstract class PlayerList {
+         this.sendPlayerPermissionLevel(player);
+         player.getStats().markAllDirty();
+         player.getRecipeBook().sendInitialRecipeBook(player);
+-        //this.updateEntireScoreboard(level.getScoreboard(), player); // Folia - region threading
++        // LightCone start - 排隊執行的外掛可以使用計分板；其他區域可能同時更新分數
++        if (lightcone.plugin.PluginTiers.isActive()) {
++            synchronized (this.cserver.getScoreboardManager()) {
++                this.updateEntireScoreboard(level.getScoreboard(), player);
++            }
++        }
++        // LightCone end - 排隊執行的外掛可以使用計分板；其他區域可能同時更新分數
+         this.server.invalidateStatus();
+         MutableComponent component;
+         if (player.getGameProfile().name().equalsIgnoreCase(oldName)) {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index fa3b34339d19347af41ec665cbc260512a4617e0..24bb421cddae6458f489b1e45bdbfc9ba0795f4b 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4556,6 +4556,11 @@ public abstract class Entity
+      * to teleport if and only if dismounting would result in the teleport being allowed.
+      */
+     public static final long TELEPORT_FLAG_UNMOUNT = 1L << 2;
++    // LightCone start - 排隊執行的外掛可以同步傳送
++    /** 返回前就放到目的地。只能在排隊的外掛程式碼內使用，而且目的地的區塊必須已經載入。 */
++    public static final long TELEPORT_FLAG_SYNC = 1L << 40;
++    // LightCone end - 排隊執行的外掛可以同步傳送
++
+     // LightCone start - 傳送與重生事件
+     /** 不觸發傳送事件：已經觸發過，或者只是修正位置。 */
+     public static final long TELEPORT_FLAG_NO_EVENT = 1L << 41;
+@@ -4567,7 +4572,7 @@ public abstract class Entity
+ 
+     // LightCone start - 實體正在加入或移出區塊時，等這次操作做完再傳送
+     /** 實體正在加入或移出區塊時不能再移動，做到一半才發現會留下不一致的狀態。 */
+-    private boolean lightcone$canLeaveChunk() {
++    public final boolean lightcone$canLeaveChunk() {
+         if (this instanceof ServerPlayer player && player.suppressTrackerForLogin) {
+             return false; // 加入事件期間還沒登記到區塊載入器與追蹤器，移出世界會丟例外並讓伺服器停止
+         }
+@@ -4629,11 +4634,10 @@ public abstract class Entity
+         final ServerLevel.PendingTeleport pendingTeleport = new ServerLevel.PendingTeleport(passengerTree, pos);
+         destination.pushPendingTeleport(pendingTeleport);
+ 
+-        Runnable scheduleEntityJoin = () -> {
+-            io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
+-                destination,
+-                ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos),
++        // LightCone start - 排隊執行的外掛可以同步傳送
++        final Runnable placement =
+                 () -> {
++        // LightCone end - 排隊執行的外掛可以同步傳送
+                     if (!destination.removePendingTeleport(pendingTeleport)) {
+                         // shutdown logic placed the entity already, and we are shutting down - do nothing to ensure
+                         // we do not produce any errors here
+@@ -4667,9 +4671,20 @@ public abstract class Entity
+                         lightcone.event.TravelEvents.complete(Entity.this, teleportComplete);
+                     }
+                     // LightCone end - 換世界事件
+-                }
++                };
++        // LightCone start - 排隊執行的外掛可以同步傳送
++        if ((teleportFlags & TELEPORT_FLAG_SYNC) != 0L) {
++            lightcone.plugin.PluginTeleports.place(destination, pos, placement);
++            return;
++        }
++        Runnable scheduleEntityJoin = () -> {
++            io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
++                destination,
++                ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos),
++                placement
+             );
+         };
++        // LightCone end - 排隊執行的外掛可以同步傳送
+ 
+         if ((teleportFlags & TELEPORT_FLAG_LOAD_CHUNK) != 0L) {
+             destination.loadChunksForMoveAsync(
+@@ -4872,7 +4887,7 @@ public abstract class Entity
+ 
+         // LightCone start - 實體正在加入或移出區塊時，等這次操作做完再傳送
+         if (!this.lightcone$canLeaveChunk()) {
+-            final long laterFlags = teleportFlags | TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAG_NO_EVENT;
++            final long laterFlags = (teleportFlags & ~TELEPORT_FLAG_SYNC) | TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAG_NO_EVENT;
+             return this.getBukkitEntity().taskScheduler.schedule((final Entity entity) -> {
+                 if (!entity.teleportAsync(destination, pos, yaw, pitch, velocity, cause, laterFlags, teleportComplete)) {
+                     lightcone.event.TravelEvents.failed(teleportComplete);
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index c9b0a006a4add698d91db0c0a21ee798dad1653d..23fef40346d91b7ae02e481db167fc69cf0fc671 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -826,10 +826,14 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public io.papermc.paper.threadedregions.RegionizedWorldData getCurrentWorldData() {
+         final io.papermc.paper.threadedregions.RegionizedWorldData ret = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
+         if (ret == null) {
+-            return ret;
++            return lightcone.plugin.RegionAccess.heldWorldData((ServerLevel)this); // LightCone - 排隊執行的外掛在沒有目前區域時也會呼叫；沒有持有時是 null
+         }
+         Level world = ret.world;
+         if (world != this) {
++            // LightCone start - 排隊執行的外掛可能把對象移到別的世界
++            final io.papermc.paper.threadedregions.RegionizedWorldData held = lightcone.plugin.RegionAccess.heldWorldData((ServerLevel)this);
++            if (held != null) return held;
++            // LightCone end - 排隊執行的外掛可能把對象移到別的世界
+             throw new IllegalStateException("World mismatch: expected " + this.getWorld().getName() + " but got " + world.getWorld().getName());
+         }
+         return ret;
+@@ -1011,7 +1015,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     @Nullable
+     public final BlockState getBlockStateIfLoaded(BlockPos pos) {
+         // CraftBukkit start - tree generation
+-        if (this.getCurrentWorldData().captureTreeGeneration) { // Folia - region threading
++        if (this.lightcone$worldDataAt(pos).captureTreeGeneration) { // Folia - region threading
+             CraftBlockState previous = this.getCurrentWorldData().capturedBlockStates.get(pos); // Folia - region threading
+             if (previous != null) {
+                 return previous.getHandle();
+@@ -1296,6 +1300,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         final @Block.UpdateFlags int updateFlags,
+         final int updateLimit
+     ) {
++        lightcone.plugin.RegionAccess.beforeQueue((ServerLevel)this, pos); // LightCone - 排隊執行的外掛
+         this.getCurrentWorldData().neighborUpdater.shapeUpdate(direction, neighborState, pos, neighborPos, updateFlags, updateLimit); // Folia - region threading
+     }
+ 
+@@ -1346,7 +1351,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     @Override
+     public BlockState getBlockState(final BlockPos pos) {
+         // CraftBukkit start - tree generation
+-        if (this.getCurrentWorldData().captureTreeGeneration) { // Folia - region threading
++        if (this.lightcone$worldDataAt(pos).captureTreeGeneration) { // Folia - region threading
+             CraftBlockState previous = this.getCurrentWorldData().capturedBlockStates.get(pos); // Paper // Folia - region threading
+             if (previous != null) {
+                 return previous.getHandle();
+@@ -1556,6 +1561,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+                 toRemove.add(ticker); // Paper - Fix MC-117075 use removeAll
+             } else if (tickBlockEntities && this.shouldTickBlocksAt(ticker.getPos())) {
+                 ticker.tick();
++                lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+                 // Paper start - rewrite chunk system
+                 if ((++tickedEntities & 7) == 0) {
+                     ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel)(Level)(Object)this).moonrise$midTickTasks();
+@@ -1741,7 +1747,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         // Folia end - region threading
+         // Paper start - Perf: Optimize capturedTileEntities lookup
+         net.minecraft.world.level.block.entity.BlockEntity blockEntity;
+-        if (!this.getCurrentWorldData().capturedTileEntities.isEmpty() && (blockEntity = this.getCurrentWorldData().capturedTileEntities.get(pos)) != null) { // Folia - region threading
++        if (!this.lightcone$worldDataAt(pos).capturedTileEntities.isEmpty() && (blockEntity = this.getCurrentWorldData().capturedTileEntities.get(pos)) != null) { // Folia - region threading
+             return blockEntity;
+         }
+         // Paper end - Perf: Optimize capturedTileEntities lookup
+@@ -1758,7 +1764,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         BlockPos pos = blockEntity.getBlockPos();
+         if (this.isInValidBounds(pos)) {
+             // CraftBukkit start
+-            if (this.getCurrentWorldData().captureBlockStates) { // Folia - region threading
++            if (this.lightcone$worldDataAt(pos).captureBlockStates) { // Folia - region threading
+                 this.getCurrentWorldData().capturedTileEntities.put(pos.immutable(), blockEntity); // Folia - region threading
+                 return;
+             }
+@@ -1998,9 +2004,32 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public void onBlockEntityAdded(final BlockEntity blockEntity) {
+     }
+ 
++    // LightCone start - 排隊執行的外掛讀取方塊時，目前區域可能是空的或屬於別的世界
++    private io.papermc.paper.threadedregions.RegionizedWorldData lightcone$worldDataAt(final BlockPos pos) {
++        final io.papermc.paper.threadedregions.RegionizedWorldData current = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
++        if (current != null && current.world == this) return current;
++        lightcone.plugin.RegionAccess.beforeQueue((ServerLevel)this, pos);
++        return this.getCurrentWorldData();
++    }
++    // LightCone end - 排隊執行的外掛讀取方塊時，目前區域可能是空的或屬於別的世界
++
++    // LightCone start - 排隊執行的外掛可以讀取別的世界的時間
++    private boolean lightcone$timeOnly() {
++        final io.papermc.paper.threadedregions.RegionizedWorldData current = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
++        return (current == null || current.world != this) && lightcone.plugin.RegionAccess.mayReadTime()
++            && lightcone.plugin.RegionAccess.heldWorldData((ServerLevel)this) == null;
++    }
++
++    private long lightcone$worldTime() {
++        final io.papermc.paper.threadedregions.RegionizedServer.WorldLevelData data = this.tickData;
++        return data == null ? this.getLevelData().getGameTime() : data.nonRedstoneGameTime();
++    }
++    // LightCone end - 排隊執行的外掛可以讀取別的世界的時間
++
+     // Folia start - region threading
+     @Override
+     public long getRedstoneGameTime() {
++        if (this.lightcone$timeOnly()) return this.lightcone$worldTime(); // LightCone - 排隊執行的外掛可以讀取別的世界的時間
+         return this.getCurrentWorldData().getRedstoneGameTime();
+     }
+ 
+@@ -2017,6 +2046,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+ 
+     @Override
+     public long getGameTime() {
++        if (this.lightcone$timeOnly()) return this.lightcone$worldTime(); // LightCone - 排隊執行的外掛可以讀取別的世界的時間
+         // Dumb world gen thread calls this for some reason. So, check for null.
+         io.papermc.paper.threadedregions.RegionizedWorldData worldData = this.getCurrentWorldData();
+         return worldData == null ? this.getLevelData().getGameTime() : worldData.getTickData().nonRedstoneGameTime();
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index d6a25437eff34a48bcbf567921acad7ed80762fa..25a0936b8d342eef2187e474965f1ede059fae90 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -665,12 +665,14 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+ 
+                 org.bukkit.World world = this.level.getWorld();
+                 if (world != null) {
++                    final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterOwners(world.getPopulators()); // LightCone - 排隊執行的外掛
+                     this.level.getCurrentWorldData().populating = true; // Folia - region threading
+                     try {
+                         for (org.bukkit.generator.BlockPopulator populator : world.getPopulators()) {
+                             populator.populate(world, random, bukkitChunk);
+                         }
+                     } finally {
++                        lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+                         this.level.getCurrentWorldData().populating = false; // Folia - region threading
+                     }
+                 }

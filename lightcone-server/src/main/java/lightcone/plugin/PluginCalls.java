@@ -1,0 +1,382 @@
+package lightcone.plugin;
+
+import ca.spottedleaf.moonrise.common.util.TickThread;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.tree.CommandNode;
+import com.mojang.logging.LogUtils;
+import io.papermc.paper.command.brigadier.bukkit.BukkitCommandNode;
+import io.papermc.paper.plugin.configuration.PluginMeta;
+import io.papermc.paper.threadedregions.RegionizedWorldData;
+import io.papermc.paper.threadedregions.ThreadedRegionizer.ThreadedRegion;
+import io.papermc.paper.threadedregions.TickRegionScheduler;
+import io.papermc.paper.threadedregions.TickRegions.TickRegionData;
+import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
+import java.util.Collection;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
+import lightcone.config.LightConeConfig;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import org.bukkit.command.Command;
+import org.bukkit.command.PluginIdentifiableCommand;
+import org.bukkit.event.Event;
+import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.RegisteredListener;
+import org.bukkit.plugin.messaging.Messenger;
+import org.bukkit.plugin.messaging.PluginMessageListenerRegistration;
+import org.slf4j.Logger;
+
+/**
+ * 核心呼叫外掛的入口。排隊等級的外掛在 {@code enter} 與 {@code exit} 之間執行，其他情況 {@code enter} 回傳
+ * {@code null}，{@code exit(null)} 不做任何事。
+ *
+ * <p>非同步事件與非同步工作不經過這裡：它們在 Paper 上本來就和主執行緒同時執行，排隊反而會讓等待它們的外掛卡住。
+ */
+public final class PluginCalls {
+
+    private static final Logger LOGGER = LogUtils.getLogger();
+    private static final long WARNING_INTERVAL_NANOS = 10_000_000_000L;
+
+    private static final DiagnosticLog DIAGNOSTICS = new DiagnosticLog(LOGGER);
+    static final PluginGate<Object> GATE = new PluginGate<>(GateConfig.DEFAULT, text -> DIAGNOSTICS.add("外掛排隊等待過久：" + text));
+
+    private static final Map<String, Long> LAST_WARNING = new ConcurrentHashMap<>();
+    private static final Map<String, Long> LAST_OVERTAKEN = new ConcurrentHashMap<>();
+    private static final Set<String> REPORTED_AREA_LOCKS = ConcurrentHashMap.newKeySet();
+
+    /** 一次外掛呼叫，必須由同一條執行緒依相反順序結束。 */
+    public static final class Scope {
+        /** null 表示不需要排隊，只負責把目前區域換回來。 */
+        private final String plugin;
+        private final boolean exclusive;
+        private final long start = System.nanoTime();
+        private final ThreadedRegion<TickRegionData, TickRegionSectionData> region = TickRegionScheduler.getCurrentRegion();
+        private final RegionizedWorldData worldData = TickRegionScheduler.getCurrentRegionizedWorldData();
+
+        private final boolean suspended;
+        private final String outer;
+
+        /** @param suspended 這段期間是否當成不在排隊的外掛裡 */
+        private Scope(final String plugin, final boolean exclusive, final boolean suspended) {
+            this.plugin = plugin;
+            this.exclusive = exclusive;
+            final PluginContext context = PluginContext.current();
+            this.suspended = context.suspended;
+            this.outer = context.plugin;
+            context.suspended = suspended;
+        }
+    }
+
+    private PluginCalls() {}
+
+    // ───── 進出 ─────
+
+    public static Scope enter(final Plugin plugin) {
+        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), false) : null;
+    }
+
+    public static Scope enter(final PluginMeta plugin) {
+        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), false) : null;
+    }
+
+    /** 執行外掛之前先停住其他區域。只能用在工作單位剛開始、還沒動到任何狀態，也沒有持有鎖的時候。 */
+    public static Scope enterExclusive(final Plugin plugin) {
+        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), true) : null;
+    }
+
+
+    /** 外掛交給核心、稍後才在區域執行緒上執行的程式碼。必須在外掛呼叫 API 的當下包裝，之後就查不出是誰的。 */
+    public static <T> Consumer<T> callback(final Consumer<T> callback) {
+        final PluginMeta owner = PluginTiers.hasQueued() ? PluginTiers.caller() : null;
+        if (!PluginTiers.isQueued(owner)) {
+            return callback;
+        }
+        return value -> {
+            final Scope queued = enter(owner);
+            try {
+                callback.accept(value);
+            } finally {
+                exit(queued);
+            }
+        };
+    }
+
+    /** 核心直接呼叫的物件可能是外掛產生的子類別。已經在外掛程式碼內時不必再排隊。 */
+    public static Scope enterObject(final Object target) {
+        return PluginTiers.hasQueued() && PluginTiers.isForeign(target) && !PluginContext.inPluginCode()
+            ? enter(PluginTiers.ownerOf(target.getClass())) : null;
+    }
+
+    /** 清單裡有任何物件的類別來自排隊的外掛就排隊，例如地圖繪製器與區塊裝飾器。 */
+    public static Scope enterOwners(final Collection<?> callbacks) {
+        if (!PluginTiers.isActive() || callbacks.isEmpty() || !TickThread.isTickThread()) {
+            return null;
+        }
+        for (final Object callback : callbacks) {
+            final PluginMeta owner = PluginTiers.ownerOf(callback.getClass());
+            if (PluginTiers.isQueued(owner)) {
+                return begin(owner.getName(), false);
+            }
+        }
+        return null;
+    }
+
+    /** 清單裡是否有排隊的外掛的物件。 */
+    public static boolean hasQueuedOwner(final Collection<?> callbacks) {
+        for (final Object callback : callbacks) {
+            if (PluginTiers.isQueued(PluginTiers.ownerOf(callback.getClass()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static Scope enterMessage(final Messenger messenger, final String channel) {
+        if (!PluginTiers.isActive() || !TickThread.isTickThread()) {
+            return null;
+        }
+        for (final PluginMessageListenerRegistration registration : messenger.getIncomingChannelRegistrations(channel)) {
+            if (PluginTiers.isQueued(registration.getPlugin())) {
+                return begin(registration.getPlugin().getName(), false);
+            }
+        }
+        return null;
+    }
+
+    static Scope begin(final String plugin, final boolean exclusive) {
+        return begin(plugin, exclusive, null);
+    }
+
+    /** @param cause 只在診斷時顯示類別名稱 */
+    private static Scope begin(final String plugin, final boolean exclusive, final Object cause) {
+        final PluginContext context = PluginContext.current();
+        if (context.areaLocks != 0) {
+            reportAreaLock(plugin);
+        }
+        final boolean held = context.depth != 0 || GATE.hasToken();
+        if (exclusive) {
+            GATE.enterExclusive(plugin);
+            waited(context, true);
+        } else {
+            waited(context, GATE.enter(plugin, cause));
+        }
+        if (!held) {
+            PluginTick.acquired(context);
+        }
+        ++context.depth;
+        final Scope scope = new Scope(plugin, exclusive, false);
+        context.plugin = plugin;
+        return scope;
+    }
+
+    /**
+     * 取得權杖之後呼叫。等待期間目前的對象可能被移到別的區域，這時協調器已經取得獨占；記下來，核心剩下的步驟才能用
+     * {@link RegionAccess#claim} 存取它，並在工作單位結束時歸還。
+     */
+    static boolean waited(final PluginContext context, final boolean waited) {
+        if (waited) {
+            ++context.waits;
+        }
+        if (context.inUnit && !context.retained && GATE.isExclusive()) {
+            context.retained = true;
+        }
+        return waited;
+    }
+
+    /** 外掛自己先前讀到的數值沒有辦法替它更新，只能指出是哪個外掛拿著鎖觸發事件或呼叫 API。 */
+    static void reportOvertaken(final String plugin) {
+        if (plugin == null) {
+            return; // 核心先取得權杖，這條執行緒還沒有執行過外掛
+        }
+        final long now = System.nanoTime();
+        final Long last = LAST_OVERTAKEN.get(plugin);
+        if (last == null || now - last > WARNING_INTERVAL_NANOS) {
+            LAST_OVERTAKEN.put(plugin, now);
+            DIAGNOSTICS.add("外掛 " + plugin + " 等待自己的鎖時，別的區域先前進過；它先前讀到的其他區域狀態可能已經過期");
+        }
+    }
+
+    /** 這時等待可能無法自動解開，只能事後靠記錄找出是哪個事件。 */
+    static void reportAreaLock(final String plugin) {
+        final StringBuilder text = new StringBuilder("持有區塊系統的鎖時呼叫了外掛 ").append(plugin).append('：');
+        StackWalker.getInstance().forEach(frame -> {
+            if (text.length() < 1500 && !frame.getClassName().startsWith("lightcone.plugin.")) {
+                text.append("\n  ").append(frame.getClassName()).append('.').append(frame.getMethodName()).append(':').append(frame.getLineNumber());
+            }
+        });
+        final String message = text.toString();
+        if (REPORTED_AREA_LOCKS.size() < 50 && REPORTED_AREA_LOCKS.add(message)) {
+            DIAGNOSTICS.add(message);
+        }
+    }
+
+    public static void exit(final Scope scope) {
+        if (scope == null) {
+            return;
+        }
+        if (scope.region != TickRegionScheduler.getCurrentRegion()) {
+            TickRegionScheduler.lightcone$switchRegion(scope.region, scope.worldData);
+        }
+        final PluginContext context = PluginContext.current();
+        context.suspended = scope.suspended;
+        if (scope.plugin == null) {
+            return;
+        }
+        final long elapsed = System.nanoTime() - scope.start;
+        if (--context.depth != 0) {
+            context.plugin = scope.outer;
+        } else if (!context.inUnit) {
+            RegionAccess.release(context);
+        }
+        if (scope.exclusive) {
+            GATE.exitExclusive();
+        } else {
+            GATE.exit();
+        }
+        final int limit = LightConeConfig.get().plugins.slowWarningMillis();
+        if (limit > 0 && elapsed > limit * 1_000_000L) {
+            warnSlow(scope.plugin, elapsed);
+        }
+    }
+
+    private static void warnSlow(final String plugin, final long elapsed) {
+        final long now = System.nanoTime();
+        final Long last = LAST_WARNING.get(plugin);
+        if (last == null || now - last > WARNING_INTERVAL_NANOS) {
+            LAST_WARNING.put(plugin, now);
+            DIAGNOSTICS.add("外掛 " + plugin + " 單次執行 " + elapsed / 1_000_000L + " ms，期間其他排隊的外掛都在等它");
+        }
+    }
+
+    /** 目前是否在排隊的外掛裡，或在它的非同步執行緒上。 */
+    public static boolean usesGlobalTick() {
+        return PluginTiers.isActive() && (PluginContext.inPluginCode() || TickRegionScheduler.getCurrentRegion() == null);
+    }
+
+    // ───── 事件 ─────
+
+    /** 只要有一個監聽者需要排隊，就在第一個監聽者之前取得，整個事件不會被其他外掛插隊。 */
+    public static Scope enterEvent(final Event event, final RegisteredListener[] listeners) {
+        if (!PluginTiers.isActive() || event.isAsynchronous() || !TickThread.isTickThread()) {
+            return null;
+        }
+        for (final RegisteredListener listener : listeners) {
+            if (PluginTiers.isQueued(listener)) {
+                return begin(listener.getPlugin().getName(), false, event);
+            }
+        }
+        // 監聽者都不排隊，但外層是排隊的外掛，或這個工作單位還持有獨占
+        final PluginContext context = PluginContext.current();
+        return listeners.length != 0 && (PluginContext.inPluginCode() || context.retained) ? new Scope(null, false, context.suspended) : null;
+    }
+
+    /**
+     * 每個監聽者結束後都要換回事件觸發時的區域，下一個監聽者才存取得到事件的對象。排隊的外掛各自計入統計，權杖已經在
+     * 手上，不會等待；標示支援區域執行緒的監聽者看到的行為要和沒有排隊的外掛時相同。
+     */
+    public static Scope enterListener(final Scope event, final RegisteredListener listener) {
+        if (event == null) {
+            return null;
+        }
+        if (!PluginTiers.isQueued(listener)) {
+            return new Scope(null, false, true);
+        }
+        final String plugin = listener.getPlugin().getName();
+        return plugin.equals(event.plugin) ? new Scope(null, false, false) : begin(plugin, false);
+    }
+
+    // ───── 指令 ─────
+
+    public static Scope enterCommand(final Command command) {
+        final String plugin = queuedOwner(command);
+        return plugin != null && TickThread.isTickThread() ? begin(plugin, false) : null;
+    }
+
+    public static Scope enterCommand(final CommandContext<?> context) {
+        final String plugin = PluginTiers.hasQueued() ? queuedOwner(context) : null;
+        return plugin != null && TickThread.isTickThread() ? begin(plugin, false) : null;
+    }
+
+    /** 緊接著要執行玩家或主控台直接輸入的指令。從 API 執行的指令不可以標記，呼叫的外掛可能拿著鎖。 */
+    public static void markTyped() {
+        if (PluginTiers.isActive() && TickThread.isTickThread()) {
+            PluginContext.current().typed = true;
+        }
+    }
+
+    public static boolean takeTyped() {
+        if (!PluginTiers.isActive() || !TickThread.isTickThread()) {
+            return false;
+        }
+        final PluginContext context = PluginContext.current();
+        final boolean typed = context.typed;
+        context.typed = false;
+        return typed;
+    }
+
+    /** 玩家或主控台的指令：解析完、執行之前呼叫。直接輸入的先停住其他區域。 */
+    public static Scope enterTypedCommand(final CommandSourceStack sender, final CommandContext<?> context, final boolean typed) {
+        final String plugin = PluginTiers.hasQueued() && (sender.source instanceof ServerPlayer || sender.source instanceof MinecraftServer)
+            ? queuedOwner(context) : null;
+        return plugin != null && TickThread.isTickThread() ? begin(plugin, typed) : null;
+    }
+
+    /**
+     * 指令和它後面每一段（例如 {@code execute … run} 之後）裡第一個排隊的外掛。
+     *
+     * <p>轉向其他指令時，那一段的節點從目標的下一層開始，要看目標本身；外掛轉向自己的子節點時，那裡沒有登記外掛，
+     * 改看負責執行的類別是誰載入的。
+     */
+    private static String queuedOwner(final CommandContext<?> first) {
+        for (CommandContext<?> context = first; context != null; context = context.getChild()) {
+            String owner = context.getNodes().isEmpty() ? null : queuedOwner(context.getNodes().getFirst().getNode());
+            if (owner == null) {
+                owner = queuedOwner(context.getRootNode());
+            }
+            if (owner == null && context.getCommand() != null) {
+                final PluginMeta meta = PluginTiers.ownerOf(context.getCommand().getClass());
+                owner = PluginTiers.isQueued(meta) ? meta.getName() : null;
+            }
+            if (owner != null) {
+                return owner;
+            }
+        }
+        return null;
+    }
+
+    private static String queuedOwner(final CommandNode<?> registered) {
+        // 伺服器執行的是複本，外掛的資料只留在註冊時的節點
+        final CommandNode<?> node = registered.wrappedCached == null ? registered : registered.wrappedCached;
+        if (node instanceof BukkitCommandNode bukkit) {
+            return queuedOwner(bukkit.getBukkitCommand());
+        }
+        final PluginMeta meta = node.apiCommandMeta == null ? null : node.apiCommandMeta.pluginMeta();
+        return PluginTiers.isQueued(meta) ? meta.getName() : null;
+    }
+
+    private static String queuedOwner(final Command command) {
+        if (!PluginTiers.hasQueued()) {
+            return null;
+        }
+        if (command instanceof PluginIdentifiableCommand identifiable) {
+            final Plugin plugin = identifiable.getPlugin();
+            return PluginTiers.isQueued(plugin) ? plugin.getName() : null;
+        }
+        // 直接註冊到指令表的類別沒有標明外掛，從載入它的外掛判斷
+        final PluginMeta meta = PluginTiers.ownerOf(command.getClass());
+        return PluginTiers.isQueued(meta) ? meta.getName() : null;
+    }
+
+    // ───── 觀測 ─────
+
+    public static Map<String, GateStats.Snapshot> stats() {
+        return GATE.stats();
+    }
+
+    public static String dump() {
+        return GATE.dump();
+    }
+}

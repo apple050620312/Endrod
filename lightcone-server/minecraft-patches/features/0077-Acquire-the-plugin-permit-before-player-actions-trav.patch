@@ -1,0 +1,869 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 16:50:06 +0800
+Subject: [PATCH] Acquire the plugin permit before player actions, travel and
+ unloading
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家的封包、加入與離線、死亡、受傷、使用完物品、傳送與抵達、重生、片尾，以及區塊卸載，途中都會觸發好幾個事件。等待排隊執行的外掛時，別的外掛會看到或改掉做到一半的玩家，物品因此多出或遺失，玩家也可能死兩次。
+
+改成在開始之前先取得外掛權杖。等待期間玩家換了區域時，由新的區域執行；最多跟著換 5 次，之後不再先取得，直接在目前的區域完成，內容不會遺失。
+
+- 等待過就重新確認對象還活著、還在原地，不會再從舊的傳送門離開。
+- 「使用完成」的封包等確定會完成才送出。
+- 處理一整批對象時，略過途中已經離開這個區域的玩家。
+- 卸載時每個 section 做完就放開權杖；不為卸載事件的監聽者另外等待。
+- 地圖初始化與名稱查詢先取得權杖再上鎖，不會互相等待。
+- 破壞方塊途中丟出例外時也會停止收集掉落物，已經收集到的放回世界。
+
+載入會執行函式的資料包時也會先取得，讓觸發的函式當場執行。兩者都沒有時不會等待，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 9724c4f7928837581abbeb1cd8b1b61311014a6b..96c251b682f1a60585e47127577ce421f18e20bf 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -1407,10 +1407,27 @@ public final class ChunkHolderManager {
+             (int)Math.round(unloadCountTentative * Math.clamp(PlatformHooks.get().configMinChunkUnloadFraction(this.world), 0.0, 1.0))
+         );
+         // LightCone start - 沒有區域的 section 也要卸載
+-        this.unloadSections(unloadSectionsForRegion, toUnloadCount);
++        this.unloadSections(unloadSectionsForRegion, toUnloadCount, true);
+     }
+ 
+-    private void unloadSections(final List<ChunkUnloadQueue.SectionToUnload> unloadSectionsForRegion, final int toUnloadCount) {
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /**
++     * 卸載途中會觸發的事件。第一階段先把區塊設成未載入，別的外掛這時同步取得同一個區塊，會等這次卸載完成；存檔之後又會
++     * 逐一移除實體，這時被拿走的物品在存檔裡還有。所以要在第一階段和上鎖之前取得權杖，保留到第三階段結束。
++     *
++     * <p>ChunkUnloadEvent 與 EntitiesUnloadEvent 不在這裡：它們在區塊降級時就觸發了，那時還沒有存檔。
++     *
++     * <p>每個 section 取得一次：第一階段是整個 section 一起做的，做完之後就不可以再等。
++     */
++    private static final lightcone.plugin.ActionHold.Events UNLOAD_EVENTS = lightcone.plugin.ActionHold.events(
++        org.bukkit.event.entity.EntityRemoveEvent.getHandlerList(), com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent.getHandlerList(),
++        org.bukkit.event.inventory.InventoryCloseEvent.getHandlerList(), io.papermc.paper.event.player.PlayerUntrackEntityEvent.getHandlerList(),
++        org.bukkit.event.entity.EntityUnleashEvent.getHandlerList(), io.papermc.paper.event.block.BeaconDeactivatedEvent.getHandlerList()
++    );
++    // LightCone end - 等外掛時狀態不可以被改掉
++
++    /** @param owned 是否屬於目前的區域。不屬於時 section 已經被保留，不可以等權杖：持有權杖的外掛可能正在等這個保留。這些區塊沒有世界狀態，也不會觸發事件 */
++    private void unloadSections(final List<ChunkUnloadQueue.SectionToUnload> unloadSectionsForRegion, final int toUnloadCount, final boolean owned) {
+         final int sectionShift = this.unloadQueue.coordinateShift; // sectionShift <= lock shift
+         // LightCone end - 沒有區域的 section 也要卸載
+         int processedCount = 0;
+@@ -1419,6 +1436,14 @@ public final class ChunkHolderManager {
+             final List<NewChunkHolder> stage1 = new ArrayList<>();
+             final List<NewChunkHolder.UnloadState> stage2 = new ArrayList<>();
+ 
++            // LightCone start - 等外掛時狀態不可以被改掉
++            // 沒有要卸載的不取得；等待過也不必重做，要卸載哪些區塊是上鎖之後才讀的
++            final ChunkUnloadQueue.UnloadSection queued = this.unloadQueue.getSectionUnsynchronized(sectionRef.sectionX(), sectionRef.sectionZ());
++            if (queued == null || queued.chunks.isEmpty()) {
++                continue;
++            }
++            if (owned) lightcone.plugin.ActionHold.beforeUnit(UNLOAD_EVENTS);
++            // LightCone end - 等外掛時狀態不可以被改掉
+             final int sectionLowerX = sectionRef.sectionX() << sectionShift;
+             final int sectionLowerZ = sectionRef.sectionZ() << sectionShift;
+ 
+@@ -1525,6 +1550,7 @@ public final class ChunkHolderManager {
+             }
+ 
+             processedCount += stage1.size();
++            if (owned) lightcone.plugin.RegionAccess.safepoint(); // LightCone - 每個 section 做完就放開權杖
+ 
+             if (processedCount >= toUnloadCount) {
+                 break;
+@@ -1552,6 +1578,7 @@ public final class ChunkHolderManager {
+         int remaining = Math.max(1, PlatformHooks.get().configMinChunkUnloadCount(this.world));
+         for (int i = 0, len = sections.size(); i < len && remaining > 0; ++i) {
+             remaining -= this.releaseSection(sections.getLong(i), remaining);
++            lightcone.plugin.RegionAccess.safepoint(); // LightCone - 每個 section 做完就放開權杖
+         }
+     }
+ 
+@@ -1565,6 +1592,7 @@ public final class ChunkHolderManager {
+ 
+         final List<NewChunkHolder.UnloadState> detached = new ArrayList<>();
+         int processed = 0;
++        lightcone.plugin.ActionHold.beforeUnit(UNLOAD_EVENTS); // LightCone - 等外掛時狀態不可以被改掉
+ 
+         ReentrantAreaLock.Node ticketLock = this.ticketLockArea.lock(minX, minZ, maxX, maxZ);
+         try {
+@@ -1697,7 +1725,7 @@ public final class ChunkHolderManager {
+                 continue;
+             }
+             try {
+-                this.unloadSections(List.of(section), Integer.MAX_VALUE);
++                this.unloadSections(List.of(section), Integer.MAX_VALUE, false);
+             } finally {
+                 this.world.regioniser.releaseSection(reservation);
+             }
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 407b108c7f2abea1b3445ff31cd76b8b5d19924a..2ddb7c3def56baf9b1e321da7239703921a1bc5a 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -562,6 +562,7 @@ public final class RegionizedWorldData {
+             }
+             // LightCone end - 排隊執行的外掛
+             if (!conn.isConnected()) {
++                if (!conn.lightcone$holdForDeparture()) continue; // LightCone - 等外掛時狀態不可以被改掉
+                 conn.handleDisconnection();
+                 // global tick thread will not remove connections not owned by it, so we need to
+                 RegionizedServer.getInstance().removeConnection(conn);
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index e8260c54bce1ebd04383307c7e9274c036f1e7a2..95fcd4e3d43f9819f349608afa0746ede04dfdd7 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -236,7 +236,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+                 if (!TickThread.isTickThreadFor(player)) {
+                     continue;
+                 }
+-                if (packetProcessor.executeSinglePacket()) {
++                if (packetProcessor.executeSinglePacket(() -> TickThread.isTickThreadFor(player))) { // LightCone - 等外掛時狀態不可以被改掉
+                     hasPacketsNew |= packetProcessor.hasPackets();
+                 }
+             }
+diff --git a/io/papermc/paper/world/MapDataCache.java b/io/papermc/paper/world/MapDataCache.java
+index e721bae44bc871eea9a154c8d7427fd9d6f9bccc..433fe8dab0c779fd39174c5fe840fc06831e402c 100644
+--- a/io/papermc/paper/world/MapDataCache.java
++++ b/io/papermc/paper/world/MapDataCache.java
+@@ -1,6 +1,5 @@
+ package io.papermc.paper.world;
+ 
+-import ca.spottedleaf.concurrentutil.lock.Notifier;
+ import ca.spottedleaf.concurrentutil.map.concurrent.ints.ConcurrentChainedInt2ReferenceHashTable;
+ import java.lang.ref.Reference;
+ import java.lang.ref.ReferenceQueue;
+@@ -45,6 +44,11 @@ import org.jspecify.annotations.Nullable;
+  */
+ public final class MapDataCache {
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /** 開始初始化之後就不可以再等外掛權杖：持有權杖的外掛可能正在等同一張地圖初始化完成。 */
++    private static final lightcone.plugin.ActionHold.Events INITIALIZE_EVENTS = lightcone.plugin.ActionHold.events(MapInitializeEvent.getHandlerList());
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     private final MinecraftServer server;
+     /** Maps that do not exist are loaded too, with null data. */
+     private final ConcurrentChainedInt2ReferenceHashTable<LoadedMap> loaded = new ConcurrentChainedInt2ReferenceHashTable<>();
+@@ -69,9 +73,10 @@ public final class MapDataCache {
+ 
+     /** Sets the data of a new map and calls MapInitializeEvent for it. */
+     public void set(final MapId id, final MapItemSavedData data) {
++        lightcone.plugin.ActionHold.beforeAction(INITIALIZE_EVENTS); // LightCone - 等外掛時狀態不可以被改掉
+         data.id = id;
+         final LoadedMap map = new LoadedMap(data);
+-        map.initialization = new Initialization(Thread.currentThread(), new Notifier(true));
++        map.initialization = new Initialization(); // LightCone - 等外掛時狀態不可以被改掉
+         this.loaded.compute(id.id(), (key, previous) -> {
+             this.unloaded.remove(key);
+             this.storage().set(MapItemSavedData.type(id), data);
+@@ -104,6 +109,16 @@ public final class MapDataCache {
+         if (existing != null) {
+             return existing;
+         }
++        // LightCone start - 等外掛時狀態不可以被改掉
++        final UnloadedMap unloadedMap = this.unloaded.get(id.id());
++        if ((unloadedMap == null || unloadedMap.get() == null) && lightcone.plugin.ActionHold.beforeAction(INITIALIZE_EVENTS)) { // 還留在記憶體裡的不會重新初始化
++            // 等待期間可能已經有人載入。停服時可能沒有取得就回報等待過，所以只重查一次
++            final LoadedMap loadedMeanwhile = this.loaded.get(id.id());
++            if (loadedMeanwhile != null) {
++                return loadedMeanwhile;
++            }
++        }
++        // LightCone end - 等外掛時狀態不可以被改掉
+ 
+         final boolean[] readFromDisk = {false};
+         final LoadedMap map = this.loaded.computeIfAbsent(id.id(), key -> {
+@@ -115,7 +130,7 @@ public final class MapDataCache {
+             readFromDisk[0] = true;
+             final LoadedMap read = new LoadedMap(this.storage().get(MapItemSavedData.type(id)));
+             if (read.data != null) {
+-                read.initialization = new Initialization(Thread.currentThread(), new Notifier(true));
++                read.initialization = new Initialization(); // LightCone - 等外掛時狀態不可以被改掉
+             }
+             return read;
+         });
+@@ -206,15 +221,15 @@ public final class MapDataCache {
+         /** Waits until MapInitializeEvent was called, unless the map is being initialized by this thread (e.g. a listener gets it). */
+         private void awaitInitialized() {
+             final Initialization initialization = this.initialization;
+-            if (initialization != null && initialization.thread() != Thread.currentThread()) {
+-                initialization.done().waitUntilReady();
++            if (initialization != null) { // LightCone - 等外掛時狀態不可以被改掉
++                initialization.await(); // LightCone - 等外掛時狀態不可以被改掉
+             }
+         }
+ 
+         private void finishInitializing() {
+             final Initialization initialization = this.initialization;
+             this.initialization = null;
+-            initialization.done().notifyThreads();
++            initialization.finish(); // LightCone - 等外掛時狀態不可以被改掉
+         }
+ 
+         /** Returns false if the map is being unloaded. */
+@@ -242,8 +257,29 @@ public final class MapDataCache {
+         }
+     }
+ 
+-    private record Initialization(Thread thread, Notifier done) {
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /**
++     * 由初始化的執行緒持有到完成為止。用有擁有者的鎖，外掛協調器才查得到大家在等誰；在 MapInitializeEvent 裡要求
++     * 其他區域停住時，等這張地圖的執行緒也才會算成已經停住。
++     */
++    private static final class Initialization {
++        private final java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
++
++        private Initialization() {
++            this.lock.lock();
++        }
++
++        /** 初始化的執行緒自己呼叫時不會等，例如處理函式又取得同一張地圖。 */
++        private void await() {
++            this.lock.lock();
++            this.lock.unlock();
++        }
++
++        private void finish() {
++            this.lock.unlock();
++        }
+     }
++    // LightCone end - 等外掛時狀態不可以被改掉
+ 
+     private static final class UnloadedMap extends WeakReference<MapItemSavedData> {
+         private final int id;
+diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
+index da5d5145b06939e11feefef171c5751fc6fadc85..fa4c33f41cc5ed751ef126cb1b6cb0f6cde55d16 100644
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -747,6 +747,7 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+         }
+         if (!this.isConnected()) {
+             // disconnected from above
++            if (this.lightcone$holdForDeparture()) // LightCone - 等外掛時狀態不可以被改掉
+             this.handleDisconnection();
+             return;
+         }
+@@ -764,7 +765,7 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+             } // Paper end - Buffer joins to world
+         }
+ 
+-        if (!this.isConnected()) {// Folia - region threading - it's fine to call if it is already handled, as it no longer logs
++        if (!this.isConnected() && this.lightcone$holdForDeparture()) {// Folia - region threading - it's fine to call if it is already handled, as it no longer logs // LightCone - 等外掛時狀態不可以被改掉
+             this.handleDisconnection();
+         }
+ 
+@@ -1009,6 +1010,22 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+         }
+     }
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /**
++     * 處理玩家離線之前呼叫，取得外掛權杖並保留到離線流程結束。存檔之後還會觸發下坐騎、移出世界等事件，這段期間玩家仍在
++     * 名單上，別的外掛拿走的物品不會反映在存檔裡。必須早於記下「已處理」。
++     *
++     * @return 是否由目前的執行緒處理；等待期間連線可能跟著玩家搬到別的區域，由那裡的下一個 tick 處理
++     */
++    public boolean lightcone$holdForDeparture() {
++        if (!(this.packetListener instanceof net.minecraft.server.network.ServerGamePacketListenerImpl) || this.disconnectionHandled.get()) {
++            return true;
++        }
++        final io.papermc.paper.threadedregions.RegionizedWorldData region = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
++        return !lightcone.plugin.ActionHold.beforeUnit(lightcone.plugin.ActionHold.ANY) || region == null || region.hasConnection(this);
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     public void handleDisconnection() {
+         if (this.channel != null && !this.channel.isOpen()) {
+             if (!this.disconnectionHandled.compareAndSet(false, true)) { // Folia - region threading - may be called concurrently during configuration stage
+diff --git a/net/minecraft/network/PacketProcessor.java b/net/minecraft/network/PacketProcessor.java
+index a8dcdbbb0fefd6ad2140e78da0ebcda8f61b8ebc..6dca0d377e00cca98812e7c2e1802729575bb343 100644
+--- a/net/minecraft/network/PacketProcessor.java
++++ b/net/minecraft/network/PacketProcessor.java
+@@ -41,6 +41,21 @@ public class PacketProcessor implements AutoCloseable {
+     }
+     // Paper end - improve tick loop
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /**
++     * 執行下一個玩家封包，需要時先取得外掛權杖。
++     *
++     * @param owned 玩家是否仍由目前的執行緒處理；等待過才會再確認。不成立時封包留在佇列，由新的區域執行
++     */
++    public final boolean executeSinglePacket(final java.util.function.BooleanSupplier owned) {
++        final PacketProcessor.ListenerAndPacket<?> next = this.closed ? null : this.packetsToBeHandled.peek();
++        if (next == null || lightcone.plugin.PlayerPackets.hold(next.packet) && !owned.getAsBoolean()) {
++            return false;
++        }
++        return this.executeSinglePacket();
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     public boolean isSameThread() {
+         return Thread.currentThread() == this.runningThread;
+     }
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 5c88d7728680c1f5fb02f21cf3f21019356e2037..88b5504590e5040351a5daa2c46232a0c1b98f59 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1719,7 +1719,8 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             // run all player packets
+             for (ServerPlayer player : new java.util.ArrayList<>(region.world.getCurrentWorldData().getLocalPlayers())) {
+                 PacketProcessor packetProcessor = ((org.bukkit.craftbukkit.entity.CraftPlayer)player.getBukkitEntity()).packetProcessor;
+-                while (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) && packetProcessor.executeSinglePacket()) lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
++                final BooleanSupplier owned = () -> ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player); // LightCone - 等外掛時狀態不可以被改掉
++                while (owned.getAsBoolean() && packetProcessor.executeSinglePacket(owned)) lightcone.plugin.RegionAccess.safepoint(); // LightCone - 等外掛時狀態不可以被改掉
+             }
+             lightcone.world.EndCredits.handlePackets(region.world.getCurrentWorldData()); // LightCone - 恢復終界片尾
+             } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.PLAYER_PACKET_PROCESSING); } // Folia - profiler
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 59545a828208f1c1b7f0a5383844048c24e9f1c6..5fda9c9b54d6d0b8abb911be1e85a62f2a93863f 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -634,7 +634,20 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     public void queuePacketTask(Runnable run) {
++    // LightCone start - 等外掛時狀態不可以被改掉
++        this.queuePacketTask(run, 5);
++    }
++
++    /** @param moves 等待期間最多可以跟著玩家換幾次區域，超過就不先取得權杖，直接執行 */
++    private void queuePacketTask(Runnable run, int moves) {
++    // LightCone end - 等外掛時狀態不可以被改掉
+         this.getBukkitEntity().taskScheduler.schedule((ServerPlayer player) -> {
++            // LightCone start - 等外掛時狀態不可以被改掉
++            if (moves > 0 && lightcone.plugin.ActionHold.beforeUnit(lightcone.plugin.ActionHold.ANY) && !lightcone.event.TravelEvents.intact(player)) {
++                this.queuePacketTask(run, moves - 1); // 等待期間被傳送到別的區域；已經離開時不會執行
++                return;
++            }
++            // LightCone end - 等外掛時狀態不可以被改掉
+             run.run();
+         }, null, 1L);
+     }
+@@ -1177,6 +1190,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     @Override
+     public void removeEntitiesOnShoulder() {
+         if (this.timeEntitySatOnShoulder + 20L < this.level().getGameTime()) {
++            if (!this.getShoulderEntityLeft().isEmpty() || !this.getShoulderEntityRight().isEmpty()) if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY) && (this.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this))) return; // LightCone - 等外掛時狀態不可以被改掉
+             // CraftBukkit start
+             if (this.respawnEntityOnShoulder(this.getShoulderEntityLeft())) {
+                 this.setShoulderEntityLeft(new CompoundTag());
+@@ -1323,6 +1337,13 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+     }
+     // Paper end - Expand PlayerDeathEvent API
++    // LightCone start - 等外掛時狀態不可以被改掉
++    @Override
++    protected boolean lightcone$alreadyDied() {
++        return this.isRemoved() || this.connection.lightcone$isWaitingForRespawn(); // 玩家死亡時不會設定 dead
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     @Override
+     public void die(final DamageSource source) {
+         // this.gameEvent(GameEvent.ENTITY_DIE); // Paper - move below event cancellation check
+@@ -1331,6 +1352,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (this.isRemoved()) {
+             return;
+         }
++        // 從列出掉落物到清空背包之間，背包不可以被別的外掛改掉
++        // LightCone start - 等外掛時狀態不可以被改掉
++        if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY)) {
++            if (this.lightcone$alreadyDied()) return;
++            ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this, "Cannot die off-main"); // 已經扣完血，搬到別的區域也要做完
++        }
++        // LightCone end - 等外掛時狀態不可以被改掉
++
+         List<DefaultDrop> loot = new java.util.ArrayList<>(this.getInventory().getContainerSize()); // Paper - Restore vanilla drops behavior
+         boolean keepInventory = this.level().getGameRules().get(GameRules.KEEP_INVENTORY) || this.isSpectator();
+         if (!keepInventory) {
+@@ -2787,9 +2816,25 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         this.lastSentExp = -1; // CraftBukkit - Added to reset
+     }
+ 
++    private int lightcone$useMoves; // LightCone - 等外掛時狀態不可以被改掉；完成使用物品時，因為換區而延後的次數
++
+     @Override
+     public void completeUsingItem() {
+         if (!this.useItem.isEmpty() && this.isUsingItem()) {
++            // LightCone start - 等外掛時狀態不可以被改掉
++            // 處理函式之後會扣掉手上的物品，再放回剩下的容器。確定會完成才通知客戶端
++            if (this.lightcone$useMoves < 5 && lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY)) { // 換區太多次就不先取得，直接完成
++                if (this.lightcone$alreadyDied() || this.useItem.isEmpty() || !this.isUsingItem()) {
++                    return;
++                }
++                if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this)) {
++                    this.lightcone$useMoves++;
++                    this.useItemRemaining = 1; // 剩餘時間已經扣完，留給新的區域在下一個 tick 完成
++                    return;
++                }
++            }
++            this.lightcone$useMoves = 0;
++            // LightCone end - 等外掛時狀態不可以被改掉
+             this.connection.send(new ClientboundEntityEventPacket(this, EntityEvent.USE_ITEM_COMPLETE));
+             super.completeUsingItem();
+         }
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index dc9f19904c4c8e1962a742e42ebaf3a70b060609..8454f4c4f121fc01003b11204dc2d37d9f8dfb6c 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -141,6 +141,14 @@ public class ServerPlayerGameMode {
+             } else {
+                 float destroyProgress = this.incrementDestroyProgress(blockState, this.delayedDestroyPos, this.gameTicks - this.delayedTickStart); // Paper - fix delayed destroy using the start tick as ticks spent destroying
+                 if (destroyProgress >= 1.0F) {
++                    // LightCone start - 等外掛時狀態不可以被改掉
++                    if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY) && (this.player.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.player) || !this.hasDelayedDestroy
++                        || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.level, this.delayedDestroyPos)
++                        || this.level.getBlockStateIfLoaded(this.delayedDestroyPos) != blockState)) {
++                        this.hasDelayedDestroy = false; // 等待期間方塊換掉了，進度不算數
++                        return;
++                    }
++                    // LightCone end - 等外掛時狀態不可以被改掉
+                     this.hasDelayedDestroy = false;
+                     this.destroyBlock(this.delayedDestroyPos);
+                 }
+@@ -431,8 +439,15 @@ public class ServerPlayerGameMode {
+         final io.papermc.paper.threadedregions.RegionizedWorldData worldData = level.getCurrentWorldData(); // LightCone - 外掛可能在途中把玩家傳到別的世界，結束時仍要還原同一份
+         worldData.captureDrops = new java.util.ArrayList<>(); // Folia - region threading
+         // CraftBukkit end
++        // LightCone start - 破壞途中丟出例外時也要停止收集，否則這個區域之後的掉落物都會消失
++        boolean changed = false;
++        ItemStack destroyedWith = null; // Paper - Trigger bee_nest_destroyed trigger in the correct place
++        boolean canDestroy = false; // Paper - Trigger bee_nest_destroyed trigger in the correct place
++        boolean lightcone$destroyed = false;
++        try {
++        // LightCone end - 破壞途中丟出例外時也要停止收集，否則這個區域之後的掉落物都會消失
+         BlockState adjustedState = block.playerWillDestroy(level, pos, state, this.player);
+-        boolean changed = level.removeBlock(pos, false);
++        changed = level.removeBlock(pos, false);
+         if (SharedConstants.DEBUG_BLOCK_BREAK) {
+             LOGGER.info("server broke {} {} -> {}", pos, adjustedState, level.getBlockState(pos));
+         }
+@@ -442,9 +457,6 @@ public class ServerPlayerGameMode {
+             lightcone.world.LoadFailures.changedBy(this.player, level, pos); // LightCone - 載入失敗的內容不可以寫回硬碟
+         }
+ 
+-        ItemStack destroyedWith = null; // Paper - Trigger bee_nest_destroyed trigger in the correct place
+-        boolean canDestroy = false; // Paper - Trigger bee_nest_destroyed trigger in the correct place
+-
+         if (!this.player.preventsBlockDrops()) { // CraftBukkit
+         ItemStack itemStack = this.player.getMainHandItem();
+         destroyedWith = itemStack.copy(); // Paper
+@@ -454,6 +466,18 @@ public class ServerPlayerGameMode {
+             block.playerDestroy(level, this.player, pos, adjustedState, blockEntity, destroyedWith, event.isDropItems(), false); // Paper - fix drops not preventing stats/food exhaustion
+         }
+         } // CraftBukkit
++        // LightCone start - 破壞途中丟出例外時也要停止收集，否則這個區域之後的掉落物都會消失
++        lightcone$destroyed = true;
++        } finally {
++            if (!lightcone$destroyed) {
++                final List<net.minecraft.world.entity.item.ItemEntity> dropped = worldData.captureDrops;
++                worldData.captureDrops = null;
++                if (dropped != null) {
++                    dropped.forEach(level::addFreshEntity); // 方塊已經不見了，掉出來的東西仍要留下
++                }
++            }
++        }
++        // LightCone end - 破壞途中丟出例外時也要停止收集，否則這個區域之後的掉落物都會消失
+ 
+         // CraftBukkit start
+         List<net.minecraft.world.entity.item.ItemEntity> itemsToDrop = worldData.captureDrops; // Paper - capture all item additions to the world // Folia - region threading
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 5f206ad393941255acb319f27a40c7fe08204412..54c58eac56a719d4dfc303cb558cc4e4c227922d 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -3041,6 +3041,13 @@ public class ServerGamePacketListenerImpl
+             throw new IllegalStateException("Cannot switch config while on global tick thread");
+         }
+         // Folia end - rewrite login process
++        // LightCone start - 等外掛時狀態不可以被改掉
++        // 客戶端已經在等切換，不能放棄；等待期間離線的由離線流程收尾
++        if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY)) {
++            if (this.player.isRemoved()) return;
++            ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.player, "Cannot switch config off-main");
++        }
++        // LightCone end - 等外掛時狀態不可以被改掉
+         if (this.disconnectPos != null) return; // LightCone - 上一次切換失敗，連線已經中斷，等原本的區域收尾
+         // Folia start - rewrite login process - fix bad ordering of this field write - move after removed from world
+         // the field write ordering is bad as it allows the client to send the response packet before the player is
+@@ -4063,6 +4070,13 @@ public class ServerGamePacketListenerImpl
+         this.clientLoadedTimeoutTimer = 0;
+     }
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /** 已經死亡，還沒重生。 */
++    public boolean lightcone$isWaitingForRespawn() {
++        return this.waitingForRespawn;
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     public void markClientUnloadedAfterDeath() {
+         this.waitingForRespawn = true;
+     }
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index ce14ac316c6428f0bb9b5748f80e099efe65b040..bea6bf4a36fa9f4a4243f8bdcdc24d5081230055 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -339,6 +339,8 @@ public class PrepareSpawnTask implements ConfigurationTask {
+         }
+         public ServerPlayer spawn(final Connection connection, final CommonListenerCookie cookie, final ServerPlayer player) {
+             // Folia end - region threading - split out createPlayer and spawn
++            // 從讀取存檔到觸發加入事件之間，別的外掛不可以看到還沒完成加入的玩家
++            lightcone.plugin.ActionHold.beforeUnit(lightcone.plugin.ActionHold.ANY); // LightCone - 等外掛時狀態不可以被改掉
+ 
+             try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(player.problemPath(), PrepareSpawnTask.LOGGER)) {
+                 Optional<ValueInput> input = PrepareSpawnTask.this.server
+diff --git a/net/minecraft/server/players/CachedUserNameToIdResolver.java b/net/minecraft/server/players/CachedUserNameToIdResolver.java
+index 7443744e3f256983e52a1cefcaf66082e4a46a7b..ba3dc657398dde233c6b7bb9c8795cfc72670a42 100644
+--- a/net/minecraft/server/players/CachedUserNameToIdResolver.java
++++ b/net/minecraft/server/players/CachedUserNameToIdResolver.java
+@@ -57,6 +57,9 @@ public class CachedUserNameToIdResolver implements UserNameToIdResolver {
+         Lists.reverse(this.load()).forEach(this::safeAdd);
+     }
+ 
++    private static final lightcone.plugin.ActionHold.Events LOOKUP_EVENTS = lightcone.plugin.ActionHold.events( // LightCone - 等外掛時狀態不可以被改掉
++        com.destroystokyo.paper.event.profile.PreLookupProfileEvent.getHandlerList(), com.destroystokyo.paper.event.profile.LookupProfileEvent.getHandlerList()); // LightCone - 等外掛時狀態不可以被改掉
++
+     private void safeAdd(final CachedUserNameToIdResolver.GameProfileInfo profileInfo) {
+         try { this.stateLock.lock(); // Paper - Fix GameProfileCache concurrency
+         NameAndId nameAndId = profileInfo.nameAndId();
+@@ -122,6 +125,13 @@ public class CachedUserNameToIdResolver implements UserNameToIdResolver {
+ 
+     @Override
+     public Optional<NameAndId> get(final String name) {
++    // LightCone start - 等外掛時狀態不可以被改掉
++        return this.get(name, true);
++    }
++
++    /** @param hold 查詢之前是否先取得權杖。停服時可能沒有取得就回報等待過，所以最多重查一次 */
++    private Optional<NameAndId> get(final String name, final boolean hold) {
++    // LightCone end - 等外掛時狀態不可以被改掉
+         String userName = name.toLowerCase(Locale.ROOT);
+         boolean stateLocked = true; try { this.stateLock.lock(); // Paper - Fix GameProfileCache concurrency
+         CachedUserNameToIdResolver.GameProfileInfo profileInfo = this.profilesByName.get(userName);
+@@ -141,6 +151,12 @@ public class CachedUserNameToIdResolver implements UserNameToIdResolver {
+         } else {
+             Optional<NameAndId> profile;
+             stateLocked = false; this.stateLock.unlock(); // Paper - Fix GameProfileCache concurrency
++            // LightCone start - 等外掛時狀態不可以被改掉
++            // 查詢時會觸發事件，所以先取得權杖再上鎖。只有 tick 執行緒需要，其他執行緒觸發的事件不排隊
++            if (hold && ca.spottedleaf.moonrise.common.util.TickThread.isTickThread() && lightcone.plugin.ActionHold.beforeAction(LOOKUP_EVENTS)) {
++                return this.get(name, false); // 等待期間可能已經有人查到
++            }
++            // LightCone end - 等外掛時狀態不可以被改掉
+             try { this.lookupLock.lock(); // Paper - Fix GameProfileCache concurrency
+                 profile = this.lookupGameProfile(this.profileRepository, name); // CraftBukkit - use correct case for offline players
+             } finally { this.lookupLock.unlock(); } // Paper - Fix GameProfileCache concurrency
+diff --git a/net/minecraft/world/effect/MobEffectUtil.java b/net/minecraft/world/effect/MobEffectUtil.java
+index f1c57bc4310784999784d77678ea88912d6e41db..82e9a5d159810fee3573275eca44f525c934c09f 100644
+--- a/net/minecraft/world/effect/MobEffectUtil.java
++++ b/net/minecraft/world/effect/MobEffectUtil.java
+@@ -105,7 +105,8 @@ public final class MobEffectUtil {
+             }
+         );
+         // Paper end - Add ElderGuardianAppearanceEvent
+-        players.forEach(player -> player.addEffect(new MobEffectInstance(effectInstance), source, cause)); // CraftBukkit
++        for (final ServerPlayer player : players) if (!player.lightcone$leftRegion()) // LightCone - 列出對象之後才離開的玩家
++        player.addEffect(new MobEffectInstance(effectInstance), source, cause); // CraftBukkit
+         return players;
+     }
+ }
+diff --git a/net/minecraft/world/entity/AreaEffectCloud.java b/net/minecraft/world/entity/AreaEffectCloud.java
+index c5a212e73c2efeb1f440778cb3f1fa6ee8165e63..96835227a5deffb8e51344024cbc82a1dfe2dbb7 100644
+--- a/net/minecraft/world/entity/AreaEffectCloud.java
++++ b/net/minecraft/world/entity/AreaEffectCloud.java
+@@ -249,6 +249,7 @@ public class AreaEffectCloud extends Entity implements TraceableEntity {
+                                         this.victims.put(entity, this.tickCount + this.reapplicationDelay);
+ 
+                                         for (MobEffectInstance effect : allEffects) {
++                                            if (entity.lightcone$leftRegion()) break; // LightCone - 列出對象之後才離開的玩家
+                                             if (effect.getEffect().value().isInstantaneous()) {
+                                                 effect.getEffect()
+                                                     .value()
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 68c68bd9c21629c7331f816fa4bffa323d5a6490..57b76652ea2804169b20ffe88f6405af9cc9b94f 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4706,7 +4706,10 @@ public abstract class Entity
+             io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
+                 destination,
+                 ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos),
+-                placement
++                () -> {
++                    lightcone.plugin.ActionHold.beforeUnit(lightcone.plugin.ActionHold.ANY); // 等待期間排隊的外掛可能先放到目的地，placement 會自己判斷
++                    placement.run();
++                }
+             );
+         };
+         // LightCone end - 排隊執行的外掛可以同步傳送
+@@ -4835,6 +4838,8 @@ public abstract class Entity
+         if (!this.canTeleportAsync()) {
+             return false;
+         }
++        // 途中會觸發下坐騎、傳送、離開與進入世界等事件，別的外掛不可以看到做到一半的樣子
++        if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY) && (!lightcone.event.TravelEvents.intact(this) || !this.canTeleportAsync())) return false; // LightCone - 等外掛時狀態不可以被改掉
+         this.getBukkitEntity(); // force bukkit entity to be created before TPing
+         if ((teleportFlags & TELEPORT_FLAG_UNMOUNT) == 0L) {
+             for (Entity entity : this.getIndirectPassengers()) {
+diff --git a/net/minecraft/world/entity/LightningBolt.java b/net/minecraft/world/entity/LightningBolt.java
+index c756d28b396520264336832f17527981248556f3..917ffa1e62684332dff054c7478e046f104d70a7 100644
+--- a/net/minecraft/world/entity/LightningBolt.java
++++ b/net/minecraft/world/entity/LightningBolt.java
+@@ -154,6 +154,7 @@ public class LightningBolt extends Entity {
+                     );
+ 
+                 for (Entity entity : entities) {
++                    if (entity.lightcone$leftRegion()) continue; // LightCone - 列出對象之後才離開的玩家
+                     entity.thunderHit((ServerLevel)this.level(), this);
+                 }
+ 
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 82fefcb772291df76610e6a54c00b4a97cb4ec7d..4e109f40c87455e2945446bc4a441539c8e127c9 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -1481,6 +1481,19 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         return this.hurtTime > 0;
+     }
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
++    private static final lightcone.plugin.ActionHold.Events lightcone$HURT_EVENTS = lightcone.plugin.ActionHold.events(
++        EntityDamageEvent.getHandlerList(), org.bukkit.event.player.PlayerItemDamageEvent.getHandlerList(),
++        org.bukkit.event.player.PlayerBedLeaveEvent.getHandlerList(), io.papermc.paper.event.entity.EntityKnockbackEvent.getHandlerList(),
++        org.bukkit.event.player.PlayerStatisticIncrementEvent.getHandlerList(), org.bukkit.event.world.GenericGameEvent.getHandlerList()
++    );
++
++    /** 等待外掛的期間，這個實體是否已經死亡或離開世界。 */
++    protected boolean lightcone$alreadyDied() {
++        return this.isRemoved() || this.dead;
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     @Override
+     public boolean hurtServer(final ServerLevel level, final DamageSource source, float damage) {
+         if (this.isInvulnerableTo(level, source)) {
+@@ -1495,6 +1508,16 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             return false;
+         }
+ 
++        // LightCone start - 等外掛時狀態不可以被改掉
++        // 傷害事件之後會直接扣血並死亡。那時才等的話，已經被別的外掛殺死的玩家會再死一次，多掉一份經驗值。
++        // 玩家從扣血到死亡或觸發圖騰之間還有很多事件，列不完
++        if ((this.damageCooldownTime <= (float)this.invulnerableDuration / 2.0F || damage > this.lastHurt || source.is(DamageTypeTags.BYPASSES_COOLDOWN))
++            && lightcone.plugin.ActionHold.beforeAction(this instanceof ServerPlayer ? lightcone.plugin.ActionHold.ANY : lightcone$HURT_EVENTS) && (this.lightcone$alreadyDied() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this)
++                || this.isDeadOrDying() || this.isInvulnerableTo(level, source) || source.is(DamageTypeTags.IS_FIRE) && this.hasEffect(MobEffects.FIRE_RESISTANCE))) {
++            return false;
++        }
++        // LightCone end - 等外掛時狀態不可以被改掉
++
+         if (this.isSleeping()) {
+             this.stopSleeping();
+         }
+@@ -1587,7 +1610,16 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         }
+ 
+         if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+-        if (this.isDeadOrDying()) {
++        // LightCone start - 等外掛時狀態不可以被改掉
++        // 從讀取圖騰、裝備與背包，到清空它們之間，不可以有別的外掛執行
++        boolean dying = this.isDeadOrDying();
++        if (dying && lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY)) {
++            dying = this.isDeadOrDying() && !this.lightcone$alreadyDied(); // 等待期間可能被補血，或已經死亡
++            if (!dying && this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
++            if (!this.isRemoved()) ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this, "Cannot hurt off-main"); // 已經扣完血，搬到別的區域也要做完
++        }
++        if (dying) {
++        // LightCone end - 等外掛時狀態不可以被改掉
+             if (!this.checkTotemDeathProtection(source)) {
+                 this.silentDeath = !tookFullDamage; // Paper - moved into CraftEventFactory event caller for configurable death event
+ 
+@@ -1918,6 +1950,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     public List<Runnable> postDeathEventTasks = new java.util.ArrayList<>(); // Paper - after death event and death (no revive as converted entity in killedEntity)
+ 
+     public void die(final DamageSource source) {
++        if (!this.lightcone$alreadyDied() && lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY) && !this.isRemoved()) ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this, "Cannot die off-main"); // LightCone - 等外掛時狀態不可以被改掉
+         if (!this.isRemoved() && !this.dead) {
+             Entity sourceEntity = source.getEntity();
+             LivingEntity killer = this.getKillCredit();
+diff --git a/net/minecraft/world/entity/decoration/ArmorStand.java b/net/minecraft/world/entity/decoration/ArmorStand.java
+index 0ffcf91694269568ae5e63cbd325e622323e220e..0b97f7d795f559cf0c424bd2148857c3cde645d7 100644
+--- a/net/minecraft/world/entity/decoration/ArmorStand.java
++++ b/net/minecraft/world/entity/decoration/ArmorStand.java
+@@ -333,6 +333,8 @@ public class ArmorStand extends LivingEntity {
+             return false;
+         }
+ 
++        // 從列出裝備到清空裝備之間，不可以有別的外掛執行
++        if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY) && (this.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this))) return false; // LightCone - 等外掛時狀態不可以被改掉
+         if (source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
+             // CraftBukkit start
+             if (org.bukkit.craftbukkit.event.CraftEventFactory.handleNonLivingEntityDamageEvent(this, source, damage)) {
+diff --git a/net/minecraft/world/entity/monster/Shulker.java b/net/minecraft/world/entity/monster/Shulker.java
+index 8ed256ad6dce91d44d683afdcdf1639c87ba30dc..2e857aff3e61fbf7d1d495fc13252831da40b799 100644
+--- a/net/minecraft/world/entity/monster/Shulker.java
++++ b/net/minecraft/world/entity/monster/Shulker.java
+@@ -253,6 +253,7 @@ public class Shulker extends AbstractGolem implements Enemy {
+                     getProgressDeltaAabb(this.getScale(), direction, physicalPeekOld, physicalPeek, this.position()),
+                     EntitySelector.NO_SPECTATORS.and(e -> !e.isPassengerOfSameVehicle(this))
+                 )) {
++                if (entity.lightcone$leftRegion()) continue; // LightCone - 列出對象之後才離開的玩家
+                 if (!(entity instanceof Shulker) && !entity.noPhysics) {
+                     entity.move(MoverType.SHULKER, new Vec3(push * direction.getStepX(), push * direction.getStepY(), push * direction.getStepZ()));
+                 }
+diff --git a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownSplashPotion.java b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownSplashPotion.java
+index f8e0c1871990d34c5dead6b76010ba5533d09b50..8635339c1f356fddb71a4f2f2e68c3befb17b129 100644
+--- a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownSplashPotion.java
++++ b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownSplashPotion.java
+@@ -74,6 +74,7 @@ public class ThrownSplashPotion extends AbstractThrownPotion {
+                     {
+                 // CraftBukkit end
+                         for (MobEffectInstance effectInstance : mobEffects) {
++                            if (entity.lightcone$leftRegion()) break; // LightCone - 列出對象之後才離開的玩家
+                             Holder<MobEffect> effect = effectInstance.getEffect();
+                             if (effect.value().isInstantaneous()) {
+                                 effect.value().applyInstantaneousEffect(level, this, this.getOwner(), entity, effectInstance.getAmplifier(), scale);
+diff --git a/net/minecraft/world/level/block/EndGatewayBlock.java b/net/minecraft/world/level/block/EndGatewayBlock.java
+index 2567413751bcd38665156be0909ba3da2a645306..5a9c461e7800c359c77213de2abe753211d1332e 100644
+--- a/net/minecraft/world/level/block/EndGatewayBlock.java
++++ b/net/minecraft/world/level/block/EndGatewayBlock.java
+@@ -86,6 +86,10 @@ public class EndGatewayBlock extends BaseEntityBlock implements Portal {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
++        // LightCone start - 等外掛時狀態不可以被改掉
++        final net.minecraft.world.phys.Vec3 before = entity.position();
++        final int mark = lightcone.plugin.ActionHold.mark();
++        // LightCone end - 等外掛時狀態不可以被改掉
+         if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
+         if (entity.canUsePortal(false)
+             && !level.isClientSide()
+@@ -96,6 +100,7 @@ public class EndGatewayBlock extends BaseEntityBlock implements Portal {
+             if (!event.callEvent()) return;
+             // Paper end - call EntityPortalEnterEvent
+             if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++            if (lightcone.plugin.ActionHold.waitedSince(mark) && EndPortalBlock.lightcone$gone(entity, level, before)) return; // LightCone - 等外掛時狀態不可以被改掉
+             entity.setAsInsidePortal(this, pos);
+             TheEndGatewayBlockEntity.triggerCooldown(level, pos, state, endGatewayBlockEntity);
+         }
+diff --git a/net/minecraft/world/level/block/EndPortalBlock.java b/net/minecraft/world/level/block/EndPortalBlock.java
+index 46979b82bbe699fac88f2cbfc0c7c2270925a83b..0839a7d798bbc09c1a218dc1af37fba072bdd119 100644
+--- a/net/minecraft/world/level/block/EndPortalBlock.java
++++ b/net/minecraft/world/level/block/EndPortalBlock.java
+@@ -59,6 +59,15 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
++        // LightCone start - 等外掛時狀態不可以被改掉
++        // 進入片尾會把玩家移出世界，兩個事件到移出之間不可以有別的外掛執行
++        final net.minecraft.world.phys.Vec3 before = entity.position();
++        if (level.dimension() == Level.END && entity instanceof ServerPlayer player && !player.seenCredits && entity.canUsePortal(false)
++            && lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY) && lightcone$gone(entity, level, before)) {
++            return; // 還站在門裡時，下一個 tick 會再進來
++        }
++        final int mark = lightcone.plugin.ActionHold.mark();
++        // LightCone end - 等外掛時狀態不可以被改掉
+         if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
+         if (entity.canUsePortal(false)) {
+             // CraftBukkit start - Entity in portal
+@@ -66,6 +75,7 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+             if (!event.callEvent()) return; // Paper - make cancellable
+             // CraftBukkit end
+             if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++            if (lightcone.plugin.ActionHold.waitedSince(mark) && lightcone$gone(entity, level, before)) return; // LightCone - 等外掛時狀態不可以被改掉
+             if (!level.isClientSide() && level.dimension() == Level.END && entity instanceof ServerPlayer player && !player.seenCredits) { // LightCone - 恢復終界片尾
+                 if (level.paperConfig().misc.disableEndCredits) {player.seenCredits = true; return;} // Paper - Option to disable end credits
+                 player.showEndCredits();
+@@ -75,6 +85,14 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+         }
+     }
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /** 等待過之後，對象是不是已經死亡、離開世界或不在原地。 */
++    static boolean lightcone$gone(final Entity entity, final Level level, final net.minecraft.world.phys.Vec3 before) {
++        return entity.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity)
++            || entity.level() != level || !entity.position().equals(before) || !entity.canUsePortal(false);
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     @Override
+     public @Nullable TeleportTransition getPortalDestination(final ServerLevel currentLevel, final Entity entity, final BlockPos portalEntryPos) {
+         LevelData.RespawnData respawnData = currentLevel.getRespawnData();
+diff --git a/net/minecraft/world/level/block/NetherPortalBlock.java b/net/minecraft/world/level/block/NetherPortalBlock.java
+index 53e84fbe9ddf82c847a161c51cb0446bed401707..8878acd35eadd32b874ae06c73092b1b1f615624 100644
+--- a/net/minecraft/world/level/block/NetherPortalBlock.java
++++ b/net/minecraft/world/level/block/NetherPortalBlock.java
+@@ -114,6 +114,10 @@ public class NetherPortalBlock extends Block implements Portal {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
++        // LightCone start - 等外掛時狀態不可以被改掉
++        final net.minecraft.world.phys.Vec3 before = entity.position();
++        final int mark = lightcone.plugin.ActionHold.mark();
++        // LightCone end - 等外掛時狀態不可以被改掉
+         if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
+         if (entity.canUsePortal(false)) {
+             // CraftBukkit start - Entity in portal
+@@ -122,6 +126,7 @@ public class NetherPortalBlock extends Block implements Portal {
+             if (event.isCancelled()) return; // Paper - make cancellable
+             // CraftBukkit end
+             if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++            if (lightcone.plugin.ActionHold.waitedSince(mark) && EndPortalBlock.lightcone$gone(entity, level, before)) return; // LightCone - 等外掛時狀態不可以被改掉
+             entity.setAsInsidePortal(this, pos);
+         }
+     }
+diff --git a/net/minecraft/world/level/block/entity/BeaconBlockEntity.java b/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
+index 913b26a9568884b26681ba7020925fda32b04534..0baa5be1c5fc13e3a0ce82327d2223b57f02e4aa 100644
+--- a/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
+@@ -394,6 +394,7 @@ public class BeaconBlockEntity extends BlockEntity implements MenuProvider, Name
+                 apiBlock, apiEffect, (org.bukkit.entity.Player) player.getBukkitEntity(), isPrimary
+             );
+             if (!event.callEvent()) continue;
++            if (player.lightcone$leftRegion()) continue; // LightCone - 列出對象之後才離開的玩家
+             player.addEffect(org.bukkit.craftbukkit.potion.CraftPotionUtil.fromBukkit(event.getEffect()), org.bukkit.event.entity.EntityPotionEffectEvent.Cause.BEACON);
+         }
+     }
+diff --git a/net/minecraft/world/level/block/entity/ConduitBlockEntity.java b/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
+index 763e083b28b57d8ef085b999f30a48e82ce89b24..0f275bd7cf79f86d76df5f1da144db9d84b51bfa 100644
+--- a/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
+@@ -182,6 +182,7 @@ public class ConduitBlockEntity extends BlockEntity {
+         List<Player> players = level.getEntitiesOfClass(Player.class, bb);
+         if (!players.isEmpty()) {
+             for (Player player : players) {
++                if (player.lightcone$leftRegion()) continue; // LightCone - 列出對象之後才離開的玩家
+                 if (worldPosition.closerThan(player.blockPosition(), effectRange) && player.isInWaterOrRain()) {
+                     player.addEffect(new MobEffectInstance(MobEffects.CONDUIT_POWER, 260, 0, true, true), org.bukkit.event.entity.EntityPotionEffectEvent.Cause.CONDUIT); // CraftBukkit
+                 }
+diff --git a/net/minecraft/world/level/block/entity/ShulkerBoxBlockEntity.java b/net/minecraft/world/level/block/entity/ShulkerBoxBlockEntity.java
+index 0723a7bb0338c6fd3475f60a1e5938e813c31f98..2f24fe4c8edd786bf20c2fe58382af38b93e0496 100644
+--- a/net/minecraft/world/level/block/entity/ShulkerBoxBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/ShulkerBoxBlockEntity.java
+@@ -152,6 +152,7 @@ public class ShulkerBoxBlockEntity extends RandomizableContainerBlockEntity impl
+             List<Entity> entities = level.getEntities(null, aabb);
+             if (!entities.isEmpty()) {
+                 for (Entity entity : entities) {
++                    if (entity.lightcone$leftRegion()) continue; // LightCone - 列出對象之後才離開的玩家
+                     if (entity.getPistonPushReaction() != PushReaction.IGNORE_ENTITY) {
+                         entity.move(
+                             MoverType.SHULKER_BOX,
+diff --git a/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java b/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
+index 1686429f110e2fc7e82774e683a6244d607559ec..2f360f8e311b20645c56239c146337a69d55ceab 100644
+--- a/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
++++ b/net/minecraft/world/level/block/piston/PistonMovingBlockEntity.java
+@@ -188,6 +188,7 @@ public class PistonMovingBlockEntity extends BlockEntity {
+     }
+ 
+     private static void moveEntityByPiston(final Direction pistonDirection, final Entity entity, final double delta, final Direction movement) {
++        if (entity.lightcone$leftRegion()) return; // LightCone - 列出對象之後才離開的玩家
+         NOCLIP.set(pistonDirection);
+         Vec3 previousPos = entity.position();
+         entity.move(MoverType.PISTON, new Vec3(delta * movement.getStepX(), delta * movement.getStepY(), delta * movement.getStepZ()));

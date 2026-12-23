@@ -1,0 +1,179 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 05:23:36 +0800
+Subject: [PATCH] Load saved data without holding a cache lock
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+上游在 ConcurrentHashMap.compute 的函式裡讀檔與呼叫外掛的建構式。建構途中又讀取別的世界資料時會丟出 Recursive update 例外，外掛無法使用；途中等待其他區域時也可能互等。
+
+- 讀檔、解析與建構都在鎖外進行，只有放進快取的那一步不可分割。同時載入時先放進去的有效，其他的丟掉。
+- 檔案在讀取途中被改寫就重新讀取，不會把舊內容放回快取。
+- 同一個檔案的備份與寫入依序進行，讀不出來的檔案只備份一次，不會備份到新的內容。不同檔案仍然可以同時寫入。
+
+這是修正，目前沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index b9373f4763296024054c0582d4715d2d5d4b0f2c..61e060c2e1eaf788b8da14f2748c258b92026cec 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -70,22 +70,7 @@ public class SavedDataStorage implements AutoCloseable {
+             return (T)immediate.orElse(null);
+         } // else: fall back to slow path
+ 
+-        return (T)this.cache.compute(type, (SavedDataType<?> key, Optional<SavedData> valueInMap) -> {
+-            if (valueInMap != null && valueInMap.isPresent()) {
+-                return valueInMap;
+-            }
+-            if (valueInMap == null) {
+-                SavedData onDisk = SavedDataStorage.this.readSavedData(key);
+-                if (onDisk != null) {
+-                    return Optional.of(onDisk);
+-                }
+-            }
+-
+-            SavedData newData = key.constructor().get();
+-            newData.setDirty();
+-
+-            return Optional.of(newData);
+-        }).orElse(null);
++        return (T)this.lightcone$load(type, true).orElse(null); // LightCone - 讀檔與建構時不持有鎖
+         // Folia end - region threading
+     }
+ 
+@@ -97,13 +82,64 @@ public class SavedDataStorage implements AutoCloseable {
+             return (T)immediate.orElse(null);
+         } // else: fall back to slow path
+ 
+-        return (T)this.cache.computeIfAbsent(type, (SavedDataType<?> key) -> {
+-            return Optional.ofNullable(SavedDataStorage.this.readSavedData(key));
+-        }).orElse(null);
++        return (T)this.lightcone$load(type, false).orElse(null); // LightCone - 讀檔與建構時不持有鎖
+         // Folia end - region threading
+     }
+ 
+-    private <T extends SavedData> @Nullable T readSavedData(final SavedDataType<T> type) {
++    // LightCone start - 讀檔與建構時不持有鎖
++    private static final int LIGHTCONE$MAX_READS = 5;
++
++    /**
++     * 建構與解析可能執行外掛的程式，外掛又會讀取別的資料或等待其他區域，所以只有放進快取的那一步是不可分割的。
++     * 同時有好幾條執行緒載入同一種資料時，先放進去的有效，其他的丟掉。
++     *
++     * @param create 檔案裡沒有時建立新的
++     */
++    private Optional<SavedData> lightcone$load(final SavedDataType<?> type, final boolean create) {
++        for (int reads = 1; ; ++reads) {
++            Optional<SavedData> known = this.cache.get(type);
++            if (known != null && (known.isPresent() || !create)) {
++                return known;
++            }
++            final Object version = this.lightcone$fileVersion(type.id());
++            SavedData data = known == null ? this.readSavedData(type, version) : null;
++            if (data == null && create) {
++                data = type.constructor().get();
++                data.setDirty();
++            }
++            // 別的執行緒在這段期間載入、寫入，又移出快取，手上的就是舊內容
++            if (reads < LIGHTCONE$MAX_READS && !java.util.Objects.equals(version, this.lightcone$fileVersion(type.id()))) {
++                continue;
++            }
++            final Optional<SavedData> loaded = Optional.ofNullable(data);
++            while (true) {
++                known = this.cache.putIfAbsent(type, loaded);
++                if (known == null) {
++                    return loaded;
++                }
++                // 快取記著「檔案裡沒有」時，才用新建立的取代
++                if (known.isPresent() || !create) {
++                    return known;
++                }
++                if (this.cache.replace(type, known, loaded)) {
++                    return loaded;
++                }
++            }
++        }
++    }
++
++    /** 檔案被改寫之後會不同；沒有檔案或讀不到時是 {@code null}。 */
++    private @Nullable Object lightcone$fileVersion(final Identifier id) {
++        try {
++            final var attributes = Files.readAttributes(this.getDataFile(id), java.nio.file.attribute.BasicFileAttributes.class);
++            return java.util.Arrays.asList(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey());
++        } catch (final IOException | RuntimeException ex) {
++            return null; // 真正的錯誤由讀取的那一步回報
++        }
++    }
++    // LightCone end - 讀檔與建構時不持有鎖
++
++    private <T extends SavedData> @Nullable T readSavedData(final SavedDataType<T> type, final @Nullable Object version) { // LightCone - 讀檔與建構時不持有鎖
+         try {
+             Path file = this.getDataFile(type.id());
+             if (Files.exists(file)) {
+@@ -113,13 +149,13 @@ public class SavedDataStorage implements AutoCloseable {
+                     .parse(ops, tag.get("data"))
+                     .resultOrPartial(error -> {
+                         LOGGER.error("Failed to parse saved data for '{}': {}", type, error);
+-                        this.lightcone$keepUnreadable(type); // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
++                        this.lightcone$keepUnreadable(type, version); // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
+                     })
+                     .orElse(null);
+             }
+         } catch (Exception e) {
+             LOGGER.error("Error loading saved data: {}", type, e);
+-            this.lightcone$keepUnreadable(type); // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
++            this.lightcone$keepUnreadable(type, version); // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
+         }
+ 
+         return null;
+@@ -130,12 +166,25 @@ public class SavedDataStorage implements AutoCloseable {
+     private final java.util.Set<Identifier> lightcone$notBackedUp = java.util.concurrent.ConcurrentHashMap.newKeySet();
+     private volatile boolean lightcone$writeFailed;
+ 
+-    private void lightcone$keepUnreadable(final SavedDataType<?> type) {
+-        // 備份成功後再移除，中間不可以有空檔讓其他執行緒寫入
+-        this.lightcone$notBackedUp.add(type.id());
+-        this.lightcone$isWritable(type.id());
++    // 同一個檔案的備份與寫入共用暫存檔，也不可以備份到一半被換成新的內容，所以要一個接一個。持有時只讀寫檔案，不執行外掛的程式
++    private final Map<Identifier, Object> lightcone$fileLocks = new java.util.concurrent.ConcurrentHashMap<>();
++
++    private Object lightcone$fileLock(final Identifier id) {
++        return this.lightcone$fileLocks.computeIfAbsent(id, key -> new Object());
+     }
+ 
++    /** @param version 讀取之前的 {@link #lightcone$fileVersion} */
++    private void lightcone$keepUnreadable(final SavedDataType<?> type, final @Nullable Object version) {
++        synchronized (this.lightcone$fileLock(type.id())) {
++            if (version != null && !version.equals(this.lightcone$fileVersion(type.id()))) {
++                return; // 別的執行緒已經備份並寫入新的內容，現在的檔案是好的
++            }
++            this.lightcone$notBackedUp.add(type.id()); // 備份成功才移除
++            this.lightcone$isWritable(type.id());
++        }
++    }
++
++    /** 必須持有 {@link #lightcone$fileLock}。 */
+     private boolean lightcone$isWritable(final Identifier id) {
+         if (this.lightcone$notBackedUp.contains(id)) {
+             if (!lightcone.world.SafeFiles.backupUnreadable(this.getDataFile(id))) {
+@@ -319,11 +368,13 @@ public class SavedDataStorage implements AutoCloseable {
+         // LightCone start - 讀不出來的檔案先備份，寫入失敗時下次再試
+         try {
+             Path path = this.getDataFile(type.id());
+-            if (!this.lightcone$isWritable(type.id())) {
+-                throw new IOException("Unreadable file has no backup yet: " + path);
+-            }
+             FileUtil.createDirectoriesSafe(path.getParent());
+-            lightcone.world.SafeFiles.writeCompressed(tag, path);
++            synchronized (this.lightcone$fileLock(type.id())) {
++                if (!this.lightcone$isWritable(type.id())) {
++                    throw new IOException("Unreadable file has no backup yet: " + path);
++                }
++                lightcone.world.SafeFiles.writeCompressed(tag, path);
++            }
+         } catch (Throwable e) { // 一個檔案失敗時，其他檔案和之後的寫入都要繼續
+             final Optional<SavedData> data = this.cache.get(type);
+             if (data != null) data.ifPresent(SavedData::setDirty);

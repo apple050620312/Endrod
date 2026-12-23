@@ -8,6 +8,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
+import lightcone.plugin.PluginContext;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -40,7 +41,7 @@ public final class TravelEvents {
 
     /** 傳送旗標中，從這個位元開始放客戶端要自己保留的速度。 */
     private static final int VELOCITY_SHIFT = 42;
-    private static final long VELOCITY_MASK = (long)Relative.pack(Relative.ALL) << VELOCITY_SHIFT;
+    private static final long VELOCITY_MASK = (long)Relative.pack(Relative.DELTA) << VELOCITY_SHIFT;
 
     private TravelEvents() {}
 
@@ -48,9 +49,9 @@ public final class TravelEvents {
         return handlers.getRegisteredListeners().length != 0;
     }
 
-    /** 這次傳送要不要先觸發事件。 */
+    /** 這次傳送要不要先觸發事件。同步傳送在更早的地方就觸發過了。 */
     public static boolean wanted(final Entity entity, final long teleportFlags) {
-        return (teleportFlags & Entity.TELEPORT_FLAG_NO_EVENT) == 0L && heard(entity);
+        return (teleportFlags & (Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_NO_EVENT)) == 0L && heard(entity);
     }
 
     private static boolean heard(final Entity entity) {
@@ -69,7 +70,12 @@ public final class TravelEvents {
 
     // ───── 保留速度 ─────
 
-    /** 伺服器不知道玩家實際的速度，所以要保留時必須告訴客戶端自己保留。 */
+    /**
+     * 伺服器不知道玩家實際的速度，所以要保留時必須告訴客戶端自己保留。
+     *
+     * <p>只取速度的部分。指令的 {@code ~ ~ ~} 還會帶著相對的座標與朝向，那些在傳送之前就算成絕對值了；留著的話，
+     * {@link #sendPosition} 會再加一次，玩家剛放進目的地就被移到兩倍座標的地方，可能已經是別的區域。
+     */
     public static long keepVelocity(final Set<Relative> relatives) {
         return (long)Relative.pack(relatives) << VELOCITY_SHIFT & VELOCITY_MASK;
     }
@@ -91,9 +97,27 @@ public final class TravelEvents {
         ).deltaMovement();
     }
 
+    /**
+     * 指令要求的相對傳送。客戶端的位置與視角通常比伺服器新，改送絕對值會把畫面拉回去，所以封包照指令原本的寫法送；
+     * 伺服器這邊一律用已經算好的 {@code to}。
+     */
+    public record Request(PositionMoveRotation to, PositionMoveRotation change, Set<Relative> relatives) {
+        /** 事件可能改了目的地，或這次傳送沒有成功；這時不是原本的那一次。 */
+        private boolean matches(final Vec3 pos, final float yRot, final float xRot) {
+            return this.to.position().equals(pos) && this.to.yRot() == yRot && this.to.xRot() == xRot;
+        }
+    }
+
     /** 把已經設定好的位置、方向與速度送給客戶端。 */
     public static void sendPosition(final ServerPlayer player, final Vec3 pos, final long teleportFlags) {
         final Vec3 velocity = player.getDeltaMovement();
+        final Request request = player.lightcone$teleportRequest;
+        player.lightcone$teleportRequest = null;
+        if (request != null && request.matches(pos, player.getYRot(), player.getXRot())) {
+            player.connection.lightcone$internalTeleport(
+                new PositionMoveRotation(pos, velocity, player.getYRot(), player.getXRot()), Set.of(), request.change(), request.relatives());
+            return;
+        }
         if ((teleportFlags & VELOCITY_MASK) == 0L) {
             player.connection.internalTeleport(new PositionMoveRotation(pos, velocity, player.getYRot(), player.getXRot()), Set.of());
             return;
@@ -258,7 +282,7 @@ public final class TravelEvents {
 
     /** 事件之後的收尾。等待結果的外掛一定要收到通知，所以對象已經不在也要執行。 */
     public static void complete(final Entity entity, final Consumer<Entity> complete) {
-        if (TickThread.isTickThreadFor(entity)
+        if (PluginContext.inPluginCode() || TickThread.isTickThreadFor(entity)
             || !entity.getBukkitEntity().taskScheduler.schedule(complete, complete, 1L)) {
             complete.accept(entity);
         }
@@ -285,7 +309,7 @@ public final class TravelEvents {
     }
 
     /**
-     * 處理函式執行之後，整組實體是否仍屬於目前的區域。不成立時只能放棄：
+     * 處理函式執行之後，整組實體是否仍屬於目前的區域。不成立時只能放棄：這裡已經不在外掛程式碼內，
      * 操作別的區域的實體會丟例外，讓整個區域停止。
      *
      * <p>處理函式常讓玩家離開載具，這不影響傳送，所以不檢查載具關係有沒有變。
@@ -303,6 +327,13 @@ public final class TravelEvents {
     }
 
     private static boolean owned(final Entity entity) {
-        return !entity.isRemoved() && TickThread.isTickThreadFor(entity);
+        if (entity.isRemoved()) {
+            return false;
+        }
+        if (PluginContext.inPluginCode()) {
+            TickThread.ensureTickThread(entity, "Cannot move entity after event"); // 會取得區域；衝突時由相容層處理
+            return true;
+        }
+        return TickThread.isTickThreadFor(entity);
     }
 }

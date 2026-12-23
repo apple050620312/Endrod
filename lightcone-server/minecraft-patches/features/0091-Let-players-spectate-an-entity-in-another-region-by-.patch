@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:40:13 +0800
+Subject: [PATCH] Let players spectate an entity in another region by command
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+指令找到旁觀對象之後，目前區域是對方所在的區域。開始旁觀的事件結束時，旁觀者會被誤判成已經被事件傳走，旁觀隨即取消，指令卻回報成功。現在先換到旁觀者所在的區域再處理。
+
+plugins.allow-unsupported 設為 false 時不提供這個指令。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index fc1d2dcea4566ff525f34978485de4b160455739..7be0e6413222e80174e54efc724602f2c1345f92 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -3416,6 +3416,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             return;
+         }
+         // Folia end - region threading
++        lightcone.command.CommandTasks.sync(this); // LightCone - 指令剛查過旁觀對象，目前區域可能是對方的；不換回來會被當成事件把玩家傳走
+         Entity oldCamera = this.getCamera();
+         this.camera = newCamera == null ? this : newCamera;
+         if (oldCamera != this.camera) {

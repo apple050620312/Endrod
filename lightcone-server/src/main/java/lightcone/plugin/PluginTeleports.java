@@ -1,0 +1,384 @@
+package lightcone.plugin;
+
+import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
+import ca.spottedleaf.moonrise.common.util.TickThread;
+import io.papermc.paper.entity.TeleportFlag;
+import java.util.Set;
+import lightcone.event.TravelEvents;
+import lightcone.region.RiderRegions;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Relative;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import org.bukkit.Location;
+import org.bukkit.craftbukkit.CraftWorld;
+import org.bukkit.craftbukkit.event.CraftEventFactory;
+import org.bukkit.entity.Player;
+import org.bukkit.event.entity.EntityTeleportEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+
+/** 排隊的外掛使用的同步傳送：返回時對象已經在目的地。事件與載入區塊的行為和單一主執行緒的伺服器相同。 */
+public final class PluginTeleports {
+
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
+
+    private PluginTeleports() {}
+
+    /** 對外掛來說已經完成的傳送。位置以這裡為準，實體真正移動要等目前的區塊操作做完。 */
+    public record Deferred(ServerLevel world, Vec3 pos, float yaw, float pitch, PlayerTeleportEvent.TeleportCause cause, long flags) {
+        public Location location() {
+            return new Location(this.world.getWorld(), this.pos.x, this.pos.y, this.pos.z, this.yaw, this.pitch);
+        }
+    }
+
+    /** 外掛讀取位置之前呼叫。 */
+    public static Deferred deferred(final Entity entity) {
+        final Deferred deferred = entity.lightcone$deferred;
+        return deferred != null && PluginContext.inPluginCode() ? deferred : null;
+    }
+
+    /** 正在更新實體登記，不能載入目的地。下一個 tick 只執行最後一次。 */
+    private static boolean defer(
+        final Entity entity, final ServerLevel world, final Vec3 pos, final Float yaw, final Float pitch, final Vec3 velocity,
+        final PlayerTeleportEvent.TeleportCause cause, final long flags
+    ) {
+        if (!ServerLevel.isInSpawnableBounds(BlockPos.containing(pos))) {
+            return false;
+        }
+        if (!entity.getBukkitEntity().taskScheduler.schedule((final Entity current) -> {
+            final Deferred last = current.lightcone$deferred;
+            // 不論接下來有沒有傳送成功，外掛都要讀到真正的位置
+            current.lightcone$deferred = null;
+            if (last != null) {
+                current.teleportAsync(last.world, last.pos, last.yaw, last.pitch, null, last.cause, last.flags, null);
+            }
+        }, null, 1L)) {
+            return false;
+        }
+        if (velocity != null) {
+            entity.setDeltaMovement(velocity); // 外掛之後設定的速度要能蓋過它
+        }
+        entity.lightcone$deferred = new Deferred(world, pos, yaw == null ? entity.getYRot() : yaw, pitch == null ? entity.getXRot() : pitch, cause,
+            flags & ~Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_NO_EVENT);
+        return true;
+    }
+
+    /** 延後的傳送對外掛來說已經完成，所以要用目的地判斷在哪個世界。 */
+    private static Level levelOf(final Entity entity) {
+        final Deferred deferred = entity.lightcone$deferred;
+        return deferred == null ? entity.level() : deferred.world;
+    }
+
+    /** 整組已經離開世界，正在等目的地載入。沒有排隊的外掛時不記錄。 */
+    public static void traveling(final Entity.EntityTreeNode tree, final ServerLevel world, final Vec3 pos, final AABB box, final Runnable placement) {
+        if (PluginTiers.isActive()) {
+            final Runnable arrive = () -> {
+                load(world, box);
+                if (RegionAccess.claim(world, CoordinateUtils.getChunkX(pos), CoordinateUtils.getChunkZ(pos)) && canEnter(world, pos)) {
+                    place(world, pos, tree, placement);
+                }
+            };
+            for (final Entity.EntityTreeNode node : tree.getFullTree()) {
+                node.root.lightcone$arrive = arrive;
+            }
+        }
+    }
+
+    public static void arrived(final java.util.List<Entity.EntityTreeNode> entities) {
+        for (final Entity.EntityTreeNode node : entities) {
+            node.root.lightcone$arrive = null;
+        }
+    }
+
+    /**
+     * 對象還在前一次傳送的途中時先放到目的地。單一主執行緒的伺服器上沒有途中的狀態，前一次傳送早就完成了。
+     *
+     * @return 對象現在的實體；換世界時會換成新的物件
+     */
+    public static Entity arrive(final Entity entity) {
+        final org.bukkit.craftbukkit.entity.CraftEntity bukkit = entity.getBukkitEntity();
+        for (int i = 0; i < 4; ++i) {
+            final Runnable arrive = bukkit.getHandleRaw().lightcone$arrive;
+            if (arrive == null || !PluginContext.inPluginCode()) {
+                break;
+            }
+            arrive.run();
+        }
+        return bukkit.getHandle();
+    }
+
+    /**
+     * 乘坐事件都通過之後呼叫。處理函式可能已經把其中一方傳走、換到別的世界或移除，而且換區域時會換成新的物件，
+     * 所以要重新取得兩者再確認一次。
+     */
+    public static boolean mount(final Entity passenger, final Entity vehicle, final boolean sendEventAndTriggers) {
+        final org.bukkit.craftbukkit.entity.CraftEntity passengerHandle = passenger.getBukkitEntity();
+        final org.bukkit.craftbukkit.entity.CraftEntity vehicleHandle = vehicle.getBukkitEntity();
+        Entity rider = passengerHandle.getHandleRaw();
+        if (rider.isPassenger()) {
+            if (!TickThread.isTickThreadFor(rider) && !RegionAccess.claim(rider)) {
+                return false;
+            }
+            rider.stopRiding(); // 也會觸發事件
+            rider = passengerHandle.getHandleRaw();
+        }
+        Entity ride = vehicleHandle.getHandleRaw();
+        if (rider.isRemoved() || ride.isRemoved() || rider.level() != ride.level() || levelOf(rider) != levelOf(ride) || rider.isPassenger()) {
+            return false;
+        }
+        if (!RiderRegions.canRide(rider, ride)) {
+            // 只有排隊的外掛能存取別的區域
+            if (!RegionAccess.claim(rider)) {
+                return false;
+            }
+            // 核心或原生外掛發動的乘坐也會走到這裡。途中要維持在乘客的區域，不可以因為檢查載具而換回原本的區域
+            final PluginContext context = PluginContext.current();
+            ++context.depth;
+            try {
+                rider = fetch(passengerHandle.getHandleRaw(), vehicleHandle.getHandleRaw());
+            } finally {
+                --context.depth;
+            }
+            ride = vehicleHandle.getHandleRaw();
+            if (rider == null || rider.isRemoved() || ride.isRemoved() || rider.isPassenger() || !RiderRegions.canRide(rider, ride)) {
+                return false;
+            }
+        }
+        RegionAccess.follow(rider); // 排隊的外掛可能把雙方一起傳到同一個別的區域
+        if (rider.lightcone$leftRegion() || ride.lightcone$leftRegion()) {
+            return false; // 原生外掛的處理函式把玩家傳走了。途中的玩家不在世界裡，上面的檢查分辨不出來
+        }
+        rider.lightcone$deferred = null; // 先傳送再乘坐，最後要在載具上
+        return rider.lightcone$mount(ride, sendEventAndTriggers);
+    }
+
+    /**
+     * 把乘客帶到載具旁邊。不觸發傳送事件，單一主執行緒的伺服器上也沒有這個事件。
+     *
+     * @return 乘客現在的實體；現在不能移動時是 {@code null}
+     */
+    private static Entity fetch(final Entity passenger, final Entity vehicle) {
+        if (!passenger.lightcone$canLeaveChunk(true)) {
+            return null;
+        }
+        final org.bukkit.craftbukkit.entity.CraftEntity bukkit = passenger.getBukkitEntity();
+        RegionAccess.claim(vehicle);
+        TickThread.ensureTickThread(passenger, "Cannot ride entity async");
+        // 取得兩邊的區域時可能等待過
+        if (passenger.isRemoved() || vehicle.isRemoved() || passenger.isPassenger() || passenger.level() != vehicle.level()
+            || !canEnter((ServerLevel)vehicle.level(), vehicle.position())) {
+            return null;
+        }
+        final boolean moved = passenger.teleportAsync((ServerLevel)vehicle.level(), vehicle.position(), null, null, null, PlayerTeleportEvent.TeleportCause.UNKNOWN,
+            Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_NO_EVENT, null);
+        RegionAccess.claim(vehicle);
+        return moved ? bukkit.getHandleRaw() : null;
+    }
+
+    /**
+     * 加入世界之前，把還沒加入的乘客移到載具上。只設定載具的位置時，乘客會加入在別的區域，之後載具更新或卸載時就會碰到不屬於自己的實體。
+     *
+     * <p>在同一個區段的不必移動：區域分開時區段是最小單位，兩者一定由同一個區域處理。乘客照單一主執行緒的伺服器在自己的
+     * 位置觸發生成事件，載具下次更新時再帶過去。
+     */
+    public static void gather(final Entity vehicle) {
+        if (PluginContext.inPluginCode()) {
+            for (final Entity passenger : vehicle.getPassengers()) {
+                if (!passenger.valid) {
+                    if (!sameSection(vehicle, passenger)) {
+                        passenger.setLevel(vehicle.level());
+                        vehicle.positionRider(passenger);
+                    }
+                    gather(passenger);
+                }
+            }
+        }
+    }
+
+    private static boolean sameSection(final Entity first, final Entity second) {
+        if (first.level() != second.level()) {
+            return false;
+        }
+        final int shift = ((ServerLevel)first.level()).regioniser.sectionChunkShift;
+        return CoordinateUtils.getChunkX(first.position()) >> shift == CoordinateUtils.getChunkX(second.position()) >> shift
+            && CoordinateUtils.getChunkZ(first.position()) >> shift == CoordinateUtils.getChunkZ(second.position()) >> shift;
+    }
+
+    /** 外掛要求的非同步傳送：先載入目的地，對象這段期間留在原地，載入後才觸發事件並傳送。 */
+    public static void whenLoaded(final Entity entity, final Location to, final Runnable next) {
+        final ServerLevel world = ((CraftWorld)to.getWorld()).getHandle();
+        world.loadChunksForMoveAsync(entity.getBoundingBoxAt(to.getX(), to.getY(), to.getZ()), ca.spottedleaf.concurrentutil.util.Priority.HIGHER, chunks -> next.run());
+    }
+
+    /**
+     * 目的地的區塊是否可以加入實體。這條執行緒，或做到一半停下來的另一條，可能正在更新它的實體登記；這時硬放進去會被
+     * 拒絕，玩家變成不在任何區塊裡，下次移動時整個伺服器會停止。必須先取得那個區域。
+     */
+    public static boolean canEnter(final ServerLevel world, final Vec3 pos) {
+        final ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices slices =
+            world.moonrise$getEntityLookup().getChunk(CoordinateUtils.getChunkX(pos), CoordinateUtils.getChunkZ(pos));
+        return slices == null || !slices.isPreventingStatusUpdates();
+    }
+
+    private static void load(final ServerLevel world, final AABB box) {
+        for (int z = Mth.floor(box.minZ) >> 4; z <= Mth.floor(box.maxZ) >> 4; ++z) {
+            for (int x = Mth.floor(box.minX) >> 4; x <= Mth.floor(box.maxX) >> 4; ++x) {
+                world.getChunk(x, z);
+            }
+        }
+    }
+
+    private static boolean isLoaded(final ServerLevel world, final AABB box) {
+        for (int z = Mth.floor(box.minZ) >> 4; z <= Mth.floor(box.maxZ) >> 4; ++z) {
+            for (int x = Mth.floor(box.minX) >> 4; x <= Mth.floor(box.maxX) >> 4; ++x) {
+                if (world.getChunkIfLoaded(x, z) == null) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    public static boolean teleport(final Entity entity, final Location to, final PlayerTeleportEvent.TeleportCause cause, final Set<Relative> relatives) {
+        if (!entity.isAlive() || !entity.valid) {
+            return false;
+        }
+        final Location target;
+        if (entity instanceof final ServerPlayer player) {
+            if (player.isSleeping()) {
+                player.stopSleepInBed(true, false);
+            }
+            final Player bukkit = player.getBukkitEntity();
+            final PlayerTeleportEvent event = new PlayerTeleportEvent(bukkit, bukkit.getLocation(), to.clone(), cause, apiFlags(relatives));
+            if (!event.callEvent() || event.getTo() == null) {
+                return false;
+            }
+            target = event.getTo();
+        } else {
+            final EntityTeleportEvent event = CraftEventFactory.callEntityTeleportEvent(entity, to.clone());
+            if (event.isCancelled() || event.getTo() == null) {
+                return false;
+            }
+            target = event.getTo();
+        }
+        TickThread.ensureTickThread(entity, "Cannot teleport entity");
+        if (entity.isPassenger()) {
+            entity.stopRiding();
+        }
+        if (((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$isUpdatingSectionStatus()) {
+            return true; // 實體自己正在加入或移出區塊。Paper 這時也留在原處並回傳 true
+        }
+        final ServerLevel world = ((CraftWorld)target.getWorld()).getHandle();
+        final Vec3 pos = new Vec3(target.getX(), target.getY(), target.getZ());
+        final AABB box = entity.getBoundingBoxAt(pos.x, pos.y, pos.z);
+        // 正在更新實體登記時不能載入區塊
+        final boolean blocked = world.moonrise$getChunkTaskScheduler().chunkHolderManager.lightcone$ticketUpdatesBlocked() && !isLoaded(world, box);
+        if (!blocked) {
+            load(world, box);
+        }
+        // 移出世界之後不可以再等待，否則這段期間執行的其他外掛會看到不在任何世界裡的對象
+        if (!RegionAccess.claim(world, CoordinateUtils.getChunkX(pos), CoordinateUtils.getChunkZ(pos))) {
+            return false;
+        }
+        // 載入區塊時可能換了目前區域，也可能觸發其他外掛
+        TickThread.ensureTickThread(entity, "Cannot teleport entity");
+        if (!entity.isAlive() || !entity.valid) {
+            return false;
+        }
+        if (entity instanceof ServerPlayer && entity.level() != world && entity.isVehicle()) {
+            // 玩家換世界時，乘客會留在原本的世界
+            entity.ejectPassengers();
+            TickThread.ensureTickThread(entity, "Cannot teleport entity");
+            if (!entity.isAlive() || !entity.valid) {
+                return false;
+            }
+        }
+        final Vec3 movement = entity.getDeltaMovement();
+        final Vec3 velocity = new Vec3(
+            relatives.contains(Relative.DELTA_X) ? movement.x : 0.0,
+            relatives.contains(Relative.DELTA_Y) ? movement.y : 0.0,
+            relatives.contains(Relative.DELTA_Z) ? movement.z : 0.0
+        );
+        final long flags = Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | TravelEvents.keepVelocity(relatives);
+        if (blocked || !entity.lightcone$canLeaveChunk(true) || !canEnter(world, pos)) {
+            return defer(entity, world, pos, target.getYaw(), target.getPitch(), velocity, cause, flags);
+        }
+        return entity.teleportAsync(world, pos, target.getYaw(), target.getPitch(), velocity, cause, flags | Entity.TELEPORT_FLAG_SYNC, null);
+    }
+
+    /**
+     * 把已經移出原本區域的對象放到目的地。目的地的區塊必須已經載入。
+     *
+     * <p>丟出例外時，對象也一定完整屬於某個區域。只放到一半的話，玩家的連線與實體會分屬兩個區域，兩邊都會停止運作。
+     */
+    public static void place(final ServerLevel world, final Vec3 pos, final Entity.EntityTreeNode tree, final Runnable placement) {
+        final int chunkX = CoordinateUtils.getChunkX(pos);
+        final int chunkZ = CoordinateUtils.getChunkZ(pos);
+        final boolean[] started = {false};
+        try {
+            RegionAccess.visit(world, chunkX, chunkZ, () -> {
+                started[0] = true;
+                try {
+                    placement.run();
+                } catch (final Throwable thrown) {
+                    settle(world, pos, tree);
+                    throw thrown;
+                }
+                return null;
+            });
+        } catch (final RuntimeException thrown) {
+            if (started[0]) {
+                throw thrown;
+            }
+            // 對象已經不在任何區域，不能放棄。改成由目的地的區域放下，和非同步傳送一樣
+            LOGGER.warn("現在不能取得傳送的目的地，改由那個區域放下：{}", tree.root, thrown);
+            traveling(tree, world, pos, tree.root.getBoundingBox(), placement);
+            io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(world, chunkX, chunkZ, placement);
+        }
+    }
+
+    /**
+     * 放下的途中丟出例外，不知道做到哪一步。全部清掉之後重新加入目的地；客戶端可能少收到封包，所以玩家要重新連線，
+     * 位置與物品都照常儲存。
+     */
+    private static void settle(final ServerLevel world, final Vec3 pos, final Entity.EntityTreeNode tree) {
+        for (final Entity.EntityTreeNode node : tree.getFullTree()) {
+            final Entity entity = node.root;
+            final ServerPlayer player = entity instanceof final ServerPlayer found ? found : null;
+            if (entity.isRemoved() ? player == null || entity.getRemovalReason() != Entity.RemovalReason.CHANGED_DIMENSION
+                : player == null && !entity.hasNullCallback()) {
+                continue; // 已經放好，或途中被外掛移除
+            }
+            try {
+                world.moonrise$getEntityLookup().abandonForPlacement(entity, pos);
+                entity.unsetRemoved();
+                world.addDuringTeleport(entity);
+                if (player != null) {
+                    world.getCurrentWorldData().addConnection(player);
+                }
+            } catch (final Throwable again) {
+                LOGGER.error("傳送失敗之後也不能重新加入世界：{}", entity, again);
+            }
+            if (player != null) {
+                LOGGER.error("{} 傳送到 {} 時失敗，已中斷連線", player.getPlainTextName(), pos);
+                player.connection.connection.disconnect(net.minecraft.network.chat.Component.literal("Teleport failed, please reconnect"));
+            }
+        }
+    }
+
+    private static Set<TeleportFlag.Relative> apiFlags(final Set<Relative> relatives) {
+        final Set<TeleportFlag.Relative> flags = new java.util.HashSet<>();
+        for (final Relative relative : relatives) {
+            final TeleportFlag.Relative flag = org.bukkit.craftbukkit.entity.CraftEntity.deltaRelativeToAPI(relative);
+            if (flag != null) {
+                flags.add(flag);
+            }
+        }
+        return flags;
+    }
+}
