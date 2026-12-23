@@ -35,7 +35,7 @@ The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.e
 
 ## Current limits
 
-- We compared 502 public plugins with Paper 26.3 line by line, using basic actions such as logging in, running commands, placing blocks, moving items and fighting. This round did not cover breaking blocks. Paper could enable 458 of them in our test environment: 402 gave the same results as Paper, 49 differed and 7 could not be enabled. We are still checking the differences, and some are only a matter of timing. Most features of these plugins have not been tested.
+- We compared 502 public plugins with Paper 26.3 line by line, using one set of basic actions: logging in, running commands, breaking and placing blocks, using chests and hoppers, fighting, teleporting, entering the Nether, and dying and respawning. Paper could enable 479 of them in our test environment: 431 gave the same results as Paper, 45 differed and 3 could not be enabled. We looked at each of the differences: 36 have causes unrelated to compatibility, such as random results or messages arriving earlier or later, 4 plugins kick test players that have not logged in or lack a client mod, so they were not really tested, and 5 have confirmed problems. Most features of these plugins have not been tested.
 - The busier the queued plugins are, the longer the other regions wait and the less several cores help. See [design, section 8.6](docs/design.md#86-cost).
 - Functional tests run on Linux, but there have been no runs lasting several days, and there are no official performance numbers yet.
 - For the other differences from Paper, see [design, section 11](docs/design.md#11-differences-from-paper).
