@@ -135,6 +135,14 @@ class CompareTest(unittest.TestCase):
                     run.load_expected(path)
 
 
+class ExpectedTest(unittest.TestCase):
+    def test_expected_matches_scenario_sources(self):
+        """情境原始碼改過而標準答案沒有更新時，每次比對都會變成版本不同。"""
+        for path in sorted(run.EXPECTED.parent.glob("*.json")):
+            with self.subTest(path.name):
+                self.assertEqual(run.suite_hash(), json.loads(path.read_text(encoding="utf-8"))["suite"])
+
+
 class DocsTest(unittest.TestCase):
     def test_every_scenario_has_english_description(self):
         english = json.loads(run.ENGLISH.read_text(encoding="utf-8"))
