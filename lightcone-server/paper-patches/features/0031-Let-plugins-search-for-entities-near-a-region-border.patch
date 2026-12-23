@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 07:36:08 +0800
+Subject: [PATCH] Let plugins search for entities near a region border
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛查詢附近的實體，範圍碰到別的區域時，結果不包含那裡的實體，並記錄是哪個外掛。查詢中心在別的區域時仍然拒絕，排隊的外掛仍先取得範圍內所有的區域。
+
+這裡的區域比 Folia 小。在 Folia 上不會跨區的查詢，在這裡可能碰到別的區域，或碰到還沒有區域的位置，原本因此丟出例外。
+
+plugins.partial-searches 設為 false 時，和 Folia 一樣拒絕跨區的查詢。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 83a80fde0ff7e13ff626e643306ae3c5bbac161a..92d43af14df6988ad245b4a1e1519274e3b7d2d2 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -1065,7 +1065,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         Preconditions.checkArgument(boundingBox != null, "BoundingBox cannot be null");
+ 
+         AABB bb = new AABB(boundingBox.getMinX(), boundingBox.getMinY(), boundingBox.getMinZ(), boundingBox.getMaxX(), boundingBox.getMaxY(), boundingBox.getMaxZ());
+-        ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.getHandle(), bb, "Cannot getEntities asynchronously"); // LightCone - 核心查詢會裁切範圍，API 仍要明確拒絕
++        lightcone.region.OwnedQueries.ensureSearchable(this.getHandle(), bb, "Cannot getEntities asynchronously"); // LightCone - 核心查詢會裁切範圍，查的是別的區域時 API 仍要明確拒絕
+         List<net.minecraft.world.entity.Entity> entityList = this.getHandle().getEntities((net.minecraft.world.entity.Entity) null, bb, Predicates.alwaysTrue());
+         List<Entity> bukkitEntityList = new ArrayList<org.bukkit.entity.Entity>(entityList.size());
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 367391eede841e1c6bad9a23ae63ca8a8b1942ce..84733e390b71df150d18a19991957b17921c3538 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -434,7 +434,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         Preconditions.checkState(!this.entity.generation, "Cannot get nearby entities during world generation");
+         org.spigotmc.AsyncCatcher.catchOp("getNearbyEntities"); // Spigot
+ 
+-        ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.getHandle().level(), this.entity.getBoundingBox().inflate(x, y, z), "Cannot getEntities asynchronously"); // LightCone - 核心查詢會裁切範圍，API 仍要明確拒絕
++        lightcone.region.OwnedQueries.ensureSearchable((net.minecraft.server.level.ServerLevel)this.getHandle().level(), this.entity.getBoundingBox().inflate(x, y, z), "Cannot getEntities asynchronously"); // LightCone - 核心查詢會裁切範圍，查的是別的區域時 API 仍要明確拒絕
+         List<Entity> entities = this.getHandle().level().getEntities(this.entity, this.entity.getBoundingBox().inflate(x, y, z), Predicates.alwaysTrue());
+         List<org.bukkit.entity.Entity> result = new java.util.ArrayList<>(entities.size());
+ 

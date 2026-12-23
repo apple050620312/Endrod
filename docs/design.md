@@ -105,12 +105,19 @@ Because of R5, the background task only ever touches holders without world state
 
 The buffer has to satisfy two things at once:
 
-- A region owns everything within 8 chunks of each chunk that it ticks. Block updates (25 blocks), collisions (4 chunks), raids (8 chunks) and other mechanics depend on this distance.
+- A region owns everything within 2 chunks of each chunk that it ticks. Block updates reach up to 25 blocks and depend on this distance.
 - The ticking chunks of any two regions are at least 6 chunks apart. In simulations, ordinary mechanics with a sensing range of 48 blocks did not cross the border at this distance.
 
 The gap is based on the furthest that anything can have an effect within one tick, not on the current speed of objects: an object at rest can also be pushed within the same tick. Two regions whose areas of influence do not overlap can run at the same time, and their tick counts do not have to be synchronised. Mechanics without a distance limit cannot be covered by a gap. They are always handled at the border (section 5).
 
-The fully loaded area is usually already larger than the ticking area, so the extra buffer outside it is smaller than Folia's 8 chunks. The buffer is calculated from the view distance and the simulation distance, and can also be set in the configuration. The first version uses a conservative value. The table below shows what happens when it shrinks. A setting that works out to less than 5 chunks is raised automatically: collision checks treat other regions within 4 chunks as walls, and movement looks 1 chunk further.
+Mechanics that need a larger area are handled separately:
+
+- Collision checks only treat chunks that really belong to another region as walls. Folia treats a position as a wall if anything within 4 chunks is not its own, even when there is no other region nearby.
+- Raids, and teleports within one region, ask for an owned area no larger than the buffer. Teleports by commands, plugins, pets and ender pearls all use the same area, and complete immediately in the same cases as with a buffer of 8 chunks.
+- When the dragon dies in another region, the 8 chunks around the altar are loaded first. The gateway is only created once the region owns all of them.
+- When a plugin marked as supporting Folia searches for nearby entities, the search goes ahead even if the area reaches another region. Entities there are left out, and the log names the plugin. A plugin that spawns something only when it finds nothing nearby may therefore spawn more than it should. A search centered in another region is still refused. With the default settings, the loaded chunks of two regions are normally at least 96 blocks apart, so shorter searches are not affected; the gap can be smaller for a moment while both sides are loading chunks. Folia's regions are larger, so such a search rarely crosses a border there; when it does, Folia throws an exception. With `plugins.partial-searches` turned off, it is handled the way Folia does.
+
+The fully loaded area is usually already larger than the ticking area, so the extra buffer outside it is smaller than Folia's 8 chunks. The buffer is set with `regions.buffer-sections`. The default is 1 section, which is 2 chunks, and a setting that works out to less than 2 chunks is raised automatically. With `regions.precise-borders` turned off, collisions, teleports within one region, the dragon and entity searches by plugins are handled the way Folia does, and the buffer is at least 5 chunks.
 
 With view distance V, section side s, creation radius c and merge radius m (both in sections), the shortest distance at which two players standing still belong to two regions is about `2(V+2) + 1 + (2c+m)·s` chunks. At view distance 7:
 
@@ -120,7 +127,9 @@ With view distance V, section side s, creation radius c and merge radius m (both
 | Fully loaded chunks only, s=2, c=4, m=1 | 36–37 chunks |
 | Fully loaded chunks only, s=2, c=1, m=1 | 24–25 chunks |
 
-The second row is the current default. On a server we measured 36–37 chunks, and 91–98 with this feature turned off. We measured the third row on a server as well: regions merge within 24–25 chunks and separate again at 27–28 chunks. Mechanics, raids, item conservation, and arrows and ender pearls crossing the border all gave the same results as the current default. The cost is more frequent merging and splitting: in the same scenarios there were about 50% to 60% more merges and almost twice as many splits, and the slowest merge went from 25 ms to 43 ms. The default therefore stays as it is until we have measured how real players are spread out.
+The third row is the default. On a server, regions merge within 24–25 chunks and separate again at 27–28 chunks. The second row is the previous default, measured at 36–37 chunks; with this feature turned off it is 91–98. Mechanics, raids, item conservation, and arrows and ender pearls crossing the border gave the same results with both buffers.
+
+A smaller buffer means more frequent merging and splitting, but each region has less to do and the server is faster overall: with 13 players moving around, the average TPS per player was 19.55–19.96 on three hosts, compared with 16.53–19.88 for the previous default.
 
 Because of grid alignment, the distance at which regions are guaranteed not to merge is `s−1` larger. Shrinking s further to 1 would only save 1–2 chunks but need 3.6 times as many sections, which is not worth it.
 
@@ -129,7 +138,8 @@ The fully loaded areas of two regions never overlap. All chunks and entities a p
 ### 4.6 Merging and splitting
 
 - Split checks keep Folia's timing: when a region finishes running. The threshold is different: the check runs as soon as there is any empty section. Folia waits until a sixth of the sections are empty, so the larger a region is, the later it splits. In simulations, a region with 50 players only separated at 121 chunks. With this change it separates at 26.
-- Unloading late avoids repeated merging and splitting: after a chunk leaves a player's range, it is only unloaded once the player has moved 2 chunks further. At view distance 7, regions merge at about 25 chunks and separate at about 30.
+- Unloading late avoids repeated merging and splitting: after a chunk leaves a player's range, it is only unloaded once the player has moved 2 chunks further. At view distance 7, regions merge at about 25 chunks and separate at about 28.
+- Splitting only looks at the merge radius: two sides separate once they are too far apart to merge again. Folia uses the larger of the merge radius and the buffer, so a larger buffer delays the split. With `regions.early-split` turned off, regions split the way Folia does.
 - Players, entities or scheduled tasks that have nowhere to go during a split are logged and moved to any one of the new regions. They must not stop the whole server. Entities go first to the region that owns the chunk they are registered in, and that region pulls their coordinates back into the registered chunk. The region that receives a scheduled task sends it back to its original position, where it runs.
 - Entities riding each other are always in the same region, so that other code can directly read and write the vehicle and the passengers of its own entities. Only three moments can separate them, and each is handled on the spot. Entities in different regions cannot start riding each other. If the vehicle or a passenger is already in another region, the entity cannot be added to the world, and the region of the other one ends the ride. Entities that a split would place in different regions stop riding first: the passenger stays where it is, and no dismount event is fired. The last case only happens in the tick in which a plugin makes a distant entity ride and its position has not been updated yet.
 - During a merge, both sides may have scheduled tasks for the same section. They have to be merged deadline by deadline and must not simply overwrite each other.
@@ -298,6 +308,8 @@ Data that only changes while the token is held can be read directly, for example
 
 Every time the holder of exclusive access passes an ownership check, the "current region" switches to the region that owns the position. All APIs that already check ownership are therefore supported automatically. APIs that use the data of the current region without checking have to be tracked separately. If the target is not loaded, the holder of exclusive access loads it and runs the chunk tasks of that region.
 
+When a plugin searches for entities in an area, only regions with loaded chunks in that area are requested. Positions without a region cannot contain entities and are ignored. If no other region is involved, exclusive access is not needed at all.
+
 When the plugin code ends, the "current region" switches back to the original region immediately, but exclusive access is kept until this unit of work ends. All regions can still be accessed during that time. The handler may already have teleported the entity that is being processed to another region or even another world, and the remaining steps in the core still use it.
 
 Region data is separate for each world. So when the core gets the region data of another world through an entity, it uses the region of that world that this unit of work acquired most recently and still holds. Functions that change the structure of the world have to check the coordinates and switch the current region first, so that they do not write into the wrong region. If no region of that world was ever acquired, only data that belongs to no region, such as the world time, can be read.
@@ -335,10 +347,13 @@ Exclusive access costs more: all other regions stop. The price is the time until
 
 ## 9. Memory
 
-1. Find player objects that are not released after logout, and provide a diagnostic command.
-2. Store the 5-minute and 15-minute TPS of each region as a summary with a fixed number of slots. For this, Folia keeps a record of every tick for 15 minutes, about 1.5 MB per region. This becomes the main burden as the number of regions grows.
-3. Remove large-range entries that nothing reads from the index of nearby players.
-4. Create the progress of advancements without display information only when it is needed. Those with display information stay as they are.
+1. All players share one set of triggers for advancements and recipes, and each player only records which ones are still waiting. Progress without display information is created when something reads or grants it. Progress with display information stays as it is. The order of saving and granting does not change.
+2. Sections with only a few kinds of blocks do not create the lookup tables they never use, and storage without content is shared. The list of blocks with random updates is created when the first one is added.
+3. Three ranges in the index of nearby players are not read by anything, so they are no longer registered.
+4. Player objects that are not released after logout are recorded with weak references. `/lightcone offline` lists them, which helps to find plugins that do not let go of players.
+5. The 5-minute and 15-minute TPS of each region is stored as a summary with a fixed number of slots. For this, Folia keeps a record of every tick for 15 minutes, about 1.5 MB per region. This becomes the main burden as the number of regions grows.
+
+The first four can be turned off separately under `memory`, and then work the way Folia does. With 200 players online, the memory still in use after a full garbage collection dropped from 498 MB to 313 MB, and the advancement data of each player from about 870 KB to about 51 KB.
 
 The effect of each item has to be confirmed with a heap dump. An item without a clear difference is not adopted.
 

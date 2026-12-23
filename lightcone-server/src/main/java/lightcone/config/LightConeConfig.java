@@ -29,8 +29,11 @@ public final class LightConeConfig {
      * @param bufferSections 完整載入的範圍外，保留幾個 section 當緩衝
      * @param mergeRadius 兩個區域的 section 相距多少以內要合併
      * @param releaseDelayTicks 區塊離開範圍後，等多久才卸下並移出切區
+     * @param preciseBorders 區域邊界只看實際的歸屬，緩衝才能小於 5 個區塊
+     * @param earlySplit 分割只看合併半徑
      */
-    public record Regions(boolean compact, int sectionExponent, int bufferSections, int mergeRadius, int releaseDelayTicks) {}
+    public record Regions(boolean compact, int sectionExponent, int bufferSections, int mergeRadius, int releaseDelayTicks,
+                          boolean preciseBorders, boolean earlySplit) {}
 
     /**
      * 外掛相容層。
@@ -39,8 +42,9 @@ public final class LightConeConfig {
      * @param nativePlugins 不論有沒有標示，都當成支援區域執行緒
      * @param queuedPlugins 不論有沒有標示，都以排隊方式執行
      * @param slowWarningMillis 單次占用超過多久就記錄警告
+     * @param partialSearches 標示支援的外掛查詢實體時，範圍碰到別的區域也照常查詢，結果不包含那裡的實體
      */
-    public record Plugins(boolean allowUnsupported, Set<String> nativePlugins, Set<String> queuedPlugins, int slowWarningMillis) {}
+    public record Plugins(boolean allowUnsupported, Set<String> nativePlugins, Set<String> queuedPlugins, int slowWarningMillis, boolean partialSearches) {}
 
     /**
      * 單一區域內的平行計算。
@@ -68,6 +72,17 @@ public final class LightConeConfig {
      */
     public record Worlds(boolean runtimeChanges) {}
 
+    /**
+     * 省記憶體。遊戲行為與存檔內容不受影響。
+     *
+     * @param sharedAdvancements 進度的觸發條件由所有玩家共用，沒有顯示資訊的進度需要時才建立
+     * @param compactSections 只有少數幾種方塊的 section 不建立用不到的對照表
+     * @param lazyRandomTickIndex 第一次有隨機更新的方塊時才建立索引
+     * @param skipUnreadRanges 不登記沒有讀取者的玩家範圍
+     * @param trackOfflinePlayers 記錄離線後仍留在記憶體裡的玩家
+     */
+    public record Memory(boolean sharedAdvancements, boolean compactSections, boolean lazyRandomTickIndex, boolean skipUnreadRanges, boolean trackOfflinePlayers) {}
+
     private static volatile LightConeConfig instance = new LightConeConfig(new YamlConfiguration());
 
     public final Regions regions;
@@ -75,20 +90,24 @@ public final class LightConeConfig {
     public final Parallel parallel;
     public final Handoff handoff;
     public final Worlds worlds;
+    public final Memory memory;
 
     private LightConeConfig(final YamlConfiguration yaml) {
         this.regions = new Regions(
             bool(yaml, "regions.compact", true, "只有完整載入的區塊才影響區域大小。關閉時與 Folia 相同。"),
             integer(yaml, "regions.section-exponent", 1, 0, 8, "section 邊長是 2 的幾次方個區塊。"),
-            integer(yaml, "regions.buffer-sections", 4, 1, 16, "完整載入的範圍外，保留幾個 section 當緩衝。越小越容易分開，太小會影響跨區的遊戲機制。換算後不到 5 個區塊時會自動提高，否則實體會在區域邊界撞上不存在的牆。"),
+            integer(yaml, "regions.buffer-sections", 1, 1, 16, "完整載入的範圍外，保留幾個 section 當緩衝。越小越容易分開。換算後不到 2 個區塊時會自動提高；precise-borders 關閉時是 5 個區塊。"),
             integer(yaml, "regions.merge-radius", 1, 1, 16, "兩個區域的 section 相距多少以內要合併。"),
-            integer(yaml, "regions.release-delay-ticks", 60, 0, 12_000, "區塊離開範圍後，等幾個 tick 才卸下。太短會反覆分合。")
+            integer(yaml, "regions.release-delay-ticks", 60, 0, 12_000, "區塊離開範圍後，等幾個 tick 才卸下。太短會反覆分合。"),
+            bool(yaml, "regions.precise-borders", true, "區域邊界只看區塊實際屬於誰，旁邊沒有區域的位置不會變成隱形牆，已載入的範圍內傳送都當場完成。關閉時照 Folia 的方式多留幾個區塊。"),
+            bool(yaml, "regions.early-split", true, "兩邊遠到不會再合併時就分開。關閉時和 Folia 一樣，要多離開一段緩衝的距離才分開。")
         );
         this.plugins = new Plugins(
             bool(yaml, "plugins.allow-unsupported", true, "允許載入沒有標示支援區域執行緒的外掛。這些外掛會排隊執行，同一時間只有一個在跑。"),
             names(yaml, "plugins.native", "確定支援區域執行緒的外掛名稱，不排隊。填錯會造成資料錯誤。"),
             names(yaml, "plugins.queued", "強制排隊的外掛名稱。標示支援卻出問題時使用。"),
-            integer(yaml, "plugins.slow-warning-millis", 50, 0, 60_000, "外掛單次執行超過幾毫秒就記錄警告。0 代表不記錄。")
+            integer(yaml, "plugins.slow-warning-millis", 50, 0, 60_000, "外掛單次執行超過幾毫秒就記錄警告。0 代表不記錄。"),
+            bool(yaml, "plugins.partial-searches", true, "標示支援的外掛查詢附近的實體時，範圍碰到別的區域也照常查詢，只是結果不包含那裡的實體，並留下記錄；用「附近沒有」決定要不要生成的外掛可能因此多生成。關閉時和 Folia 一樣丟出例外。")
         );
         this.parallel = new Parallel(
             bool(yaml, "parallel.enabled", true, "把單一區域內的唯讀計算分給閒置的執行緒。"),
@@ -103,6 +122,13 @@ public final class LightConeConfig {
         );
         this.worlds = new Worlds(
             bool(yaml, "worlds.runtime-changes", true, "外掛可以在伺服器執行中建立與卸載世界。期間所有區域會停住。關閉時與 Folia 相同，外掛會收到 UnsupportedOperationException。")
+        );
+        this.memory = new Memory(
+            bool(yaml, "memory.shared-advancements", true, "進度與配方的觸發條件由所有玩家共用，用到時才替玩家建立自己的進度。關閉時與 Folia 相同，每位玩家登入時各自建立一份。"),
+            bool(yaml, "memory.compact-sections", true, "區塊裡只有少數幾種方塊的 section 不建立用不到的對照表，沒有內容的共用一份。關閉時與 Folia 相同。"),
+            bool(yaml, "memory.lazy-random-tick-index", true, "section 裡第一次有會隨機更新的方塊時才建立索引。關閉時與 Folia 相同，載入時就建立。"),
+            bool(yaml, "memory.skip-unread-ranges", true, "不登記伺服器沒有讀取的三種玩家範圍。只有直接讀取核心內部類別的外掛可能需要關閉；關閉時與 Folia 相同。"),
+            bool(yaml, "memory.track-offline-players", true, "記錄離線後仍留在記憶體裡的玩家，用 /lightcone offline 查看，可以找出沒有釋放玩家的外掛。只記名稱與時間，不會延長玩家物件留在記憶體的時間。")
         );
     }
 

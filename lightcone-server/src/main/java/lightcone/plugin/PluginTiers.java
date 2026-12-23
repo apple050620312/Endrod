@@ -113,7 +113,7 @@ public final class PluginTiers {
     }
 
     /** 目前的呼叫是由哪個外掛發出；不是外掛時是 {@code null}。要走訪堆疊，只能用在不常呼叫的地方。 */
-    static PluginMeta caller() {
+    public static PluginMeta caller() {
         return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(frames -> frames
             .map(frame -> ownerOf(frame.getDeclaringClass()))
             .filter(java.util.Objects::nonNull)

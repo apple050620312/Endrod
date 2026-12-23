@@ -336,6 +336,21 @@ public final class RegionAccess {
         }
     }
 
+    /**
+     * 停住該位置的區域，之後可以讀取。不換目前區域；沒有區域時不必停，也不建立參照。
+     *
+     * @return 現在不能等待別的區域時回傳 {@code false}
+     * @throws CrossRegionConflictException 對方無法先做完
+     */
+    public static boolean hold(final ServerLevel world, final int chunkX, final int chunkZ) {
+        return mayClaim() && (acquire(world, chunkX, chunkZ, false) != null || PluginContext.current().areaLocks == 0);
+    }
+
+    /** 等待期間別人前進過幾次。前後不同時，先前讀到的其他區域的狀態都可能已經改變。 */
+    public static int waits() {
+        return Thread.currentThread() instanceof final TickThread thread ? thread.lightcone$plugins.waits : 0;
+    }
+
     /** 外掛要同步載入的區塊不屬於目前區域時，必須透過 {@link #visit} 執行。 */
     public static boolean mustVisit(final ServerLevel world, final int chunkX, final int chunkZ) {
         return PluginTiers.isActive() && PluginContext.inPluginCode()
@@ -369,7 +384,8 @@ public final class RegionAccess {
         }
     }
 
-    private static boolean mayClaim() {
+    /** 目前可以取得別的區域：在排隊的外掛程式碼內，或它結束後仍持有獨占的期間。 */
+    public static boolean mayClaim() {
         return Thread.currentThread() instanceof TickThread thread
             && !thread.lightcone$plugins.suspended && (thread.lightcone$plugins.depth != 0 || thread.lightcone$plugins.retained);
     }

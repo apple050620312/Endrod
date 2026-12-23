@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 04:58:36 +0800
+Subject: [PATCH] Let regions sit closer together and split sooner
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域之間的緩衝預設從 4 個 section 縮成 1 個。兩名玩家在 24 個區塊左右才會合併，拉開到 28 個區塊左右就分開。
+
+- 碰撞檢查只把真的不屬於自己的區塊當成牆，不再連同周圍 4 個區塊一起判斷，緩衝因此可以縮到 2 個區塊。
+- 在自己區域裡的傳送照樣當場完成，範圍和緩衝是 8 個區塊時相同。
+- 分割只看合併半徑。分開的兩邊不會立刻又合併。
+- 龍死在別的區域時，先載入祭壇周圍 8 個區塊，等這個範圍都屬於自己才產生折躍門。
+
+regions.precise-borders 設為 false 時，碰撞、傳送與終界龍的收尾照原本的方式判斷，緩衝至少 5 個區塊。regions.early-split 設為 false 時，緩衝越大越晚分割，和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
+index 981ae774e4dec8080148d7a7f6c11d56e0c287eb..7b50335b6b97b4cd4ba21014679b73f6089d9f91 100644
+--- a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
++++ b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
+@@ -1942,7 +1942,7 @@ public final class CollisionUtil {
+         for (int currChunkZ = minChunkZ; currChunkZ <= maxChunkZ; ++currChunkZ) {
+             for (int currChunkX = minChunkX; currChunkX <= maxChunkX; ++currChunkX) {
+                 // Folia start - region threading
+-                if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, currChunkX, currChunkZ, 4)) {
++                if (lightcone.region.RegionWalls.isWall(world, currChunkX, currChunkZ)) { // LightCone - 只有不屬於自己的區塊才算牆
+                     // LightCone start - 移動中的實體跨過區域邊界
+                     if ((collisionFlags & COLLISION_FLAG_OWNED_CHUNKS) != 0) {
+                         if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, currChunkX, currChunkZ)) {
+diff --git a/io/papermc/paper/threadedregions/ThreadedRegionizer.java b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+index f12e574cf2cdb79e116fd693dac988cca9eb8ba5..61502070a997549db963f4c3017bd078ba4042e6 100644
+--- a/io/papermc/paper/threadedregions/ThreadedRegionizer.java
++++ b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+@@ -35,6 +35,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+     public final int minSectionRecalcCount;
+     public final int emptySectionCreateRadius;
+     public final int regionSectionMergeRadius;
++    private final int splitRadius; // LightCone - 分割只看合併半徑
+     public final double maxDeadRegionPercent;
+     public final ServerLevel world;
+ 
+@@ -61,6 +62,24 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+                               final int emptySectionCreateRadius, final int regionSectionMergeRadius,
+                               final int regionSectionChunkShift, final ServerLevel world,
+                               final RegionCallbacks<R, S> callbacks) {
++        // LightCone start - 分割只看合併半徑
++        this(minSectionRecalcCount, maxDeadRegionPercent, emptySectionCreateRadius, regionSectionMergeRadius,
++            Math.max(regionSectionMergeRadius, emptySectionCreateRadius), regionSectionChunkShift, world, callbacks);
++    }
++
++    /**
++     * @param splitRadius 分割時，相距多少以內的 section 留在同一個區域。不可以小於合併半徑，否則分開後立刻又要合併。
++     *                    等於合併半徑就夠了：有區塊的 section 和它的緩衝都存在而且相連，一定在同一邊。
++     */
++    public ThreadedRegionizer(final int minSectionRecalcCount, final double maxDeadRegionPercent,
++                              final int emptySectionCreateRadius, final int regionSectionMergeRadius, final int splitRadius,
++                              final int regionSectionChunkShift, final ServerLevel world,
++                              final RegionCallbacks<R, S> callbacks) {
++        if (splitRadius < regionSectionMergeRadius) {
++            throw new IllegalStateException("Region section split radius must be >= merge radius");
++        }
++        this.splitRadius = splitRadius;
++        // LightCone end - 分割只看合併半徑
+         if (emptySectionCreateRadius <= 0) {
+             throw new IllegalStateException("Region section create radius must be > 0");
+         }
+@@ -760,8 +779,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+             return;
+         }
+ 
+-        // merge radius is max, since recalculateSections includes the dead or empty sections
+-        final int mergeRadius = Math.max(this.regionSectionMergeRadius, this.emptySectionCreateRadius);
++        final int mergeRadius = this.splitRadius; // LightCone - 分割只看合併半徑
+ 
+         final List<List<ThreadedRegionSection<R, S>>> newRegions = new ArrayList<>();
+         while (!recalculateSections.isEmpty()) {
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 2c6cec61a1020a5a5d8c0ff69bf16d1f5b2c2235..1a5f41e4ff6af96703f352e520131b469ec07222 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -715,7 +715,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         final lightcone.config.LightConeConfig.Regions compactRegions = lightcone.config.LightConeConfig.get().regions;
+         this.regioniser = compactRegions.compact() ? new io.papermc.paper.threadedregions.ThreadedRegionizer<>(
+                 lightcone.region.CompactRegions.MIN_SECTIONS_FOR_SPLIT_CHECK, lightcone.region.CompactRegions.MAX_DEAD_SECTION_FRACTION,
+-                lightcone.region.CompactRegions.bufferSections(), compactRegions.mergeRadius(), compactRegions.sectionExponent(), this, this.tickRegions
++                lightcone.region.CompactRegions.bufferSections(), compactRegions.mergeRadius(), lightcone.region.CompactRegions.splitRadius(), compactRegions.sectionExponent(), this, this.tickRegions
+         ) : new io.papermc.paper.threadedregions.ThreadedRegionizer<>(
+         // LightCone end - 縮小區域
+                 (int)Math.max(1L, (8L * 16L * 16L) / (1L << (2 * (io.papermc.paper.threadedregions.TickRegions.getRegionChunkShift())))),
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index babe29e4f1ade6f92eaf2fc6aafa99e7253904d2..b00b30315e7214099e528284e10a152a991f6ebd 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4884,7 +4884,7 @@ public abstract class Entity
+ 
+         // check for same region
+         if (destination == this.level()
+-                && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(destination, ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos), 8)
++                && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(destination, ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos), lightcone.region.CompactRegions.teleportReach(destination)) // LightCone - 緩衝調小時，目的地已載入的仍要當場完成
+                 && (((teleportFlags & TELEPORT_FLAG_LOAD_CHUNK) == 0L) || destination.areChunksLoadedForMove(this.getBoundingBoxAt(pos.x, pos.y, pos.z)))) {
+             boolean hasPassengers = !this.passengers.isEmpty();
+             EntityTreeNode passengerTree = this.detachPassengers();
+diff --git a/net/minecraft/world/level/dimension/end/EnderDragonFight.java b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+index dcb1923a433fa4bd26412b50dbf497d676268b00..eb38600663d778c91b767f63b38b712eb41f925c 100644
+--- a/net/minecraft/world/level/dimension/end/EnderDragonFight.java
++++ b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+@@ -431,8 +431,12 @@ public class EnderDragonFight extends SavedData {
+             }
+             // LightCone end - 產生出口與龍蛋之前先取得外掛權杖，途中不再等待
+             // LightCone start - 龍死在別的區域時，回到祭壇所在的區域產生出口與通道
+-            final int reach = lightcone.region.BoundaryUpdates.reachableChunks(this.level, 7) << 4;
++            final boolean loadArena = lightcone.region.CompactRegions.PRECISE_BORDERS;
++            final int reach = (loadArena ? 7 : lightcone.region.BoundaryUpdates.reachableChunks(this.level, 7)) << 4; // 折躍門離祭壇 96 格
+             if (!lightcone.region.BoundaryUpdates.canRun(this.level, this.origin, reach)) {
++                if (loadArena) { // 緩衝可能比需要的範圍小，要載入周圍才會全部屬於同一個區域
++                    this.level.getChunkSource().addTicketWithRadius(TicketType.PORTAL, ChunkPos.containing(this.origin), 8);
++                }
+                 lightcone.region.BoundaryUpdates.defer(this.level, this.origin, reach, () -> this.setDragonKilled(dragon));
+                 return;
+             }

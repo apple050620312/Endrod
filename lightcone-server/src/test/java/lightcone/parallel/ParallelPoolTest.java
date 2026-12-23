@@ -57,7 +57,11 @@ class ParallelPoolTest {
     }
 
     private static void sleepMillis(long millis) {
-        LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(millis));
+        // 前一步的 latch 可能晚一點才 unpark，留下的許可會讓 parkNanos 立刻返回
+        long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
+        for (long left; (left = end - System.nanoTime()) > 0L;) {
+            LockSupport.parkNanos(left);
+        }
     }
 
     @ParameterizedTest

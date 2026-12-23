@@ -1,10 +1,10 @@
 package lightcone.handoff;
 
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
-import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.collisions.CollisionUtil;
 import java.util.ArrayList;
 import java.util.List;
+import lightcone.region.RegionWalls;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -25,9 +25,6 @@ import org.jspecify.annotations.Nullable;
  * 每個軸開始時就先限制好能走多遠。
  */
 public final class BoxMotion extends Motion {
-
-    /** 碰撞檢查會把這個距離內不屬於目前區域的區塊當成牆。 */
-    private static final int WALL_RADIUS = 5;
 
     private final Entity entity;
     /** 呼叫 {@link Entity#move} 時的參數；{@code wanted} 是套用減速方塊之後的位移。 */
@@ -78,7 +75,7 @@ public final class BoxMotion extends Motion {
         return HandoffConfig.ENABLED && RayMotion.isLong(delta) && !(entity instanceof Player) && entity.level() instanceof ServerLevel
             && (!entity.isTemporarilyActive || entity instanceof ItemEntity)
             && RayMotion.canLeave(entity)
-            && !TickThread.isTickThreadFor(entity.level(), entity.position(), delta, WALL_RADIUS);
+            && RegionWalls.isWall(entity.level(), entity.position(), delta);
     }
 
     /**

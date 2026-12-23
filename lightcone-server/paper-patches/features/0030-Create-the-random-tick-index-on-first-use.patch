@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 06:20:40 +0800
+Subject: [PATCH] Create the random tick index on first use
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+每個 section 都有一份隨機更新的方塊清單，多數一直是空的。第一次加入方塊時才建立對照表。
+
+memory.lazy-random-tick-index 設為 false 時，建立清單時就建立對照表，和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java b/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
+index bd85ba889d3fcc6b7ec8528e4d053ab5419e47e6..8d755b029a91202acc3fbf7004b145265a6d3c88 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/list/ShortList.java
+@@ -5,11 +5,23 @@ import java.util.Arrays;
+ 
+ public final class ShortList {
+ 
+-    private final Short2ShortOpenHashMap map = new Short2ShortOpenHashMap(0);
++    // LightCone start - 每個區塊有 24 個以上，多數一直是空的，第一次加入時才建立
++    private Short2ShortOpenHashMap map;
+     {
+-        this.map.defaultReturnValue(Short.MIN_VALUE);
++        if (!lightcone.memory.MemoryConfig.LAZY_RANDOM_TICK_INDEX) this.map();
+     }
+ 
++    private Short2ShortOpenHashMap map() {
++        Short2ShortOpenHashMap map = this.map;
++        if (map == null) {
++            map = new Short2ShortOpenHashMap(0);
++            map.defaultReturnValue(Short.MIN_VALUE);
++            this.map = map;
++        }
++        return map;
++    }
++    // LightCone end - 每個區塊有 24 個以上，多數一直是空的，第一次加入時才建立
++
+     private static final short[] EMPTY_LIST = new short[0];
+ 
+     private short[] byIndex = EMPTY_LIST;
+@@ -31,12 +43,12 @@ public final class ShortList {
+         if (byIndex.length < len) {
+             this.byIndex = Arrays.copyOf(byIndex, len);
+         }
+-        this.map.ensureCapacity(len);
++        this.map().ensureCapacity(len); // LightCone - 第一次加入時才建立
+     }
+ 
+     public boolean add(final short value) {
+         final int count = (int)this.count;
+-        final short currIndex = this.map.putIfAbsent(value, (short)count);
++        final short currIndex = this.map().putIfAbsent(value, (short)count); // LightCone - 第一次加入時才建立
+ 
+         if (currIndex != Short.MIN_VALUE) {
+             return false; // already in this list
+@@ -56,6 +68,7 @@ public final class ShortList {
+     }
+ 
+     public boolean remove(final short value) {
++        if (this.map == null) return false; // LightCone - 第一次加入時才建立
+         final short index = this.map.remove(value);
+         if (index == Short.MIN_VALUE) {
+             return false;
+@@ -76,6 +89,6 @@ public final class ShortList {
+ 
+     public void clear() {
+         this.count = (short)0;
+-        this.map.clear();
++        if (this.map != null) this.map.clear(); // LightCone - 第一次加入時才建立
+     }
+ }

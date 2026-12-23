@@ -25,8 +25,8 @@ Last updated: 2026-12-24.
 
 | Item | Endrod | LightCone |
 | --- | --- | --- |
-| How large a region is | Looks at the fastest object in a chunk. It only expands when that object moves more than 16 blocks per tick, and never past the edge of the loaded area (4) | Fully loaded chunks plus a fixed buffer of 8 chunks. Speed is ignored |
-| When regions join | When the loaded areas of two players overlap. The goal is one spacetime per player (4) | At view distance 7, when two players are within about 36 chunks. Folia, the base, needs about 91 |
+| How large a region is | Looks at the fastest object in a chunk. It only expands when that object moves more than 16 blocks per tick, and never past the edge of the loaded area (4) | Fully loaded chunks plus a fixed buffer of 2 chunks. Speed is ignored |
+| When regions join | When the loaded areas of two players overlap. The goal is one spacetime per player (4) | At view distance 7, when two players are within about 25 chunks. Folia, the base, needs about 91 |
 | Variable size | Still being simulated at the time of the video (4) | Not done; planned as an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
 | Very fast objects | Uses the highest speed to work out where the object will be in the next tick (4) | Hands the object over to the other region when it reaches the border, and loads the chunks it needs on the way |
 
@@ -43,7 +43,7 @@ Speed is ignored because an object at rest can be pushed within the same tick, a
 
 | Item | Endrod | LightCone |
 | --- | --- | --- |
-| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | Can be loaded. We compared the basic actions of 502 public plugins: Paper could enable 479 of them in our test environment, of which 431 gave the same results as Paper, 45 differed and 3 cannot be enabled yet. Of those that differed, 5 have confirmed problems. Most of their features have not been tested |
+| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | Can be loaded. We compared the basic actions of 502 public plugins: Paper could enable 479 of them in our test environment, of which 425 gave the same results as Paper, 51 differed and 3 cannot be enabled yet. Of those that differed, 4 have confirmed problems. Most of their features have not been tested |
 | How plugins are kept apart | Plugins are taken apart at startup. What can run in parallel does, and the rest is queued (4) | Everything is queued: only one plugin runs at a time, and other regions pause before a plugin touches them |
 | Do plugins get faster? | The goal is to let plugins use several cores as well (4) | No. Queueing only aims for the same results as Paper. Running plugins in parallel is an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
 
@@ -55,7 +55,7 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 | --- | --- | --- |
 | Assigning CPUs by load | Yes, by calling the operating system directly (6) | Not done |
 | Parsing containers only when they are read | Yes, LazyContainerAgent (1, 7) | Tried and not adopted: it used less CPU time, but containers that nobody touches took more memory |
-| Less memory for advancements and recipes | Yes, BetterRecipeMemory (3, 7) | In development, not merged yet |
+| Less memory for advancements and recipes | Yes, BetterRecipeMemory (3, 7) | Yes. Triggers are shared by all players, and a player's own progress is only created when it is needed. Together with the other memory savings, 200 players online take 185 MB less |
 | A chunk that failed to load does not overwrite good data | Yes, ChunkGuardAgent (7) | Yes, and entities, data shared by the whole world and player data are covered too |
 | Data shared between servers | Yes, such as payments between servers (4) | No. The goal is a single server process, which does not need it |
 | Player-weighted TPS and similar metrics | Yes, with published charts of the production servers (6) | The same metrics are defined, but there are no official performance numbers yet |
@@ -63,9 +63,9 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 ## What comes next, in order
 
 1. Fix the remaining differences between plugins on LightCone and on Paper.
-2. Make the light cone smaller, then variable in size.
+2. Make the light cone variable in size.
 3. Spread collision, target search and pathfinding of mobs over several cores.
-4. Use less memory for advancements and recipes, and assign cores by load.
+4. Assign cores by load.
 5. Run a proper performance comparison with Paper, Folia and Canvas on the same machine.
 
 If something here is wrong, please open an issue and we will correct it.

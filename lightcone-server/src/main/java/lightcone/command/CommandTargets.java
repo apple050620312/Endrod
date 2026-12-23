@@ -11,6 +11,7 @@ import io.papermc.paper.command.brigadier.bukkit.BukkitCommandNode;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.List;
 import java.util.Set;
+import lightcone.region.CompactRegions;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.coordinates.Coordinates;
 import net.minecraft.commands.arguments.coordinates.RotationArgument;
@@ -40,8 +41,6 @@ public final class CommandTargets {
         "advancement", "attribute", "clear", "damage", "effect", "enchant", "experience", "xp", "fill", "fillbiome", "gamemode", "give", "item",
         "kill", "posteffect", "recipe", "ride", "rotate", "setblock", "spawnpoint", "summon", "swing", "tag", "teleport", "tp"
     );
-    /** 傳送時，目的地往外這麼多區塊都屬於目前區域，才會當場完成。 */
-    private static final int TELEPORT_MARGIN = 8;
     /** 選取範圍超過這個寬度時不逐一檢查，直接當成跨區域。 */
     private static final double MAX_SELECTOR_WIDTH = 512.0;
 
@@ -119,7 +118,7 @@ public final class CommandTargets {
 
     /** 目的地是否可以從目前區域當場傳送，不必換成新的物件或等待區塊。 */
     static boolean canTeleportTo(final ServerLevel level, final Vec3 pos) {
-        return TickThread.isTickThreadFor(level, CoordinateUtils.getChunkX(pos), CoordinateUtils.getChunkZ(pos), TELEPORT_MARGIN)
+        return TickThread.isTickThreadFor(level, CoordinateUtils.getChunkX(pos), CoordinateUtils.getChunkZ(pos), CompactRegions.teleportReach(level))
             && level.areChunksLoadedForMove(AABB.ofSize(pos, 32.0, 2.0, 32.0));
     }
 }

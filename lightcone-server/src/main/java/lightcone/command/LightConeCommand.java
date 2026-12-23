@@ -5,6 +5,10 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
+import lightcone.memory.MemoryConfig;
+import lightcone.memory.OfflinePlayers;
+import lightcone.memory.RetentionWatch;
 import lightcone.metrics.Metrics;
 import lightcone.metrics.TickMeter;
 import lightcone.plugin.GateStats;
@@ -24,12 +28,15 @@ public final class LightConeCommand extends Command {
     private static final int WINDOW_SECONDS = 5;
     private static final int LISTED_PLAYERS = 5;
     private static final double HEALTHY_TPS = 19.0;
+    private static final int LISTED_OFFLINE = 10;
+    /** 剛離線的玩家，區域還要幾秒才會處理完，不算異常。 */
+    private static final long OFFLINE_GRACE_MILLIS = 60_000L;
 
     private record PlayerTps(String name, double tps, long stalledMillis) {}
 
     public LightConeCommand() {
         super("lightcone");
-        this.setUsage("/<command> [plugins]");
+        this.setUsage("/<command> [plugins|offline]");
         this.setDescription("顯示 LightCone 的狀態。");
         this.setPermission("lightcone.command.status");
     }
@@ -42,6 +49,11 @@ public final class LightConeCommand extends Command {
         final TextComponent.Builder text = Component.text();
         if (args.length == 1 && args[0].equalsIgnoreCase("plugins")) {
             plugins(text);
+            sender.sendMessage(text.build());
+            return true;
+        }
+        if (args.length == 1 && args[0].equalsIgnoreCase("offline")) {
+            offline(text);
             sender.sendMessage(text.build());
             return true;
         }
@@ -61,13 +73,48 @@ public final class LightConeCommand extends Command {
         final LoadFailures.Status failures = LoadFailures.status();
         line(text, "讀取失敗的區塊", failures.chunks() + " 個" + (failures.chunks() == 0 ? "" : "：" + failures.where())
             + "，已擋下 " + failures.blocked() + " 次寫入", failures.chunks() == 0 ? NamedTextColor.GREEN : NamedTextColor.RED);
+        final long kept = OfflinePlayers.WATCH.retained().stream().filter(LightConeCommand::isKept).count();
+        if (kept != 0) {
+            line(text, "離線後沒有釋放的玩家", kept + " 人，用 /lightcone offline 看明細", NamedTextColor.YELLOW);
+        }
         sender.sendMessage(text.build());
         return true;
     }
 
     @Override
     public List<String> tabComplete(final CommandSender sender, final String alias, final String[] args) {
-        return args.length == 1 && "plugins".startsWith(args[0].toLowerCase(Locale.ROOT)) ? List.of("plugins") : List.of();
+        return args.length != 1 ? List.of() : Stream.of("plugins", "offline").filter(name -> name.startsWith(args[0].toLowerCase(Locale.ROOT))).toList();
+    }
+
+    private static boolean isKept(final RetentionWatch.Retained player) {
+        return player.collected() && player.ageMillis() >= OFFLINE_GRACE_MILLIS;
+    }
+
+    private static void offline(final TextComponent.Builder text) {
+        if (!MemoryConfig.TRACK_OFFLINE_PLAYERS) {
+            text.append(Component.text("沒有記錄：lightcone.yml 的 memory.track-offline-players 已關閉"));
+            return;
+        }
+        final List<RetentionWatch.Retained> all = OfflinePlayers.WATCH.retained();
+        final List<RetentionWatch.Retained> kept = all.stream().filter(LightConeCommand::isKept).toList();
+        line(text, "離線後沒有釋放的玩家", kept.size() + " 人", kept.isEmpty() ? NamedTextColor.GREEN : NamedTextColor.YELLOW);
+        for (final RetentionWatch.Retained player : kept.subList(0, Math.min(kept.size(), LISTED_OFFLINE))) {
+            line(text, "  " + player.name(), "已離線 " + duration(player.ageMillis()), NamedTextColor.YELLOW);
+        }
+        if (kept.size() > LISTED_OFFLINE) {
+            line(text, "  其他", (kept.size() - LISTED_OFFLINE) + " 人", NamedTextColor.YELLOW);
+        }
+        if (!kept.isEmpty()) {
+            line(text, "可能的原因", "多半是外掛在玩家離線後仍留著玩家物件，例如登出時沒有從自己的清單移除。", NamedTextColor.WHITE);
+        }
+        if (all.size() > kept.size()) {
+            line(text, "還不能判斷", (all.size() - kept.size()) + " 人剛離線，或離線後還沒有完整回收過記憶體，不一定有問題", NamedTextColor.WHITE);
+        }
+    }
+
+    private static String duration(final long millis) {
+        final long minutes = millis / 60_000L;
+        return minutes < 1L ? millis / 1000L + " 秒" : minutes < 60L ? minutes + " 分鐘" : minutes / 60L + " 小時 " + minutes % 60L + " 分鐘";
     }
 
     /** 每個排隊的外掛占用多久、讓別人等多久，用來判斷該更換或放行哪一個。 */

@@ -1,0 +1,397 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 06:28:24 +0800
+Subject: [PATCH] Reduce the memory used by players and chunks
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 進度與配方的觸發條件由所有玩家共用，玩家只記錄哪些還在等待，用到時才建立自己的進度。存檔順序與授予順序不變。讀寫進度時持有鎖，重新載入時一次換完，其他執行緒不會看到清空到一半的狀態。
+- 方塊種類很少的 section 不建立用不到的對照表，沒有內容的儲存區共用一份。
+- 不登記伺服器沒有讀取的三種玩家範圍。
+- 用弱參照記錄離線的玩家，/lightcone offline 列出仍留在記憶體裡的人。
+
+memory 底下的 shared-advancements、compact-sections、skip-unread-ranges、track-offline-players 可以逐項關閉，關閉後的做法和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/common/misc/NearbyPlayers.java b/ca/spottedleaf/moonrise/common/misc/NearbyPlayers.java
+index 69770538f68fb2aa3abc181993ac8ff1c8d78ecd..2692c2836bc3243b8d78a80251fb4eb6f345140e 100644
+--- a/ca/spottedleaf/moonrise/common/misc/NearbyPlayers.java
++++ b/ca/spottedleaf/moonrise/common/misc/NearbyPlayers.java
+@@ -38,6 +38,13 @@ public final class NearbyPlayers {
+         };
+         // Moonrise end - chunk tick iteration
+ 
++        // LightCone start - 沒有讀取者的範圍不登記
++        /** GENERAL 每位玩家要登記 4,489 個區塊，區域合併與分割時還會重建，但伺服器沒有任何地方讀取這三種範圍。 */
++        final boolean isRead() {
++            return !lightcone.memory.MemoryConfig.SKIP_UNREAD_RANGES || this != GENERAL && this != GENERAL_SMALL && this != GENERAL_REALLY_SMALL;
++        }
++        // LightCone end - 沒有讀取者的範圍不登記
++
+         void addTo(final ServerPlayer player, final ServerLevel world, final int chunkX, final int chunkZ) {
+ 
+         }
+@@ -81,6 +88,7 @@ public final class NearbyPlayers {
+         final ChunkPos chunk = player.chunkPosition();
+ 
+         for (int i = 0; i < TOTAL_MAP_TYPES; ++i) {
++            if (!MAP_TYPES[i].isRead()) continue; // LightCone - 沒有讀取者的範圍不登記
+             // use 0 for default, will be updated by tickPlayer
+             (newTrackers[i] = new TrackedPlayer(player, MAP_TYPES[i])).add(chunk.x(), chunk.z(), 0);
+         }
+@@ -96,7 +104,7 @@ public final class NearbyPlayers {
+         }
+ 
+         for (final TrackedPlayer tracker : players) {
+-            tracker.remove();
++            if (tracker != null) tracker.remove(); // LightCone - 沒有讀取者的範圍不登記
+         }
+     }
+ 
+@@ -118,9 +126,13 @@ public final class NearbyPlayers {
+ 
+         final ChunkPos chunk = player.chunkPosition();
+ 
++        // LightCone start - 沒有讀取者的範圍不登記
++        if (!lightcone.memory.MemoryConfig.SKIP_UNREAD_RANGES) {
+         players[NearbyMapType.GENERAL.ordinal()].update(chunk.x(), chunk.z(), GENERAL_AREA_VIEW_DISTANCE);
+         players[NearbyMapType.GENERAL_SMALL.ordinal()].update(chunk.x(), chunk.z(), GENERAL_SMALL_VIEW_DISTANCE);
+         players[NearbyMapType.GENERAL_REALLY_SMALL.ordinal()].update(chunk.x(), chunk.z(), GENERAL_REALLY_SMALL_VIEW_DISTANCE);
++        }
++        // LightCone end - 沒有讀取者的範圍不登記
+         players[NearbyMapType.TICK_VIEW_DISTANCE.ordinal()].update(chunk.x(), chunk.z(), PlatformHooks.get().getTickViewDistance(player));
+         players[NearbyMapType.VIEW_DISTANCE.ordinal()].update(chunk.x(), chunk.z(), PlatformHooks.get().getViewDistance(player));
+         players[NearbyMapType.SPAWN_RANGE.ordinal()].update(chunk.x(), chunk.z(), ChunkTickConstants.PLAYER_SPAWN_TRACK_RANGE); // Moonrise - chunk tick iteration
+diff --git a/ca/spottedleaf/moonrise/patches/fast_palette/FastHashMapPalette.java b/ca/spottedleaf/moonrise/patches/fast_palette/FastHashMapPalette.java
+index 91f790178c51b2caab353877d5531b0f913854d6..a97d1ae81b119b86ed787f9a689d4293232d0c82 100644
+--- a/ca/spottedleaf/moonrise/patches/fast_palette/FastHashMapPalette.java
++++ b/ca/spottedleaf/moonrise/patches/fast_palette/FastHashMapPalette.java
+@@ -12,6 +12,9 @@ import java.util.function.Predicate;
+ 
+ public final class FastHashMapPalette<T> implements Palette<T> {
+ 
++    private static final Object[] NO_KEYS = new Object[0]; // LightCone - 項目少時只用線性搜尋，不需要對照表
++    private static final int[] NO_VALUES = new int[0]; // LightCone - 項目少時只用線性搜尋，不需要對照表
++
+     private final T[] valueToIdKeys;
+     private final int[] valueToIdValues;
+     private final T[] idToValue;
+@@ -19,9 +22,9 @@ public final class FastHashMapPalette<T> implements Palette<T> {
+     private int size;
+ 
+     private FastHashMapPalette(final int bits, final List<T> palette) {
+-        final int mapSize = 1 << (bits + 1);
+-        this.valueToIdKeys = (T[])new Object[mapSize];
+-        this.valueToIdValues = new int[mapSize];
++        final int mapSize = lightcone.memory.MemoryConfig.COMPACT_SECTIONS && (1 << bits) <= LINEAR_THRESHOLD ? 0 : 1 << (bits + 1); // LightCone - 項目少時只用線性搜尋，不需要對照表
++        this.valueToIdKeys = mapSize == 0 ? (T[])NO_KEYS : (T[])new Object[mapSize]; // LightCone - 項目少時只用線性搜尋，不需要對照表
++        this.valueToIdValues = mapSize == 0 ? NO_VALUES : new int[mapSize]; // LightCone - 項目少時只用線性搜尋，不需要對照表
+         this.idToValue = (T[])new Object[1 << bits];
+         this.bits = bits;
+         // note: we need to be careful, palette may actually contain duplicates
+@@ -34,8 +37,8 @@ public final class FastHashMapPalette<T> implements Palette<T> {
+     }
+ 
+     private FastHashMapPalette(final FastHashMapPalette<T> other) {
+-        this.valueToIdKeys = other.valueToIdKeys.clone();
+-        this.valueToIdValues = other.valueToIdValues.clone();
++        this.valueToIdKeys = other.valueToIdKeys.length == 0 ? other.valueToIdKeys : other.valueToIdKeys.clone(); // LightCone - 項目少時只用線性搜尋，不需要對照表
++        this.valueToIdValues = other.valueToIdValues.length == 0 ? other.valueToIdValues : other.valueToIdValues.clone(); // LightCone - 項目少時只用線性搜尋，不需要對照表
+         this.idToValue = other.idToValue.clone();
+         this.bits = other.bits;
+         this.size = other.size;
+@@ -58,6 +61,7 @@ public final class FastHashMapPalette<T> implements Palette<T> {
+     // duplicate id), but at the same time it preserves the behaviour for LinearPalette (always
+     // returns the smallest duplicate id)
+     private void insertEntryIfAbsent(final T key, final int value) {
++        if (this.valueToIdKeys.length == 0) return; // LightCone - 項目少時只用線性搜尋，不需要對照表
+         final int hash = System.identityHashCode(key);
+ 
+         final T[] keys = this.valueToIdKeys;
+diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
+index 9a6b84bf52edb6c7513773f5b8380da9becbed7a..2dce43ae15882e6ca80c22c689b12a432d166741 100644
+--- a/net/minecraft/server/PlayerAdvancements.java
++++ b/net/minecraft/server/PlayerAdvancements.java
+@@ -61,7 +61,13 @@ public class PlayerAdvancements {
+     private boolean isFirstPacket = true;
+     private boolean lightcone$unreadable; // LightCone - 讀不出來的玩家資料不可以蓋掉
+     private final Codec<PlayerAdvancements.Data> codec;
+-    private final Map<CriterionTrigger<?>, Map<PlayerAdvancements.TriggerInstanceKey, ? extends CriterionTriggerInstance>> activeTriggers = new IdentityHashMap<>();
++    private volatile Map<CriterionTrigger<?>, Map<PlayerAdvancements.TriggerInstanceKey, ? extends CriterionTriggerInstance>> activeTriggers = new IdentityHashMap<>(); // LightCone - 可能換成共用的；外掛重新載入時由其他執行緒換掉
++    // LightCone start - 所有玩家共用觸發條件，沒有顯示資訊的進度需要時才建立
++    // 讀取進度也可能建立進度，而指令與外掛會從其他執行緒讀取或重新載入，所以存取 progress、修改下面兩個欄位與
++    // activeTriggers 都要持有 progress 的鎖。持有時不可以觸發事件、讀寫檔案，也不可以再拿 ServerAdvancementManager 的鎖
++    private lightcone.advancement.@Nullable SharedAdvancements lightcone$shared; // null 代表和原本一樣，全部各自建立
++    private int lightcone$loadedCount; // progress 最前面幾個是載入檔案時建立的，存檔時維持原位
++    // LightCone end - 所有玩家共用觸發條件，沒有顯示資訊的進度需要時才建立
+ 
+     public PlayerAdvancements(
+         final DataFixer dataFixer, final PlayerList playerList, final ServerAdvancementManager manager, final Path playerSavePath, final ServerPlayer player
+@@ -80,7 +86,7 @@ public class PlayerAdvancements {
+     }
+ 
+     public void clearTriggers() {
+-        this.activeTriggers.clear();
++        synchronized (this.progress) { this.activeTriggers = new IdentityHashMap<>(); } // LightCone - 可能是共用的，不可以清空
+     }
+ 
+     // LightCone start - 登入途中可能有外掛加入新的進度
+@@ -90,8 +96,11 @@ public class PlayerAdvancements {
+     // LightCone end - 登入途中可能有外掛加入新的進度
+ 
+     public void reload(final ServerAdvancementManager manager) {
+-        final PlayerAdvancements.Data current = this.asData(); // LightCone - 從檔案重讀會丟掉還沒存檔的進度
++        // LightCone start - 其他執行緒可能正在讀取或授予，要一次換完；從檔案重讀會丟掉還沒存檔的進度
++        synchronized (this.progress) {
++        final PlayerAdvancements.Data current = this.asData();
+         this.clearTriggers();
++        this.lightcone$shared = null; // 載入完成後才改用新資料包的
+         this.progress.clear();
+         this.visible.clear();
+         this.rootsToUpdate.clear();
+@@ -99,17 +108,32 @@ public class PlayerAdvancements {
+         this.isFirstPacket = true;
+         this.lastSelectedTab = null;
+         this.tree = manager.tree();
+-        // LightCone start - 從檔案重讀會丟掉還沒存檔的進度
+         this.applyFrom(manager, current);
++        }
+         this.checkForAutomaticTriggers(manager);
+         this.registerListeners(manager);
+-        // LightCone end - 從檔案重讀會丟掉還沒存檔的進度
++        // LightCone end - 其他執行緒可能正在讀取或授予，要一次換完；從檔案重讀會丟掉還沒存檔的進度
+     }
+ 
+     private void registerListeners(final ServerAdvancementManager manager) {
++        // LightCone start - 所有玩家共用觸發條件，沒有顯示資訊的進度需要時才建立
++        final lightcone.advancement.SharedAdvancements shared = lightcone.advancement.SharedAdvancements.of(manager); // 關閉時是 null，照原本各自建立
++        synchronized (this.progress) {
++        // 載入途中執行的函式可能已經加入條件，那時不能共用
++        if (shared != null && this.activeTriggers.isEmpty()) {
++            this.lightcone$loadedCount = this.progress.size();
++            for (final AdvancementHolder advancement : shared.displayed()) {
++                this.getOrStartProgress(advancement);
++            }
++            this.activeTriggers = shared.listeners(this.progress);
++            this.lightcone$shared = shared;
++            return;
++        }
++        // LightCone end - 所有玩家共用觸發條件，沒有顯示資訊的進度需要時才建立
+         for (AdvancementHolder advancement : manager.getAllAdvancements()) {
+             this.registerListeners(advancement);
+         }
++        } // LightCone - 所有玩家共用觸發條件，沒有顯示資訊的進度需要時才建立
+     }
+ 
+     private void checkForAutomaticTriggers(final ServerAdvancementManager manager) {
+@@ -180,11 +204,16 @@ public class PlayerAdvancements {
+ 
+     private PlayerAdvancements.Data asData() {
+         Map<Identifier, AdvancementProgress> map = new LinkedHashMap<>();
+-        this.progress.forEach((advancement, progress) -> {
+-            if (progress.hasProgress()) {
+-                map.put(advancement.id(), progress);
++        // LightCone start - 沒有顯示資訊的進度需要時才建立，存檔順序仍要和全部一起建立時相同
++        synchronized (this.progress) {
++            for (final Entry<AdvancementHolder, AdvancementProgress> entry
++                : this.lightcone$shared == null ? this.progress.entrySet() : this.lightcone$shared.inOriginalOrder(this.progress, this.lightcone$loadedCount)) {
++                if (entry.getValue().hasProgress()) {
++                    map.put(entry.getKey().id(), entry.getValue());
++                }
+             }
+-        });
++        }
++        // LightCone end - 沒有顯示資訊的進度需要時才建立
+         return new PlayerAdvancements.Data(map);
+     }
+ 
+@@ -263,6 +292,7 @@ public class PlayerAdvancements {
+     }
+ 
+     private void registerListeners(final AdvancementHolder holder) {
++        synchronized (this.progress) { // LightCone - 其他執行緒可能同時重新載入
+         AdvancementProgress advancementProgress = this.getOrStartProgress(holder);
+         if (!advancementProgress.isDone()) {
+             for (Entry<String, Criterion<?>> entry : holder.value().criteria().entrySet()) {
+@@ -272,9 +302,11 @@ public class PlayerAdvancements {
+                 }
+             }
+         }
++        } // LightCone - 其他執行緒可能同時重新載入
+     }
+ 
+     private void unregisterListeners(final AdvancementHolder holder) {
++        synchronized (this.progress) { // LightCone - 其他執行緒可能同時重新載入
+         AdvancementProgress advancementProgress = this.getOrStartProgress(holder);
+ 
+         for (Entry<String, Criterion<?>> entry : holder.value().criteria().entrySet()) {
+@@ -283,6 +315,7 @@ public class PlayerAdvancements {
+                 this.removeListener(entry.getValue().trigger(), new PlayerAdvancements.TriggerInstanceKey(holder, entry.getKey()));
+             }
+         }
++        } // LightCone - 其他執行緒可能同時重新載入
+     }
+ 
+     public void flushDirty(final ServerPlayer player, final boolean showAdvancements) {
+@@ -299,7 +332,7 @@ public class PlayerAdvancements {
+ 
+             for (AdvancementHolder holder : this.progressChanged) {
+                 if (this.visible.contains(holder)) {
+-                    progress.put(holder.id(), this.progress.get(holder));
++                    progress.put(holder.id(), this.getOrStartProgress(holder)); // LightCone - 可能還沒建立
+                 }
+             }
+ 
+@@ -329,6 +362,7 @@ public class PlayerAdvancements {
+     }
+ 
+     public AdvancementProgress getOrStartProgress(final AdvancementHolder advancement) {
++        synchronized (this.progress) { // LightCone - 其他執行緒也會讀取
+         AdvancementProgress progress = this.progress.get(advancement);
+         if (progress == null) {
+             progress = new AdvancementProgress();
+@@ -336,20 +370,38 @@ public class PlayerAdvancements {
+         }
+ 
+         return progress;
++        } // LightCone - 其他執行緒也會讀取
+     }
+ 
+     private void startProgress(final AdvancementHolder holder, final AdvancementProgress progress) {
+         progress.update(holder.value().requirements());
+-        this.progress.put(holder, progress);
++        synchronized (this.progress) { this.progress.put(holder, progress); } // LightCone - 其他執行緒也會讀取
+     }
+ 
++    // LightCone start - 沒有顯示資訊的進度需要時才建立
++    private boolean lightcone$isDone(final AdvancementHolder advancement) {
++        final lightcone.advancement.SharedAdvancements shared = this.lightcone$shared;
++        if (shared == null) {
++            return this.getOrStartProgress(advancement).isDone();
++        }
++        final AdvancementProgress progress;
++        synchronized (this.progress) {
++            progress = this.progress.get(advancement);
++        }
++        if (progress == null && !shared.contains(advancement)) {
++            return this.getOrStartProgress(advancement).isDone(); // 外掛剛加入、還沒重新載入：建立的先後會影響存檔順序
++        }
++        return progress != null && progress.isDone();
++    }
++    // LightCone end - 沒有顯示資訊的進度需要時才建立
++
+     private void updateTreeVisibility(final AdvancementNode root, final Set<AdvancementNode> added, final Set<Identifier> removed) {
+-        AdvancementVisibilityEvaluator.evaluateVisibility(root, node -> this.getOrStartProgress(node.holder()).isDone(), (node, shouldBeVisible) -> {
++        AdvancementVisibilityEvaluator.evaluateVisibility(root, node -> this.lightcone$isDone(node.holder()), (node, shouldBeVisible) -> {
+             AdvancementHolder advancement = node.holder();
+             if (shouldBeVisible) {
+                 if (this.visible.add(advancement)) {
+                     added.add(node);
+-                    if (this.progress.containsKey(advancement)) {
++                    if (this.lightcone$shared != null || this.progress.containsKey(advancement)) { // LightCone - 還沒建立的，送出時才建立
+                         this.progressChanged.add(advancement);
+                     }
+                 }
+@@ -364,6 +416,12 @@ public class PlayerAdvancements {
+     }
+ 
+     private <T extends CriterionTriggerInstance> void addListener(final Criterion<T> typeAndInstance, final PlayerAdvancements.TriggerInstanceKey criterion) {
++        // LightCone start - 所有玩家共用觸發條件
++        if (this.lightcone$shared != null) {
++            this.activeTriggers = this.lightcone$shared.add(this.activeTriggers, typeAndInstance.trigger(), criterion, typeAndInstance.triggerInstance());
++            return;
++        }
++        // LightCone end - 所有玩家共用觸發條件
+         this.getOrCreateTriggerMapForType(typeAndInstance.trigger()).put(criterion, typeAndInstance.triggerInstance());
+     }
+ 
+@@ -372,6 +430,12 @@ public class PlayerAdvancements {
+     }
+ 
+     private <T extends CriterionTriggerInstance> void removeListener(final CriterionTrigger<T> type, final PlayerAdvancements.TriggerInstanceKey criterion) {
++        // LightCone start - 所有玩家共用觸發條件
++        if (this.lightcone$shared != null) {
++            this.activeTriggers = this.lightcone$shared.remove(this.activeTriggers, type, criterion);
++            return;
++        }
++        // LightCone end - 所有玩家共用觸發條件
+         Map<PlayerAdvancements.TriggerInstanceKey, T> map = this.getTriggerMapForType(type);
+         if (map != null) {
+             map.remove(criterion);
+diff --git a/net/minecraft/server/ServerAdvancementManager.java b/net/minecraft/server/ServerAdvancementManager.java
+index c05009962ae875de894192b468dcd9d70f9c69aa..bababeda8ec55bde66d0e7cce4793672d1689659 100644
+--- a/net/minecraft/server/ServerAdvancementManager.java
++++ b/net/minecraft/server/ServerAdvancementManager.java
+@@ -22,6 +22,7 @@ public class ServerAdvancementManager {
+     public volatile Map<Identifier, AdvancementHolder> advancements;
+     private volatile AdvancementTree tree;
+     // LightCone end - 各區域隨時會讀取，加入新的進度時整份換掉
++    public volatile lightcone.advancement.@Nullable SharedAdvancements lightcone$shared; // LightCone - 所有玩家共用觸發條件
+ 
+     public ServerAdvancementManager(final HolderLookup.Provider registries) {
+         HolderLookup.RegistryLookup<Advancement> advancements = registries.lookupOrThrow(Registries.ADVANCEMENT);
+@@ -67,6 +68,7 @@ public class ServerAdvancementManager {
+         tree.repositionNodes();
+         this.advancements = advancements;
+         this.tree = tree;
++        this.lightcone$shared = null; // 舊的不再使用，等玩家重新載入後就能回收
+     }
+     // LightCone end - 各區域隨時會讀取，加入新的進度時整份換掉
+ 
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 4ba967b28981014efa53f2dc531be86bd4a8dc11..ec81a60b8c2689bd8c47906fcd1d47469137a9e2 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -635,6 +635,7 @@ public abstract class PlayerList {
+         // This removes the scoreboard (and player reference) for the specific player in the manager
+         lightcone$attempt(player, "reset the scoreboard", () -> this.cserver.getScoreboardManager().removePlayer(player.getBukkitEntity())); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         // CraftBukkit end
++        if (lightcone.memory.MemoryConfig.TRACK_OFFLINE_PLAYERS) lightcone.memory.OfflinePlayers.WATCH.track(player, player.getScoreboardName()); // LightCone - 找出離線後沒有被回收的玩家
+         return playerQuitEvent.quitMessage(); // Paper - Adventure
+     }
+ 
+diff --git a/net/minecraft/util/ZeroBitStorage.java b/net/minecraft/util/ZeroBitStorage.java
+index 6111ecdfaac7c003859040d49d91cc7413ad9482..b77e3848f9dcc1c6280add2a9339189bed98e889 100644
+--- a/net/minecraft/util/ZeroBitStorage.java
++++ b/net/minecraft/util/ZeroBitStorage.java
+@@ -8,6 +8,16 @@ public class ZeroBitStorage implements BitStorage {
+     public static final long[] RAW = new long[0];
+     private final int size;
+ 
++    // LightCone start - 沒有可變狀態，相同大小的共用一份
++    private static final ZeroBitStorage BLOCKS = new ZeroBitStorage(16 * 16 * 16);
++    private static final ZeroBitStorage BIOMES = new ZeroBitStorage(4 * 4 * 4);
++
++    public static ZeroBitStorage ofSize(final int size) {
++        if (!lightcone.memory.MemoryConfig.COMPACT_SECTIONS) return new ZeroBitStorage(size);
++        return size == BLOCKS.size ? BLOCKS : size == BIOMES.size ? BIOMES : new ZeroBitStorage(size);
++    }
++    // LightCone end - 沒有可變狀態，相同大小的共用一份
++
+     public ZeroBitStorage(final int size) {
+         this.size = size;
+     }
+diff --git a/net/minecraft/world/level/chunk/PalettedContainer.java b/net/minecraft/world/level/chunk/PalettedContainer.java
+index d564338ddc3dc13f0d11a18e26ea36e1f9343745..3739541e13411d40f1e07f0699ab1873cc819526 100644
+--- a/net/minecraft/world/level/chunk/PalettedContainer.java
++++ b/net/minecraft/world/level/chunk/PalettedContainer.java
+@@ -148,7 +148,7 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+         }
+ 
+         BitStorage storage = dataConfiguration.bitsInMemory() == 0
+-            ? new ZeroBitStorage(this.strategy.entryCount())
++            ? ZeroBitStorage.ofSize(this.strategy.entryCount()) // LightCone - 共用
+             : new SimpleBitStorage(dataConfiguration.bitsInMemory(), this.strategy.entryCount());
+         Palette<T> palette = dataConfiguration.createPalette(this.strategy, List.of());
+         return new PalettedContainer.Data<>(dataConfiguration, storage, palette);
+@@ -298,7 +298,7 @@ public class PalettedContainer<T> implements PaletteResize<T>, PalettedContainer
+         Palette<T> palette;
+         if (storedConfiguration.bitsInMemory() == 0) {
+             palette = storedConfiguration.createPalette(strategy, paletteEntries);
+-            storage = new ZeroBitStorage(entryCount);
++            storage = ZeroBitStorage.ofSize(entryCount); // LightCone - 共用
+         } else {
+             Optional<LongStream> dataOpt = discData.storage();
+             if (dataOpt.isEmpty()) {

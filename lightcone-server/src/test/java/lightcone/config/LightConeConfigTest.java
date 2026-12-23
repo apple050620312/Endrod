@@ -30,9 +30,34 @@ class LightConeConfigTest {
     }
 
     @Test
-    void raisesBuffersTooSmallForCollisions() throws IOException {
-        for (final int[] example : new int[][] {{1, 1, 3}, {1, 4, 4}, {0, 2, 5}, {3, 1, 1}}) {
-            LightConeConfig.load(this.write("regions:\n  section-exponent: " + example[0] + "\n  buffer-sections: " + example[1] + "\n"));
+    void usesTheSmallestSafeBufferByDefault() throws IOException {
+        LightConeConfig.load(this.write(""));
+        assertEquals(1, CompactRegions.bufferSections());
+        assertEquals(1, CompactRegions.splitRadius());
+    }
+
+    @Test
+    void raisesBuffersTooSmallForChunkLoading() throws IOException {
+        this.checkBuffers(true, new int[][] {{1, 1, 1}, {1, 4, 4}, {0, 1, 2}, {0, 2, 2}, {3, 1, 1}});
+    }
+
+    @Test
+    void keepsLargerBuffersWhenBordersIncludeAMargin() throws IOException {
+        this.checkBuffers(false, new int[][] {{1, 1, 3}, {1, 4, 4}, {0, 2, 5}, {3, 1, 1}});
+    }
+
+    @Test
+    void splitsAtTheMergeRadiusUnlessDisabled() throws IOException {
+        LightConeConfig.load(this.write("regions:\n  buffer-sections: 4\n"));
+        assertEquals(1, CompactRegions.splitRadius());
+        LightConeConfig.load(this.write("regions:\n  buffer-sections: 4\n  early-split: false\n"));
+        assertEquals(4, CompactRegions.splitRadius());
+    }
+
+    /** @param examples 每列是 section 大小、設定的緩衝、實際使用的緩衝 */
+    private void checkBuffers(final boolean precise, final int[][] examples) throws IOException {
+        for (final int[] example : examples) {
+            LightConeConfig.load(this.write("regions:\n  precise-borders: " + precise + "\n  section-exponent: " + example[0] + "\n  buffer-sections: " + example[1] + "\n"));
             assertEquals(example[2], CompactRegions.bufferSections());
         }
     }
