@@ -1,0 +1,214 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:26:02 +0800
+Subject: [PATCH] Fire teleport events for asynchronous teleports
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+終界珍珠、傳送指令、旁觀者跟隨與外掛的 teleportAsync 都不觸發 PlayerTeleportEvent 或
+EntityTeleportEvent，區域保護、返回指令與禁用珍珠都沒有作用。
+
+- 移出世界之前，在對象所在的區域觸發事件。取消時對象留在原地，也不離開載具；
+  改過的目的地可以在別的世界或還沒載入。
+- 乘客在載具之後各觸發一次。換世界時被取消的乘客留在原地。
+- 移動事件被取消只是把玩家放回原位，不觸發傳送事件。
+- 同步傳送、馴服的動物等已經觸發過的，不會再觸發一次。
+
+沒有外掛監聽時走原本的流程。這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/commands/TeleportCommand.java b/net/minecraft/server/commands/TeleportCommand.java
+index a3257b552c7e76269a00cc7416f630e41cf2b3c5..fd3540ddd4a20058a5e33ad4ddb7e0b55dbe4ed1 100644
+--- a/net/minecraft/server/commands/TeleportCommand.java
++++ b/net/minecraft/server/commands/TeleportCommand.java
+@@ -238,11 +238,11 @@ public class TeleportCommand {
+             Float yawFinal = Float.valueOf(newYRot);
+             Float pitchFinal = Float.valueOf(newXRot);
+             victim.getBukkitEntity().taskScheduler.schedule((Entity nmsEntity) -> {
+-                nmsEntity.stopRiding();
++                if (!endrod.event.TravelEvents.wanted(nmsEntity, 0L)) nmsEntity.stopRiding(); // Endrod - 傳送事件
+                 nmsEntity.teleportAsync(
+                         level, posFinal, yawFinal, pitchFinal, Vec3.ZERO,
+                         org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND,
+-                        Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS,
++                        Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_DISMOUNT, // Endrod - 傳送事件
+                         null
+                 );
+             }, null, 1L);
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index e1c11de5135f4dcc9134a2805d1ea1ba88af9270..d86a2e9b8d0bea2bbc1af38993b087b531092e91 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -910,7 +910,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                         this.setCamera(this);
+                         this.setCamera(realCamera);
+                     } else {
+-                        this.teleportToCameraOffRegion();
++                        this.teleportToCameraOffRegion(TELEPORT_FLAG_NO_EVENT); // Endrod - 傳送事件
+                     }
+                 }
+                 // Folia end - region threading
+@@ -3143,20 +3143,29 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     // Folia start - region threading
+-    private void teleportToCameraOffRegion() {
++    private void teleportToCameraOffRegion(final long teleportFlags) { // Endrod - 傳送事件
+         Entity cameraFinal = this.camera;
+         // use the task scheduler, as we don't know where the caller is invoking from
+         if (this != cameraFinal) {
+             this.getBukkitEntity().taskScheduler.schedule((final ServerPlayer newPlayer) -> {
+                 io.papermc.paper.threadedregions.TeleportUtils.teleport(
+-                        newPlayer, false, cameraFinal, null, null, 0L,
++                        newPlayer, false, cameraFinal, null, null, teleportFlags, // Endrod - 傳送事件
+                         org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.SPECTATE, null,
+                         (final ServerPlayer newerPlayer) -> {
+                             return newerPlayer.camera == cameraFinal;
+                         }
+                 );
+             }, null, 1L);
+-        } // else: do not bother teleporting to self
++        } else if (endrod.event.TravelEvents.wanted(this, teleportFlags)) { // Endrod start - 傳送事件
++            this.getBukkitEntity().taskScheduler.schedule((final ServerPlayer player) -> {
++                if (player.camera == player) {
++                    player.teleportAsync(
++                        player.level(), player.position(), null, null, Vec3.ZERO,
++                        org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.SPECTATE, TELEPORT_FLAG_LOAD_CHUNK, null
++                    );
++                }
++            }, null, 1L);
++        } // Endrod end - 傳送事件
+     }
+     // Folia end - region threading
+ 
+@@ -3196,7 +3205,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             this.connection.send(new ClientboundSetCameraPacket(this.camera));
+             } // Folia - region threading - handle camera setting better
+             //this.connection.resetPosition(); // Folia - region threading - not needed
+-            this.teleportToCameraOffRegion(); // Folia - region threading - moved down
++            this.teleportToCameraOffRegion(0L); // Folia - region threading - moved down // Endrod - 傳送事件
+         }
+     }
+ 
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index c7c37f2d3948ec67698d7d584dbc431779da245f..1da559acdd16b8961a5a526c15aa5164cd5d61d5 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -755,7 +755,7 @@ public class ServerGamePacketListenerImpl
+ 
+                     // If the event is cancelled we move the player back to their old location.
+                     if (event.isCancelled()) {
+-                        this.player.getBukkitEntity().teleportAsync(from, PlayerTeleportEvent.TeleportCause.PLUGIN); // Folia - region threading
++                        endrod.event.TravelEvents.putBack(this.player, from); // Endrod - 傳送事件
+                         return;
+                     }
+ 
+@@ -851,7 +851,8 @@ public class ServerGamePacketListenerImpl
+                 final Vec3 destination = this.awaitingPositionFromClient;
+                 this.awaitingPositionFromClient = null;
+                 if (!this.player.teleportAsync(this.player.level(), destination, this.player.getYRot(), this.player.getXRot(), null, PlayerTeleportEvent.TeleportCause.UNKNOWN,
+-                    net.minecraft.world.entity.Entity.TELEPORT_FLAG_LOAD_CHUNK | net.minecraft.world.entity.Entity.TELEPORT_FLAG_UNMOUNT, null)) {
++                    net.minecraft.world.entity.Entity.TELEPORT_FLAG_LOAD_CHUNK | net.minecraft.world.entity.Entity.TELEPORT_FLAG_UNMOUNT
++                        | net.minecraft.world.entity.Entity.TELEPORT_FLAG_NO_EVENT, null)) {
+                     this.internalTeleport(PositionMoveRotation.of(this.player), Collections.emptySet());
+                 }
+                 return;
+@@ -1804,7 +1805,7 @@ public class ServerGamePacketListenerImpl
+ 
+                         // If the event is cancelled we move the player back to their old location.
+                         if (event.isCancelled()) {
+-                            this.player.getBukkitEntity().teleportAsync(from, PlayerTeleportEvent.TeleportCause.PLUGIN); // Folia - region threading
++                            endrod.event.TravelEvents.putBack(this.player, from); // Endrod - 傳送事件
+                             return;
+                         }
+ 
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index cd18dc31c968995d802f47120bec1ffbb8b4a827..b79edd990b970ec6fc0a6824fb00eb993063bbe5 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4732,7 +4732,7 @@ public abstract class Entity
+         }
+ 
+         if ((teleportFlags & TELEPORT_FLAG_TELEPORT_PASSENGERS) != 0L) {
+-            if (this.isPassenger()) {
++            if (this.isPassenger() && (teleportFlags & TELEPORT_FLAG_DISMOUNT) == 0L) { // Endrod - 傳送事件
+                 return false;
+             }
+         } else {
+@@ -4741,7 +4741,20 @@ public abstract class Entity
+             }
+         }
+ 
+-        // TODO any events that can modify go HERE
++        // Endrod start - 傳送事件
++        if (endrod.event.TravelEvents.wanted(this, teleportFlags)) {
++            return endrod.event.TravelEvents.teleport(
++                this, destination, pos, yaw, pitch, velocity, cause, teleportFlags, teleportComplete, this.portalProcess
++            );
++        }
++        if (this.isPassenger()) {
++            this.stopRiding();
++            if (this.isPassenger()) {
++                return false;
++            }
++        }
++        this.endrod$travel = null;
++        // Endrod end - 傳送事件
+ 
+         // check for same region
+         if (destination == this.level()
+@@ -4782,7 +4795,7 @@ public abstract class Entity
+ 
+         // Endrod start - 實體正在加入或移出區塊時，等這次操作做完再傳送
+         if (!this.endrod$canLeaveChunk()) {
+-            final long laterFlags = teleportFlags | TELEPORT_FLAG_LOAD_CHUNK;
++            final long laterFlags = teleportFlags | TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAG_NO_EVENT;
+             return this.getBukkitEntity().taskScheduler.schedule(
+                 (final Entity entity) -> entity.teleportAsync(destination, pos, yaw, pitch, velocity, cause, laterFlags, teleportComplete), null, 1L
+             );
+@@ -5251,7 +5264,7 @@ public abstract class Entity
+ 
+         this.teleportAsync(
+             (ServerLevel)this.level(), this.position, null, null, null,
+-            org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS,
++            org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_NO_EVENT, // Endrod - 傳送事件
+             null
+         );
+     }
+diff --git a/net/minecraft/world/entity/TamableAnimal.java b/net/minecraft/world/entity/TamableAnimal.java
+index b4fb28dea2f2fc2bbb33e94495eb9b96c5eda4f5..f0adeeb91fe7be3e91db22953b7309ab23bf2527 100644
+--- a/net/minecraft/world/entity/TamableAnimal.java
++++ b/net/minecraft/world/entity/TamableAnimal.java
+@@ -301,7 +301,7 @@ public abstract class TamableAnimal extends Animal implements OwnableEntity {
+                         (net.minecraft.server.level.ServerLevel)nmsEntity.level(),
+                         new net.minecraft.world.phys.Vec3(finalTo.getX(), finalTo.getY(), finalTo.getZ()),
+                         Float.valueOf(finalTo.getYaw()), Float.valueOf(finalTo.getPitch()),
+-                        net.minecraft.world.phys.Vec3.ZERO, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_LOAD_CHUNK,
++                        net.minecraft.world.phys.Vec3.ZERO, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_NO_EVENT, // Endrod - 傳送事件
+                         null
+                 );
+             }
+diff --git a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
+index d733fcb3720aa284f3216f7c1d848a44d6db5bf6..4d6997d883fe97d9fdbf497e20a31e76cc7bc55f 100644
+--- a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
++++ b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
+@@ -122,7 +122,7 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {
+                 net.minecraft.world.phys.Vec3 endermitePos = entity.position();
+ 
+                 // dismount from any vehicles, so we can teleport and to prevent desync
+-                if (entity.isPassenger()) {
++                if (entity.isPassenger() && !endrod.event.TravelEvents.wanted(entity, 0L)) { // Endrod - 傳送事件
+                     entity.unRide();
+                 }
+ 
+@@ -134,7 +134,7 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {
+                     checkWorld, to, null, null, null,
+                     org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.ENDER_PEARL,
+                     // chunk could have been unloaded
+-                    Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_LOAD_CHUNK,
++                    Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_DISMOUNT, // Endrod - 傳送事件
+                     (Entity teleported) -> {
+                         // entity is now an invalid reference, do not use it, instead use teleported
+                         if (teleported instanceof ServerPlayer player) {

@@ -11,6 +11,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.border.WorldBorder;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
@@ -20,7 +21,8 @@ import org.jspecify.annotations.Nullable;
  * 以碰撞箱移動的實體（{@link Entity#move}）。
  *
  * <p>和原本一樣先走 Y、再走較長的水平軸、最後走較短的。沿途沒載入的區塊視為沒有碰撞，不會載入，
- * 只有終點需要載入。每一段都用整段位移計算碰撞，結果和一次算完相同。
+ * 只有終點需要載入。每一段都用整段位移計算碰撞，結果和一次算完相同。世界邊界和區塊有沒有載入無關，
+ * 每個軸開始時就先限制好能走多遠。
  */
 public final class BoxMotion extends Motion {
 
@@ -36,12 +38,16 @@ public final class BoxMotion extends Motion {
     private final boolean xFirst;
     private final @Nullable Runnable afterMove;
 
+    /** 這次移動會碰到世界邊界時，世界邊界的碰撞形狀。 */
+    private @Nullable VoxelShape border;
     /** 目前這個軸開始時的碰撞箱。 */
     private AABB box;
     /** 0、1 是兩個水平軸，2 表示走完。 */
     private int phase;
     private double moveX;
     private double moveZ;
+    /** 目前這個軸在世界邊界以內能走多遠。 */
+    private double reach;
     /** 目前這個軸下一個要檢查的區塊座標。 */
     private int next;
     private int last;
@@ -58,8 +64,13 @@ public final class BoxMotion extends Motion {
     }
 
     private void startFromEntity() {
+        final AABB start = this.entity.getBoundingBox();
         this.from = this.entity.position();
-        this.box = this.entity.getBoundingBox().move(0.0, this.moveY, 0.0);
+        this.box = start.move(0.0, this.moveY, 0.0);
+        // 和 CollisionUtil#getCollisionsForBlocksOrWorldBorder 相同，必須用整段移動的範圍判斷
+        final WorldBorder border = this.entity.level().getWorldBorder();
+        final AABB swept = start.expandTowards(this.wanted);
+        this.border = CollisionUtil.isCollidingWithBorder(border, swept) && border.isInsideCloseToBorder(this.entity, swept) ? border.getCollisionShape() : null;
     }
 
     /** 這次移動會不會離開目前的區域。 */
@@ -107,9 +118,14 @@ public final class BoxMotion extends Motion {
     // 準備目前這個軸要檢查的範圍
     private void begin() {
         this.started = true;
-        final double move = this.wantedAlong();
-        final double min = this.alongX() ? this.box.minX : this.box.minZ;
-        final double max = this.alongX() ? this.box.maxX : this.box.maxZ;
+        final boolean alongX = this.alongX();
+        double move = this.wantedAlong();
+        if (this.border != null && !this.entity.noPhysics) {
+            move = alongX ? CollisionUtil.collideX(this.border, this.box, move) : CollisionUtil.collideZ(this.border, this.box, move);
+        }
+        this.reach = move;
+        final double min = alongX ? this.box.minX : this.box.minZ;
+        final double max = alongX ? this.box.maxX : this.box.maxZ;
         // 外側多一格：比一格大的碰撞箱（例如柵欄）會伸到相鄰的區塊
         final int low = Mth.floor(min + Math.min(move, 0.0) - 1.0) >> 4;
         final int high = Mth.floor(max + Math.max(move, 0.0) + 1.0) >> 4;
@@ -150,13 +166,13 @@ public final class BoxMotion extends Motion {
     boolean advance(final ServerLevel world) {
         final int[] chunk = new int[2];
         while (this.phase < 2) {
-            final double move = this.wantedAlong();
+            if (!this.started) {
+                this.begin();
+            }
+            final double move = this.reach;
             if (move == 0.0 || this.entity.noPhysics) {
                 this.endPhase(move);
                 continue;
-            }
-            if (!this.started) {
-                this.begin();
             }
             final int step = move < 0.0 ? -1 : 1;
             boolean collided = false;
@@ -191,7 +207,8 @@ public final class BoxMotion extends Motion {
         final List<VoxelShape> voxels = new ArrayList<>();
         final List<AABB> boxes = new ArrayList<>();
         CollisionUtil.getEntityHardCollisions(world, this.entity, part, boxes, 0, null);
-        CollisionUtil.getCollisionsForBlocksOrWorldBorder(world, this.entity, part, voxels, boxes, CollisionUtil.COLLISION_FLAG_CHECK_BORDER, null);
+        // 區域邊緣的區塊如果是這個 tick 才載入，外側的緩衝要等 tick 結束才會併進來，一般的檢查會把那裡當成牆
+        CollisionUtil.getCollisionsForBlocksOrWorldBorder(world, this.entity, part, voxels, boxes, CollisionUtil.COLLISION_FLAG_OWNED_CHUNKS, null);
         if (alongX) {
             return CollisionUtil.performVoxelCollisionsX(this.box, CollisionUtil.performAABBCollisionsX(this.box, move, boxes), voxels);
         }

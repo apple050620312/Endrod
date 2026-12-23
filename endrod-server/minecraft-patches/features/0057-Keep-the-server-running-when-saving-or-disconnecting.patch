@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:52:05 +0800
+Subject: [PATCH] Keep the server running when saving or disconnecting a player
+ fails
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+上游只要有一位玩家的存檔或離線處理丟出例外，就會影響整台伺服器：
+
+- 離線時，後面的步驟沒有執行，`disconnectPos` 仍是 null，下一步丟出
+  NullPointerException，區域執行失敗，伺服器停機。
+- 停服時，存檔流程中斷，其他玩家與全域資料沒有存檔，程序也不會結束。
+- 自動存檔時，區域執行失敗，伺服器停機。
+
+改成每一步各自處理例外並記錄是哪位玩家的哪一步，其他資料照常存檔，玩家照常
+移出世界。停服的每個階段也一樣，最後一定會結束程序。
+
+確認玩家已經離開世界與名單之後，才釋放名稱讓他重新登入。真的移不出去時，名稱
+會保留到伺服器重新啟動，避免世界裡同時有兩個相同的玩家。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index feff10da6113cf4f1f6d231893701a47770de0d1..4fca0edf7e70d6d8ec801b89b1713ae8ec71faf7 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -150,6 +150,16 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         }
+     }
+ 
++    // Endrod start - 其中一步失敗，後面的資料仍要存檔，程序也要結束
++    private static void attempt(final String description, final Runnable step) {
++        try {
++            step.run();
++        } catch (final Throwable thr) {
++            LOGGER.error("Failed to " + description + " while shutting down", thr);
++        }
++    }
++    // Endrod end - 其中一步失敗，後面的資料仍要存檔，程序也要結束
++
+     @Override
+     public final void run() {
+         // await scheduler termination
+@@ -162,7 +172,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+             TickRegions.getScheduler().dumpAliveThreadTraces("Did not shut down in time");
+         }
+ 
+-        MinecraftServer.getServer().stopServer(); // stop part 1: most logic, kicking players, plugins, etc
++        attempt("stop the server", MinecraftServer.getServer()::stopServer); // Endrod - 其中一步失敗，後面的資料仍要存檔，程序也要結束 // stop part 1: most logic, kicking players, plugins, etc
+         // halt all chunk systems first so that any in-progress chunk generation stops
+         LOGGER.info("Halting chunk systems...");
+         for (final ServerLevel world : MinecraftServer.getServer().getAllLevels()) {
+@@ -186,7 +196,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+             for (int i = 0, len = regions.size(); i < len; ++i) {
+                 this.finishTeleportations(regions.get(i), world);
+             }
+-            world.transits.checkEmptyForShutdown(); // Endrod - 移動中的實體跨過區域邊界
++            attempt("return moving entities", world.transits::checkEmptyForShutdown); // Endrod - 移動中的實體跨過區域邊界
+         }
+         LOGGER.info("Finished pending teleports");
+         for (final ServerPlayer player : MinecraftServer.getServer().getPlayerList().getPlayers()) player.enderPearls.takeAll(); // Endrod - 珍珠只存在玩家的存檔
+@@ -221,11 +231,11 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         LOGGER.info("Saved all worlds");
+ 
+         LOGGER.info("Saving global world data...");
+-        MinecraftServer.getServer().saveGlobalData(true);
++        attempt("save global world data", () -> MinecraftServer.getServer().saveGlobalData(true)); // Endrod - 其中一步失敗，後面的資料仍要存檔，程序也要結束
+         LOGGER.info("Saved global world data.");
+         // Note: only save after world data and pending teleportations
+         LOGGER.info("Saving all player data...");
+-        MinecraftServer.getServer().getPlayerList().saveAll();
++        attempt("save player data", () -> MinecraftServer.getServer().getPlayerList().saveAll()); // Endrod - 其中一步失敗，後面的資料仍要存檔，程序也要結束
+         LOGGER.info("Saved all player data");
+ 
+         MinecraftServer.getServer().stopPart2(); // stop part 2: close other resources (io thread, etc)
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 09dd39799aa00a639787f4776181c09c763026bf..619232803d69f916f4294700c565ec20376171fb 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -504,6 +504,7 @@ public final class RegionizedWorldData {
+         // note: ALL connections HERE have a player
+         final ServerPlayer player = conn.getPlayer();
+         // now that the connection is removed, we can allow this region to die
++        if (player.connection.disconnectPos != null) // Endrod - 離線處理失敗時還沒有加上票券
+         player.level().moonrise$getChunkTaskScheduler().chunkHolderManager.removeTicketAtLevel(
+             ServerGamePacketListenerImpl.DISCONNECT_TICKET, player.connection.disconnectPos,
+             ChunkHolderManager.MAX_TICKET_LEVEL,
+diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
+index 95c50f0242e76f1c688cefac26e92a0b68b38d3d..c0d37a7b4439219205ded74a0a56b31bce7c9353 100644
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -1021,7 +1021,13 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+                     DisconnectionDetails details = Objects.requireNonNullElseGet(
+                         this.getDisconnectionDetails(), () -> new DisconnectionDetails(Component.translatable("multiplayer.disconnect.generic"))
+                     );
+-                    disconnectListener.onDisconnect(details);
++                    // Endrod start - 離線處理失敗時伺服器繼續執行，同一個名稱也能重新登入
++                    try {
++                        disconnectListener.onDisconnect(details);
++                    } catch (final RuntimeException ex) {
++                        LOGGER.error("Failed to finish the disconnection of {}", this.getLoggableAddress(net.minecraft.server.MinecraftServer.getServer().logIPs()), ex);
++                    }
++                    // Endrod end - 離線處理失敗時伺服器繼續執行，同一個名稱也能重新登入
+                 }
+                 this.clearPacketQueue(); // Paper - Optimize network
+                 // Paper start - Add PlayerConnectionCloseEvent
+@@ -1044,6 +1050,13 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+                 }
+                 // Paper end - Add PlayerConnectionCloseEvent
+                 // Folia start - region threading
++                // Endrod start - 離線處理失敗時伺服器繼續執行，同一個名稱也能重新登入
++                if (packetListener instanceof net.minecraft.server.network.ServerGamePacketListenerImpl gameListener
++                    && !net.minecraft.server.MinecraftServer.getServer().getPlayerList().endrod$isGone(gameListener.player)) {
++                    // 釋放名稱會讓世界裡出現兩個相同的玩家
++                    LOGGER.error("{} could not be removed from the world, the name stays in use until the server restarts", gameListener.player.getPlainTextName());
++                } else
++                // Endrod end - 離線處理失敗時伺服器繼續執行，同一個名稱也能重新登入
+                 if (packetListener instanceof net.minecraft.server.network.ServerCommonPacketListenerImpl commonPacketListener) {
+                     net.minecraft.server.MinecraftServer.getServer().getPlayerList().removeConnection(
+                             commonPacketListener.getOwner().name(),
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 5b357f3d415ae42ef14d48c21dd6f91dbb27d126..137ada41fc52d242a832fe3b87321d488d40c85a 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1146,8 +1146,10 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     }
+     public void stopPart2() {
+         // Folia end - region threading
++        try { // Endrod - 其中一步失敗，後面的資料仍要存檔，程序也要結束
+         this.savedDataStorage.close();
+         this.resources.close();
++        } catch (final RuntimeException ex) { LOGGER.error("Exception stopping the server", ex); } // Endrod - 其中一步失敗，後面的資料仍要存檔，程序也要結束
+ 
+         try {
+             this.storageSource.close();
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 864e1d18eb0e6394e61dd6e4ce28940ef82bcb61..6f997c80d1174d4f44a025972f59ced36b091caf 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -493,15 +493,30 @@ public abstract class PlayerList {
+         this.playerIo.save(player);
+         ServerStatsCounter stats = player.getStats(); // CraftBukkit
+         if (stats != null) {
+-            stats.save();
++            endrod$attempt(player, "save the statistics", stats::save); // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         }
+ 
+         PlayerAdvancements advancements = player.getAdvancements(); // CraftBukkit
+         if (advancements != null) {
+-            advancements.save();
++            endrod$attempt(player, "save the advancements", advancements::save); // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         }
+     }
+ 
++    // Endrod start - 其中一步失敗，仍要存好其他資料並把玩家移出世界
++    private static void endrod$attempt(final ServerPlayer player, final String description, final Runnable step) {
++        try {
++            step.run();
++        } catch (final RuntimeException ex) {
++            LOGGER.error("Failed to {} of {}", description, player.getPlainTextName(), ex);
++        }
++    }
++
++    /** 玩家是否已經完全離開世界與名單。還沒離開就讓同一個名稱登入，會有兩個相同的玩家。 */
++    public boolean endrod$isGone(final ServerPlayer player) {
++        return player.isRemoved() && !this.players.contains(player) && player.level().getEntity(player.getUUID()) != player;
++    }
++    // Endrod end - 其中一步失敗，仍要存好其他資料並把玩家移出世界
++
+     public net.kyori.adventure.text.@Nullable Component remove(final ServerPlayer player) { // Paper - return Component
+         // Paper start - Fix kick event leave message not being sent
+         return this.remove(player, net.kyori.adventure.text.Component.translatable("multiplayer.player.left", net.kyori.adventure.text.format.NamedTextColor.YELLOW, io.papermc.paper.configuration.GlobalConfiguration.get().messages.useDisplayNameInQuitMessage ? player.getBukkitEntity().displayName() : io.papermc.paper.adventure.PaperAdventure.asAdventure(player.getDisplayName())));
+@@ -509,11 +524,11 @@ public abstract class PlayerList {
+     public net.kyori.adventure.text.@Nullable Component remove(final ServerPlayer player, final net.kyori.adventure.text.@Nullable Component leaveMessage) {
+         // Paper end - Fix kick event leave message not being sent
+         ServerLevel level = player.level();
+-        player.awardStat(Stats.LEAVE_GAME);
++        endrod$attempt(player, "count the leave statistic", () -> player.awardStat(Stats.LEAVE_GAME)); // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         // CraftBukkit start - Quitting must be before we do final save of data, in case plugins need to modify it
+         // See SPIGOT-5799, SPIGOT-6145
+         if (player.containerMenu != player.inventoryMenu) {
+-            player.closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.DISCONNECT); // Paper - Inventory close reason
++            endrod$attempt(player, "close the open container", () -> player.closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.DISCONNECT)); // Paper - Inventory close reason // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         }
+ 
+         org.bukkit.event.player.PlayerQuitEvent playerQuitEvent = new org.bukkit.event.player.PlayerQuitEvent(player.getBukkitEntity(), leaveMessage, player.quitReason); // Paper - Adventure & Add API for quit reason
+@@ -536,13 +551,13 @@ public abstract class PlayerList {
+         if (!player.containerMenu.getCarried().isEmpty()) {
+             net.minecraft.world.item.ItemStack carried = player.containerMenu.getCarried();
+             player.containerMenu.setCarried(net.minecraft.world.item.ItemStack.EMPTY);
+-            player.drop(carried, false, net.minecraft.util.Prediction.PREDICTED);
++            endrod$attempt(player, "drop the carried item", () -> player.drop(carried, false, net.minecraft.util.Prediction.PREDICTED)); // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         }
+         // Paper end - Drop carried item when player has disconnected
+-        player.endrod$inbox.close(player); // Endrod - 存檔前處理完其他區域交來的結果
+-        player.enderPearls.takeAll(); // Endrod - 珍珠從世界移到玩家的存檔，包含其他區域的珍珠
++        endrod$attempt(player, "finish the results from other regions", () -> player.endrod$inbox.close(player)); // Endrod - 存檔前處理完其他區域交來的結果
++        endrod$attempt(player, "store the ender pearls", player.enderPearls::takeAll); // Endrod - 珍珠從世界移到玩家的存檔，包含其他區域的珍珠
+         this.save(player);
+-        if (player.isPassenger()) {
++        if (player.isPassenger()) endrod$attempt(player, "remove the vehicle", () -> { // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+             Entity vehicle = player.getRootVehicle();
+             if (vehicle.hasExactlyOnePlayerPassenger()) {
+                 LOGGER.debug("Removing player mount");
+@@ -559,14 +574,14 @@ public abstract class PlayerList {
+                     e.setRemoved(Entity.RemovalReason.UNLOADED_WITH_PLAYER, org.bukkit.event.entity.EntityRemoveEvent.Cause.PLAYER_QUIT); // CraftBukkit - add Bukkit remove cause
+                 });
+             }
+-        }
++        }); // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+ 
+-        player.unRide();
++        endrod$attempt(player, "leave the vehicle", player::unRide); // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+ 
+         level.removePlayerImmediately(player, Entity.RemovalReason.UNLOADED_WITH_PLAYER);
+-        player.retireScheduler(); // Paper - Folia schedulers
+-        player.getBukkitEntity().packetProcessor.close(); // Folia - region threading
+-        player.getAdvancements().clearTriggers();
++        endrod$attempt(player, "retire the scheduler", player::retireScheduler); // Paper - Folia schedulers // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
++        endrod$attempt(player, "close the packet queue", () -> player.getBukkitEntity().packetProcessor.close()); // Folia - region threading // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
++        endrod$attempt(player, "clear the advancement triggers", () -> player.getAdvancements().clearTriggers()); // Endrod - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         this.players.remove(player);
+         this.playersByName.remove(player.getScoreboardName().toLowerCase(java.util.Locale.ROOT)); // Spigot
+         this.server.getCustomBossEvents().onPlayerDisconnect(player);
+@@ -1406,10 +1421,11 @@ public abstract class PlayerList {
+ 
+     // Endrod start - 玩家的資料只能由所在的區域修改
+     private static void endrod$onOwner(final ServerPlayer player, final java.util.function.Consumer<ServerPlayer> action) {
++        final java.util.function.Consumer<net.minecraft.world.entity.Entity> task = current -> endrod$attempt((ServerPlayer)current, "reload the data", () -> action.accept((ServerPlayer)current));
+         if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player)) {
+-            action.accept(player);
++            task.accept(player);
+         } else {
+-            player.getBukkitEntity().taskScheduler.schedule((final net.minecraft.world.entity.Entity current) -> action.accept((ServerPlayer)current), null, 1L);
++            player.getBukkitEntity().taskScheduler.schedule(task, null, 1L);
+         }
+     }
+     // Endrod end - 玩家的資料只能由所在的區域修改

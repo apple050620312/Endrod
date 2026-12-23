@@ -1,0 +1,376 @@
+package endrod.event;
+
+import ca.spottedleaf.concurrentutil.util.Priority;
+import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
+import ca.spottedleaf.moonrise.common.util.TickThread;
+import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
+import io.papermc.paper.event.entity.EntityPortalReadyEvent;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.TicketType;
+import net.minecraft.util.BlockUtil;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.entity.PortalProcessor;
+import net.minecraft.world.entity.PositionMoveRotation;
+import net.minecraft.world.entity.Relative;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.EndGatewayBlock;
+import net.minecraft.world.level.block.NetherPortalBlock;
+import net.minecraft.world.level.block.entity.TheEndGatewayBlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.dimension.LevelStem;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.levelgen.feature.EndPlatformFeature;
+import net.minecraft.world.level.portal.TeleportTransition;
+import net.minecraft.world.level.storage.LevelData;
+import net.minecraft.world.phys.Vec3;
+import org.bukkit.Location;
+import org.bukkit.PortalType;
+import org.bukkit.craftbukkit.CraftWorld;
+import org.bukkit.craftbukkit.event.CraftEventFactory;
+import org.bukkit.craftbukkit.event.PortalEventResult;
+import org.bukkit.craftbukkit.util.CraftLocation;
+import org.bukkit.event.entity.EntityPortalEvent;
+import org.bukkit.event.entity.EntityPortalExitEvent;
+import org.bukkit.event.entity.EntityTeleportEvent;
+import org.bukkit.event.player.PlayerPortalEvent;
+import org.bukkit.event.player.PlayerRespawnEvent;
+import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.world.PortalCreateEvent;
+
+/**
+ * 有外掛監聽時的傳送門流程。
+ *
+ * <p>原本的流程先把對象移出世界，再到目的地找門，途中沒有地方可以取消。這裡在對象離開之前觸發事件，取消時不需要
+ * 還原任何狀態。地獄門要先在目的地找到門才知道座標，這段期間對象留在原地。進入終界與通過閘道的座標不必找，
+ * 當下就離開：等待期間對象會繼續移動，掉進終界門下方的岩漿，或讓投射物先撞上別的東西。
+ *
+ * <p>回傳值都是「對象已經離開目前區域」，tick 迴圈用它決定要不要繼續。
+ */
+public final class PortalTravel {
+
+    /** 正在目的地找門。之後的任何傳送都會取消它。 */
+    private static final class Search {}
+
+    /** 進門時的狀態。之後的步驟可能在別的區域執行，不能再讀取對象。 */
+    private record Entry(PortalProcessor portal, Direction.Axis axis, Vec3 offset, EntityDimensions size) {}
+
+    /** 原本的流程用正數當票券代號，這裡用負數才不會互相移除。 */
+    private static final AtomicLong TICKET_ID = new AtomicLong();
+
+    private PortalTravel() {}
+
+    /** 只看這組實體會觸發的事件，所以外掛只監聽玩家的事件時，其他實體仍走原本的流程。 */
+    public static boolean wanted(final Entity entity) {
+        if (TravelEvents.heard(EntityPortalReadyEvent.getHandlerList()) || TravelEvents.heard(PortalCreateEvent.getHandlerList()) || heard(entity)) {
+            return true;
+        }
+        for (final Entity passenger : entity.getIndirectPassengers()) {
+            if (heard(passenger)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean heard(final Entity entity) {
+        return entity instanceof ServerPlayer
+            ? TravelEvents.heard(PlayerPortalEvent.getHandlerList())
+                || TravelEvents.heard(PlayerTeleportEvent.getHandlerList())
+                || TravelEvents.heard(PlayerRespawnEvent.getHandlerList())
+            : TravelEvents.heard(EntityPortalEvent.getHandlerList())
+                || TravelEvents.heard(EntityPortalExitEvent.getHandlerList())
+                || TravelEvents.heard(EntityTeleportEvent.getHandlerList());
+    }
+
+    // ───── 地獄門 ─────
+
+    public static boolean nether(final Entity entity, final BlockPos portalPos) {
+        if (entity.endrod$travel != null || !entity.canPortalAsync(null, true)) {
+            return false;
+        }
+        final ServerLevel origin = (ServerLevel)entity.level();
+        final Entry entry = netherEntry(entity, origin, portalPos);
+        final ServerLevel usual = origin.getServer().getLevel(origin.getTypeKey() == LevelStem.NETHER ? Level.OVERWORLD : Level.NETHER);
+        final EntityPortalReadyEvent ready = new EntityPortalReadyEvent(entity.getBukkitEntity(), usual == null ? null : usual.getWorld(), PortalType.NETHER);
+        if (!ready.callEvent()) {
+            entity.portalProcess = null;
+            return hasLeft(entity);
+        }
+        if (ready.getTargetWorld() == null) {
+            return hasLeft(entity);
+        }
+        final ServerLevel destination = ((CraftWorld)ready.getTargetWorld()).getHandle();
+        return proceed(entity, current -> chooseNether(current, destination, entry));
+    }
+
+    private static Entry netherEntry(final Entity entity, final ServerLevel origin, final BlockPos portalPos) {
+        final BlockState state = origin.getBlockState(portalPos);
+        final EntityDimensions size = entity.getDimensions(entity.getPose());
+        if (!state.hasProperty(BlockStateProperties.HORIZONTAL_AXIS)) {
+            return new Entry(entity.portalProcess, Direction.Axis.X, new Vec3(0.5, 0.0, 0.0), size);
+        }
+        final Direction.Axis axis = state.getValue(BlockStateProperties.HORIZONTAL_AXIS);
+        final BlockUtil.FoundRectangle area = BlockUtil.getLargestRectangleAround(
+            portalPos, axis, 21, Direction.Axis.Y, 21, pos -> origin.getBlockStateFromEmptyChunkIfLoaded(pos) == state);
+        return new Entry(entity.portalProcess, axis, entity.getRelativePortalPosition(axis, area), size);
+    }
+
+    private static void chooseNether(final Entity entity, final ServerLevel destination, final Entry entry) {
+        final ServerLevel origin = (ServerLevel)entity.level();
+        final double scale = DimensionType.getTeleportationScale(origin.dimensionType(), destination.dimensionType());
+        final BlockPos exit = destination.getWorldBorder().clampToBounds(entity.getX() * scale, entity.getY(), entity.getZ() * scale);
+        int searchRadius = destination.paperConfig().environment.portalSearchRadius;
+        if (origin.paperConfig().environment.portalSearchVanillaDimensionScaling && destination.getTypeKey() == LevelStem.NETHER) {
+            searchRadius = (int)(searchRadius / destination.dimensionType().coordinateScale());
+        }
+        final PortalEventResult result = CraftEventFactory.handlePortalEvents(
+            entity, CraftLocation.toBukkit(exit, destination), PortalType.NETHER, searchRadius, destination.paperConfig().environment.portalCreateRadius);
+        if (result != null) {
+            proceed(entity, current -> searchNether(current, result, entry));
+        }
+    }
+
+    private static void searchNether(final Entity entity, final PortalEventResult result, final Entry entry) {
+        final ServerLevel world = ((CraftWorld)result.to().getWorld()).getHandle();
+        final BlockPos target = world.getWorldBorder().clampToBounds(result.to().getX(), result.to().getY(), result.to().getZ());
+        final Search search = new Search();
+        entity.endrod$travel = search;
+        final Consumer<BlockUtil.FoundRectangle> found = portal -> {
+            final TeleportTransition transition = portal == null ? null : NetherPortalBlock.createDimensionTransition(
+                world, portal, entry.axis(), entry.offset(), null, entry.size(),
+                TeleportTransition.PLAY_PORTAL_SOUND.then(TeleportTransition.PLACE_PORTAL_TICKET));
+            back(entity, search, current -> {
+                current.endrod$travel = null;
+                if (transition != null) {
+                    arrive(current, transition, entry.portal(), 0L, null);
+                }
+            }, () -> {});
+        };
+        final boolean create = result.canCreatePortal() && !entity.isSpectator();
+        // 多載入 32 格，量門框大小時才不會再載入區塊
+        world.moonrise$loadChunksAsync(target, result.searchRadius() + 32, ChunkStatus.EMPTY, Priority.HIGH, chunks -> {
+            final BlockUtil.FoundRectangle portal = NetherPortalBlock.findPortalAround(world, target, world.getWorldBorder(), result.searchRadius());
+            if (portal != null || !create) {
+                found.accept(portal);
+                return;
+            }
+            final Long ticket = TICKET_ID.decrementAndGet();
+            final ChunkHolderManager holders = world.moonrise$getChunkTaskScheduler().chunkHolderManager;
+            for (final ChunkAccess chunk : chunks) {
+                holders.addTicketAtLevel(TicketType.NETHER_PORTAL_DOUBLE_CHECK, chunk.getPos(), ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
+            }
+            world.moonrise$loadChunksAsync(target, result.createRadius() + 32, Priority.HIGH, loaded -> {
+                for (final ChunkAccess chunk : chunks) {
+                    holders.removeTicketAtLevel(TicketType.NETHER_PORTAL_DOUBLE_CHECK, chunk.getPos(), ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
+                }
+                // 載入期間可能有別的對象先蓋好了
+                final BlockUtil.FoundRectangle other = NetherPortalBlock.findPortalAround(world, target, world.getWorldBorder(), result.searchRadius());
+                found.accept(other != null ? other : world.getPortalForcer().createPortal(target, entry.axis(), entity, result.createRadius()).orElse(null));
+            });
+        });
+    }
+
+    // ───── 終界門 ─────
+
+    public static boolean end(final Entity entity) {
+        if (entity.endrod$travel != null || !entity.canPortalAsync(null, true)) {
+            return false;
+        }
+        final ServerLevel origin = (ServerLevel)entity.level();
+        if (origin.getTypeKey() != LevelStem.END) {
+            enterEnd(entity, origin.getServer().getLevel(Level.END));
+        } else if (entity instanceof final ServerPlayer player) {
+            leaveEnd(player);
+        } else {
+            leaveEnd(entity, origin.getRespawnData());
+        }
+        return hasLeft(entity);
+    }
+
+    private static void enterEnd(final Entity entity, final ServerLevel destination) {
+        if (destination == null) {
+            return;
+        }
+        final Vec3 spawn = Vec3.atBottomCenterOf(ServerLevel.END_SPAWN_POINT);
+        chooseEnd(entity, CraftLocation.toBukkit(
+            entity instanceof ServerPlayer ? spawn.subtract(0.0, 1.0, 0.0) : spawn, destination, Direction.WEST.toYRot(), entity.getXRot()),
+            entity.portalProcess, Entity.TELEPORT_FLAG_END_PLATFORM);
+    }
+
+    /**
+     * 已經離開原本的世界，放進終界之前先重建平台。{@code next} 在終界的區域執行。
+     *
+     * <p>平台建好之前仍登記在原本的位置。這段期間停服會放回原本的世界，不會存在還沒有平台的虛空。
+     */
+    public static void buildPlatform(
+        final Entity.EntityTreeNode travelers, final ServerLevel origin, final Vec3 from, final ServerLevel end, final Runnable next
+    ) {
+        final ChunkPos chunk = new ChunkPos(CoordinateUtils.getChunkX(from), CoordinateUtils.getChunkZ(from));
+        final ChunkHolderManager holders = origin.moonrise$getChunkTaskScheduler().chunkHolderManager;
+        final Long ticket = TICKET_ID.decrementAndGet();
+        // 停服時由原本的區域放回，所以等待期間要留住它
+        holders.addTicketAtLevel(TicketType.TELEPORT_HOLD_TICKET, chunk, ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
+        final ServerLevel.PendingTeleport waiting = new ServerLevel.PendingTeleport(travelers, from);
+        origin.pushPendingTeleport(waiting);
+        end.moonrise$loadChunksAsync(ServerLevel.END_SPAWN_POINT, 16, Priority.HIGH, chunks -> {
+            EndPlatformFeature.createEndPlatform(end, ServerLevel.END_SPAWN_POINT.below(), true, travelers.root);
+            if (!origin.removePendingTeleport(waiting)) {
+                return; // 停服時已經放回原本的世界
+            }
+            holders.removeTicketAtLevel(TicketType.TELEPORT_HOLD_TICKET, chunk, ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
+            next.run();
+        });
+    }
+
+    private static void leaveEnd(final Entity entity, final LevelData.RespawnData respawn) {
+        final ServerLevel destination = entity.level().getServer().getLevel(respawn.dimension());
+        if (destination == null) {
+            return;
+        }
+        final Search search = new Search();
+        final PortalProcessor portal = entity.portalProcess;
+        entity.endrod$travel = search;
+        destination.moonrise$loadChunksAsync(respawn.pos(), 0, Priority.HIGH, chunks -> {
+            final Vec3 spawn = Vec3.atBottomCenterOf(destination.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, respawn.pos()));
+            back(entity, search, current -> {
+                current.endrod$travel = null;
+                chooseEnd(current, CraftLocation.toBukkit(
+                    spawn, destination, current.getYRot() + respawn.yaw(), current.getXRot() + respawn.pitch()), portal, 0L);
+            }, () -> {});
+        });
+    }
+
+    private static void chooseEnd(final Entity entity, final Location exit, final PortalProcessor portal, final long teleportFlags) {
+        if (!entity.canPortalAsync(null, true)) {
+            return;
+        }
+        final PortalEventResult result = CraftEventFactory.handlePortalEvents(entity, exit, PortalType.ENDER, 0, 0);
+        if (result == null) {
+            return;
+        }
+        final Location to = result.to();
+        proceed(entity, current -> arrive(current, new TeleportTransition(
+            ((CraftWorld)to.getWorld()).getHandle(), CraftLocation.toVec3(to), Vec3.ZERO, to.getYaw(), to.getPitch(), Relative.DELTA,
+            TeleportTransition.PLAY_PORTAL_SOUND.then(TeleportTransition.PLACE_PORTAL_TICKET)
+        ).withCause(PlayerTeleportEvent.TeleportCause.END_PORTAL), portal, teleportFlags, null));
+    }
+
+    /** 玩家離開終界是回到重生點，觸發的是重生事件，不是傳送門事件。 */
+    private static void leaveEnd(final ServerPlayer player) {
+        final Search search = new Search();
+        final PortalProcessor portal = player.portalProcess;
+        player.endrod$travel = search;
+        RespawnEvents.locate(player, false, spot -> back(player, search, entity -> {
+            final ServerPlayer current = (ServerPlayer)entity;
+            current.endrod$travel = null;
+            if (!current.canPortalAsync(null, true)) {
+                spot.release();
+                return;
+            }
+            final Location to = RespawnEvents.fire(current, spot, PlayerRespawnEvent.RespawnReason.END_PORTAL);
+            if (to == null) {
+                return;
+            }
+            if (spot.missingBlock()) {
+                current.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
+            }
+            proceed(current, moved -> arrive(moved, new TeleportTransition(
+                ((CraftWorld)to.getWorld()).getHandle(), CraftLocation.toVec3(to), Vec3.ZERO, to.getYaw(), to.getPitch(), TeleportTransition.DO_NOTHING
+            ), portal, 0L, null));
+        }, spot::release));
+    }
+
+    // ───── 終界閘道 ─────
+
+    public static boolean gateway(final Entity entity, final ServerLevel world, final BlockPos exit, final boolean exact) {
+        if (entity.endrod$travel != null) {
+            return false;
+        }
+        // 出口周圍已經載入才能先算出落點，否則和原本的流程一樣，到了再調整
+        final int minX = exit.getX() - 16 >> 4, minZ = exit.getZ() - 16 >> 4, maxX = exit.getX() + 16 >> 4, maxZ = exit.getZ() + 16 >> 4;
+        final boolean known = exact || TickThread.isTickThreadFor(world, minX, minZ, maxX, maxZ) && world.moonrise$areChunksLoaded(minX, minZ, maxX, maxZ);
+        final Vec3 pos = Vec3.atBottomCenterOf(exact || !known ? exit : TheEndGatewayBlockEntity.findExitPosition(world, exit));
+        arrive(entity, EndGatewayBlock.getTeleportTransition(world, entity, pos), entity.portalProcess, 0L, known ? null : teleported -> {
+            if (teleported.level() != world || !teleported.position().equals(pos)) {
+                return; // 事件改了目的地
+            }
+            final Vec3 adjusted = Vec3.atBottomCenterOf(TheEndGatewayBlockEntity.findExitPosition(world, exit));
+            if (teleported instanceof final ServerPlayer player) {
+                TravelEvents.sendPosition(player, adjusted, 0L); // teleportTo() 會再觸發一次傳送事件
+            } else {
+                teleported.teleportTo(adjusted.x, adjusted.y, adjusted.z);
+            }
+        });
+        return hasLeft(entity);
+    }
+
+    // ───── 共用 ─────
+
+    private static void arrive(
+        final Entity entity, final TeleportTransition transition, final PortalProcessor portal, final long teleportFlags, final Consumer<Entity> adjust
+    ) {
+        final ServerLevel origin = (ServerLevel)entity.level();
+        final ServerLevel destination = transition.newLevel();
+        if (!entity.canPortalAsync(destination, true) || !origin.isAllowedToEnterPortal(destination) || origin != destination && !entity.canTeleport(origin, destination)) {
+            return;
+        }
+        if (entity instanceof final ServerPlayer player && origin.getTypeKey() == LevelStem.OVERWORLD && destination.getTypeKey() == LevelStem.NETHER) {
+            player.enteredNetherPosition = player.position();
+        }
+        // 找門可能花了很久，重新計時才不會一到就被送回來
+        entity.setPortalCooldown();
+        for (final Entity passenger : entity.getIndirectPassengers()) {
+            passenger.setPortalCooldown();
+        }
+        final PositionMoveRotation move = PositionMoveRotation.calculateAbsolute(
+            PositionMoveRotation.of(entity), PositionMoveRotation.of(transition), transition.relatives());
+        TravelEvents.teleport(entity, destination, move.position(), move.yRot(), move.xRot(), move.deltaMovement(), transition.cause(),
+            Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | teleportFlags,
+            teleported -> {
+                if (adjust != null) {
+                    adjust.accept(teleported);
+                }
+                if (teleported instanceof ServerPlayer) {
+                    teleported.portalProcess = null;
+                }
+                transition.postTeleportTransition().onTransition(teleported);
+            }, portal);
+    }
+
+    /** 從目的地的區域回到對象所在的區域。這段期間對象傳送走、死亡後重生或離開世界，就改執行 {@code dropped}。 */
+    static void back(final Entity entity, final Object travel, final Consumer<Entity> next, final Runnable dropped) {
+        final boolean scheduled = entity.getBukkitEntity().taskScheduler.schedule((final Entity current) -> {
+            if (current.endrod$travel == travel) {
+                next.accept(current);
+            } else {
+                dropped.run();
+            }
+        }, (final Entity retired) -> dropped.run(), 1L);
+        if (!scheduled) {
+            dropped.run();
+        }
+    }
+
+    private static boolean proceed(final Entity entity, final Consumer<Entity> next) {
+        if (entity.isAlive() && TravelEvents.intact(entity)) {
+            next.accept(entity);
+        }
+        return hasLeft(entity);
+    }
+
+    private static boolean hasLeft(final Entity entity) {
+        return entity.isRemoved() || !TickThread.isTickThreadFor(entity);
+    }
+}

@@ -13,18 +13,18 @@ public final class ServerTps {
     private static final long NANOS_PER_SECOND = 1_000_000_000L;
     private static final double IDEAL = 20.0;
 
-    private final TickMeter global;
+    private TickMeter global;
     private final float[] samples = new float[15 * 60];
     private long sampled;
     private long lastSample;
 
-    public ServerTps(final long now) {
-        this.global = new TickMeter(now);
-        this.lastSample = now;
-    }
-
     /** 全域區域每個 tick 呼叫一次。 */
     public synchronized void tick(final long now, final List<TickMeter> players) {
+        if (this.global == null) {
+            // 從第一個 tick 開始計算：外掛在啟動途中就可能查詢，啟動花的時間不算卡頓
+            this.global = new TickMeter(now);
+            this.lastSample = now;
+        }
         this.global.tick(now);
         final long elapsed = (now - this.lastSample) / NANOS_PER_SECOND;
         if (elapsed <= 0L) {
@@ -48,6 +48,24 @@ public final class ServerTps {
             }
         }
         return count == 0 ? this.global.ticksPerSecond(now, seconds) : total / count;
+    }
+
+    /**
+     * 全伺服器這個 tick 的耗時：所有玩家所在區域上一個 tick 耗時的平均，和 TPS 一樣以玩家感受到的為準。
+     *
+     * @param global 沒有玩家時使用的全域區域耗時
+     */
+    static long busyNanos(final List<TickMeter> players, final long global) {
+        long total = 0L;
+        int count = 0;
+        for (final TickMeter player : players) {
+            final long busy = player.busyNanos();
+            if (busy > 0L) {
+                total += busy;
+                ++count;
+            }
+        }
+        return count == 0 ? global : total / count;
     }
 
     /** 最近幾秒的平均；剛啟動還沒有取樣時回傳 20。 */

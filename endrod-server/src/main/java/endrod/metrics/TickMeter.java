@@ -24,10 +24,23 @@ public final class TickMeter {
     private final long[] slots = new long[SLOTS];
     private final long createdNanos;
     private volatile long lastTickNanos;
+    private volatile long busyNanos;
 
     public TickMeter(final long now) {
         this.createdNanos = now;
         this.lastTickNanos = now;
+    }
+
+    /**
+     * 每個 tick 呼叫一次。
+     *
+     * @param busyNanos 所在區域上一個 tick 的耗時；區域剛建立還不知道時是 0
+     */
+    public void tick(final long now, final long busyNanos) {
+        if (busyNanos > 0L) {
+            this.busyNanos = busyNanos;
+        }
+        this.tick(now);
     }
 
     /** 每個 tick 呼叫一次。 */
@@ -64,6 +77,11 @@ public final class TickMeter {
             }
         }
         return (double)total / (double)span;
+    }
+
+    /** 所在區域最近一個 tick 的耗時；還不知道時是 0。 */
+    public long busyNanos() {
+        return this.busyNanos;
     }
 
     /** 距離上一個 tick 多久。區域卡住時，這個值會比平均值更早反映出來。 */

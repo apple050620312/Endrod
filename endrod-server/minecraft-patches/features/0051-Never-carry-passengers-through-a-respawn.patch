@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:14:41 +0800
+Subject: [PATCH] Never carry passengers through a respawn
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛可以取消下車，這時乘客會跟著重生的玩家到別的區域，但自己沒有離開原本的世界。
+互相乘坐的實體必須在同一個區域，所以重生前一律強制下車，只放玩家自己。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 440469f4d0b6443736b6f7f3d2b73304d4d041b7..685cf48a177c1224c9f293623e0b2ea447cbff31 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1882,12 +1882,16 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+      * @return {@code false} 代表下車事件的處理函式改變了玩家的狀態，不需要或不能重生
+      */
+     public boolean endrod$respawnAt(org.bukkit.Location to, boolean missingBlock, java.util.function.Consumer<Entity> complete) {
+-        this.unRide();
+-        if (this.isAlive() || !endrod.event.TravelEvents.intact(this)) {
++        this.removeVehicle(true);
++        for (final Entity passenger : this.getPassengers()) {
++            passenger.stopRiding(true);
++        }
++        if (this.isAlive() || this.isPassenger() || !endrod.event.TravelEvents.intact(this)) {
+             return false;
+         }
++        this.detachPassengers(); // 處理函式可能又讓別的實體騎上來，它們留在原地
+         final ServerLevel origin = this.level();
+-        final EntityTreeNode tree = this.makePassengerTree();
++        final EntityTreeNode tree = new EntityTreeNode(null, this);
+         this.endrod$travel = null;
+         this.isChangingDimension = true;
+         origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);

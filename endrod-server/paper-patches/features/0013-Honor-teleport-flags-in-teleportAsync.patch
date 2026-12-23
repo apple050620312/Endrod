@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:28:20 +0800
+Subject: [PATCH] Honor teleport flags in teleportAsync
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+teleportAsync 忽略 TeleportFlag，速度一律歸零。改成依旗標保留各方向的速度與相對旋轉。
+
+這是修正，沒有開關。沒有傳入旗標時，行為和原本相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 2a75ba1df18dd1cd68b569ec538a91a3e6fc0784..b3af1243a8ca80a99ff333fe3a54c7fa4de61c7c 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -1214,15 +1214,16 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         location.checkFinite();
+         Location locationClone = location.clone(); // clone so we don't need to worry about mutations after this call.
+ 
++        final Set<net.minecraft.world.entity.Relative> kept = endrod.event.TravelEvents.relatives(teleportFlags); // Endrod - 傳送時保留速度
+         // Folia start - region threading
+         java.util.concurrent.CompletableFuture<Boolean> ret = new java.util.concurrent.CompletableFuture<>();
+         java.util.function.Consumer<Entity> run = (Entity nmsEntity) -> {
+             boolean success = nmsEntity.teleportAsync(
+                 ((CraftWorld)locationClone.getWorld()).getHandle(),
+                 new net.minecraft.world.phys.Vec3(locationClone.getX(), locationClone.getY(), locationClone.getZ()),
+-                locationClone.getYaw(), locationClone.getPitch(), net.minecraft.world.phys.Vec3.ZERO,
++                locationClone.getYaw(), locationClone.getPitch(), endrod.event.TravelEvents.velocity(nmsEntity, locationClone, kept), // Endrod - 傳送時保留速度
+                 cause == null ? TeleportCause.UNKNOWN : cause,
+-                Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS, // preserve behavior with old API: dismount the entity so it can teleport
++                Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | endrod.event.TravelEvents.keepVelocity(kept), // Endrod - 傳送時保留速度 // preserve behavior with old API: dismount the entity so it can teleport
+                 (Entity entityTp) -> {
+                     ret.complete(Boolean.TRUE);
+                 }

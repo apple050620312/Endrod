@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:42:54 +0800
+Subject: [PATCH] Match dismount and spawn change events on teleport
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 騎乘時傳送，離開載具不再多觸發一次原因為 DISMOUNT 的傳送事件。
+- 重生方塊不見時，重生點改變的事件看到的玩家已經復活。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 87aa5b7fef838fb8ed45af1a561c329c8415601d..d72ce51bdd9ea49b4f9786442afe8fcff0db5bca 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1898,7 +1898,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         this.transform(new Vec3(to.getX(), to.getY(), to.getZ()), to.getYaw(), to.getPitch(), Vec3.ZERO);
+         if (missingBlock) {
+             this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
+-            this.setRespawnPosition(null, false, com.destroystokyo.paper.event.player.PlayerSetSpawnEvent.Cause.PLAYER_RESPAWN);
++            this.endrod$asPresent(() -> this.setRespawnPosition(null, false, com.destroystokyo.paper.event.player.PlayerSetSpawnEvent.Cause.PLAYER_RESPAWN));
+         }
+         this.placeInAsync(origin, destination, TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAGS_PLAYER_RESPAWN, tree, complete);
+         return true;
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index d570a5b8e1d83128ce5acf65fe3b2d4909de8ad5..9b08ee825fd81fe34e37b7b3eb1d3f55a9320da2 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4748,7 +4748,7 @@ public abstract class Entity
+             );
+         }
+         if (this.isPassenger()) {
+-            this.stopRiding();
++            this.removeVehicle(); // 不可以用 stopRiding()，它會先把玩家傳到載具旁邊，多觸發一次事件
+             if (this.isPassenger()) {
+                 return false;
+             }
+@@ -6449,6 +6449,19 @@ public abstract class Entity
+         return this.removalReason;
+     }
+ 
++    // Endrod start - 重生事件
++    /** 已經復活但還沒放進新的世界。這段期間觸發的事件要看到活著的玩家。 */
++    protected final void endrod$asPresent(final Runnable run) {
++        final Entity.RemovalReason reason = this.removalReason;
++        this.removalReason = null;
++        try {
++            run.run();
++        } finally {
++            this.removalReason = reason;
++        }
++    }
++    // Endrod end - 重生事件
++
+     @Override
+     public final void setRemoved(final Entity.RemovalReason reason, org.bukkit.event.entity.EntityRemoveEvent.@Nullable Cause cause) { // CraftBukkit - add Bukkit remove cause
+         // Paper start - rewrite chunk system

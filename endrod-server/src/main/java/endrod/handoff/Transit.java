@@ -80,8 +80,12 @@ public final class Transit {
     public static boolean depart(final Entity root) {
         final Motion motion = root.pendingMotion;
         root.pendingMotion = null;
+        final Vec3 start = root.position();
         if (motion == null || root.isRemoved() || root.isPassenger() || !motion.beforeDeparture(root)) {
             return false;
+        }
+        if (root.isPassenger() || !root.position().equals(start)) {
+            return false; // 出發前觸發的事件把它傳走或讓它坐上載具，這次移動作廢
         }
         final ServerLevel world = (ServerLevel)root.level();
         final Transit transit = new Transit(world, root, motion);

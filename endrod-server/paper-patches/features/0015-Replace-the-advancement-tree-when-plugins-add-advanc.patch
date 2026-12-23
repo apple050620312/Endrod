@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:37:18 +0800
+Subject: [PATCH] Replace the advancement tree when plugins add advancements
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛加入進度時，原本直接修改所有區域共用的進度表。各區域隨時會讀取，讀到一半被修改就會
+丟出例外。改成先做好一份新的，再整份換掉；同時加入的外掛依序處理，不會互相蓋掉。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java b/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
+index 3afdecc8ce6fdcfc1d13a1d210c842d0e40f09c4..44d4f214396c5f2ae0c36940729592c1318bed3b 100644
+--- a/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
++++ b/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
+@@ -300,9 +300,6 @@ public final class CraftMagicNumbers implements UnsafeValues {
+             }
+         }
+ 
+-        final ImmutableMap.Builder<Identifier, AdvancementHolder> allAdvancements = ImmutableMap.builderWithExpectedSize(manager.advancements.size() + advancements.size());
+-        allAdvancements.putAll(manager.advancements);
+-
+         final RegistryOps<JsonElement> ops = CraftRegistry.getMinecraftRegistry().createSerializationContext(JsonOps.INSTANCE);
+         final List<AdvancementEntry> newEntries = new ArrayList<>(advancements.size());
+         for (final Map.Entry<Key, String> entry : advancements.entrySet()) {
+@@ -324,16 +321,18 @@ public final class CraftMagicNumbers implements UnsafeValues {
+ 
+             final Identifier id = PaperAdventure.asVanilla(entry.getKey());
+             final AdvancementHolder holder = new AdvancementHolder(id, advancement.getOrThrow(JsonParseException::new));
+-            allAdvancements.put(id, holder);
+             newEntries.add(new AdvancementEntry(holder, element));
+         }
+         if (newEntries.isEmpty()) return List.of();
+ 
+-        manager.advancements = allAdvancements.build();
+-
+-        final AdvancementTree tree = manager.tree();
+-        tree.addAll(newEntries.stream().map(AdvancementEntry::advancement).toList());
+-        tree.repositionNodes();
++        // Endrod start - 其他區域可能同時加入進度，也可能正在讀取
++        synchronized (manager) {
++            final ImmutableMap.Builder<Identifier, AdvancementHolder> allAdvancements = ImmutableMap.builderWithExpectedSize(manager.advancements.size() + newEntries.size());
++            allAdvancements.putAll(manager.advancements);
++            newEntries.forEach(entry -> allAdvancements.put(entry.id(), entry.advancement()));
++            manager.endrod$replace(allAdvancements.build());
++        }
++        // Endrod end - 其他區域可能同時加入進度，也可能正在讀取
+ 
+         boolean shouldSave = persist;
+         if (shouldSave) {

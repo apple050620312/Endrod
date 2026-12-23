@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:50:13 +0800
+Subject: [PATCH] Fire the synchronous login, spawn location and conversation
+ events
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+這些事件原本不會觸發。只在 PlayerPreLoginEvent 拒絕玩家的外掛（封鎖名單、白名單）會完全失效，
+玩家可以直接進入。
+
+- PlayerPreLoginEvent 由全域 tick 觸發，登入執行緒等它的結果。停服中無法詢問外掛，一律拒絕登入。
+- PlayerSpawnLocationEvent 在處理設定階段連線的全域區域直接觸發。
+- 對話輸入改在玩家所在的區域處理，順序和輸入順序相同。
+- 停服時先取消還沒開始的等待，登入與聊天執行緒不會卡住。
+
+沒有外掛監聽時不會多做任何事，所以沒有另外的開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 6b4111d646ceef591320da2446f8cff73b39f009..feff10da6113cf4f1f6d231893701a47770de0d1 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -154,6 +154,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+     public final void run() {
+         // await scheduler termination
+         LOGGER.info("Awaiting scheduler termination for 60s...");
++        endrod.schedule.SyncCalls.close(); // Endrod - 登入與聊天執行緒不再等待同步事件
+         if (TickRegions.getScheduler().halt(true, TimeUnit.SECONDS.toNanos(60L))) {
+             LOGGER.info("Scheduler halted");
+         } else {
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 377d9c84de0be3f3da19c14c2cb39a3de103a7fc..47758679d2f8b402e4726b5283da44ee3a0184eb 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -236,6 +236,7 @@ public final class RegionizedServer {
+         if (endrod.world.EmptyServerPause.update(MinecraftServer.getServer(), tickCount)) {
+             ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
+             this.tickPlayerSample();
++            endrod.schedule.SyncCalls.tick(); // 登入執行緒在等，不執行就沒有人能進來解除暫停
+             for (final ServerLevel world : this.worlds) {
+                 world.taskQueueRegionData.drainGlobalChunkTasks();
+                 world.transits.tickGlobal(); // 途中的實體不屬於任何區塊，走完才存得到檔
+@@ -263,6 +264,7 @@ public final class RegionizedServer {
+             }
+         }
+         // Endrod end - 落後時和遊戲時間補上相同的刻數，擲骰的時刻才不會被跳過
++        endrod.schedule.SyncCalls.tick(); // Endrod - 登入執行緒等待中的同步事件
+ 
+         // commands
+         ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 2068ec48fbcc0d4454dffe2bc3d819468ccbaafd..a1d77c1c7fe8a6c823f2db32f84bb927bbad69f3 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2768,9 +2768,8 @@ public class ServerGamePacketListenerImpl
+         if (rawMessage.isEmpty()) {
+             LOGGER.warn("{} tried to send an empty message", this.player.getScoreboardName());
+         } else if (this.getCraftPlayer().isConversing()) {
+-            if (true) throw new UnsupportedOperationException(); // Folia - region threading
+             final String conversationInput = rawMessage;
+-            this.server.processQueue.add(() -> ServerGamePacketListenerImpl.this.getCraftPlayer().acceptConversationInput(conversationInput));
++            endrod.schedule.SyncCalls.post(this.player, () -> ServerGamePacketListenerImpl.this.getCraftPlayer().acceptConversationInput(conversationInput)); // Folia - region threading // Endrod - 在玩家所在的區域處理對話
+         } else if (this.player.getChatVisibility() == ChatVisiblity.SYSTEM) { // Re-add "Command Only" flag check
+             this.send(new ClientboundSystemChatPacket(Component.translatable("chat.cannotSend").withStyle(ChatFormatting.RED), false));
+         } else {
+diff --git a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+index eae5096f5ce28aa4bbe1cde689cb6de93fe53038..bf55f90772dd1a9de93f1dec34f6e4874a31a51a 100644
+--- a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+@@ -347,7 +347,7 @@ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener,
+         uniqueId = gameprofile.id();
+         // Paper end - Add more fields to AsyncPlayerPreLoginEvent
+ 
+-        if (false && PlayerPreLoginEvent.getHandlerList().getRegisteredListeners().length != 0) { // Folia - region threading
++        if (PlayerPreLoginEvent.getHandlerList().getRegisteredListeners().length != 0) { // Endrod - 由全域 tick 觸發
+             final PlayerPreLoginEvent event = new PlayerPreLoginEvent(playerName, address, uniqueId);
+             if (asyncEvent.getResult() != PlayerPreLoginEvent.Result.ALLOWED) {
+                 event.disallow(asyncEvent.getResult(), asyncEvent.kickMessage()); // Paper - Adventure
+@@ -360,7 +360,12 @@ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener,
+                 }
+             };
+ 
+-            ServerLoginPacketListenerImpl.this.server.processQueue.add(waitable);
++            // Endrod start - 由全域 tick 觸發；停服中無法詢問外掛，一律拒絕
++            if (!endrod.schedule.SyncCalls.call(waitable)) {
++                this.disconnect(io.papermc.paper.adventure.PaperAdventure.asVanilla(server.shutdownMessage()));
++                return gameprofile;
++            }
++            // Endrod end - 由全域 tick 觸發；停服中無法詢問外掛，一律拒絕
+             if (waitable.get() != PlayerPreLoginEvent.Result.ALLOWED) {
+                 this.disconnect(io.papermc.paper.adventure.PaperAdventure.asVanilla(event.kickMessage())); // Paper - Adventure
+             }
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index 9fad06eda81b4c2c1889a9cfa7a6948e7ee01862..3b0193864d1211ad7c70cac4f590cd151f7edee5 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -226,7 +226,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+             Vec3 spawnPosition = this.spawnPosition.join();
+             if (this.chunkLoadFuture == null) {
+                 // Paper start - PlayerSpawnLocationEvent
+-                if (false && this.eventFuture == null && org.spigotmc.event.player.PlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) { // Folia - region threading
++                if (this.eventFuture == null && org.spigotmc.event.player.PlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) { // Endrod - 設定階段的連線由全域區域處理，可以直接觸發
+                     ServerPlayer player;
+                     if (PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents != null) {
+                         player = PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents;
