@@ -209,10 +209,22 @@ public final class PluginTeleports {
             && CoordinateUtils.getChunkZ(first.position()) >> shift == CoordinateUtils.getChunkZ(second.position()) >> shift;
     }
 
-    /** 外掛要求的非同步傳送：先載入目的地，對象這段期間留在原地，載入後才觸發事件並傳送。 */
-    public static void whenLoaded(final Entity entity, final Location to, final Runnable next) {
+    /**
+     * 外掛要求的非同步傳送：先載入目的地，對象這段期間留在原地，載入後才觸發事件並傳送。
+     *
+     * @param failed 目的地的世界已經卸載
+     */
+    public static void whenLoaded(final Entity entity, final Location to, final Runnable next, final Runnable failed) {
         final ServerLevel world = ((CraftWorld)to.getWorld()).getHandle();
-        world.loadChunksForMoveAsync(entity.getBoundingBoxAt(to.getX(), to.getY(), to.getZ()), ca.spottedleaf.concurrentutil.util.Priority.HIGHER, chunks -> next.run());
+        final java.util.function.BooleanSupplier open = world.lightcone$state.unlessUnloaded(failed);
+        if (world.lightcone$state.isClosed()) {
+            return;
+        }
+        world.loadChunksForMoveAsync(entity.getBoundingBoxAt(to.getX(), to.getY(), to.getZ()), ca.spottedleaf.concurrentutil.util.Priority.HIGHER, chunks -> {
+            if (open.getAsBoolean()) {
+                next.run();
+            }
+        });
     }
 
     /**
@@ -274,6 +286,9 @@ public final class PluginTeleports {
             return true; // 實體自己正在加入或移出區塊。Paper 這時也留在原處並回傳 true
         }
         final ServerLevel world = ((CraftWorld)target.getWorld()).getHandle();
+        if (world.lightcone$state.isClosed()) {
+            return false;
+        }
         final Vec3 pos = new Vec3(target.getX(), target.getY(), target.getZ());
         final AABB box = entity.getBoundingBoxAt(pos.x, pos.y, pos.z);
         // 正在更新實體登記時不能載入區塊

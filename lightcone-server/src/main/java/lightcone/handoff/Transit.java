@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 import lightcone.plugin.TrackingEvents;
+import lightcone.world.WorldUnloadedException;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
@@ -246,6 +247,7 @@ public final class Transit {
                 landed = !this.returning && this.finished && this.canLand(this.motion.destination()) && this.place(this.motion.destination());
             }
         } catch (final Throwable thr) {
+            WorldUnloadedException.rethrow(thr);
             LOGGER.error("交接中的實體無法繼續前進，放回出發位置：{}", this.entities[0], thr);
             this.returning = true;
         }

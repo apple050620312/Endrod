@@ -61,12 +61,20 @@ public final class LightConeConfig {
      */
     public record Handoff(boolean enabled, int chunkLoadsPerEntity, int chunkLoadsPerWorld, int maxChunksPerMove) {}
 
+    /**
+     * 世界管理。
+     *
+     * @param runtimeChanges 外掛可以在伺服器執行中建立與卸載世界
+     */
+    public record Worlds(boolean runtimeChanges) {}
+
     private static volatile LightConeConfig instance = new LightConeConfig(new YamlConfiguration());
 
     public final Regions regions;
     public final Plugins plugins;
     public final Parallel parallel;
     public final Handoff handoff;
+    public final Worlds worlds;
 
     private LightConeConfig(final YamlConfiguration yaml) {
         this.regions = new Regions(
@@ -92,6 +100,9 @@ public final class LightConeConfig {
             integer(yaml, "handoff.chunk-loads-per-entity", 8, 1, 1024, "一個實體每個 tick 最多要求載入幾個區塊。"),
             integer(yaml, "handoff.chunk-loads-per-world", 64, 1, 65_536, "一個世界每個 tick 最多為移動中的實體載入幾個區塊。額度用完時，實體會晚一點到。"),
             integer(yaml, "handoff.max-chunks-per-move", 1024, 16, 65_536, "投射物一個 tick 內最多前進幾個區塊，其餘留到下一個 tick。")
+        );
+        this.worlds = new Worlds(
+            bool(yaml, "worlds.runtime-changes", true, "外掛可以在伺服器執行中建立與卸載世界。期間所有區域會停住。關閉時與 Folia 相同，外掛會收到 UnsupportedOperationException。")
         );
     }
 

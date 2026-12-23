@@ -6,6 +6,7 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
 import io.papermc.paper.event.entity.EntityPortalReadyEvent;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import lightcone.plugin.ActionHold;
 import lightcone.plugin.PluginTeleports;
@@ -122,6 +123,9 @@ public final class PortalTravel {
             return hasLeft(entity);
         }
         final ServerLevel destination = ((CraftWorld)ready.getTargetWorld()).getHandle();
+        if (destination.lightcone$state.isClosed()) {
+            return hasLeft(entity);
+        }
         return proceed(entity, current -> chooseNether(current, destination, entry));
     }
 
@@ -154,10 +158,17 @@ public final class PortalTravel {
 
     private static void searchNether(final Entity entity, final PortalEventResult result, final Entry entry) {
         final ServerLevel world = ((CraftWorld)result.to().getWorld()).getHandle();
+        if (world.lightcone$state.isClosed()) {
+            return;
+        }
         final BlockPos target = world.getWorldBorder().clampToBounds(result.to().getX(), result.to().getY(), result.to().getZ());
         final Search search = new Search();
         entity.lightcone$travel = search;
+        final BooleanSupplier open = unlessUnloaded(world, entity, search);
         final Consumer<BlockUtil.FoundRectangle> found = portal -> {
+            if (!open.getAsBoolean()) {
+                return;
+            }
             final TeleportTransition transition = portal == null ? null : NetherPortalBlock.createDimensionTransition(
                 world, portal, entry.axis(), entry.offset(), null, entry.size(),
                 TeleportTransition.PLAY_PORTAL_SOUND.then(TeleportTransition.PLACE_PORTAL_TICKET));
@@ -265,7 +276,11 @@ public final class PortalTravel {
         final Search search = new Search();
         final PortalProcessor portal = entity.portalProcess;
         entity.lightcone$travel = search;
+        final BooleanSupplier open = unlessUnloaded(destination, entity, search);
         destination.moonrise$loadChunksAsync(respawn.pos(), 0, Priority.HIGH, chunks -> {
+            if (!open.getAsBoolean()) {
+                return;
+            }
             final Vec3 spawn = Vec3.atBottomCenterOf(destination.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, respawn.pos()));
             back(entity, search, current -> {
                 current.lightcone$travel = null;
@@ -344,6 +359,16 @@ public final class PortalTravel {
 
     // ───── 共用 ─────
 
+    /** 目的地先被卸載時不會有結果，要放棄尋找，對象才能再進門。這時所有區域都停住，可以直接存取對象。 */
+    private static BooleanSupplier unlessUnloaded(final ServerLevel destination, final Entity entity, final Search search) {
+        return destination.lightcone$state.unlessUnloaded(() -> {
+            final Entity current = entity.getBukkitEntity().getHandleRaw();
+            if (current.lightcone$travel == search) {
+                current.lightcone$travel = null;
+            }
+        });
+    }
+
     /**
      * 開始之前先取得外掛權杖，之後觸發的事件之間不會有別的外掛執行。
      *
@@ -362,7 +387,7 @@ public final class PortalTravel {
     ) {
         final ServerLevel origin = (ServerLevel)entity.level();
         final ServerLevel destination = transition.newLevel();
-        if (!entity.canPortalAsync(destination, true) || !origin.isAllowedToEnterPortal(destination) || origin != destination && !entity.canTeleport(origin, destination)) {
+        if (destination.lightcone$state.isClosed() || !entity.canPortalAsync(destination, true) || !origin.isAllowedToEnterPortal(destination) || origin != destination && !entity.canTeleport(origin, destination)) {
             return;
         }
         if (entity instanceof final ServerPlayer player && origin.getTypeKey() == LevelStem.OVERWORLD && destination.getTypeKey() == LevelStem.NETHER) {

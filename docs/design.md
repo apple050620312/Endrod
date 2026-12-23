@@ -319,6 +319,14 @@ Every place that fires an event is on a list that says which of the two is used,
 
 In order of importance: the synchronous scheduler, synchronous teleports, scoreboards, creating and unloading worlds at runtime, disabled commands and data pack functions.
 
+**Creating and unloading worlds**: only a plugin that holds exclusive access can do this. All other regions are stopped at that point, and the global region is not halfway through the list of worlds.
+
+- A world is created outside any region, in the same environment as when worlds are loaded at startup. Exclusive access is kept until the current unit of work ends, so the plugin can use the new world right away.
+- Before unloading, entities and players travelling to or from the world are placed at their destination. Only then is the world checked for players; if there are any, the call returns `false`, as on Paper.
+- All regions of the world are then stopped, the world is saved and removed from the list. Anything that tries to enter it later gives up.
+- A world can be unloaded from one of its own regions. The rest of that plugin operation still completes, but only in memory; it is not saved.
+- On shutdown, the server waits for a creation or unload in progress before it starts saving. Once saving has started, the list of worlds can no longer change: creating a world throws an exception and unloading returns `false`, so two threads never save the same world at once.
+
 ### 8.6 Cost
 
 Let p be the share of the execution time of a single core that queued plugins take. The speed-up is then limited by plugins to 1/p: at most 10 times at 10%, and at most about 3.3 times at 30%. So we have to keep recording how long each plugin holds the token and makes others wait, to show administrators which one to replace or approve.
@@ -370,6 +378,9 @@ A teleport to another region has to wait until the destination is ready, and eve
 - When a plugin teleports a player to another region inside the inventory close event, the items on the cursor and in the crafting grid go back to the inventory. Items that do not fit are dropped where the player was, not at the destination.
 - When a plugin teleports a player to another region inside the inventory open event, or inside the close event of the previous screen, the new screen does not open even if the event was not cancelled.
 - When a plugin listens to teleport events, entities that are not controlled by a player keep moving while waiting for the destination.
+- Teleporting a player to a world that has been unloaded returns `false`; Paper returns `true`.
+- While a player who entered a portal is still looking for the exit, the destination world can be unloaded, and the player stays in the original world. On Paper the whole server stops during that search, so this cannot happen there.
+- While a player is watching the end credits, the world they left cannot be unloaded; on Paper it can.
 - Vehicles and passengers go through portals together. When the teleport event of a passenger is fired, the passenger is still sitting on the vehicle.
 - When entering the End, the `PortalCreateEvent` of the End platform is fired after the teleport event. If the teleport is cancelled, it is not fired and the platform is not rebuilt.
 - When a plugin requests a respawn inside the death event, the player only respawns after the death has been handled.

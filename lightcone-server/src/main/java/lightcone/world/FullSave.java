@@ -9,6 +9,7 @@ import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 import lightcone.schedule.SyncCalls;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -71,12 +72,17 @@ public final class FullSave {
 
         @Override
         public boolean isLoaded(final long section) {
-            return this.level.regioniser.getRegionAtSynchronised(this.chunkX(section), this.chunkZ(section)) != null;
+            return !this.level.lightcone$state.isClosed() && this.level.regioniser.getRegionAtSynchronised(this.chunkX(section), this.chunkZ(section)) != null;
         }
 
         @Override
-        public void run(final long section, final Runnable work) {
-            RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(this.level, this.chunkX(section), this.chunkZ(section), work);
+        public void run(final long section, final Runnable work, final Runnable unloaded) {
+            final BooleanSupplier open = this.level.lightcone$state.unlessUnloaded(unloaded);
+            RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(this.level, this.chunkX(section), this.chunkZ(section), () -> {
+                if (open.getAsBoolean()) {
+                    work.run();
+                }
+            });
         }
 
         @Override

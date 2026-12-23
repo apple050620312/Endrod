@@ -85,7 +85,7 @@ public final class WorldTransits {
     }
 
     /**
-     * 停止伺服器時，把還在交接的實體放回出發的位置，讓它跟著那裡的區塊存檔。
+     * 停止伺服器或卸載世界時，把還在交接的實體放回出發的位置，讓它跟著那裡的區塊存檔。
      *
      * <p>必須在所有區域都停止之後、存檔之前呼叫；目前的關閉執行緒必須能代表該區域。
      */
@@ -93,7 +93,7 @@ public final class WorldTransits {
         int saved = 0;
         for (final Transit transit : this.active) {
             if (!TickThread.isTickThreadFor(world, CoordinateUtils.getChunkX(transit.origin), CoordinateUtils.getChunkZ(transit.origin))
-                || !transit.takeForShutdown()) {
+                || !transit.takeForShutdown() && !world.lightcone$state.isClosed()) { // 世界卸載時，正在處理的執行緒醒來後不會繼續
                 continue;
             }
             for (final Entity entity : transit.entities) {

@@ -2,6 +2,7 @@ package lightcone.plugin;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import lightcone.command.Functions;
+import lightcone.world.WorldUnloadedException;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.RegisteredListener;
 
@@ -115,6 +116,7 @@ public final class ActionHold {
         final boolean waited = PluginCalls.waited(context, unit ? PluginCalls.GATE.holdToken(plugin) : PluginCalls.GATE.keepToken(plugin));
         if (!held) {
             PluginTick.acquired(context);
+            WorldUnloadedException.check();
         }
         return waited;
     }

@@ -62,7 +62,7 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 
 ## What comes next, in order
 
-1. Fix the remaining differences between plugins on LightCone and on Paper, and support creating and unloading worlds while the server is running.
+1. Fix the remaining differences between plugins on LightCone and on Paper.
 2. Make the light cone smaller, then variable in size.
 3. Spread collision, target search and pathfinding of mobs over several cores.
 4. Use less memory for advancements and recipes, and assign cores by load.

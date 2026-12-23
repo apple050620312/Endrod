@@ -27,16 +27,16 @@ LightCone 還在開發階段，**不要用在正式環境，也不要拿重要�
 - 沒有標示支援區域執行緒的 Paper 外掛也能載入。這些外掛輪流執行，同一時間只有一個外掛的程式碼在跑；要讀寫其他區域時，其他區域會先停下來。
 - Folia 停用的原版指令、指令方塊與資料包函式可以使用，例如 `scoreboard`、`team`、`data`、`function`、`schedule`。隊友傷害、碰撞與發光顏色照隊伍設定生效。
 - 外掛可以使用記分板 API，定位列會顯示其他區域的玩家。
+- 外掛可以在伺服器執行中建立、載入與卸載世界，例如多世界、空島與小遊戲外掛。標示支援區域執行緒的外掛要先加進 `plugins.queued` 才能使用。
 - 舊版客戶端可以透過 ViaVersion、ViaBackwards 與 ViaRewind 連線。用協定轉換程式模擬 1.8、1.12.2、1.16.5、1.20.1 與 1.21.4 的客戶端，登入、挖掘與放置方塊、使用箱子、打鬥、傳送與死亡重生的結果都和 Paper 相同；還沒有用真正的舊版遊戲測過。
 - 地形、實體、世界共用資料或玩家資料讀取失敗時，不會用空白內容蓋掉硬碟上的檔案。檔案損壞到必須改寫時，會先備份整個檔案。玩家資料讀不出來時會拒絕登入，不會讓他以新玩家的身分進來。
 
-設定檔是 `config/lightcone.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`plugins.allow-unsupported` 關閉後，只載入標示支援的外掛；`plugins.queued` 可以強制指定的外掛排隊。
+設定檔是 `config/lightcone.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`plugins.allow-unsupported` 關閉後，只載入標示支援的外掛；`plugins.queued` 可以強制指定的外掛排隊。`worlds.runtime-changes` 關閉後，和 Folia 一樣不能在執行中建立或卸載世界。
 
 ## 目前的限制
 
 - 拿 502 個公開外掛和 Paper 26.3 逐行比對過基本動作，例如登入、下指令、放置方塊、整理物品欄和打鬥；這一輪還沒有比到破壞方塊。測試環境的 Paper 能啟用其中 458 個：402 個結果和 Paper 相同，49 個有差異，7 個無法啟用。差異還在逐一確認，有些只是時間差。外掛大部分的功能還沒有測過。
 - 排隊的外掛越忙，其他區域等待的時間越長，多核心的好處就越少，見[設計第 8.6 節](docs/design.zh-TW.md#86-成本)。
-- 外掛不能在執行中建立或卸載世界。
 - 功能測試已經在 Linux 上執行，但還沒有連續數天的測試，也還沒有正式的效能數字。
 - 其他和 Paper 不同的地方，見[設計第 11 節](docs/design.zh-TW.md#11-和-paper-不同的地方)。
 

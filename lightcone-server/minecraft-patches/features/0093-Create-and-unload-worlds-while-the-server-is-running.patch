@@ -1,0 +1,450 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 06:54:27 +0800
+Subject: [PATCH] Create and unload worlds while the server is running
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊執行的外掛可以用 Bukkit API 建立與卸載世界，事件順序與回傳值和單一主執行緒的伺服器相同。
+
+- 執行期間先停住其他區域。卸載時停止載入、逐區域存檔、關閉檔案，之後不再排程這個世界的任何區域。
+- 有玩家或實體正要抵達時不卸載。登入途中目的地被卸載時，改到主世界的重生點。
+- 區域停在讓路點時，世界可能被別的外掛卸載。恢復後先檢查世界是否已關閉，已關閉就結束這次 tick，否則已經存檔的物品會變成兩份。正在執行外掛程式碼時不中斷，由最外層結束。
+- 傳送到已卸載的世界一律拒絕。
+- 停服前先等進行中的卸載做完；開始存檔後，外掛不能再建立或卸載世界，兩條執行緒才不會同時存同一個世界。等到逾時還沒做完的世界，由卸載的執行緒存檔，停服跳過它。
+
+worlds.runtime-changes 設為 false 時和 Folia 相同，建立與卸載都丟出 UnsupportedOperationException。標示支援區域執行緒的外掛沒有停住其他區域的權利，一律丟出例外並說明原因。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index af99c020d90801735290cc741991be5209aad10a..70aa6457fe11ce54233dc19c2f4457b773c21f74 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -1434,6 +1434,7 @@ public final class ChunkHolderManager {
+         int processedCount = 0;
+ 
+         for (final ChunkUnloadQueue.SectionToUnload sectionRef : unloadSectionsForRegion) {
++            if (this.world.lightcone$state.isClosed()) return; // LightCone - 執行中建立與卸載世界 - 區塊卸載事件可能卸載了它
+             final List<NewChunkHolder> stage1 = new ArrayList<>();
+             final List<NewChunkHolder.UnloadState> stage2 = new ArrayList<>();
+ 
+@@ -1736,7 +1737,7 @@ public final class ChunkHolderManager {
+         }
+     }
+ 
+-    /** 停服時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
++    /** 停服或卸載世界時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
+     public void saveUnownedHoldersForShutdown(final boolean noRegions) {
+         if (!lightcone.region.CompactRegions.enabled()) {
+             return;
+@@ -1749,7 +1750,7 @@ public final class ChunkHolderManager {
+             }
+             ++count;
+             try {
+-                if (holder.save(true) != null && ++saved % 200 == 0) {
++                if (holder.lightcone$saveUnowned(true) != null && ++saved % 200 == 0) {
+                     MoonriseRegionFileIO.partialFlush(this.world, 100);
+                 }
+             } catch (final Throwable thr) {
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+index d0be1a61176269c506c0a493d1a35eeab8c1b2d5..de99ce8057b91a6ec846c5b625bfe93601f79f48 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+@@ -1797,6 +1797,13 @@ public final class NewChunkHolder {
+ 
+     public SaveStat save(final boolean shutdown) {
+         TickThread.ensureTickThread(this.world, this.chunkX, this.chunkZ, "Cannot save data off-main");
++        // LightCone start - 執行中建立與卸載世界
++        return this.lightcone$saveUnowned(shutdown);
++    }
++
++    /** 不檢查擁有權。只能用在停服或卸載世界時不屬於任何區域的區塊，而且區塊載入已經停止。 */
++    SaveStat lightcone$saveUnowned(final boolean shutdown) {
++        // LightCone end - 執行中建立與卸載世界
+         final ca.spottedleaf.leafprofiler.RegionizedProfiler.Handle profiler = io.papermc.paper.threadedregions.TickRegionScheduler.getProfiler(); // Folia - profiler
+         profiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.CHUNK_SAVE); try { // Folia - profiler
+ 
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 41d751076e1a8b6d62adf9e299b1644e52efebdc..ae9adc3c85bde37ed858d603089d838a0b54b5c7 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -174,26 +174,28 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+             TickRegions.getScheduler().dumpAliveThreadTraces("Did not shut down in time");
+         }
+ 
++        lightcone.world.WorldOperations.awaitForShutdown(); // LightCone - 執行中建立與卸載世界
+         attempt("run submitted tasks", lightcone.plugin.MainTasks::finish); // LightCone - 外掛提交的主執行緒工作
+         attempt("run remaining functions", lightcone.command.Functions::finishLater); // LightCone - 進度已經記為完成，獎勵函式要在玩家離線之前做完
+ 
+         attempt("stop the server", MinecraftServer.getServer()::stopServer); // LightCone - 其中一步失敗，後面的資料仍要存檔，程序也要結束 // stop part 1: most logic, kicking players, plugins, etc
++        final List<ServerLevel> worlds = lightcone.world.WorldOperations.worldsForShutdown(); // LightCone - 執行中建立與卸載世界 - 正在卸載的世界不可以同時存檔
+         // halt all chunk systems first so that any in-progress chunk generation stops
+         LOGGER.info("Halting chunk systems...");
+-        for (final ServerLevel world : MinecraftServer.getServer().getAllLevels()) {
++        for (final ServerLevel world : worlds) { // LightCone - 執行中建立與卸載世界
+             try {
+                 world.moonrise$getChunkTaskScheduler().halt(false, 0L);
+             } catch (final Throwable throwable) {
+                 LOGGER.error("Failed to soft halt chunk system for world '" + world.getWorld().getName() + "'", throwable);
+             }
+         }
+-        for (final ServerLevel world : MinecraftServer.getServer().getAllLevels()) {
++        for (final ServerLevel world : worlds) { // LightCone - 執行中建立與卸載世界
+             this.haltChunkSystem(world);
+         }
+         LOGGER.info("Halted chunk systems");
+ 
+         LOGGER.info("Finishing pending teleports...");
+-        for (final ServerLevel world : MinecraftServer.getServer().getAllLevels()) {
++        for (final ServerLevel world : worlds) { // LightCone - 執行中建立與卸載世界
+             final List<ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData>>
+                 regions = new ArrayList<>();
+             world.regioniser.computeForAllRegionsUnsynchronised(regions::add);
+@@ -207,7 +209,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         for (final ServerPlayer player : MinecraftServer.getServer().getPlayerList().getPlayers()) player.enderPearls.takeAll(); // LightCone - 珍珠只存在玩家的存檔
+ 
+         LOGGER.info("Saving all worlds");
+-        for (final ServerLevel world : MinecraftServer.getServer().getAllLevels()) {
++        for (final ServerLevel world : worlds) { // LightCone - 執行中建立與卸載世界
+             LOGGER.info("Saving world data for world '" + WorldUtil.getWorldName(world) + "'");
+ 
+             final List<ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData>>
+@@ -244,6 +246,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         LOGGER.info("Saved all player data");
+         lightcone.world.LoadFailures.logSummary(); // LightCone - 載入失敗的內容不可以寫回硬碟
+ 
++        lightcone.world.WorldOperations.finishForShutdown(); // LightCone - 執行中建立與卸載世界
+         MinecraftServer.getServer().stopPart2(); // stop part 2: close other resources (io thread, etc)
+         // done, part 2 should call exit()
+     }
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 97c2ebd74b174949702aba5f1f6c0e008e09b15a..b0dd86f883ea4c7a41c7bc1874c715eed11826f1 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -63,6 +63,12 @@ public final class RegionizedServer {
+         this.worlds.add(world);
+     }
+ 
++    // LightCone start - 執行中建立與卸載世界
++    public void lightcone$removeWorld(final ServerLevel world) {
++        this.worlds.remove(world);
++    }
++    // LightCone end - 執行中建立與卸載世界
++
+     public void init() {
+         // call init event _before_ scheduling anything
+         new RegionizedServerInitEvent().callEvent();
+@@ -215,6 +221,7 @@ public final class RegionizedServer {
+         private boolean runGlobalTask() {
+             boolean ret = false;
+             for (final ServerLevel world : this.server.worlds) {
++                if (world.lightcone$state.isClosed()) continue; // LightCone - 執行中建立與卸載世界 - 前一個世界的事件可能卸載了它
+                 ret |= world.taskQueueRegionData.executeGlobalChunkTask();
+             }
+             return ret;
+@@ -259,6 +266,7 @@ public final class RegionizedServer {
+             lightcone.schedule.SyncCalls.tick(); // 登入執行緒在等，不執行就沒有人能進來解除暫停
+             lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+             for (final ServerLevel world : this.worlds) {
++                if (world.lightcone$state.isClosed()) continue; // 前一個世界的事件可能卸載了它
+                 world.taskQueueRegionData.drainGlobalChunkTasks();
+                 world.transits.tickGlobal(); // 途中的實體不屬於任何區塊，走完才存得到檔
+                 world.moonrise$getChunkTaskScheduler().chunkHolderManager.processUnownedSections();
+@@ -293,7 +301,7 @@ public final class RegionizedServer {
+         for (long i = 0L; runs && i < tickCount; ++i) {
+             this.tickClocks();
+             for (final ServerLevel world : this.worlds) {
+-                lightcone.world.WorldSpawners.tick(world);
++                if (!world.lightcone$state.isClosed()) lightcone.world.WorldSpawners.tick(world);
+             }
+         }
+         // LightCone end - 落後時和遊戲時間補上相同的刻數，擲骰的時刻才不會被跳過
+@@ -314,6 +322,7 @@ public final class RegionizedServer {
+ 
+         // tick worlds
+         for (final ServerLevel world : this.worlds) {
++            if (world.lightcone$state.isClosed()) continue; // LightCone - 執行中建立與卸載世界 - 前一個世界的事件可能卸載了它
+             this.globalTick(world, tickCount);
+         }
+ 
+@@ -427,6 +436,8 @@ public final class RegionizedServer {
+         // weather cycle
+         if (runs) this.advanceWeatherCycle(world); // LightCone - tick freeze
+ 
++        if (world.lightcone$state.isClosed()) return; // LightCone - 執行中建立與卸載世界 - 天氣事件可能卸載了它
++
+         // sleep status
+         this.checkNightSkip(world);
+ 
+@@ -441,6 +452,7 @@ public final class RegionizedServer {
+ 
+         world.updateTickData();
+ 
++        if (world.lightcone$state.isClosed()) return; // LightCone - 執行中建立與卸載世界 - 跳過夜晚的事件可能卸載了它
+         world.moonrise$getChunkTaskScheduler().chunkHolderManager.processTicketUpdates(); // required to eventually process ticket updates
+     }
+ 
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 6e325d31758676b7696c74644f04f485ef5206c8..bc2cacdc05105ca443fa150055b3df019cffb393 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -607,6 +607,7 @@ public final class RegionizedWorldData {
+                 conn.tick();
+                 conn.lightcone$notOwnedFailures = 0; // LightCone - 擁有權例外不可以把玩家斷線
+             } catch (final Exception exception) {
++                lightcone.world.WorldUnloadedException.rethrow(exception); // LightCone - 執行中建立與卸載世界
+                 if (lightcone.region.NotOwnedException.keepConnection(exception, ++conn.lightcone$notOwnedFailures, conn.getLoggableAddress(MinecraftServer.getServer().logIPs()))) continue; // LightCone - 擁有權例外不可以把玩家斷線
+                 if (conn.isMemoryConnection()) {
+                     throw new ReportedException(CrashReport.forThrowable(exception, "Ticking memory connection"));
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index ca4f395d3a89ce4c6ef59bb7940069c4b780c064..dc31588eb0f39bff6f6596b6ab99138332784bc2 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -481,9 +481,11 @@ public final class TickRegionScheduler {
+                     return !RegionScheduleHandle.this.cancelled.get() && canContinue.getAsBoolean();
+                 });
+             } catch (final Throwable thr) {
++                if (!lightcone.world.WorldUnloadedException.ends(thr)) { // LightCone - 執行中建立與卸載世界 - 排程已取消，照常釋放區域
+                 this.scheduler.regionFailed(this, true, thr);
+                 // don't release region for another tick
+                 return false;
++                } // LightCone - 執行中建立與卸載世界
+             } finally {
+                 lightcone.schedule.RegionHelpers.regionEnd(); // LightCone - 輔助執行緒和區域共用核心
+                 WATCHDOG_THREAD.removeTick(runningTick); // Folia - watchdog
+@@ -568,9 +570,11 @@ public final class TickRegionScheduler {
+                 // next start isn't updated until the end of this tick
+                 this.tickRegion(tickCount, tickStart, scheduledEnd);
+             } catch (final Throwable thr) {
++                if (!lightcone.world.WorldUnloadedException.ends(thr)) { // LightCone - 執行中建立與卸載世界 - 排程已取消，照常釋放區域
+                 this.scheduler.regionFailed(this, false, thr);
+                 // regionFailed will schedule a shutdown, so we should avoid letting this region tick further
+                 return false;
++                } // LightCone - 執行中建立與卸載世界
+             } finally {
+                 lightcone.schedule.RegionHelpers.regionEnd(); // LightCone - 輔助執行緒和區域共用核心
+                 WATCHDOG_THREAD.removeTick(runningTick); // Folia - region threading
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index 6a4ea556ff4a3c005fdb44965e5e4004bf3b62fc..1626591f71f51c50839c93cb30809e0b9d528dd6 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -108,6 +108,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+     @Override
+     public void onRegionActive(final ThreadedRegionizer.ThreadedRegion<TickRegionData, TickRegionSectionData> region) {
+         final TickRegionData data = region.getData();
++        if (data.world.lightcone$state.isClosed()) return; // LightCone - 執行中建立與卸載世界
+ 
+         data.tickHandle.checkInitialSchedule();
+         scheduler.scheduleRegion(data.tickHandle);
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index 89ef35236430f7761f1d3ce8a8116102319036b8..5c31694eb9efc81b1a94984d9cc906e53822b61f 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -33,6 +33,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+             try {
+                 run.run();
+             } catch (final Throwable throwable) {
++                lightcone.world.WorldUnloadedException.rethrow(throwable); // LightCone - 執行中建立與卸載世界
+                 plugin.getLogger().log(Level.WARNING, "Location task for " + plugin.getDescription().getFullName()
+                     + " in world " + world + " at " + chunkX + ", " + chunkZ + " generated an exception", throwable);
+             }
+@@ -354,6 +355,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+             try {
+                 this.run.accept(this);
+             } catch (final Throwable throwable) {
++                lightcone.world.WorldUnloadedException.rethrow(throwable); // LightCone - 執行中建立與卸載世界
+                 this.plugin.getLogger().log(Level.WARNING, "Location task for " + this.plugin.getDescription().getFullName()
+                     + " in world " + world + " at " + chunkX + ", " + chunkZ + " generated an exception", throwable);
+             } finally {
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index 135ae69e645a4768798e2e019629069dbf9f6c00..c21d125c92fd4fbe875c67fde8ab2641b4b400ae 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -403,6 +403,7 @@ public class Commands {
+             }
+             // Paper start
+         } catch (Throwable e) { // always gracefully handle it, no matter how bad:tm:
++            lightcone.world.WorldUnloadedException.rethrow(e); // LightCone - 執行中建立與卸載世界
+             if (throwCommandError) throw e; // rethrow directly if requested
+             MutableComponent hover = Component.literal(e.getMessage() == null ? e.getClass().getName() : e.getMessage());
+             LOGGER.error("Command exception: /{}", commandString, e); // Paper - always show execution exception in console log
+diff --git a/net/minecraft/network/PacketProcessor.java b/net/minecraft/network/PacketProcessor.java
+index 6dca0d377e00cca98812e7c2e1802729575bb343..3e8119235765b6f410a873a91efd0a4fa49149af 100644
+--- a/net/minecraft/network/PacketProcessor.java
++++ b/net/minecraft/network/PacketProcessor.java
+@@ -121,6 +121,7 @@ public class PacketProcessor implements AutoCloseable {
+                     this.packet.handle(this.listener);
+                     } finally { profiler.stopTimer(packetTimerId); } // Folia - profiler
+                 } catch (Exception e) {
++                    lightcone.world.WorldUnloadedException.rethrow(e); // LightCone - 執行中建立與卸載世界
+                     if (e instanceof ReportedException re && re.getCause() instanceof OutOfMemoryError) {
+                         throw PacketUtils.makeReportedException(e, this.packet, this.listener);
+                     }
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index ecf384c30399fd2d81fa6f183d6bf37b56dd7fc5..02aa7c74daa88e2c8c80299a372336801b35530c 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1972,6 +1972,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+                 level.tick(haveTime, region); // Folia - region threading
+                 } finally { foliaProfiler.stopTimer(level.tickTimerId); } // Folia - profiler
+             } catch (Throwable t) {
++                lightcone.world.WorldUnloadedException.rethrow(t); // LightCone - 執行中建立與卸載世界
+                 CrashReport report = CrashReport.forThrowable(t, "Exception ticking world");
+                 level.fillReportDetails(report);
+                 throw new ReportedException(report);
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 24cc2e678507a104b04cbeacb83d966ae7516a29..2c6cec61a1020a5a5d8c0ff69bf16d1f5b2c2235 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -755,6 +755,8 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     }
+     // LightCone end - 指令可以操作傳送途中的實體
+ 
++    public final lightcone.world.WorldState lightcone$state = new lightcone.world.WorldState(); // LightCone - 執行中建立與卸載世界
++
+     public List<PendingTeleport> removeAllRegionTeleports() {
+         final List<PendingTeleport> ret = new ArrayList<>();
+ 
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 7be0e6413222e80174e54efc724602f2c1345f92..79dc969554feda94c94516ae96ae91abc23f5d38 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1935,7 +1935,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             int radiusBlocks = 16;
+             respawnWorld.moonrise$loadChunksAsync(respawnConfig.respawnData.pos(), radiusBlocks,
+                 ca.spottedleaf.concurrentutil.util.Priority.HIGHER,
+-                (chunks) -> {
++                respawnWorld.lightcone$state.arriving((chunks) -> { // LightCone - 執行中建立與卸載世界
+                     ServerPlayer.RespawnPosAngle spawnPos = ServerPlayer.findRespawnAndUseSpawnBlock(
+                         respawnWorld, respawnConfig, !alive
+                     ).orElse(null);
+@@ -1962,7 +1962,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                         io.papermc.paper.util.MCUtil.toLocation(respawnWorld, spawnPos.position(), spawnPos.yaw(), 0.0f)
+                     );
+                     return;
+-                }
++                }) // LightCone - 執行中建立與卸載世界
+             );
+         }
+     }
+diff --git a/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java b/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
+index b07a3aa0f96b90dba1b3a02fbffa2cbcff80c53f..679320e0dc64f6f4edb844c1078be9785050d498 100644
+--- a/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
+@@ -220,11 +220,14 @@ public class ServerConfigurationPacketListenerImpl extends ServerCommonPacketLis
+             this.switchToMain = serverPlayer;
+             // now the connection responsibility is transferred to the region
+             final net.minecraft.server.level.ServerLevel world = this.prepareSpawnTask.getSpawnWorld();
++            final Runnable arrived = world.lightcone$state.arriving(); // LightCone - 執行中建立與卸載世界
+             final net.minecraft.world.level.ChunkPos chunkPos = net.minecraft.world.level.ChunkPos.containing(net.minecraft.core.BlockPos.containing(this.prepareSpawnTask.getSpawnPosition()));
++            try { // LightCone - 執行中建立與卸載世界 - 沒有排進去就不會抵達
+             world.moonrise$getChunkTaskScheduler().scheduleTickingState(
+                     chunkPos.x(), chunkPos.z(), net.minecraft.server.level.FullChunkStatus.ENTITY_TICKING, true,
+                     ca.spottedleaf.concurrentutil.util.Priority.HIGHER,
+                     (final net.minecraft.world.level.chunk.LevelChunk chunk) -> {
++                        try { // LightCone - 執行中建立與卸載世界 - 沒有排進去就不會抵達
+                         world.moonrise$getChunkTaskScheduler().chunkHolderManager.addTicketAtLevel(
+                                 net.minecraft.server.level.TicketType.PLAYER_SPAWN, chunkPos,
+                                 ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.ENTITY_TICKING_TICKET_LEVEL,
+@@ -232,13 +235,17 @@ public class ServerConfigurationPacketListenerImpl extends ServerCommonPacketLis
+                         );
+                         io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
+                                 world, chunkPos.x(), chunkPos.z(), () -> {
++                                    try { // LightCone - 執行中建立與卸載世界
+                                     net.minecraft.server.network.ServerConfigurationPacketListenerImpl.this.prepareSpawnTask.spawnPlayer(
+                                             this.connection, commonListenerCookie, serverPlayer
+                                     );
++                                    } finally { arrived.run(); } // LightCone - 執行中建立與卸載世界
+                                 }
+                         );
++                        } catch (final Throwable thr) { arrived.run(); throw thr; } // LightCone - 執行中建立與卸載世界 - 沒有排進去就不會抵達
+                     }
+             );
++            } catch (final Throwable thr) { arrived.run(); throw thr; } // LightCone - 執行中建立與卸載世界 - 沒有排進去就不會抵達
+             // Folia end - region threading - rewrite login process
+         } catch (Exception e) {
+             LOGGER.error("Couldn't place player in world", e);
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index 983aa60142abe8b65e16021a5a517714d710242f..0fac1c9c38d304411649fe8d81c56f26b4f6736f 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -128,8 +128,25 @@ public class PrepareSpawnTask implements ConfigurationTask {
+         }
+     }
+ 
++    // LightCone start - 執行中建立與卸載世界
++    /** 等待期間目的地可能已經卸載，改到主世界的重生點。 */
++    private void lightcone$leaveClosedWorld() {
++        final ServerLevel destination = switch (this.state) {
++            case null -> null;
++            case PrepareSpawnTask.Preparing preparing -> preparing.spawnLevel;
++            case PrepareSpawnTask.Ready ready -> ready.spawnLevel;
++        };
++        if (destination != null && destination.lightcone$state.isClosed()) {
++            final ServerLevel overworld = this.server.overworld();
++            final LevelData.RespawnData spawn = overworld.serverLevelData.getRespawnData();
++            this.state = new PrepareSpawnTask.Ready(overworld, Vec3.atBottomCenterOf(spawn.pos()), new Vec2(spawn.yaw(), spawn.pitch()));
++        }
++    }
++    // LightCone end - 執行中建立與卸載世界
++
+     @Override
+     public boolean tick() {
++        this.lightcone$leaveClosedWorld(); // LightCone - 執行中建立與卸載世界
+         return switch (this.state) {
+             case null -> false;
+             case PrepareSpawnTask.Preparing preparing -> {
+@@ -173,6 +190,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+ 
+     // copy of spawnPlayer but only invokes createPlayer
+     public ServerPlayer createPlayer(final Connection connection, final CommonListenerCookie cookie) {
++        this.lightcone$leaveClosedWorld(); // LightCone - 執行中建立與卸載世界
+         if (this.state instanceof PrepareSpawnTask.Ready ready) {
+             return ready.createPlayer(connection, cookie);
+         } else {
+@@ -182,6 +200,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+     // Folia end - region threading
+ 
+     public void keepAlive() {
++        this.lightcone$leaveClosedWorld(); // LightCone - 執行中建立與卸載世界
+         if (this.state instanceof PrepareSpawnTask.Ready ready) {
+             ready.keepAlive();
+         }
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 41cb1281e049da82186d1c216ac815a7e577bbcf..babe29e4f1ade6f92eaf2fc6aafa99e7253904d2 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4842,6 +4842,7 @@ public abstract class Entity
+         }
+         // 途中會觸發下坐騎、傳送、離開與進入世界等事件，別的外掛不可以看到做到一半的樣子
+         if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY) && (!lightcone.event.TravelEvents.intact(this) || !this.canTeleportAsync())) return false; // LightCone - 等外掛時狀態不可以被改掉
++        if (destination.lightcone$state.isClosed()) return false; // LightCone - 執行中建立與卸載世界
+         this.getBukkitEntity(); // force bukkit entity to be created before TPing
+         if ((teleportFlags & TELEPORT_FLAG_UNMOUNT) == 0L) {
+             for (Entity entity : this.getIndirectPassengers()) {
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index d6f32aedb9f524c2ade80d41a4081b84a1d1db80..a880e608a28212439b92a28d500010d218c99c51 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1628,6 +1628,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         try {
+             tick.accept(entity);
+         } catch (Throwable t) {
++            lightcone.world.WorldUnloadedException.rethrow(t); // LightCone - 執行中建立與卸載世界
+             if (entity instanceof net.minecraft.server.level.ServerPlayer left && left.lightcone$leftRegion() && !(t instanceof VirtualMachineError)) { left.lightcone$reportLeft("entity tick", t); this.moonrise$midTickTasks(); return; } // LightCone - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+             if (lightcone.region.NotOwnedException.keep(entity, t)) { this.moonrise$midTickTasks(); return; } // LightCone - 擁有權例外不可以刪除實體
+             // Paper start - Prevent block entity and entity crashes
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 25a0936b8d342eef2187e474965f1ede059fae90..bf02a49959c1d60c4cda039075088dbc8582dd16 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -989,6 +989,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+ 
+                         profiler.pop();
+                     } catch (Throwable t) {
++                        lightcone.world.WorldUnloadedException.rethrow(t); // LightCone - 執行中建立與卸載世界
+                         if (lightcone.region.NotOwnedException.keep((ServerLevel)LevelChunk.this.level, this.getPos(), t)) return; // LightCone - 擁有權例外不可以刪除方塊實體
+                         // Paper start - Prevent block entity and entity crashes
+                         final String msg = String.format("BlockEntity threw exception at %s:%s,%s,%s", io.papermc.paper.util.MCUtil.getLevelName(LevelChunk.this.getLevel()), this.getPos().getX(), this.getPos().getY(), this.getPos().getZ());

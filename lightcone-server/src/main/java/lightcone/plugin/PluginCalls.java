@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import lightcone.config.LightConeConfig;
+import lightcone.world.WorldUnloadedException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
@@ -165,6 +166,15 @@ public final class PluginCalls {
         }
         if (!held) {
             PluginTick.acquired(context);
+            if (WorldUnloadedException.isHomeClosed()) {
+                // 等待期間世界被卸載了，剩下的操作不可以做完
+                if (exclusive) {
+                    GATE.exitExclusive();
+                } else {
+                    GATE.exit();
+                }
+                WorldUnloadedException.check();
+            }
         }
         ++context.depth;
         final Scope scope = new Scope(plugin, exclusive, false);

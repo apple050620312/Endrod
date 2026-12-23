@@ -26,8 +26,8 @@ final class SaveSteps<P> {
 
         boolean isLoaded(long section);
 
-        /** 在擁有這個區段的區域執行。 */
-        void run(long section, Runnable work);
+        /** 在擁有這個區段的區域執行。世界先被卸載時改為呼叫 {@code unloaded}，卸載時已經存檔。 */
+        void run(long section, Runnable work, Runnable unloaded);
 
         /** 目前區域擁有的區段。 */
         LongIterator current();
@@ -163,7 +163,7 @@ final class SaveSteps<P> {
                         }
                         this.next(sections);
                     }
-                });
+                }, () -> this.next(sections));
                 return;
             }
             this.pending.arriveAndDeregister();

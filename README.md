@@ -27,16 +27,16 @@ LightCone is still in development. **Do not use it in production, and do not tes
 - Paper plugins that do not declare Folia support can be loaded too. They take turns: only one plugin's code runs at a time, and when it reads or changes another region, the other regions stop first.
 - Vanilla commands, command blocks and data pack functions that Folia disables work again, for example `scoreboard`, `team`, `data`, `function` and `schedule`. Friendly fire, collision and glow colour follow the team settings.
 - Plugins can use the scoreboard API, and the locator bar shows players in other regions.
+- Plugins can create, load and unload worlds while the server is running, for example multi-world, skyblock and minigame plugins. A plugin that declares support for region threads has to be added to `plugins.queued` first.
 - Older clients can join through ViaVersion, ViaBackwards and ViaRewind. We simulated 1.8, 1.12.2, 1.16.5, 1.20.1 and 1.21.4 clients with a protocol translator: logging in, breaking and placing blocks, using chests, fighting, teleporting and respawning gave the same results as on Paper. Real older game clients have not been tested yet.
 - When terrain, entities, data shared by the whole world or player data cannot be read, the file on disk is not overwritten with empty content. If a file is damaged so badly that it has to be rewritten, the whole file is backed up first. A player whose data cannot be read is refused instead of joining as a new player.
 
-The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. With `plugins.allow-unsupported` turned off, only plugins that declare support are loaded. `plugins.queued` forces the listed plugins to queue.
+The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. With `plugins.allow-unsupported` turned off, only plugins that declare support are loaded. `plugins.queued` forces the listed plugins to queue. With `worlds.runtime-changes` turned off, worlds cannot be created or unloaded at runtime, as on Folia.
 
 ## Current limits
 
 - We compared 502 public plugins with Paper 26.3 line by line, using basic actions such as logging in, running commands, placing blocks, moving items and fighting. This round did not cover breaking blocks. Paper could enable 458 of them in our test environment: 402 gave the same results as Paper, 49 differed and 7 could not be enabled. We are still checking the differences, and some are only a matter of timing. Most features of these plugins have not been tested.
 - The busier the queued plugins are, the longer the other regions wait and the less several cores help. See [design, section 8.6](docs/design.md#86-cost).
-- Plugins cannot create or unload worlds while the server is running.
 - Functional tests run on Linux, but there have been no runs lasting several days, and there are no official performance numbers yet.
 - For the other differences from Paper, see [design, section 11](docs/design.md#11-differences-from-paper).
 

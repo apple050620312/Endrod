@@ -4,6 +4,7 @@ import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import lightcone.command.Functions;
 import lightcone.region.RegionReferences;
+import lightcone.world.WorldUnloadedException;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import io.papermc.paper.threadedregions.RegionizedWorldData;
 import io.papermc.paper.threadedregions.ThreadedRegionizer;
@@ -65,7 +66,11 @@ public final class RegionAccess {
         }
     }
 
-    /** 工作單位之間呼叫，剛結束的操作觸發的函式也在這裡執行。回來之後，下一個要處理的對象可能已經被移走，必須重新確認。 */
+    /**
+     * 工作單位之間呼叫，剛結束的操作觸發的函式也在這裡執行。回來之後，下一個要處理的對象可能已經被移走，必須重新確認。
+     *
+     * @throws WorldUnloadedException 這個區域的世界已經卸載
+     */
     public static void safepoint() {
         if (!PluginTiers.isActive()) {
             return;
@@ -76,6 +81,7 @@ public final class RegionAccess {
             TrackingEvents.finish();
             release(context);
             PluginCalls.GATE.safepoint();
+            WorldUnloadedException.check();
         }
     }
 

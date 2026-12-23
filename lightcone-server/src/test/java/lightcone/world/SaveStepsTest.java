@@ -61,8 +61,12 @@ class SaveStepsTest {
         }
 
         @Override
-        public void run(final long section, final Runnable work) {
+        public void run(final long section, final Runnable work, final Runnable unloaded) {
             this.tasks.add(() -> {
+                if (this.regions.isEmpty()) {
+                    unloaded.run();
+                    return;
+                }
                 this.current = this.regions.stream().filter(region -> region.contains(section)).findFirst().orElseThrow();
                 work.run();
                 this.current = null;
@@ -105,6 +109,19 @@ class SaveStepsTest {
         public void save(final String player) {
             this.saved.add(player);
         }
+    }
+
+    /** 世界卸載之後，排好的工作不會執行；完整存檔不可以一直等它。 */
+    @Test
+    void unloadedWorldIsSkipped() throws Exception {
+        final Server server = new Server();
+        server.region(1L, 2L);
+        final CompletableFuture<List<String>> result = server.start(1000L);
+        final Runnable task = server.next();
+        server.regions.clear();
+        task.run();
+        assertEquals(List.of(), result.get(5L, TimeUnit.SECONDS));
+        assertEquals(List.of(), server.savedRegions);
     }
 
     @Test

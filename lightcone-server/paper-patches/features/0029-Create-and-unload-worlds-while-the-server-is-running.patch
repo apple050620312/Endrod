@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 05:54:17 +0800
+Subject: [PATCH] Create and unload worlds while the server is running
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+接上 Bukkit API。世界清單改成不可變、修改時整份換掉，其他執行緒可以同時讀取。
+
+等目的地載入時世界被卸載，非同步傳送的結果是失敗，不會一直等不到。
+
+worlds.runtime-changes 設為 false 時和 Folia 相同，外掛會收到 UnsupportedOperationException。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 62c89a979fc46a736390a0afeba6282aef1a585e..955017de6025ec1d0b0855183d116841bd84d517 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -259,7 +259,7 @@ public final class CraftServer implements Server {
+     private final StructureManager structureManager;
+     final DedicatedServer console;
+     private final DedicatedPlayerList playerList;
+-    private final Map<String, World> worlds = new LinkedHashMap<>();
++    private volatile Map<String, World> worlds = new LinkedHashMap<>(); // LightCone - 執行中建立與卸載世界 - 其他執行緒會同時讀取，修改時整份換掉
+     private YamlConfiguration configuration;
+     private YamlConfiguration commandsConfiguration;
+     private final Yaml yaml = new Yaml(new SafeConstructor(new LoaderOptions()));
+@@ -1188,14 +1188,12 @@ public final class CraftServer implements Server {
+ 
+     @Override
+     public World createWorld(WorldCreator creator) {
+-        if (true) throw new UnsupportedOperationException(); // Folia - not implemented properly yet
++        lightcone.world.WorldOperations.checkCaller("建立世界"); // LightCone - 執行中建立與卸載世界
+         Preconditions.checkState(this.console.getAllLevels().iterator().hasNext(), "Cannot create additional worlds on STARTUP");
+         //Preconditions.checkState(!this.console.isIteratingOverLevels, "Cannot create a world while worlds are being ticked"); // Paper - Cat - Temp disable. We'll see how this goes.
+         Preconditions.checkArgument(creator != null, "WorldCreator cannot be null");
+ 
+         String name = creator.name();
+-        ChunkGenerator chunkGenerator = creator.generator();
+-        BiomeProvider biomeProvider = creator.biomeProvider();
+ 
+         World world = this.getWorld(name);
+         World worldByKey = this.getWorld(creator.key());
+@@ -1206,6 +1204,15 @@ public final class CraftServer implements Server {
+             throw new IllegalArgumentException("Cannot create a world with key " + creator.key() + " and name " + name + " one (or both) already match a world that exists");
+         }
+ 
++        // LightCone start - 執行中建立與卸載世界
++        return lightcone.world.WorldOperations.create(() -> this.lightcone$createWorld(creator, name));
++    }
++
++    private World lightcone$createWorld(final WorldCreator creator, final String name) {
++        ChunkGenerator chunkGenerator = creator.generator();
++        BiomeProvider biomeProvider = creator.biomeProvider();
++        // LightCone end - 執行中建立與卸載世界
++
+         if (chunkGenerator == null) {
+             chunkGenerator = this.getGenerator(name);
+         }
+@@ -1346,7 +1353,7 @@ public final class CraftServer implements Server {
+ 
+     @Override
+     public boolean unloadWorld(World world, boolean save) {
+-        if (true) throw new UnsupportedOperationException(); // Folia - not implemented properly yet
++        lightcone.world.WorldOperations.checkCaller("卸載世界"); // LightCone - 執行中建立與卸載世界
+         //Preconditions.checkState(!this.console.isIteratingOverLevels, "Cannot unload a world while worlds are being ticked"); // Paper - Cat - Temp disable. We'll see how this goes.
+         if (world == null) {
+             return false;
+@@ -1366,25 +1373,21 @@ public final class CraftServer implements Server {
+             return false;
+         }
+ 
++        if (!lightcone.world.WorldOperations.beginUnload(handle)) return false; // LightCone - 執行中建立與卸載世界
++
+         WorldUnloadEvent event = new WorldUnloadEvent(handle.getWorld());
+         if (!event.callEvent()) {
+             return false;
+         }
+ 
+-        try {
+-            if (save) {
+-                handle.save(null, true, false); // Paper - Fix saving in unloadWorld
+-            }
+-
+-            handle.getChunkSource().close(save);
+-            io.papermc.paper.FeatureHooks.closeEntityManager(handle, save); // SPIGOT-6722: close entityManager // Paper - chunk system
+-        } catch (Exception ex) {
+-            this.getLogger().log(Level.SEVERE, null, ex);
+-        }
+-
+-        this.worlds.remove(world.getName().toLowerCase(Locale.ROOT));
+-        this.console.removeLevel(handle);
+-        return true;
++        // LightCone start - 執行中建立與卸載世界 - 每個區域要分開存檔
++        return lightcone.world.WorldOperations.unload(handle, save, () -> {
++            final Map<String, World> worlds = new LinkedHashMap<>(this.worlds);
++            worlds.remove(world.getName().toLowerCase(Locale.ROOT));
++            this.worlds = worlds;
++            this.console.removeLevel(handle);
++        });
++        // LightCone end - 執行中建立與卸載世界
+     }
+ 
+     @Override
+@@ -1434,7 +1437,11 @@ public final class CraftServer implements Server {
+             System.out.println("World " + world.key().asString() + " is a duplicate of another world and has been prevented from loading. Please remove or change the duplicated Paper world metadata before loading it again.");
+             return;
+         }
+-        this.worlds.put(world.getName().toLowerCase(Locale.ROOT), world);
++        // LightCone start - 執行中建立與卸載世界
++        final Map<String, World> worlds = new LinkedHashMap<>(this.worlds);
++        worlds.put(world.getName().toLowerCase(Locale.ROOT), world);
++        this.worlds = worlds;
++        // LightCone end - 執行中建立與卸載世界
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 7faaca80104bd36000ec77684acb9d45ebfbf4cc..367391eede841e1c6bad9a23ae63ca8a8b1942ce 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -1282,7 +1282,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+                 if (!this.taskScheduler.schedule(run, (Entity retired) -> complete.accept(Boolean.FALSE), 1L)) {
+                     complete.accept(Boolean.FALSE);
+                 }
+-            });
++            }, () -> complete.accept(Boolean.FALSE));
+             return ret;
+         }
+         // LightCone end - 排隊執行的外掛

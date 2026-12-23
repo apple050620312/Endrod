@@ -6,6 +6,7 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.destroystokyo.paper.event.player.PlayerPostRespawnEvent;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import lightcone.plugin.ActionHold;
 import lightcone.plugin.PluginContext;
@@ -65,7 +66,7 @@ public final class RespawnEvents {
         }
 
         void giveBack() {
-            if (!this.settled.compareAndSet(false, true)) {
+            if (!this.settled.compareAndSet(false, true) || this.world.lightcone$state.isClosed()) {
                 return;
             }
             final Runnable add = () -> {
@@ -141,7 +142,7 @@ public final class RespawnEvents {
                 turn.decide();
                 final Location to = fire(player, spot, PlayerRespawnEvent.RespawnReason.END_PORTAL);
                 if (to != null && player.lightcone$creditsPos == pos) {
-                    respawn(player, to, to.clone(), spot, PlayerRespawnEvent.RespawnReason.END_PORTAL, 0L, complete);
+                    respawn(player, reachable(to), to.clone(), spot, PlayerRespawnEvent.RespawnReason.END_PORTAL, 0L, complete);
                 }
             } finally {
                 turn.end(player.lightcone$respawning);
@@ -207,10 +208,11 @@ public final class RespawnEvents {
 
     /** 事件已經觸發，一定要重生完。處理函式把玩家傳走時，由他所在的區域繼續。 */
     private static void finish(
-        final ServerPlayer player, final RespawnTurn turn, final PlayerRespawnEvent.RespawnReason reason, final Spot spot, final Location to,
+        final ServerPlayer player, final RespawnTurn turn, final PlayerRespawnEvent.RespawnReason reason, final Spot spot, final Location chosen,
         final Location target, final long teleportFlags, final Consumer<ServerPlayer> complete
     ) {
         resume(player, turn, () -> drop(player, turn, spot), current -> {
+            final Location to = reachable(chosen);
             boolean left = false;
             try {
                 long flags = teleportFlags;
@@ -236,6 +238,16 @@ public final class RespawnEvents {
                 finish(current, turn, reason, spot, to, target, 0L, complete);
             }
         });
+    }
+
+    /** 選好之後世界可能被卸載。事件不能再觸發一次，所以直接改到世界重生點。 */
+    private static Location reachable(final Location to) {
+        if (!((CraftWorld)to.getWorld()).getHandle().lightcone$state.isClosed()) {
+            return to;
+        }
+        final ServerLevel world = MinecraftServer.getServer().findRespawnDimension();
+        final LevelData.RespawnData data = world.getLevelData().getRespawnData();
+        return CraftLocation.toBukkit(Vec3.atBottomCenterOf(data.pos()), world, data.yaw(), data.pitch());
     }
 
     private static boolean respawn(
@@ -343,8 +355,12 @@ public final class RespawnEvents {
             worldSpawn(server, false, next, failed);
             return;
         }
+        final BooleanSupplier open = world.lightcone$state.unlessUnloaded(() -> worldSpawn(server, false, next, failed));
         // 站立點在方塊周圍，半徑一個區塊就不會再同步載入
         world.moonrise$loadChunksAsync(config.respawnData().pos(), 16, Priority.HIGHER, chunks -> {
+            if (!open.getAsBoolean()) {
+                return;
+            }
             final Spot found;
             try {
                 found = blockSpawn(world, config, useBlock);
@@ -409,13 +425,18 @@ public final class RespawnEvents {
 
     private static void worldSpawn(final MinecraftServer server, final boolean missingBlock, final Consumer<Spot> next, final Runnable failed) {
         final CallbackCompletable<Location> found = new CallbackCompletable<>();
+        final ServerLevel world = server.findRespawnDimension();
+        final BooleanSupplier open = world.lightcone$state.unlessUnloaded(() -> worldSpawn(server, missingBlock, next, failed));
         found.addWaiter((location, failure) -> {
+            if (!open.getAsBoolean()) {
+                return;
+            }
             if (location == null) {
                 failed.run();
             } else {
                 next.accept(new Spot(location, false, false, missingBlock, null));
             }
         });
-        ServerPlayer.fudgeSpawnLocation(server.findRespawnDimension(), found);
+        ServerPlayer.fudgeSpawnLocation(world, found);
     }
 }
