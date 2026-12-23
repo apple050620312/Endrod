@@ -101,6 +101,9 @@ public final class WorldTransits {
                     // 改成還沒加入世界的狀態，存檔時由所在區塊的區域存取
                     entity.setLevelCallback(EntityInLevelCallback.NULL);
                     entity.handoff = null;
+                    if (entity.isRemoved()) {
+                        continue;
+                    }
                     if (!world.moonrise$getEntityLookup().addEntityForShutdownTeleportComplete(entity)) {
                         LOGGER.error("停止伺服器時無法放回交接中的實體 {}", entity);
                     }

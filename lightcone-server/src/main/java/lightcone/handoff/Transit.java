@@ -35,13 +35,13 @@ public final class Transit {
 
     final ServerLevel world;
     final Motion motion;
-    /** 載具在前，乘客在後。 */
-    final Entity[] entities;
+    /** 載具在前，乘客在後。只有取得處理權的執行緒可以換掉。 */
+    volatile Entity[] entities;
     final long origin;
 
     private final Long id = IDS.incrementAndGet();
     /** 和 {@link #entities} 的順序相同。 */
-    private final Vec3[] originPositions;
+    private Vec3[] originPositions;
     private final long originTick;
     private final long originRedstoneTime;
     // 其他不是 final 的欄位與 motion 都只有取得處理權的執行緒可以存取
@@ -228,13 +228,20 @@ public final class Transit {
         this.handler = TickRegionScheduler.getCurrentRegion();
         boolean landed = false;
         try {
+            if (this.dropRemoved()) {
+                return;
+            }
             if (this.returning) {
                 landed = this.canLand(this.originPositions[0]) && this.place(this.originPositions[0]);
             } else {
                 if (!this.finished && this.motion.advance(this.world)) {
                     this.finished = true;
                 }
-                landed = this.finished && this.canLand(this.motion.destination()) && this.place(this.motion.destination());
+                // 前進時觸發的事件也可能移除實體
+                if (this.dropRemoved()) {
+                    return;
+                }
+                landed = !this.returning && this.finished && this.canLand(this.motion.destination()) && this.place(this.motion.destination());
             }
         } catch (final Throwable thr) {
             LOGGER.error("交接中的實體無法繼續前進，放回出發位置：{}", this.entities[0], thr);
@@ -258,6 +265,52 @@ public final class Transit {
             return;
         }
         this.proceed();
+    }
+
+    /**
+     * 途中被移除的實體不可以再放回世界。載具被移除時，乘客留在出發的位置。
+     *
+     * @return 全部都被移除，這一組到此結束
+     */
+    private boolean dropRemoved() {
+        int left = 0;
+        for (final Entity entity : this.entities) {
+            if (!entity.isRemoved()) {
+                ++left;
+            }
+        }
+        if (left == this.entities.length) {
+            return false;
+        }
+        if (this.entities[0].isRemoved()) {
+            this.returning = true;
+        }
+        final Entity[] entities = new Entity[left];
+        final Vec3[] positions = new Vec3[left];
+        int next = 0;
+        for (int i = 0; i < this.entities.length; ++i) {
+            final Entity entity = this.entities[i];
+            if (entity.isRemoved()) {
+                entity.handoff = null;
+            } else {
+                entities[next] = entity;
+                positions[next++] = this.originPositions[i];
+            }
+        }
+        if (left == 0) {
+            this.close();
+            return true;
+        }
+        this.entities = entities;
+        this.originPositions = positions;
+        return false;
+    }
+
+    /** 不再有需要放回世界的實體。 */
+    private void close() {
+        this.world.transits.remove(this);
+        this.world.moonrise$getChunkTaskScheduler().chunkHolderManager
+            .removeTicketAtLevel(ORIGIN_TICKET, this.origin, ChunkHolderManager.FULL_LOADED_TICKET_LEVEL, this.id);
     }
 
     private boolean canLand(final Vec3 to) {
@@ -293,11 +346,9 @@ public final class Transit {
         for (final Entity entity : this.entities) {
             entity.handoff = null;
         }
-        this.world.transits.remove(this);
         // 已經在世界裡了，後面出錯也不可以再放一次
         try {
-            this.world.moonrise$getChunkTaskScheduler().chunkHolderManager
-                .removeTicketAtLevel(ORIGIN_TICKET, this.origin, ChunkHolderManager.FULL_LOADED_TICKET_LEVEL, this.id);
+            this.close();
             final long tickOffset = RegionizedServer.getCurrentTick() - this.originTick;
             final long redstoneOffset = TickRegionScheduler.getCurrentRegionizedWorldData().getRedstoneGameTime() - this.originRedstoneTime;
             for (final Entity entity : this.entities) {

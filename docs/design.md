@@ -159,6 +159,7 @@ Folia stops projectiles at the border and drops block updates that reach it. Her
 - When an entity would leave its own region within one tick, it leaves together with its remaining movement. Along the way, the regions that own the chunks check for collisions segment by segment, and the region at the end finishes the tick.
 - The entity is completely removed from the source region before it is placed at the destination. On the way it belongs to no region, and only the region that is currently handling it can access it.
 - A vehicle and all its passengers move as a group. If any step fails, the whole group is put back where it started.
+- An entity that is removed on the way is not placed into the world again. If a vehicle is removed, its passengers go back to where they started.
 - There is a quota for chunks that have to be loaded along the way (the `handoff` settings). When the quota is used up, the entity only arrives a little later. It is not lost.
 - When the server stops, entities on the way are put back into the chunk they started from before saving.
 
