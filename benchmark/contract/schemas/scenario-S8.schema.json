@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/scenario-S8.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/scenario-S8.schema.json",
   "title": "情境 S8：正確性",
   "type": "object",
   "additionalProperties": false,

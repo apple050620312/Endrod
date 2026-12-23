@@ -2,7 +2,7 @@
 
 <kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
-A plugin that sets up the S1b, S2, S3 and S8 scenarios on Paper, Folia, Canvas and Endrod 26.3. All four servers use the same jar.
+A plugin that sets up the S1b, S2, S3 and S8 scenarios on Paper, Folia, Canvas and LightCone 26.3. All four servers use the same jar.
 Commands, events and file formats are defined by [`contract/`](../contract/).
 
 ## Building and testing
@@ -29,7 +29,7 @@ The tests do not start Minecraft, so the items below have to be confirmed on a r
 3. Run S3 on Paper first: clocks fire once every 20 ticks, hoppers move one item every 8 ticks, and `rigs_running` passes for all of them. This is the first time the rig design runs on real redstone.
 4. Villagers recognize the beds and workstations; mobs do not pass through walls or leave the layout area.
 5. The largest step of S2 can set up 25,000 mobs within 300 seconds, and `entity_count` passes.
-6. On Folia, Canvas and Endrod, `groups_separate` is judged correctly in S2 and S8.
+6. On Folia, Canvas and LightCone, `groups_separate` is judged correctly in S2 and S8.
 7. After region merges and splits in S8, rig counting is not interrupted; shuttle players have items to drop the whole time; the item and mob checks after the server stops pass.
 8. Sending `abort` during measurement, and having a player leave partway, both get the replies the contract requires.
 9. Compare MSPT with and without rig counting active. The plugin reads every clock's output every tick and listens for hopper move events.

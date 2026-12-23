@@ -9,9 +9,9 @@ plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
-rootProject.name = "endrod"
+rootProject.name = "lightcone"
 
-for (name in listOf("endrod-api", "endrod-server")) {
+for (name in listOf("lightcone-api", "lightcone-server")) {
     include(name)
     file(name).mkdirs()
 }

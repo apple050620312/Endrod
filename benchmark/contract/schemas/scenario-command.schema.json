@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/scenario-command.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/scenario-command.schema.json",
   "title": "bench-scenario 的 console 指令內容",
   "type": "object",
   "required": [

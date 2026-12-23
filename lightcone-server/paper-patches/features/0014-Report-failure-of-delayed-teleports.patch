@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:14:59 +0800
+Subject: [PATCH] Report failure of delayed teleports
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+實體正在加入或移出區塊時，傳送會延到下一個 tick。那時若失敗，或實體已經消失，
+teleportAsync 的結果永遠不會完成。改成回報失敗。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index b3af1243a8ca80a99ff333fe3a54c7fa4de61c7c..b43d1a4eb17addee048b5d7f63f8e722a08d7f2f 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -1224,9 +1224,19 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+                 locationClone.getYaw(), locationClone.getPitch(), lightcone.event.TravelEvents.velocity(nmsEntity, locationClone, kept), // LightCone - 傳送時保留速度
+                 cause == null ? TeleportCause.UNKNOWN : cause,
+                 Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | lightcone.event.TravelEvents.keepVelocity(kept), // LightCone - 傳送時保留速度 // preserve behavior with old API: dismount the entity so it can teleport
+-                (Entity entityTp) -> {
+-                    ret.complete(Boolean.TRUE);
++                // LightCone start - 延後執行的傳送失敗時也要通知
++                new lightcone.event.TravelEvents.Completion() {
++                    @Override
++                    public void accept(final Entity entityTp) {
++                        ret.complete(Boolean.TRUE);
++                    }
++
++                    @Override
++                    public void failed() {
++                        ret.complete(Boolean.FALSE);
++                    }
+                 }
++                // LightCone end - 延後執行的傳送失敗時也要通知
+             );
+             if (!success) {
+                 ret.complete(Boolean.FALSE);

@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:43:22 +0800
+Subject: [PATCH] Keep the server running when split data has no owner
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域分割途中，原區域已經失效。這時若找不到玩家、實體、排程或連線屬於哪個新區域，原本會丟出例外並停止整台伺服器。
+改成交給登記的區塊所屬的區域，再找不到就交給任一個新區域，並記錄原因。連線會在下次處理時中斷。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+index d94743af5274437d382e18c460efa01e0e2d8f26..4d4e446b0ac402ca3adf5312546f33b8ffe6c786 100644
+--- a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
++++ b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+@@ -395,10 +395,7 @@ public final class RegionizedTaskQueue {
+                         final int sectionZ = task.chunkZ >> shift;
+                         final long sectionKey = CoordinateUtils.getChunkKey(sectionX, sectionZ);
+                         final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData>
+-                            region = into.get(sectionKey);
+-                        if (region == null) {
+-                            throw new IllegalStateException();
+-                        }
++                            region = lightcone.region.SplitFallback.forSection(into, sectionKey, "區域工作"); // LightCone - 找不到歸屬時不可以拋例外
+ 
+                         split.computeIfAbsent(region, (keyInMap) -> {
+                             final ArrayDeque<ChunkBasedPriorityTask>[] ret = new ArrayDeque[Priority.TOTAL_SCHEDULABLE_PRIORITIES];
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index b579875434672b16806af27c3389fc1ef7c81371..d8cd48a60be6c90aedd3de3ee5c3561e8c696e49 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -79,6 +79,7 @@ public final class RegionizedWorldData {
+             for (final Connection conn : from.connections) {
+                 into.connections.add(conn);
+             }
++            into.misplacedConnections.addAll(from.misplacedConnections); // LightCone - 找不到歸屬時不可以拋例外
+             // time
+             final long fromRedstoneTimeOffset = into.redstoneTime - from.redstoneTime;
+             // entities
+@@ -163,27 +164,23 @@ public final class RegionizedWorldData {
+             // connections
+             for (final Connection conn : from.connections) {
+                 final ServerPlayer player = conn.getPlayer();
+-                final ChunkPos pos = player.chunkPosition();
+-                // Note: It is impossible for an entity in the world to _not_ be in an entity chunk, which means
+-                // the chunk holder must _exist_, and so the region section exists.
+-                regionToData.get(CoordinateUtils.getChunkKey(pos.x() >> chunkToRegionShift, pos.z() >> chunkToRegionShift))
+-                    .connections.add(conn);
++                // LightCone start - 找不到歸屬時不可以拋例外
++                final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, player, "連線");
++                into.connections.add(conn);
++                if (from.misplacedConnections.contains(conn) || !lightcone.region.SplitFallback.isOwned(regionToData, chunkToRegionShift, player)) {
++                    into.misplacedConnections.add(conn);
++                }
++                // LightCone end - 找不到歸屬時不可以拋例外
+             }
+             // entities
+             for (final ServerPlayer player : from.localPlayers) {
+-                final ChunkPos pos = player.chunkPosition();
+-                // Note: It is impossible for an entity in the world to _not_ be in an entity chunk, which means
+-                // the chunk holder must _exist_, and so the region section exists.
+-                final RegionizedWorldData into = regionToData.get(CoordinateUtils.getChunkKey(pos.x() >> chunkToRegionShift, pos.z() >> chunkToRegionShift));
++                final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, player, "玩家"); // LightCone - 找不到歸屬時不可以拋例外
+                 into.localPlayers.add(player);
+                 player.getBukkitEntity().updateRegion(into);
+                 into.nearbyPlayers.addPlayer(player);
+             }
+             for (final Entity entity : from.allEntities) {
+-                final ChunkPos pos = entity.chunkPosition();
+-                // Note: It is impossible for an entity in the world to _not_ be in an entity chunk, which means
+-                // the chunk holder must _exist_, and so the region section exists.
+-                final RegionizedWorldData into = regionToData.get(CoordinateUtils.getChunkKey(pos.x() >> chunkToRegionShift, pos.z() >> chunkToRegionShift));
++                final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, entity, "實體"); // LightCone - 找不到歸屬時不可以拋例外
+                 into.allEntities.add(entity);
+                 // Note: entityTickList is a subset of allEntities
+                 if (from.entityTickList.contains(entity)) {
+@@ -264,24 +261,21 @@ public final class RegionizedWorldData {
+                 final LevelChunk chunk = iterator.next();
+                 final ChunkPos pos = chunk.getPos();
+ 
+-                // Impossible for get() to return null, as the chunk is entity ticking - thus the chunk holder is loaded
+-                regionToData.get(CoordinateUtils.getChunkKey(pos.x() >> chunkToRegionShift, pos.z() >> chunkToRegionShift))
++                lightcone.region.SplitFallback.forChunk(regionToData, chunkToRegionShift, pos.x(), pos.z(), "已載入的區塊") // LightCone - 找不到歸屬時不可以拋例外
+                     .entityTickingChunks.add(chunk);
+             }
+             for (final Iterator<LevelChunk> iterator = from.tickingChunks.iterator(); iterator.hasNext();) {
+                 final LevelChunk chunk = iterator.next();
+                 final ChunkPos pos = chunk.getPos();
+ 
+-                // Impossible for get() to return null, as the chunk is entity ticking - thus the chunk holder is loaded
+-                regionToData.get(CoordinateUtils.getChunkKey(pos.x() >> chunkToRegionShift, pos.z() >> chunkToRegionShift))
++                lightcone.region.SplitFallback.forChunk(regionToData, chunkToRegionShift, pos.x(), pos.z(), "已載入的區塊") // LightCone - 找不到歸屬時不可以拋例外
+                     .tickingChunks.add(chunk);
+             }
+             for (final Iterator<LevelChunk> iterator = from.chunks.iterator(); iterator.hasNext();) {
+                 final LevelChunk chunk = iterator.next();
+                 final ChunkPos pos = chunk.getPos();
+ 
+-                // Impossible for get() to return null, as the chunk is entity ticking - thus the chunk holder is loaded
+-                regionToData.get(CoordinateUtils.getChunkKey(pos.x() >> chunkToRegionShift, pos.z() >> chunkToRegionShift))
++                lightcone.region.SplitFallback.forChunk(regionToData, chunkToRegionShift, pos.x(), pos.z(), "已載入的區塊") // LightCone - 找不到歸屬時不可以拋例外
+                     .chunks.add(chunk);
+             }
+ 
+@@ -326,6 +320,7 @@ public final class RegionizedWorldData {
+     // connections
+     private static final Connection[] EMPTY_CONNECTION_ARRAY = new Connection[0];
+     private final ReferenceList<Connection> connections = new ReferenceList<>(EMPTY_CONNECTION_ARRAY);
++    private final ReferenceOpenHashSet<Connection> misplacedConnections = new ReferenceOpenHashSet<>(); // LightCone - 分割時座標不屬於任何新區域的連線，下次處理連線時中斷
+ 
+     // misc. fields
+     private boolean isHandlingTick;
+@@ -516,6 +511,16 @@ public final class RegionizedWorldData {
+ 
+     // connections
+     public void tickConnections() {
++        // LightCone start - 找不到歸屬時不可以拋例外
++        if (!this.misplacedConnections.isEmpty()) {
++            for (final Connection conn : this.misplacedConnections) {
++                if (this.connections.contains(conn) && conn.isConnected() && !TickThread.isTickThreadFor(this.world, conn.getPlayer().chunkPosition())) {
++                    conn.disconnect(Component.literal("Your position is out of sync, please reconnect"));
++                }
++            }
++            this.misplacedConnections.clear();
++        }
++        // LightCone end - 找不到歸屬時不可以拋例外
+         final List<Connection> connections = new ArrayList<>(Arrays.asList(Arrays.copyOf(this.connections.getRawDataUnchecked(), this.connections.size())));
+         Collections.shuffle(connections);
+         for (final Connection conn : connections) {
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index 08e957e5605561f00de81e20646e132bff42996f..d13ece2abf20975dd7b35656900ea842ea57f264 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -183,7 +183,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+                     final long sectionKey = entry.getLongKey();
+                     final Long2ObjectOpenHashMap<List<LocationScheduledTask>> section = entry.getValue();
+ 
+-                    final Scheduler into = regionToData.get(sectionKey);
++                    final Scheduler into = lightcone.region.SplitFallback.forSection(regionToData, sectionKey, "外掛的區域排程"); // LightCone - 找不到歸屬時不可以拋例外
+ 
+                     into.tasksByDeadlineBySection.put(sectionKey, section);
+                 }
+diff --git a/net/minecraft/world/ticks/LevelTicks.java b/net/minecraft/world/ticks/LevelTicks.java
+index 52a7da01ce84b93a4444a002effa261d20e1a707..3b0657be01e3ec49ccbc507bff1a2d664494c2b5 100644
+--- a/net/minecraft/world/ticks/LevelTicks.java
++++ b/net/minecraft/world/ticks/LevelTicks.java
+@@ -77,11 +77,7 @@ public class LevelTicks<T> implements LevelTickAccess<T> {
+             final int chunkX = ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(chunkKey);
+             final int chunkZ = ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(chunkKey);
+ 
+-            final long regionSectionKey = ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkKey(
+-                    chunkX >> chunkToRegionShift, chunkZ >> chunkToRegionShift
+-            );
+-            // Should always be non-null, since containers are removed on unload.
+-            regionToData.get(regionSectionKey).allContainers.put(chunkKey, entry.getValue());
++            lightcone.region.SplitFallback.forChunk(regionToData, chunkToRegionShift, chunkX, chunkZ, "方塊排程").allContainers.put(chunkKey, entry.getValue()); // LightCone - 找不到歸屬時不可以拋例外
+         }
+         for (final java.util.Iterator<Long2LongMap.Entry> iterator = ((Long2LongOpenHashMap)this.nextTickForContainer).long2LongEntrySet().fastIterator();
+              iterator.hasNext();) {
+@@ -90,12 +86,7 @@ public class LevelTicks<T> implements LevelTickAccess<T> {
+             final int chunkX = ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(chunkKey);
+             final int chunkZ = ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(chunkKey);
+ 
+-            final long regionSectionKey = ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkKey(
+-                    chunkX >> chunkToRegionShift, chunkZ >> chunkToRegionShift
+-            );
+-
+-            // Should always be non-null, since containers are removed on unload.
+-            regionToData.get(regionSectionKey).nextTickForContainer.put(chunkKey, entry.getLongValue());
++            lightcone.region.SplitFallback.forChunk(regionToData, chunkToRegionShift, chunkX, chunkZ, "方塊排程").nextTickForContainer.put(chunkKey, entry.getLongValue()); // LightCone - 找不到歸屬時不可以拋例外
+         }
+     }
+     // Folia end - region threading

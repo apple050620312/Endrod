@@ -33,7 +33,7 @@ tasks.register<JavaExec>("hotPathCost") {
     val testSources = project.the<SourceSetContainer>()["test"]
     classpath = testSources.runtimeClasspath
     jvmArgs("-Dstdout.encoding=UTF-8")
-    mainClass = "io.github.apple050620312.endrod.benchmark.metrics.HotPathCost"
+    mainClass = "io.github.apple050620312.lightcone.benchmark.metrics.HotPathCost"
     javaLauncher = project.the<JavaToolchainService>().launcherFor(project.the<JavaPluginExtension>().toolchain)
     maxHeapSize = "512m"
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/control-line.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/control-line.schema.json",
   "title": "control.ndjson 的一行：runner 收發的每則訊息",
   "type": "object",
   "additionalProperties": false,

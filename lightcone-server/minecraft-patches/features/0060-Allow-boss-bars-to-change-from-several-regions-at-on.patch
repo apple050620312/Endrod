@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:31:47 +0800
+Subject: [PATCH] Allow boss bars to change from several regions at once
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家在不同區域同時登入或離開時，會同時讀寫自訂 boss bar 的名單。上游用一般的集合，
+可能丟出例外，或留下已經離線的玩家。改用可以同時存取的集合。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/bossevents/CustomBossEvent.java b/net/minecraft/server/bossevents/CustomBossEvent.java
+index f55f22b3d3d765d790ac7bb85727846de01b57d6..3809df7a96625697095e81a312f8fd9eb9d96fcd 100644
+--- a/net/minecraft/server/bossevents/CustomBossEvent.java
++++ b/net/minecraft/server/bossevents/CustomBossEvent.java
+@@ -20,7 +20,7 @@ import net.minecraft.world.BossEvent;
+ public class CustomBossEvent extends ServerBossEvent {
+     private static final int DEFAULT_MAX = 100;
+     private final Identifier customId;
+-    private final Set<UUID> players = Sets.newHashSet();
++    private final Set<UUID> players = java.util.concurrent.ConcurrentHashMap.newKeySet(); // LightCone - 玩家會在不同區域同時加入與離開
+     private int value;
+     private int max = 100;
+     private final Runnable dirtyCallback;
+diff --git a/net/minecraft/server/bossevents/CustomBossEvents.java b/net/minecraft/server/bossevents/CustomBossEvents.java
+index fb55ed68a1f8470b551030a27ca2656555c93d9e..bc57971232824fbf63d44b70e151dd10d155b475 100644
+--- a/net/minecraft/server/bossevents/CustomBossEvents.java
++++ b/net/minecraft/server/bossevents/CustomBossEvents.java
+@@ -26,7 +26,7 @@ public class CustomBossEvents extends SavedData {
+     public static final SavedDataType<CustomBossEvents> TYPE = new SavedDataType<>(
+         Identifier.withDefaultNamespace("custom_boss_events"), CustomBossEvents::new, CODEC, DataFixTypes.SAVED_DATA_CUSTOM_BOSS_EVENTS
+     );
+-    private final Map<Identifier, CustomBossEvent> events = Maps.newHashMap();
++    private final Map<Identifier, CustomBossEvent> events = new java.util.concurrent.ConcurrentHashMap<>(); // LightCone - 玩家在各區域進出時會走訪
+ 
+     public @Nullable CustomBossEvent get(final Identifier id) {
+         return this.events.get(id);
+diff --git a/net/minecraft/server/level/ServerBossEvent.java b/net/minecraft/server/level/ServerBossEvent.java
+index f1c8e45fdc4d7c70c4c5c6d4d6533364b74dba97..7509d2e06ff1c2f16fb455c60547adc35c7ac538 100644
+--- a/net/minecraft/server/level/ServerBossEvent.java
++++ b/net/minecraft/server/level/ServerBossEvent.java
+@@ -13,7 +13,7 @@ import net.minecraft.network.protocol.game.ClientboundBossEventPacket;
+ import net.minecraft.world.BossEvent;
+ 
+ public class ServerBossEvent extends BossEvent {
+-    private final Set<ServerPlayer> players = Sets.newHashSet();
++    private final Set<ServerPlayer> players = java.util.concurrent.ConcurrentHashMap.newKeySet(); // LightCone - 玩家會在不同區域同時加入與離開
+     private final Set<ServerPlayer> unmodifiablePlayers = Collections.unmodifiableSet(this.players);
+     private boolean visible = true;
+ 

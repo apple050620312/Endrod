@@ -1,8 +1,8 @@
-# Endrod core design
+# LightCone core design
 
 <kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](design.zh-TW.md)
 
-Endrod is a single-process, multi-core Minecraft Java Edition server. It is based on Folia 26.3, with its changes applied on top as patches. This document explains how the core works, which conditions must never be broken, and where it differs from Paper. The phases, the division of work and the acceptance criteria are in [plan.md](plan.md).
+LightCone is a single-process, multi-core Minecraft Java Edition server. It is based on Folia 26.3, with its changes applied on top as patches. This document explains how the core works, which conditions must never be broken, and where it differs from Paper. The phases, the division of work and the acceptance criteria are in [plan.md](plan.md).
 
 The original ideas come from 廢土貓大 (LogoCat). [credits.md](credits.md) lists where each idea comes from and where this design takes a different approach.
 
@@ -12,7 +12,7 @@ Numbers and methods marked "not yet verified" have not been measured on a real s
 
 Folia gives players who are far enough apart a thread of their own, but four problems remain:
 
-| Problem | Cause | What Endrod does |
+| Problem | Cause | What LightCone does |
 | --- | --- | --- |
 | Players have to be very far apart before they separate | Outer chunks that only exist to prepare terrain also count as part of a region | Only fully loaded chunks affect how regions are split (section 4) |
 | A crowd in one place can only use one core | A region runs on the same thread from start to finish | Read-only calculations are shared among several threads, then written back in order (section 6) |

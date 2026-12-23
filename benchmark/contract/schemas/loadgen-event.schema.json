@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/loadgen-event.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/loadgen-event.schema.json",
   "title": "loadgen 的 stdout 事件",
   "type": "object",
   "required": [

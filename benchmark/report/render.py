@@ -556,7 +556,7 @@ def render(report: dict) -> str:
     names = {a["arm"]: f"{a['arm']}：{a['label']}" for a in arms}
     sid = report["scenario"]["id"]
     s8_text = {"pass": "通過", "fail": "沒有通過", "unknown": "無法判定", None: "未提供"}
-    title = f"Endrod benchmark：{sid} 比較報告"
+    title = f"LightCone benchmark：{sid} 比較報告"
     out = [
         '<!DOCTYPE html>\n<html lang="zh-Hant-TW"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width,initial-scale=1">',

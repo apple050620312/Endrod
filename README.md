@@ -1,4 +1,4 @@
-# Endrod
+# LightCone
 
 <kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
@@ -6,14 +6,14 @@ A multi-core Minecraft server platform. The goal is to spread the load of a sing
 
 It is based on [Folia](https://github.com/PaperMC/Folia) 26.3. All changes are kept as patches.
 
-> **Where the ideas come from:** the name and most of the core ideas come from **廢土貓大 (LogoCat)**, the author of the original Endrod. This is an unofficial, independent reimplementation based on their public videos and posts. See [Credits](#credits).
+> **Where the ideas come from:** most of the core ideas, including the light cone in the name, come from **廢土貓大 (LogoCat)**, the author of Endrod. This is an unofficial, independent reimplementation based on their public videos and posts. See [Credits](#credits).
 
-Endrod is still in development. **Do not use it in production, and do not test it with save files you care about.**
+LightCone is still in development. **Do not use it in production, and do not test it with save files you care about.**
 
 ## What works today
 
 - Building, starting, connecting and shutting down cleanly.
-- `/endrod` shows the TPS of the whole server and the TPS each player actually gets.
+- `/lightcone` shows the TPS of the whole server and the TPS each player actually gets.
 - Regions run on three quarters of the available processors by default.
 - Regions are smaller than in Folia: only fully loaded chunks affect the size of a region. At view distance 7, two players run separately once they are about 36 chunks apart. With this feature turned off, it takes about 91.
 - Inside one region, several threads work out which players can see which entities. The order of events and the packets sent stay the same.
@@ -25,7 +25,7 @@ Endrod is still in development. **Do not use it in production, and do not test i
 - Plugins can add advancements while the server is running, and the progress of online players does not go backwards.
 - If saving or disconnecting one player fails, the error is logged and the server keeps running.
 
-The configuration file is `config/endrod.yml`. `regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. The `plugins` section is already read, but the features behind it are still in development, so changing it has no effect yet.
+The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. The `plugins` section is already read, but the features behind it are still in development, so changing it has no effect yet.
 
 ## Current limits
 
@@ -59,14 +59,14 @@ Whether the behaviour matches Paper is checked by comparing real runs: [vanilla 
 
 ## Building
 
-You need Git and JDK 21 or later. The JDK 25 used for compiling is downloaded automatically.
+You need Git and JDK 21 or later. The JDK 25 used for compiling is downloaded automatically. The build applies patches with Git, so set a name and an email in Git first (`git config --global user.name` and `git config --global user.email`).
 
 ```sh
 ./gradlew applyAllPatches
 ./gradlew createPaperclipJar
 ```
 
-The server jar ends up in `endrod-server/build/libs/`. On Windows, run `git config --global core.longpaths true` first.
+The server jar ends up in `lightcone-server/build/libs/`. On Windows, run `git config --global core.longpaths true` first.
 
 Plugins see the version as `26.3.build.<number>-alpha`. Set the number with the `BUILD_NUMBER` environment variable. It is 0 when not set.
 
@@ -76,8 +76,8 @@ Before you start the server for the first time, you need to read and accept the 
 
 | Path | Contents |
 | --- | --- |
-| `endrod-server/` | Server code and patches |
-| `endrod-api/` | API and patches |
+| `lightcone-server/` | Server code and patches |
+| `lightcone-api/` | API and patches |
 | `benchmark/` | Measuring tools and scenarios |
 | `compat/` | Tests that compare the behaviour with Paper |
 | `tools/` | Development tools |
@@ -85,14 +85,14 @@ Before you start the server for the first time, you need to read and accept the 
 
 ## Credits
 
-**Ideas: 廢土貓大 (LogoCat).** They built the original Endrod for 廢土, a Minecraft server in Taiwan. These ideas come from the [videos](https://www.youtube.com/@LogoCat) and posts they published:
+**Ideas: 廢土貓大 (LogoCat).** They built Endrod for 廢土, a Minecraft server in Taiwan. These ideas come from the [videos](https://www.youtube.com/@LogoCat) and posts they published:
 
 - Add a layer on top of Folia so that unmodified Paper plugins can run.
 - The "spacetime light cone" (時空光錐): keep the area each player affects as small as possible, so that regions separate early.
 - Split the work inside one region across several cores, and gather the results in order at the end.
 - TPS metrics based on what players actually experience.
 
-Our approach is not always the same as theirs. The credits page also lists what we changed after testing. As far as we know, the code of the original Endrod has not been published. This repository contains none of it, and it is not affiliated with or endorsed by 廢土貓大 or the 廢土 server. Any mistakes here are ours.
+Our approach is not always the same as theirs. The credits page also lists what we changed after testing. As far as we know, the code of Endrod has not been published. This repository contains none of it, and it is not affiliated with or endorsed by 廢土貓大 or the 廢土 server. Any mistakes here are ours.
 
 **Code:** built on Folia, Paper and their upstream projects.
 

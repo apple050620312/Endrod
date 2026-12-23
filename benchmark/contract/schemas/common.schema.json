@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/common.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/common.schema.json",
   "title": "共用定義",
   "$defs": {
     "schemaVersion": {
@@ -135,7 +135,7 @@
         "paper",
         "folia",
         "canvas",
-        "endrod"
+        "lightcone"
       ]
     },
     "seq": {

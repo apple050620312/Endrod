@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "comparisonId": "2026-12-28_folia-vs-endrod_S2",
+  "comparisonId": "2026-12-28_folia-vs-lightcone_S2",
   "createdAtUtc": "2026-12-28T10:00:00.000Z",
   "level": "full",
   "seed": 7,
@@ -95,8 +95,8 @@
     },
     {
       "arm": "B",
-      "label": "endrod",
-      "serverKind": "endrod",
+      "label": "lightcone",
+      "serverKind": "lightcone",
       "commit": "6e5f1df8b02e70b25b887748f40b51f734957075",
       "jarSha256": "059870c3b7f26a0cad021321c94bebf15950179234cd07b05a4ea6089e80666a",
       "configSha256": "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910"

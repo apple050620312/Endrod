@@ -1,8 +1,8 @@
-# Endrod 核心設計
+# LightCone 核心設計
 
 [<kbd>English</kbd>](design.md) <kbd><b>繁體中文</b></kbd>
 
-Endrod 是單一程序、多核心的 Minecraft Java 版伺服器，以 Folia 26.3 為基底，用 patch 疊加修改。本文說明核心怎麼運作、哪些條件不能破壞，以及和 Paper 不同的地方。階段、分工與驗收方式在 [plan.zh-TW.md](plan.zh-TW.md)。
+LightCone 是單一程序、多核心的 Minecraft Java 版伺服器，以 Folia 26.3 為基底，用 patch 疊加修改。本文說明核心怎麼運作、哪些條件不能破壞，以及和 Paper 不同的地方。階段、分工與驗收方式在 [plan.zh-TW.md](plan.zh-TW.md)。
 
 最初的想法來自廢土貓大（LogoCat）。哪個想法出自哪裡、這份設計在哪些地方選了不同做法，列在 [credits.zh-TW.md](credits.zh-TW.md)。
 
@@ -12,7 +12,7 @@ Endrod 是單一程序、多核心的 Minecraft Java 版伺服器，以 Folia 26
 
 Folia 讓相距夠遠的玩家各自使用一條執行緒，但還有四個問題：
 
-| 問題 | 原因 | Endrod 的做法 |
+| 問題 | 原因 | LightCone 的做法 |
 | --- | --- | --- |
 | 玩家要離很遠才分得開 | 只用來準備地形的外圍區塊也算進區域 | 只有完整載入的區塊才影響切區（第 4 節） |
 | 一群人聚在一起時只能用一顆核心 | 一個區域從頭到尾同一條執行緒 | 唯讀的計算分給多條執行緒，再依序寫回（第 6 節） |

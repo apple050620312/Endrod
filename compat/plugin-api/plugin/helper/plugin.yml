@@ -1,5 +1,5 @@
 name: CompatHelper
 version: '1'
-main: endrod.compat.helper.HelperPlugin
+main: lightcone.compat.helper.HelperPlugin
 api-version: '26.3'
 description: 提供給測試外掛共用的服務

@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 
 from .guard import CONSENT_FILE, SetupError
 
-MARKER = ".endrod-bench-server"
+MARKER = ".lightcone-bench-server"
 # 伺服器下載與修補出來的檔案，重跑時不用再做一次
 KEEP = ("libraries", "versions", "cache")
 

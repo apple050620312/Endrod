@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:05:33 +0800
+Subject: [PATCH] Delay teleports while an entity is being added or moved
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+處理函式可能在實體正要加入世界、正要換區塊，或玩家的加入事件還沒處理完時傳送它。
+這時把它移出世界會丟例外，讓區域失敗、伺服器停止。改成等這次操作做完，下一個 tick
+再傳送。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index c28bc6ecc97e320c074f6a3c7f0f826dc8d9c9f1..cd18dc31c968995d802f47120bec1ffbb8b4a827 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4512,6 +4512,25 @@ public abstract class Entity
+     public static final long TELEPORT_FLAG_END_PLATFORM = 1L << 52;
+     // LightCone end - 傳送與重生事件
+ 
++    // LightCone start - 實體正在加入或移出區塊時，等這次操作做完再傳送
++    /** 實體正在加入或移出區塊時不能再移動，做到一半才發現會留下不一致的狀態。 */
++    private boolean lightcone$canLeaveChunk() {
++        if (this instanceof ServerPlayer player && player.suppressTrackerForLogin) {
++            return false; // 加入事件期間還沒登記到區塊載入器與追蹤器，移出世界會丟例外並讓伺服器停止
++        }
++        final ca.spottedleaf.moonrise.patches.chunk_system.level.entity.EntityLookup lookup = ((ServerLevel)this.level).moonrise$getEntityLookup();
++        if (!lookup.canRemoveEntity(this)) {
++            return false;
++        }
++        for (final Entity passenger : this.getIndirectPassengers()) {
++            if (!lookup.canRemoveEntity(passenger)) {
++                return false;
++            }
++        }
++        return true;
++    }
++    // LightCone end - 實體正在加入或移出區塊時，等這次操作做完再傳送
++
+     protected void placeSingleSync(ServerLevel originWorld, ServerLevel destination, EntityTreeNode treeNode, long teleportFlags) {
+         destination.addDuringTeleport(this);
+     }
+@@ -4761,6 +4780,15 @@ public abstract class Entity
+             return true;
+         }
+ 
++        // LightCone start - 實體正在加入或移出區塊時，等這次操作做完再傳送
++        if (!this.lightcone$canLeaveChunk()) {
++            final long laterFlags = teleportFlags | TELEPORT_FLAG_LOAD_CHUNK;
++            return this.getBukkitEntity().taskScheduler.schedule(
++                (final Entity entity) -> entity.teleportAsync(destination, pos, yaw, pitch, velocity, cause, laterFlags, teleportComplete), null, 1L
++            );
++        }
++        // LightCone end - 實體正在加入或移出區塊時，等這次操作做完再傳送
++
+         EntityTreeNode passengerTree = this.detachPassengers();
+         List<EntityTreeNode> fullPassengerTree = passengerTree.getFullTree();
+         ServerLevel originWorld = (ServerLevel)this.level;

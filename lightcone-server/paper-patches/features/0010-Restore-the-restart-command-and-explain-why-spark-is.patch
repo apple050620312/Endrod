@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:49:59 +0800
+Subject: [PATCH] Restore the restart command and explain why spark is disabled
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 重新啟動改走一般的停服流程，全部存檔後才啟動 restart-script。原本會在呼叫的執行緒直接結束程序，
+  區域執行緒上呼叫時來不及存檔。重複呼叫只會執行一次。
+- 內建的 spark 只會取樣建立它的執行緒，也會在別的執行緒走訪世界，所以維持不啟用，並在紀錄中說明。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/SparksFly.java b/src/main/java/io/papermc/paper/SparksFly.java
+index b332645ed65928100f580221d8a9948bc77e362e..8ea5c963f535a82bd45765d70463fd78b585ceba 100644
+--- a/src/main/java/io/papermc/paper/SparksFly.java
++++ b/src/main/java/io/papermc/paper/SparksFly.java
+@@ -121,6 +121,11 @@ public final class SparksFly {
+                 this.spark.enable();
+             } else {
+                 if (!this.disabledInConfigurationWarningLogged) {
++                    // LightCone start - 內建版本只會取樣建立它的執行緒，也會在別的執行緒走訪世界
++                    if (GlobalConfiguration.get().spark.enabled) {
++                        this.logger.log(Level.INFO, "內建的 spark 不支援區域執行緒，所以沒有啟用。需要分析效能時請安裝 spark 外掛。");
++                    } else
++                    // LightCone end - 內建版本只會取樣建立它的執行緒，也會在別的執行緒走訪世界
+                     this.logger.log(Level.INFO, "The spark profiler will not be enabled because it is currently disabled in the configuration.");
+                     this.disabledInConfigurationWarningLogged = true;
+                 }
+diff --git a/src/main/java/org/spigotmc/RestartCommand.java b/src/main/java/org/spigotmc/RestartCommand.java
+index f2be113d9032215b824e8189e137d3959ad37127..dae21049748e9574cd934c67dd4d9928672159ed 100644
+--- a/src/main/java/org/spigotmc/RestartCommand.java
++++ b/src/main/java/org/spigotmc/RestartCommand.java
+@@ -3,10 +3,8 @@ package org.spigotmc;
+ import java.io.File;
+ import java.util.Locale;
+ import net.minecraft.server.MinecraftServer;
+-import net.minecraft.server.level.ServerPlayer;
+ import org.bukkit.command.Command;
+ import org.bukkit.command.CommandSender;
+-import org.bukkit.craftbukkit.util.CraftChatMessage;
+ 
+ public class RestartCommand extends Command {
+ 
+@@ -20,7 +18,7 @@ public class RestartCommand extends Command {
+     @Override
+     public boolean execute(CommandSender sender, String currentAlias, String[] args) {
+         if (this.testPermission(sender)) {
+-            MinecraftServer.getServer().processQueue.add(RestartCommand::restart);
++            restart(); // LightCone - 只會啟動停服執行緒，任何區域都可以呼叫
+         }
+         return true;
+     }
+@@ -29,7 +27,10 @@ public class RestartCommand extends Command {
+         RestartCommand.restart(SpigotConfig.restartScript);
+     }
+ 
++    private static final java.util.concurrent.atomic.AtomicBoolean RESTARTING = new java.util.concurrent.atomic.AtomicBoolean(); // LightCone - 呼叫後會返回，外掛可能重複呼叫
++
+     private static void restart(final String restartScript) {
++        if (RESTARTING.getAndSet(true)) return; // LightCone - 重複登記會啟動兩個伺服器
+         try {
+             // Paper - extract method and cleanup
+             boolean isRestarting = addShutdownHook(restartScript);
+@@ -51,26 +52,10 @@ public class RestartCommand extends Command {
+     // Paper start - sync copied from above with minor changes, async added
+     private static void shutdownServer(boolean isRestarting) {
+         if (MinecraftServer.getServer().isSameThread()) {
+-            // Kick all players
+-            for (ServerPlayer p : com.google.common.collect.ImmutableList.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers())) {
+-                p.connection.disconnect(CraftChatMessage.fromStringOrEmpty(SpigotConfig.restartMessage, true), org.bukkit.event.player.PlayerKickEvent.Cause.RESTART_COMMAND); // Paper - kick event reason (cause is never used)
+-            }
+-            // Give the socket a chance to send the packets
+-            try {
+-                Thread.sleep(100);
+-            } catch (InterruptedException ex) {
+-            }
+-
+-            closeSocket();
+-
+-            // Actually shutdown
+-            try {
+-                MinecraftServer.getServer().close(); // calls stop()
+-            } catch (Throwable t) {
+-            }
+-
+-            // Actually stop the JVM
+-            System.exit(0);
++            // LightCone start - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
++            // 玩家由停服流程以 messages.restart 踢出，socket 也由它關閉
++            MinecraftServer.getServer().halt(false, isRestarting);
++            // LightCone end - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
+         } else {
+             // Mark the server to shutdown at the end of the tick
+             MinecraftServer.getServer().halt(false, isRestarting);
+diff --git a/src/main/java/org/spigotmc/SpigotConfig.java b/src/main/java/org/spigotmc/SpigotConfig.java
+index 78fd32976b9394d5a6ddeb0444eae3f5703ab940..dde28c4cd66fa2059501c855a15ffc42aaf90258 100644
+--- a/src/main/java/org/spigotmc/SpigotConfig.java
++++ b/src/main/java/org/spigotmc/SpigotConfig.java
+@@ -183,7 +183,7 @@ public class SpigotConfig {
+         SpigotConfig.restartOnCrash = SpigotConfig.getBoolean("settings.restart-on-crash", SpigotConfig.restartOnCrash);
+         SpigotConfig.restartScript = SpigotConfig.getString("settings.restart-script", SpigotConfig.restartScript);
+         SpigotConfig.restartMessage = SpigotConfig.transform(SpigotConfig.getString("messages.restart", "Server is restarting"));
+-        //SpigotConfig.commands.put("restart", new RestartCommand("restart")); // Folia - region threading
++        SpigotConfig.commands.put("restart", new RestartCommand("restart")); // LightCone - 恢復指令
+     }
+ 
+     public static boolean bungee;

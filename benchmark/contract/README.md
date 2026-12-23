@@ -1,4 +1,4 @@
-# Endrod benchmark contract
+# LightCone benchmark contract
 
 <kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
@@ -87,7 +87,7 @@ Common rules:
 Before starting the server, the runner checks the items below. If any of them fails, it does not run and prints the reason:
 
 - The scenario file satisfies the schema and the cross-field rules `C01`–`C07`. Each variant is checked after it is applied, and the message names the rule.
-- Each arm's `server.properties` meets the requirements (listen address, online mode, compression, world type, view distance and simulation distance, and so on). Paper, Folia, Canvas and Endrod must all set `sync-chunk-writes=false`, and set `spark.enabled` to `false` in `paper-global.yml`.
+- Each arm's `server.properties` meets the requirements (listen address, online mode, compression, world type, view distance and simulation distance, and so on). Paper, Folia, Canvas and LightCone must all set `sync-chunk-writes=false`, and set `spark.enabled` to `false` in `paper-global.yml`.
 - The number of region tick threads equals `tickThreads`.
 
 The runner does not check the other settings in section 1 of [SCENARIOS.md](SCENARIOS.md) (hoppers, activation range, collisions, delayed unloading). You have to confirm yourself that they are the same for every arm.
@@ -109,7 +109,7 @@ To check your own component's output:
 .venv/Scripts/python.exe benchmark/contract/validate.py --comparison <comparison.json>
 ```
 
-The exit code is 0 when everything passes and 1 when there is a problem. Components written in other languages can use `examples/` and `metrics-cases/` directly as test data. The `$id` of each schema uses the domain `endrod.invalid`, which does not exist. A validator must load schemas from `schemas/` and must not go to the network.
+The exit code is 0 when everything passes and 1 when there is a problem. Components written in other languages can use `examples/` and `metrics-cases/` directly as test data. The `$id` of each schema uses the domain `lightcone.invalid`, which does not exist. A validator must load schemas from `schemas/` and must not go to the network.
 
 ## Versioning rules
 

@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).parent)]
 
 import savegen as gen  # noqa: E402
-from endrod_verifier.findings import Findings  # noqa: E402
-from endrod_verifier.world import Scanner  # noqa: E402
+from lightcone_verifier.findings import Findings  # noqa: E402
+from lightcone_verifier.world import Scanner  # noqa: E402
 
 CHUNKS = 1000
 

@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:43:29 +0800
+Subject: [PATCH] Reject vehicle moves that leave the current region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域變小之後，載具可能在一個封包內移到還沒有區域的位置。移動前先檢查，超出範圍就把玩家拉回，和玩家自己移動時相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 1c293737f17042b028a549c90c7f666d5864f173..20e1769f37f1e66de439e49a70a0ab289041c813 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -649,6 +649,12 @@ public class ServerGamePacketListenerImpl
+                 }
+                 speed *= 2f; // TODO: Get the speed of the vehicle instead of the player
+ 
++                // LightCone start - 目標不屬於目前區域時不可以移動，否則載具座標會脫離區域
++                if (lightcone.region.CompactRegions.isOutsideCurrentRegion(this.player, targetX, targetZ)) {
++                    this.connection.send(ClientboundMoveVehiclePacket.fromEntity(vehicle));
++                    return;
++                }
++                // LightCone end - 目標不屬於目前區域時不可以移動，否則載具座標會脫離區域
+                 // Paper start - Prevent moving into unloaded chunks
+                 if (this.player.level().paperConfig().chunks.preventMovingIntoUnloadedChunks && (
+                     !level.areChunksLoadedForMove(this.player.getBoundingBox().expandTowards(new Vec3(targetX, targetY, targetZ).subtract(this.player.position()))) ||

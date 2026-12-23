@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:59:34 +0800
+Subject: [PATCH] Handle players moving while entity viewers are updated
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛在 PlayerTrackEntityEvent 裡把玩家傳走時，附近玩家清單會在走訪途中變短。原本用一開始的長度走訪，讀到 null 後整個區域失敗，伺服器隨之停止。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index f5601ee683c9daef74ab34c96b70d990ac6cf534..8555ddeeb70de584c0a818ce4d2a8038166061b5 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1275,12 +1275,12 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             this.lastChunkUpdate = currChunkUpdate;
+             this.lastTrackedChunk = chunk;
+ 
+-            final ServerPlayer[] playersRaw = players.getRawDataUnchecked();
+-
+-            for (int i = 0, len = players.size(); i < len; ++i) {
+-                final ServerPlayer player = playersRaw[i];
+-                this.updatePlayer(player);
++            // LightCone start - 外掛可能在事件裡移動玩家，使清單在走訪途中變短
++            // 移除時由最後一位補上空位，那一位這次可能沒檢查到，下一個 tick 會再檢查
++            for (int i = 0; i < players.size(); ++i) {
++                this.updatePlayer(players.getUnchecked(i));
+             }
++            // LightCone end - 外掛可能在事件裡移動玩家，使清單在走訪途中變短
+ 
+             if (lastChunkUpdate != currChunkUpdate || lastTrackedChunk != chunk) {
+                 // need to purge any players possible not in the chunk list

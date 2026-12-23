@@ -6,10 +6,10 @@
 
 ## 1. 想法：廢土貓大（LogoCat）
 
-廢土貓大（LogoCat）是 Endrod 的原作者，為台灣的 Minecraft 伺服器「廢土」打造了這個多核心平台。這個專案的名稱、目標和大部分核心想法，都來自貓大公開的內容。
+廢土貓大（LogoCat）是 Endrod 的作者，為台灣的 Minecraft 伺服器「廢土」打造了這個多核心平台。這個專案的目標和大部分核心想法，都來自貓大公開的內容，名稱也取自其中的「時空光錐」。
 
 - 這裡是只根據公開資料獨立重做的版本。
-- 沒有使用原本 Endrod 的程式碼。就我們所知，那份程式碼沒有公開。
+- 沒有使用 Endrod 的程式碼。就我們所知，那份程式碼沒有公開。
 - 和廢土貓大、廢土伺服器沒有合作關係，也沒有經過對方認可。這裡的錯誤由我們負責。
 
 「光錐」是借自物理的名詞。沒有東西比光快，所以一個事件只能影響自己光錐內的東西。可以看維基百科的[光錐](https://zh.wikipedia.org/zh-tw/%E5%85%89%E9%8C%90)。
@@ -39,11 +39,11 @@
 | 4 | 影片[賣3億份 ... 卻用古典物理框架 ... 那可不行](https://www.youtube.com/watch?v=cxt_CNjBGo4)，談外掛轉換與時空光錐 | 2026-11-17 |
 | 5 | [介紹 EndRod 的社群貼文](https://www.youtube.com/post/Ugkx5_-AS-NKZ1NXV27XquhRrVip4P7PAtr-) | 約 2026 年 7 月 |
 | 6 | 給廢土社群的 Endrod 公告，附伺服器指標圖 | 約 2026 年 11 月 |
-| 7 | 影片 1 與 3 附的 repository：[LazyContainerAgent](https://github.com/kuohsuanlo/LazyContainerAgent)、[BetterRecipeMemory-Datapack](https://github.com/kuohsuanlo/BetterRecipeMemory-Datapack) | 2026 |
+| 7 | [GitHub 帳號 kuohsuanlo](https://github.com/kuohsuanlo)：[LazyContainerAgent](https://github.com/kuohsuanlo/LazyContainerAgent)、[BetterRecipeMemory-Datapack](https://github.com/kuohsuanlo/BetterRecipeMemory-Datapack)、[ChunkGuardAgent](https://github.com/kuohsuanlo/ChunkGuardAgent)、[PlaceRevertDropFix](https://github.com/kuohsuanlo/PlaceRevertDropFix) | 2026 |
 
 影片與貼文都在 [廢土貓大 LogoCat](https://www.youtube.com/@LogoCat) 頻道。伺服器網站是 [mcfallout.net](https://www.mcfallout.net/)。
 
-我們閱讀時，這兩個 repository 都沒有標示授權，所以只閱讀理解想法，沒有複製程式碼。這個 repository 也不包含任何影片、貼文、圖表或逐字稿。
+我們閱讀這些 repository 時，只有 PlaceRevertDropFix 標示了授權（MIT）。全部都只閱讀理解想法，沒有複製程式碼。這個 repository 也不包含任何影片、貼文、圖表或逐字稿。
 
 ## 2. 建立在哪些程式碼之上
 

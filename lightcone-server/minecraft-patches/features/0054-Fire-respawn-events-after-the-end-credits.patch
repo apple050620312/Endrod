@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:07:50 +0800
+Subject: [PATCH] Fire respawn events after the end credits
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+恢復終界片尾之後，第一次離開終界的玩家在按下離開時才重生。這時他不在任何世界裡，
+PlayerRespawnEvent 與 PlayerPostRespawnEvent 沒有觸發，外掛也改不了重生點。
+
+- 改由處理他連線的區域觸發事件，再放到事件決定的位置。找重生點期間仍算在播放片尾。
+- 已經看過片尾的玩家不需要再標記一次。
+
+沒有外掛監聽時走原本的流程。這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 685cf48a177c1224c9f293623e0b2ea447cbff31..cc4855feeb321100cdf37965ed6c856c2059d005 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1735,6 +1735,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             // not in the end credits anymore
+             return;
+         }
++        // LightCone start - 看完片尾的重生事件
++        if (this.lightcone$creditsPos != null && lightcone.event.RespawnEvents.wanted()) {
++            lightcone.event.RespawnEvents.leaveCredits(this, player -> CriteriaTriggers.CHANGED_DIMENSION.trigger(player, Level.END, Level.OVERWORLD));
++            return;
++        }
++        // LightCone end - 看完片尾的重生事件
+         this.wonGame = false;
+ 
+         this.respawn((player) -> {
+@@ -1882,22 +1888,30 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+      * @return {@code false} 代表下車事件的處理函式改變了玩家的狀態，不需要或不能重生
+      */
+     public boolean lightcone$respawnAt(org.bukkit.Location to, boolean missingBlock, java.util.function.Consumer<Entity> complete) {
+-        this.removeVehicle(true);
+-        for (final Entity passenger : this.getPassengers()) {
+-            passenger.stopRiding(true);
+-        }
+-        if (this.isAlive() || this.isPassenger() || !lightcone.event.TravelEvents.intact(this)) {
+-            return false;
++        final boolean credits = this.lightcone$creditsPos != null; // 播放片尾時已經離開世界，也不重設狀態
++        if (!credits) {
++            this.removeVehicle(true);
++            for (final Entity passenger : this.getPassengers()) {
++                passenger.stopRiding(true);
++            }
++            if (this.isAlive() || this.isPassenger() || !lightcone.event.TravelEvents.intact(this)) {
++                return false;
++            }
++            this.detachPassengers(); // 處理函式可能又讓別的實體騎上來，它們留在原地
+         }
+-        this.detachPassengers(); // 處理函式可能又讓別的實體騎上來，它們留在原地
+         final ServerLevel origin = this.level();
+         final EntityTreeNode tree = new EntityTreeNode(null, this);
+         this.lightcone$travel = null;
+         this.isChangingDimension = true;
+-        origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);
+-        this.reset();
++        if (!credits) {
++            origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);
++            this.reset();
++        } else {
++            this.wonGame = false;
++        }
+         // reset() 會檢查執行緒，所以之後才能從連線清單移除
+         origin.getCurrentWorldData().removeConnection(this);
++        lightcone.world.EndCredits.end(this);
+         final ServerLevel destination = ((org.bukkit.craftbukkit.CraftWorld)to.getWorld()).getHandle();
+         this.setServerLevel(destination);
+         this.transform(new Vec3(to.getX(), to.getY(), to.getZ()), to.getYaw(), to.getPitch(), Vec3.ZERO);

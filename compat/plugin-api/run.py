@@ -104,7 +104,7 @@ def build(args):
 
     # 說明文字和情境寫在同一處，由編譯好的類別列出
     java = Path(args.javac).with_name("java" + Path(args.javac).suffix) if Path(args.javac).parent != Path(".") else "java"
-    listing = subprocess.run([str(java), "-cp", os.pathsep.join(map(str, [*classpath, classes / "helper", classes / "suite"])), "endrod.compat.Catalog"],
+    listing = subprocess.run([str(java), "-cp", os.pathsep.join(map(str, [*classpath, classes / "helper", classes / "suite"])), "lightcone.compat.Catalog"],
                              capture_output=True, text=True, encoding="utf-8", errors="replace")
     if listing.returncode:
         raise Problem("無法列出情境\n" + listing.stderr)

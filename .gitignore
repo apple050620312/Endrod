@@ -35,9 +35,9 @@ build/
 !gradle/wrapper/gradle-wrapper.jar
 
 # 套用 patch 後產生的原始碼，不進版本控制
-/endrod-server/build.gradle.kts
-/endrod-server/src/minecraft/
-/endrod-api/build.gradle.kts
+/lightcone-server/build.gradle.kts
+/lightcone-server/src/minecraft/
+/lightcone-api/build.gradle.kts
 /folia-server/
 /folia-api/
 /paper-server/

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/scenario-event.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/scenario-event.schema.json",
   "title": "bench-scenario 的 BENCH 事件",
   "type": "object",
   "required": [

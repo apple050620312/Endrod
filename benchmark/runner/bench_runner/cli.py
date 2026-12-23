@@ -57,7 +57,7 @@ def execute(context, command: str, arm: str | None = None) -> int:
 def main(argv=None, options: Options | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(prog="bench.py", description="Endrod benchmark 執行腳本")
+    parser = argparse.ArgumentParser(prog="bench.py", description="LightCone benchmark 執行腳本")
     parser.add_argument("command", choices=("check", "build-world", "run"))
     parser.add_argument("config", type=Path, help="測試設定檔（JSON）")
     parser.add_argument("--arm", help="build-world 用哪個 arm 的伺服器，預設第一個")

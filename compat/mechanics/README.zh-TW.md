@@ -2,7 +2,7 @@
 
 [<kbd>English</kbd>](README.md) <kbd><b>繁體中文</b></kbd>
 
-同樣的機關在原版 Paper、原版 Folia 與 Endrod 上各跑一次，逐 tick 比對。要回答的問題是：把世界切成多個區域同時計算，會不會改變原版機制。
+同樣的機關在原版 Paper、原版 Folia 與 LightCone 上各跑一次，逐 tick 比對。要回答的問題是：把世界切成多個區域同時計算，會不會改變原版機制。
 
 標準答案（`expected/`）是 Paper 26.3 實際跑出來的結果，至少三次完全一致才會寫入。情境內容見 [SCENARIOS.md](SCENARIOS.zh-TW.md)。
 
@@ -12,19 +12,19 @@
 
 ```
 # 編譯。classpath 是 Paper API 與相依套件，可以給 jar 或整個 libraries 資料夾
-python run.py build --classpath <伺服器>/libraries --jdk <JDK> --output <輸出>/EndrodMechanics.jar
+python run.py build --classpath <伺服器>/libraries --jdk <JDK> --output <輸出>/LightConeMechanics.jar
 
 # 執行並比對。launch 是啟動伺服器、讓 30 名模擬玩家連入，等主控台出現「全部情境結束」後正常關閉的指令，約需 2 分鐘
-python run.py run --server <伺服器> --jar <輸出>/EndrodMechanics.jar --fresh-world --launch "<指令>"
+python run.py run --server <伺服器> --jar <輸出>/LightConeMechanics.jar --fresh-world --launch "<指令>"
 
 # 只比對既有的結果
-python run.py compare <伺服器>/plugins/EndrodMechanics/out
+python run.py compare <伺服器>/plugins/LightConeMechanics/out
 ```
 
 - 模擬玩家可以用 `benchmark/loadgen`，移動方式選 `stand`。玩家只要能登入並接受傳送即可，位置由外掛安排。
 - `--fresh-world` 會刪除伺服器資料夾內的 `world*`。只能用在專門測試的資料夾。
 - `--only <開頭>` 只跑部分情境。
-- 同一份外掛也能在 Folia 上跑。只有 Endrod 才有的差異才是 Endrod 造成的；Folia 也有的是分區執行原本的限制。
+- 同一份外掛也能在 Folia 上跑。只有 LightCone 才有的差異才是 LightCone 造成的；Folia 也有的是分區執行原本的限制。
 - 結束代碼 0 代表全部相同，1 代表有差異或有情境沒跑完。
 
 更新標準答案：在 Paper 上用 `run --no-compare --save <資料夾>` 跑三次以上，再執行 `python run.py accept <資料夾> <資料夾> <資料夾>`。任何一處不一致都不會寫入。
@@ -71,7 +71,7 @@ EXACT 通過 62/62；LOAD_EDGE 通過 3/3；OUTCOME 通過 8/8；REGION 通過 1
 
 ## 已知的差異
 
-以下是原版 Folia 上會出現的差異，屬於分區執行原本的限制。Endrod 必須全部通過；如果 Endrod 出現這些差異，代表執行順序或週期時間的修正失效：
+以下是原版 Folia 上會出現的差異，屬於分區執行原本的限制。LightCone 必須全部通過；如果 LightCone 出現這些差異，代表執行順序或週期時間的修正失效：
 
 | 情境 | 差異 | 原因 |
 | --- | --- | --- |

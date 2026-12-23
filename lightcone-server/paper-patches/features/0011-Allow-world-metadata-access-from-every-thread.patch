@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:50:00 +0800
+Subject: [PATCH] Allow world metadata access from every thread
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+世界的 metadata 原本只有全域區域能存取，在事件裡呼叫會丟出例外。改成以鎖保護，任何執行緒都可以使用，
+和方塊、實體的 metadata 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 2c884b44dcbe7945c3ca6afe6b3baee0747746e0..177b1a93bb0812076b9fea57078daa63f75e746b 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -1584,26 +1584,22 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+ 
+     @Override
+     public void setMetadata(String metadataKey, MetadataValue newMetadataValue) {
+-        io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Cannot modify metadata off of the global region"); // Folia - region threading
+-        this.server.getWorldMetadata().setMetadata(this, metadataKey, newMetadataValue);
++        synchronized (this.server.getWorldMetadata()) { this.server.getWorldMetadata().setMetadata(this, metadataKey, newMetadataValue); } // LightCone - 任何執行緒都可以存取世界的 metadata
+     }
+ 
+     @Override
+     public List<MetadataValue> getMetadata(String metadataKey) {
+-        io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Cannot retrieve metadata off of the global region"); // Folia - region threading
+-        return this.server.getWorldMetadata().getMetadata(this, metadataKey);
++        synchronized (this.server.getWorldMetadata()) { return this.server.getWorldMetadata().getMetadata(this, metadataKey); } // LightCone - 任何執行緒都可以存取世界的 metadata
+     }
+ 
+     @Override
+     public boolean hasMetadata(String metadataKey) {
+-        io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Cannot retrieve metadata off of the global region"); // Folia - region threading
+-        return this.server.getWorldMetadata().hasMetadata(this, metadataKey);
++        synchronized (this.server.getWorldMetadata()) { return this.server.getWorldMetadata().hasMetadata(this, metadataKey); } // LightCone - 任何執行緒都可以存取世界的 metadata
+     }
+ 
+     @Override
+     public void removeMetadata(String metadataKey, Plugin owningPlugin) {
+-        io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Cannot modify metadata off of the global region"); // Folia - region threading
+-        this.server.getWorldMetadata().removeMetadata(this, metadataKey, owningPlugin);
++        synchronized (this.server.getWorldMetadata()) { this.server.getWorldMetadata().removeMetadata(this, metadataKey, owningPlugin); } // LightCone - 任何執行緒都可以存取世界的 metadata
+     }
+ 
+     @Override

@@ -259,7 +259,7 @@ def write_run(run_dir: Path, save: Save, contract: Path, *, buckets: int = 48) -
         groups.append({"name": group["name"], "firstBot": first, "count": group["players"]})
         first += group["players"]
     end = 95000 + buckets * 5000
-    run.update(runId="001_A_S8-test", comparisonId="2026-12-28_folia-vs-endrod_S8")
+    run.update(runId="001_A_S8-test", comparisonId="2026-12-28_folia-vs-lightcone_S8")
     run["scenario"].update(id="S8", params=params)
     run["load"].update(bots=first, groups=groups)
     run["timing"]["measureSeconds"] = buckets * 5

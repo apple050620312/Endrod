@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:42:55 +0800
+Subject: [PATCH] Keep rotation when teleporting by command
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+傳送指令沒有指定方向時，玩家的方向會歸零；傳送到另一個實體時，也沒有使用對方的
+方向。改成和單一主執行緒的伺服器相同。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/TeleportUtils.java b/io/papermc/paper/threadedregions/TeleportUtils.java
+index 2a64a5b2cf049661fe3f5a22ddfa39979624f5ec..cf4ca8db8c1bfb3b667e58e01f3e55ca57a872c3 100644
+--- a/io/papermc/paper/threadedregions/TeleportUtils.java
++++ b/io/papermc/paper/threadedregions/TeleportUtils.java
+@@ -41,7 +41,7 @@ public final class TeleportUtils {
+                             return;
+                         }
+                         (useFromRootVehicle ? realFrom.getRootVehicle() : realFrom).teleportAsync(
+-                            ((CraftWorld)loc.getWorld()).getHandle(), pos, null, null, null,
++                            ((CraftWorld)loc.getWorld()).getHandle(), pos, yaw, pitch, null, // LightCone - 呼叫端指定的方向
+                             cause, teleportFlags, onComplete
+                         );
+                     },
+diff --git a/net/minecraft/server/commands/TeleportCommand.java b/net/minecraft/server/commands/TeleportCommand.java
+index fd3540ddd4a20058a5e33ad4ddb7e0b55dbe4ed1..d5f88501ee5d42866029d05c5fa994cbf729cd21 100644
+--- a/net/minecraft/server/commands/TeleportCommand.java
++++ b/net/minecraft/server/commands/TeleportCommand.java
+@@ -240,7 +240,12 @@ public class TeleportCommand {
+             victim.getBukkitEntity().taskScheduler.schedule((Entity nmsEntity) -> {
+                 if (!lightcone.event.TravelEvents.wanted(nmsEntity, 0L)) nmsEntity.stopRiding(); // LightCone - 傳送事件
+                 nmsEntity.teleportAsync(
+-                        level, posFinal, yawFinal, pitchFinal, Vec3.ZERO,
++                        level, posFinal,
++                        // LightCone start - 沒有指定方向時保留原本的方向
++                        relatives.contains(Relative.Y_ROT) ? Float.valueOf(Mth.wrapDegrees(nmsEntity.getYRot() + yawFinal)) : yawFinal,
++                        relatives.contains(Relative.X_ROT) ? Float.valueOf(Mth.clamp(nmsEntity.getXRot() + pitchFinal, -90.0F, 90.0F)) : pitchFinal,
++                        Vec3.ZERO,
++                        // LightCone end - 沒有指定方向時保留原本的方向
+                         org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND,
+                         Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_DISMOUNT, // LightCone - 傳送事件
+                         null

@@ -23,9 +23,9 @@ FIXTURES = Path(__file__).parent / "fixtures"
 sys.path[:0] = [str(ROOT), str(Path(__file__).parent)]
 
 import savegen as gen  # noqa: E402
-from endrod_verifier import lz4block  # noqa: E402
-from endrod_verifier import nbt as reader  # noqa: E402
-from endrod_verifier.__main__ import main  # noqa: E402
+from lightcone_verifier import lz4block  # noqa: E402
+from lightcone_verifier import nbt as reader  # noqa: E402
+from lightcone_verifier.__main__ import main  # noqa: E402
 from savegen import COW, GOLD, IRON, OVERWORLD, Save, block, entity, shulker, slot, stack, uuid_text  # noqa: E402
 
 PARAMS = json.loads((CONTRACT / "scenarios/S8.default.json").read_text(encoding="utf-8"))["params"]
@@ -560,8 +560,8 @@ class Contract(Case):
 
     def test_contract_rig_cases(self):
         """和契約的手算案例比對每個 step 的 rigsPass。"""
-        from endrod_verifier.findings import Findings
-        from endrod_verifier.rigs import check_rigs
+        from lightcone_verifier.findings import Findings
+        from lightcone_verifier.rigs import check_rigs
 
         folder = CONTRACT / "metrics-cases/05-neighbor-and-rigs"
         case = json.loads((folder / "case.json").read_text(encoding="utf-8"))
@@ -597,7 +597,7 @@ class ReadOnly(Case):
         self.assertEqual(state(), before)
 
     def test_change_during_scan_is_noticed(self):
-        from endrod_verifier.world import Scanner
+        from lightcone_verifier.world import Scanner
 
         original = Scanner.level
 

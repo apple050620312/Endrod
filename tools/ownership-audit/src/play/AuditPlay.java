@@ -225,10 +225,10 @@ public final class AuditPlay extends JavaPlugin implements Listener {
             task -> this.world.createExplosion(center.clone().add(20, 1, -20), 2.0F, false, false), 100L, 130L);
     }
 
-    /** 只有 Endrod 有這個計數。 */
+    /** 只有 LightCone 有這個計數。 */
     private static String counter(final String name) {
         try {
-            return String.valueOf(Class.forName("endrod.region.RegionCounters").getField(name).get(null));
+            return String.valueOf(Class.forName("lightcone.region.RegionCounters").getField(name).get(null));
         } catch (final ReflectiveOperationException ex) {
             return "不明";
         }

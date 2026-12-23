@@ -1,7 +1,7 @@
 [project]
-name = "endrod-benchmark-verifier"
+name = "lightcone-benchmark-verifier"
 version = "1.0.0"
-description = "離線檢查 Endrod benchmark 的存檔與計數裝置"
+description = "離線檢查 LightCone benchmark 的存檔與計數裝置"
 requires-python = ">=3.12"
 dependencies = []
 

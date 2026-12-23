@@ -42,7 +42,7 @@ def scenario_template(scenario_id: str, steps: list | None = None, measure_secon
 def generate(out_dir: Path, scenario_id: str = "S2", *, pairs: int = 8, seed: int = 1, level: str = "full",
              effect: float = 0.0, noise: float = 0.02, steps: list | None = None, measure_seconds: int = 30,
              variants: int = 1, arms: int = 2, fail: dict | None = None, invalid: dict | None = None,
-             broken: tuple = (), server_kinds: tuple = ("folia", "endrod", "canvas")) -> Path:
+             broken: tuple = (), server_kinds: tuple = ("folia", "lightcone", "canvas")) -> Path:
     """effect：B 版比 A 版好多少（0.3 代表容量多 30%，或切區距離少 30%）。
 
     fail、invalid：{(arm, pair): 原因代碼}。invalid 的整對會以 attempt 2 重跑。

@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:58:11 +0800
+Subject: [PATCH] Finish the dragon fight from the region that owns the portal
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 龍死在別的區域時，原本產生出口會丟例外。現在交給祭壇所在的區域處理。
+- 緩衝調小時，襲擊要求的範圍永遠湊不齊，因此不會進行。現在依緩衝大小調整要求。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/raid/Raid.java b/net/minecraft/world/entity/raid/Raid.java
+index 32e20979b9343efa6b5903c7b6baf351205654a0..a5c3cd9bb984bee57338752f318a6c32f861a547 100644
+--- a/net/minecraft/world/entity/raid/Raid.java
++++ b/net/minecraft/world/entity/raid/Raid.java
+@@ -136,7 +136,7 @@ public class Raid {
+     // Folia start - make raids thread-safe
+     public boolean ownsRaid(ServerLevel world) {
+         BlockPos center = this.getCenter();
+-        return center != null && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, center.getX() >> 4, center.getZ() >> 4, 8);
++        return center != null && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, center.getX() >> 4, center.getZ() >> 4, lightcone.region.BoundaryUpdates.reachableChunks(world, 8)); // LightCone - 緩衝調小時襲擊仍要進行
+     }
+     // Folia end - make raids thread-safe
+ 
+diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
+index 8df017f7464ea672d6a977c5952d99c4f0cd69b5..04d6b09e3a2f142642aaff43346d1c82ba453093 100644
+--- a/net/minecraft/world/entity/raid/Raids.java
++++ b/net/minecraft/world/entity/raid/Raids.java
+@@ -118,7 +118,7 @@ public class Raids extends SavedData {
+         }
+ 
+         ServerLevel level = player.level();
+-        if (!level.getGameRules().get(GameRules.RAIDS) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, raidPosition.getX() >> 4, raidPosition.getZ() >> 4, 8) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, player.chunkPosition().x(), player.chunkPosition().z(), 8)) { // Folia - region threading
++        if (!level.getGameRules().get(GameRules.RAIDS) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, raidPosition.getX() >> 4, raidPosition.getZ() >> 4, lightcone.region.BoundaryUpdates.reachableChunks(level, 8)) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, player.chunkPosition().x(), player.chunkPosition().z(), lightcone.region.BoundaryUpdates.reachableChunks(level, 8))) { // Folia - region threading // LightCone - 緩衝調小時襲擊仍要進行
+             return null;
+         }
+ 
+diff --git a/net/minecraft/world/level/dimension/end/EnderDragonFight.java b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+index 56648e26cdb0f5ba13db9bf5dc75d70bc911b1e7..a27ab30fbe4d28994c06bc3eac81f0f64f774d1b 100644
+--- a/net/minecraft/world/level/dimension/end/EnderDragonFight.java
++++ b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+@@ -425,6 +425,13 @@ public class EnderDragonFight extends SavedData {
+ 
+     public void setDragonKilled(final EnderDragon dragon) {
+         if (dragon.getUUID().equals(this.dragonUUID)) {
++            // LightCone start - 龍死在別的區域時，回到祭壇所在的區域產生出口與通道
++            final int reach = lightcone.region.BoundaryUpdates.reachableChunks(this.level, 7) << 4;
++            if (!lightcone.region.BoundaryUpdates.canRun(this.level, this.origin, reach)) {
++                lightcone.region.BoundaryUpdates.defer(this.level, this.origin, reach, () -> this.setDragonKilled(dragon));
++                return;
++            }
++            // LightCone end - 龍死在別的區域時，回到祭壇所在的區域產生出口與通道
+             this.dragonEvent.setProgress(0.0F);
+             this.dragonEvent.setVisible(false);
+             this.spawnExitPortal(true);

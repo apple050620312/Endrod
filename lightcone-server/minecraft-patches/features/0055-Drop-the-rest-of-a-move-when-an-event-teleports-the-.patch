@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:07:51 +0800
+Subject: [PATCH] Drop the rest of a move when an event teleports the entity
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+速度很快的實體要跨過區域邊界時，剩下的移動會留到 tick 結束後才走。這個 tick 裡的事件
+處理函式若在同一個區域內把它傳走，它會再從新的位置繼續前進。改成傳送時放棄剩下的移動。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index e39a9ee038e40bc7e6607e51b97dbe8853fc689e..dd62793655baf6582b26993517f419f77c5370a9 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4758,6 +4758,7 @@ public abstract class Entity
+             }
+         }
+         lightcone.event.TravelEvents.forget(this);
++        this.pendingMotion = null; // 還沒走完的移動不可以從傳送後的位置繼續
+         // LightCone end - 傳送事件
+ 
+         // check for same region

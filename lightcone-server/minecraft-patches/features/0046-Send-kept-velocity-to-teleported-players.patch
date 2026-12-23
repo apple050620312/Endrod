@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:28:19 +0800
+Subject: [PATCH] Send kept velocity to teleported players
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛傳送時可以要求保留速度。伺服器不知道玩家實際的速度，必須請客戶端自己保留，
+否則玩家到達之後會停下來。
+
+這是修正，沒有開關。沒有要求保留時，送出的內容和原本相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 4402089298c1ecf8ca897df719e398f4950b84ff..87aa5b7fef838fb8ed45af1a561c329c8415601d 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1906,7 +1906,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     // LightCone end - 重生事件
+ 
+     @Override
+-    protected void teleportSyncSameRegion(Vec3 pos, Float yaw, Float pitch, Vec3 velocity) {
++    protected void teleportSyncSameRegion(Vec3 pos, Float yaw, Float pitch, Vec3 velocity, long teleportFlags) { // LightCone - 傳送時保留速度
+         if (yaw != null) {
+             this.setYRot(yaw.floatValue());
+             this.setYHeadRot(yaw.floatValue());
+@@ -1917,12 +1917,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (velocity != null) {
+             this.setDeltaMovement(velocity);
+         }
+-        this.connection.internalTeleport(
+-            new net.minecraft.world.entity.PositionMoveRotation(
+-                pos, this.getDeltaMovement(), this.getYRot(), this.getXRot()
+-            ),
+-            java.util.Collections.emptySet()
+-        );
++        lightcone.event.TravelEvents.sendPosition(this, pos, teleportFlags); // LightCone - 傳送時保留速度
+         this.connection.resetPosition();
+         this.setOldPosAndRot();
+         this.resetStoredPositions();
+@@ -1957,12 +1952,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+             // required to set up the pending teleport stuff to the client, and to actually update
+             // the player's position clientside
+-            this.connection.internalTeleport(
+-                new net.minecraft.world.entity.PositionMoveRotation(
+-                    this.position(), this.getDeltaMovement(), this.getYRot(), this.getXRot()
+-                ),
+-                java.util.Collections.emptySet()
+-            );
++            lightcone.event.TravelEvents.sendPosition(this, this.position(), teleportFlags); // LightCone - 傳送時保留速度
+             this.connection.resetPosition();
+ 
+             this.postChangeDimension();
+@@ -2014,12 +2004,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+             // required to set up the pending teleport stuff to the client, and to actually update
+             // the player's position clientside
+-            this.connection.internalTeleport(
+-                new net.minecraft.world.entity.PositionMoveRotation(
+-                    this.position(), this.getDeltaMovement(), this.getYRot(), this.getXRot()
+-                ),
+-                java.util.Collections.emptySet()
+-            );
++            lightcone.event.TravelEvents.sendPosition(this, this.position(), teleportFlags); // LightCone - 傳送時保留速度
+             this.connection.resetPosition();
+             this.stopUsingItem();
+ 
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index b49bbfabd2628037cd57e3bf56cf97fbb9ecd40e..d570a5b8e1d83128ce5acf65fe3b2d4909de8ad5 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4627,7 +4627,7 @@ public abstract class Entity
+         this.movementThisTick.clear();
+     }
+ 
+-    protected void teleportSyncSameRegion(Vec3 pos, Float yaw, Float pitch, Vec3 velocity) {
++    protected void teleportSyncSameRegion(Vec3 pos, Float yaw, Float pitch, Vec3 velocity, long teleportFlags) { // LightCone - 傳送時保留速度
+         if (yaw != null) {
+             this.setYRot(yaw.floatValue());
+             this.setYHeadRot(yaw.floatValue());
+@@ -4645,7 +4645,7 @@ public abstract class Entity
+ 
+     // LightCone start - 座標不屬於所在區域的實體
+     public final void lightcone$pullBack(Vec3 pos) {
+-        this.teleportSyncSameRegion(pos, null, null, Vec3.ZERO);
++        this.teleportSyncSameRegion(pos, null, null, Vec3.ZERO, 0L);
+     }
+     // LightCone end - 座標不屬於所在區域的實體
+ 
+@@ -4772,7 +4772,7 @@ public abstract class Entity
+             }
+ 
+             for (EntityTreeNode entity : passengerTree.getFullTree()) {
+-                entity.root.teleportSyncSameRegion(pos, yaw, pitch, velocity);
++                entity.root.teleportSyncSameRegion(pos, yaw, pitch, velocity, teleportFlags); // LightCone - 傳送時保留速度
+             }
+ 
+             if (hasPassengers) {

@@ -1,0 +1,137 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:37:17 +0800
+Subject: [PATCH] Reload advancements in the region that owns the player
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛在執行中加入進度時，會立刻重新載入每一位玩家的進度資料。這段程式在呼叫者的執行緒上
+執行，玩家所在的區域同時也在讀寫，結果是玩家斷線、進度倒退，最後整台伺服器停機。
+重新載入配方也有同樣的問題。
+
+改成排到玩家所在的區域執行，連續加入很多進度時只套用最後的結果。進度表整份換掉，不在
+原地修改。重新載入時保留記憶體裡的進度，不從檔案重讀，還沒存檔的進度不會消失。登入途中
+剛好有外掛加入進度時，登入完成後再套用一次。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
+index df4f74ccedd50fe50c857128d1cf73b92a64cda1..fc02ad9a867873f5d3c76ffae272bbd0b0a5a172 100644
+--- a/net/minecraft/server/PlayerAdvancements.java
++++ b/net/minecraft/server/PlayerAdvancements.java
+@@ -82,7 +82,14 @@ public class PlayerAdvancements {
+         this.activeTriggers.clear();
+     }
+ 
++    // LightCone start - 登入途中可能有外掛加入新的進度
++    public boolean lightcone$isOutdated(final ServerAdvancementManager manager) {
++        return this.tree != manager.tree();
++    }
++    // LightCone end - 登入途中可能有外掛加入新的進度
++
+     public void reload(final ServerAdvancementManager manager) {
++        final PlayerAdvancements.Data current = this.asData(); // LightCone - 從檔案重讀會丟掉還沒存檔的進度
+         this.clearTriggers();
+         this.progress.clear();
+         this.visible.clear();
+@@ -91,7 +98,11 @@ public class PlayerAdvancements {
+         this.isFirstPacket = true;
+         this.lastSelectedTab = null;
+         this.tree = manager.tree();
+-        this.load(manager);
++        // LightCone start - 從檔案重讀會丟掉還沒存檔的進度
++        this.applyFrom(manager, current);
++        this.checkForAutomaticTriggers(manager);
++        this.registerListeners(manager);
++        // LightCone end - 從檔案重讀會丟掉還沒存檔的進度
+     }
+ 
+     private void registerListeners(final ServerAdvancementManager manager) {
+diff --git a/net/minecraft/server/ServerAdvancementManager.java b/net/minecraft/server/ServerAdvancementManager.java
+index b9c4ae19fc4c7a5921eaea2ace0aa432371a4478..f91978baecf3a6a32c3a10c873e100f74edb0c6e 100644
+--- a/net/minecraft/server/ServerAdvancementManager.java
++++ b/net/minecraft/server/ServerAdvancementManager.java
+@@ -18,8 +18,10 @@ import org.slf4j.Logger;
+ 
+ public class ServerAdvancementManager {
+     private static final Logger LOGGER = LogUtils.getLogger();
+-    public Map<Identifier, AdvancementHolder> advancements;
+-    private final AdvancementTree tree;
++    // LightCone start - 各區域隨時會讀取，加入新的進度時整份換掉
++    public volatile Map<Identifier, AdvancementHolder> advancements;
++    private volatile AdvancementTree tree;
++    // LightCone end - 各區域隨時會讀取，加入新的進度時整份換掉
+ 
+     public ServerAdvancementManager(final HolderLookup.Provider registries) {
+         HolderLookup.RegistryLookup<Advancement> advancements = registries.lookupOrThrow(Registries.ADVANCEMENT);
+@@ -58,6 +60,16 @@ public class ServerAdvancementManager {
+         return this.tree;
+     }
+ 
++    // LightCone start - 各區域隨時會讀取，加入新的進度時整份換掉
++    public void lightcone$replace(final Map<Identifier, AdvancementHolder> advancements) {
++        final AdvancementTree tree = new AdvancementTree();
++        tree.addAll(advancements.values());
++        tree.repositionNodes();
++        this.advancements = advancements;
++        this.tree = tree;
++    }
++    // LightCone end - 各區域隨時會讀取，加入新的進度時整份換掉
++
+     public Collection<AdvancementHolder> getAllAdvancements() {
+         return this.advancements.values();
+     }
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 0360bdb63f783b0037de991ef4d0733a56ae4a39..864e1d18eb0e6394e61dd6e4ce28940ef82bcb61 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -295,6 +295,11 @@ public abstract class PlayerList {
+         this.players.add(player);
+         this.playersByName.put(player.getScoreboardName().toLowerCase(java.util.Locale.ROOT), player); // Spigot
+         this.playersByUUID.put(player.getUUID(), player);
++        // LightCone start - 登入途中可能有外掛加入新的進度
++        if (player.getAdvancements().lightcone$isOutdated(this.server.getAdvancements())) {
++            player.getAdvancements().reload(this.server.getAdvancements());
++        }
++        // LightCone end - 登入途中可能有外掛加入新的進度
+         // this.broadcastAll(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(player))); // CraftBukkit - replaced with loop below
+         // Paper start - Fire PlayerJoinEvent when Player is actually ready; correctly register player BEFORE PlayerJoinEvent, so the entity is valid and doesn't require tick delay hacks
+         player.suppressTrackerForLogin = true;
+@@ -1367,8 +1372,13 @@ public abstract class PlayerList {
+         //     playerAdvancements.reload(this.server.getAdvancements());
+         // }
+         for (ServerPlayer player : this.players) {
+-            player.getAdvancements().reload(this.server.getAdvancements());
+-            player.getAdvancements().flushDirty(player, false); // CraftBukkit - trigger immediate flush of advancements
++            // LightCone start - 玩家的資料只能由所在的區域修改
++            lightcone$onOwner(player, current -> {
++                if (!current.getAdvancements().lightcone$isOutdated(this.server.getAdvancements())) return; // 連續加入很多進度時，只需要套用最後的結果
++                current.getAdvancements().reload(this.server.getAdvancements());
++                current.getAdvancements().flushDirty(current, false); // CraftBukkit - trigger immediate flush of advancements
++            });
++            // LightCone end - 玩家的資料只能由所在的區域修改
+         }
+         // CraftBukkit end
+ 
+@@ -1390,7 +1400,17 @@ public abstract class PlayerList {
+ 
+         for (ServerPlayer player : this.players) {
+             player.connection.send(recipes);
+-            player.getRecipeBook().sendInitialRecipeBook(player);
++            lightcone$onOwner(player, current -> current.getRecipeBook().sendInitialRecipeBook(current)); // LightCone - 玩家的資料只能由所在的區域修改
++        }
++    }
++
++    // LightCone start - 玩家的資料只能由所在的區域修改
++    private static void lightcone$onOwner(final ServerPlayer player, final java.util.function.Consumer<ServerPlayer> action) {
++        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player)) {
++            action.accept(player);
++        } else {
++            player.getBukkitEntity().taskScheduler.schedule((final net.minecraft.world.entity.Entity current) -> action.accept((ServerPlayer)current), null, 1L);
+         }
+     }
++    // LightCone end - 玩家的資料只能由所在的區域修改
+ }

@@ -1,0 +1,1169 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:43:28 +0800
+Subject: [PATCH] Shape regions by fully loaded chunks only
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區塊系統為每位玩家建立的持有者，外圈約 11 圈只是地形生成的相依資料，不會 tick，卻同樣讓區域相連。
+只讓完整載入、仍帶有資料，或有工作參照的區塊計入切區。原本靠最低等級票券留住區域的地方，都改成持有工作參照。
+降級的區塊由所屬區域卸載並存檔後才取消登記；沒有區域的持有者由背景工作保留 section 後處理。
+視距 7 時，兩名玩家的合併距離從 91～98 個區塊縮短為 36～37 個。用 regions.compact 關閉，關閉後和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/paper/util/BaseChunkSystemHooks.java b/ca/spottedleaf/moonrise/paper/util/BaseChunkSystemHooks.java
+index 52dcbcf64c3a510d4a4524b7d0ee226d9a73511d..e1a906b85b9198ec109733800073caae77aa3d96 100644
+--- a/ca/spottedleaf/moonrise/paper/util/BaseChunkSystemHooks.java
++++ b/ca/spottedleaf/moonrise/paper/util/BaseChunkSystemHooks.java
+@@ -76,14 +76,14 @@ public abstract class BaseChunkSystemHooks implements ca.spottedleaf.moonrise.co
+     @Override
+     public void onChunkHolderCreate(final ServerLevel level, final ChunkHolder holder) {
+         // Folia start - threaded regions
+-        level.regioniser.addChunk(holder.getPos().x(), holder.getPos().z());
++        if (!lightcone.region.CompactRegions.enabled()) level.regioniser.addChunk(holder.getPos().x(), holder.getPos().z()); // LightCone - 縮小區域時由 NewChunkHolder 登記
+         // Folia end - threaded regions
+     }
+ 
+     @Override
+     public void onChunkHolderDelete(final ServerLevel level, final ChunkHolder holder) {
+         // Folia start - threaded regions
+-        level.regioniser.removeChunk(holder.getPos().x(), holder.getPos().z());
++        if (!lightcone.region.CompactRegions.enabled()) level.regioniser.removeChunk(holder.getPos().x(), holder.getPos().z()); // LightCone - 縮小區域時由 NewChunkHolder 登記
+         // Folia end - threaded regions
+     }
+ 
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+index 8dc428c5508ef6ebea772638db1a607fc914c7eb..345fffd233a27bb1fdd4ec05c4ade72333456018 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
+@@ -413,6 +413,7 @@ public final class RegionizedPlayerChunkLoader {
+         private final LongHeapPriorityQueue loadQueue = new LongHeapPriorityQueue(this.queueComparator);
+ 
+         private volatile boolean removed;
++        private final lightcone.region.PlayerRegionHold regionHold = new lightcone.region.PlayerRegionHold(); // LightCone - 玩家周圍固定屬於區域
+ 
+         public PlayerChunkLoaderData(final ServerLevel world, final ServerPlayer player) {
+             this.world = world;
+@@ -941,6 +942,8 @@ public final class RegionizedPlayerChunkLoader {
+             final int currentChunkX = playerPos.x();
+             final int currentChunkZ = playerPos.z();
+ 
++            this.regionHold.update(this.world, currentChunkX, currentChunkZ); // LightCone - 玩家周圍固定屬於區域
++
+             final int prevChunkX = this.lastChunkX;
+             final int prevChunkZ = this.lastChunkZ;
+ 
+@@ -1094,6 +1097,8 @@ public final class RegionizedPlayerChunkLoader {
+             // flush ticket changes
+             this.flushDelayedTicketOps();
+ 
++            this.regionHold.clear(this.world); // LightCone - 玩家周圍固定屬於區域
++
+             // now all tickets should be removed, which is all of our external state
+         }
+ 
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java b/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
+index 4e13aee3cd89204e1e8eb2b4bd276fec0dff5f26..a526c96643ec4e3d4841a3fd52f33f525f5e89dd 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
+@@ -38,6 +38,23 @@ public final class ChunkUnloadQueue {
+ 
+         final List<SectionToUnload> ret = new ArrayList<>();
+ 
++        // LightCone start - section 變小後數量很多，只查詢自己擁有的，不走訪全世界
++        if (lightcone.region.CompactRegions.enabled()) {
++            if (this.unloadSections.isEmpty()) {
++                return ret;
++            }
++            for (final LongIterator iterator = region.getOwnedSectionsUnsynchronised(); iterator.hasNext();) {
++                final long key = iterator.nextLong();
++                final UnloadSection section = this.unloadSections.get(key);
++                if (section != null) {
++                    ret.add(new SectionToUnload(CoordinateUtils.getChunkX(key), CoordinateUtils.getChunkZ(key), section.order, section.chunks.size()));
++                }
++            }
++            ret.sort((final SectionToUnload s1, final SectionToUnload s2) -> Long.compare(s1.order, s2.order));
++            return ret;
++        }
++        // LightCone end - section 變小後數量很多，只查詢自己擁有的，不走訪全世界
++
+         for (final Iterator<ConcurrentChainedLong2ReferenceHashTable.TableEntry<UnloadSection>> iterator = this.unloadSections.entryIterator(); iterator.hasNext();) {
+             final ConcurrentChainedLong2ReferenceHashTable.TableEntry<UnloadSection> entry = iterator.next();
+             final long key = entry.getKey();
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 68a9fda32c09c067c0bdb3436be5a33852392d46..699940065d8c98005eaa7bf492d6db3079431d94 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -88,6 +88,7 @@ public final class ChunkHolderManager {
+     private final ConcurrentChainedLong2ReferenceHashTable<TicketSet> tickets = ConcurrentChainedLong2ReferenceHashTable.createWithCapacity(ConcurrentChainedLong2ReferenceHashTable.defaultCapacity(), 0.25f);
+     private final ConcurrentChainedLong2ReferenceHashTable<Long2IntOpenHashMap> sectionToChunkToExpireCount = new ConcurrentChainedLong2ReferenceHashTable<>();
+     final ChunkUnloadQueue unloadQueue;
++    final lightcone.region.RegionReleaseQueue releaseQueue; // LightCone - 已降級、等著移出切區的區塊
+ 
+     private final ConcurrentChainedLong2ReferenceHashTable<NewChunkHolder> chunkHolders = ConcurrentChainedLong2ReferenceHashTable.createWithCapacity(ConcurrentChainedLong2ReferenceHashTable.defaultCapacity(), 0.25f);
+     private final ServerLevel world;
+@@ -178,6 +179,7 @@ public final class ChunkHolderManager {
+         this.taskScheduler = taskScheduler;
+         this.ticketLockArea = new ReentrantAreaLock(taskScheduler.getChunkSystemLockShift());
+         this.unloadQueue = new ChunkUnloadQueue(((ChunkSystemServerLevel)world).moonrise$getRegionChunkShift());
++        this.releaseQueue = new lightcone.region.RegionReleaseQueue(((ChunkSystemServerLevel)world).moonrise$getRegionChunkShift()); // LightCone - 已降級、等著移出切區的區塊
+     }
+ 
+     public boolean processTicketUpdates(final int chunkX, final int chunkZ) {
+@@ -496,6 +498,7 @@ public final class ChunkHolderManager {
+                 } else {
+                     current.updateTicketLevel(newLevel);
+                 }
++                current.updateRegionRegistration(); // LightCone - 完整載入的區塊才計入切區
+             }
+         }
+ 
+@@ -748,6 +751,15 @@ public final class ChunkHolderManager {
+             if (levelBefore != levelAfter) {
+                 this.updateTicketLevel(chunk, levelAfter);
+             }
++            // LightCone start - 只為了留住區域的票券改用工作參照
++            // 重複新增時 current 是被換掉的舊票券，它的參照由新票券接手
++            if (lightcone.region.RegionReferences.isHeldByTicket(type, level)) {
++                if (!current.holdsRegionReference) {
++                    this.world.regioniser.addReference(chunkX, chunkZ);
++                }
++                ticket.holdsRegionReference = true;
++            }
++            // LightCone end - 只為了留住區域的票券改用工作參照
+ 
+             return current == ticket;
+         } finally {
+@@ -829,6 +841,7 @@ public final class ChunkHolderManager {
+             }
+ 
+             this.removeTicketCounter(type, chunk);
++            this.removeRegionReference(ticket, chunkX, chunkZ); // LightCone - 只為了留住區域的票券改用工作參照
+ 
+             return true;
+         } finally {
+@@ -940,7 +953,19 @@ public final class ChunkHolderManager {
+             throw new IllegalStateException("Not running tick() while on a region");
+         }
+         // Folia end - region threading
++        // LightCone start - 沒有區域的 section 也要處理過期票券
++        this.tickSections(region.getOwnedSectionsUnsynchronised());
++    }
+ 
++    private void removeRegionReference(final Ticket ticket, final int chunkX, final int chunkZ) {
++        if (ticket.holdsRegionReference) {
++            ticket.holdsRegionReference = false;
++            this.world.regioniser.removeReference(chunkX, chunkZ);
++        }
++    }
++
++    private void tickSections(final LongIterator sections) {
++        // LightCone end - 沒有區域的 section 也要處理過期票券
+         final int sectionShift = ((ChunkSystemServerLevel)this.world).moonrise$getRegionChunkShift();
+ 
+         final List<ChunkProgressionTask> scheduledTasks = new ArrayList<>();
+@@ -948,7 +973,7 @@ public final class ChunkHolderManager {
+ 
+         Ticket[] removedList = new Ticket[4];
+ 
+-        for (final LongIterator iterator = region.getOwnedSectionsUnsynchronised(); iterator.hasNext();) { // Folia - region threading
++        for (final LongIterator iterator = sections; iterator.hasNext();) { // Folia - region threading // LightCone - 沒有區域的 section 也要處理過期票券
+             final long sectionKey = iterator.nextLong();
+ 
+             if (!this.sectionToChunkToExpireCount.containsKey(sectionKey)) {
+@@ -1011,6 +1036,7 @@ public final class ChunkHolderManager {
+ 
+                     for (int i = 0; i < removed; ++i) {
+                         this.removeTicketCounter(removedList[i].getType(), chunkKey);
++                        this.removeRegionReference(removedList[i], CoordinateUtils.getChunkX(chunkKey), CoordinateUtils.getChunkZ(chunkKey)); // LightCone - 只為了留住區域的票券改用工作參照
+                     }
+                 }
+ 
+@@ -1151,6 +1177,7 @@ public final class ChunkHolderManager {
+             final ReentrantAreaLock.Node schedulingLock = this.taskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
+             try {
+                 current = this.getOrCreateChunkHolder(chunkX, chunkZ);
++                current.registerInRegion(); // LightCone - 即將帶有世界狀態，必須計入切區
+                 if ((ret = current.getEntityChunk()) != null && (transientChunk || !ret.isTransient())) {
+                     this.removeTicketAtLevel(ChunkTaskScheduler.ENTITY_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, entityLoadId);
+                     return ret;
+@@ -1208,7 +1235,7 @@ public final class ChunkHolderManager {
+         final NewChunkHolder holder = this.getChunkHolder(chunkX, chunkZ);
+         if (holder != null) {
+             final PoiChunk ret = holder.getPoiChunk();
+-            return ret == null || (checkLoadInCallback && !ret.isLoaded()) ? null : ret;
++            return ret == null || (checkLoadInCallback && (!ret.isLoaded() || !holder.isRegisteredInRegion())) ? null : ret; // LightCone - 沒有計入切區的要先經過 loadPoiChunk 登記，才可以寫入
+         }
+         return null;
+     }
+@@ -1218,7 +1245,7 @@ public final class ChunkHolderManager {
+         PoiChunk ret;
+ 
+         NewChunkHolder current = this.getChunkHolder(chunkX, chunkZ);
+-        if (current != null && (ret = current.getPoiChunk()) != null) {
++        if (current != null && current.isRegisteredInRegion() && (ret = current.getPoiChunk()) != null) { // LightCone - 沒有計入切區的要走下面持鎖的流程
+             ret.load();
+             return ret;
+         }
+@@ -1234,6 +1261,7 @@ public final class ChunkHolderManager {
+             final ReentrantAreaLock.Node schedulingLock = this.taskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
+             try {
+                 current = this.getOrCreateChunkHolder(chunkX, chunkZ);
++                current.registerInRegion(); // LightCone - 即將帶有世界狀態，必須計入切區
+                 if (null == (ret = current.getPoiChunk())) {
+                     loadTask = current.getOrLoadPoiData((final GenericDataLoadTask.TaskResult<PoiChunk, Throwable> result) -> {
+                         completed.setPlain(result.left());
+@@ -1330,7 +1358,12 @@ public final class ChunkHolderManager {
+ 
+     private void removeChunkHolder(final NewChunkHolder holder) {
+         holder.onUnload();
+-        this.getCurrentRegionData().autoSaveQueue.remove(holder); // Folia - region threading
++        // LightCone start - 沒有區域的區塊不會在自動存檔佇列內
++        if (this.getCurrentRegionData() != null) {
++            this.getCurrentRegionData().autoSaveQueue.remove(holder); // Folia - region threading
++        }
++        holder.unregisterFromRegion();
++        // LightCone end - 沒有區域的區塊不會在自動存檔佇列內
+         ((ChunkSystemServerChunkCache)this.world.getChunkSource()).moonrise$chunkHolderUnload(holder);
+         PlatformHooks.get().onChunkHolderDelete(this.world, holder.vanillaChunkHolder);
+         this.chunkHolders.remove(CoordinateUtils.getChunkKey(holder.chunkX, holder.chunkZ));
+@@ -1343,7 +1376,7 @@ public final class ChunkHolderManager {
+         if (BLOCK_TICKET_UPDATES.get() == Boolean.TRUE) {
+             throw new IllegalStateException("Cannot unload chunks recursively");
+         }
+-        final int sectionShift = this.unloadQueue.coordinateShift; // sectionShift <= lock shift
++        this.processRegionReleases(); // LightCone - 降級後卸下資料並移出切區
+         final List<ChunkUnloadQueue.SectionToUnload> unloadSectionsForRegion = this.unloadQueue.retrieveForCurrentRegion(); // Folia - threaded regions
+         int unloadCountTentative = 0;
+         for (final ChunkUnloadQueue.SectionToUnload sectionRef : unloadSectionsForRegion) {
+@@ -1373,6 +1406,13 @@ public final class ChunkHolderManager {
+             PlatformHooks.get().configMinChunkUnloadCount(this.world),
+             (int)Math.round(unloadCountTentative * Math.clamp(PlatformHooks.get().configMinChunkUnloadFraction(this.world), 0.0, 1.0))
+         );
++        // LightCone start - 沒有區域的 section 也要卸載
++        this.unloadSections(unloadSectionsForRegion, toUnloadCount);
++    }
++
++    private void unloadSections(final List<ChunkUnloadQueue.SectionToUnload> unloadSectionsForRegion, final int toUnloadCount) {
++        final int sectionShift = this.unloadQueue.coordinateShift; // sectionShift <= lock shift
++        // LightCone end - 沒有區域的 section 也要卸載
+         int processedCount = 0;
+ 
+         for (final ChunkUnloadQueue.SectionToUnload sectionRef : unloadSectionsForRegion) {
+@@ -1492,6 +1532,209 @@ public final class ChunkHolderManager {
+         }
+     }
+ 
++    // LightCone start - 縮小區域
++    /**
++     * 由所屬區域執行：區塊降級一段時間後，卸下世界狀態並移出切區，保留持有者。
++     * 順序和一般卸載相同，只是最後不刪除持有者。
++     */
++    private void processRegionReleases() {
++        if (this.releaseQueue.isEmpty()) {
++            return;
++        }
++        final LongArrayList sections = this.releaseQueue.dueSections(TickRegionScheduler.getCurrentRegion().getOwnedSectionsUnsynchronised(), System.nanoTime());
++        if (sections.isEmpty()) {
++            return;
++        }
++
++        // 先處理完已加入的票券，才不會卸下剛被要求載入的區塊
++        this.processTicketUpdates();
++
++        int remaining = Math.max(1, PlatformHooks.get().configMinChunkUnloadCount(this.world));
++        for (int i = 0, len = sections.size(); i < len && remaining > 0; ++i) {
++            remaining -= this.releaseSection(sections.getLong(i), remaining);
++        }
++    }
++
++    private int releaseSection(final long sectionKey, final int max) {
++        final int shift = this.releaseQueue.coordinateShift;
++        // 往外多鎖一個區塊，因為要檢查相鄰區塊的等級
++        final int minX = (CoordinateUtils.getChunkX(sectionKey) << shift) - 1;
++        final int minZ = (CoordinateUtils.getChunkZ(sectionKey) << shift) - 1;
++        final int maxX = minX + (1 << shift) + 1;
++        final int maxZ = minZ + (1 << shift) + 1;
++
++        final List<NewChunkHolder.UnloadState> detached = new ArrayList<>();
++        int processed = 0;
++
++        ReentrantAreaLock.Node ticketLock = this.ticketLockArea.lock(minX, minZ, maxX, maxZ);
++        try {
++            final ReentrantAreaLock.Node scheduleLock = this.taskScheduler.schedulingLockArea.lock(minX, minZ, maxX, maxZ);
++            try {
++                for (final LongIterator iterator = this.releaseQueue.dueChunks(sectionKey, System.nanoTime()).iterator(); iterator.hasNext() && processed < max;) {
++                    final long chunkKey = iterator.nextLong();
++                    final NewChunkHolder holder = this.chunkHolders.get(chunkKey);
++                    if (holder == null || holder.getCurrentTicketLevel() > MAX_TICKET_LEVEL) {
++                        // 交給一般的卸載流程；等級再變動時會重新排入
++                        this.releaseQueue.remove(CoordinateUtils.getChunkX(chunkKey), CoordinateUtils.getChunkZ(chunkKey));
++                        continue;
++                    }
++                    ++processed;
++                    if (holder.isFullStatusSettledBelowFull() && !holder.hasRegionData()) {
++                        this.finishRegionRelease(holder);
++                    } else if (holder.whyNotDetachable() != null || this.hasTicketsUsingChunk(chunkKey)) {
++                        this.releaseQueue.retryLater(holder.chunkX, holder.chunkZ);
++                    } else {
++                        final NewChunkHolder.UnloadState state = holder.unloadStage1();
++                        if (state != null) {
++                            detached.add(state);
++                        }
++                    }
++                }
++            } finally {
++                this.taskScheduler.schedulingLockArea.unlock(scheduleLock);
++            }
++        } finally {
++            this.ticketLockArea.unlock(ticketLock);
++        }
++
++        if (detached.isEmpty()) {
++            return processed;
++        }
++
++        final Boolean before = this.blockTicketUpdates();
++        try {
++            for (final NewChunkHolder.UnloadState state : detached) {
++                state.holder().unloadStage2(state);
++            }
++        } finally {
++            this.unblockTicketUpdates(before);
++        }
++
++        ticketLock = this.ticketLockArea.lock(minX, minZ, maxX, maxZ);
++        try {
++            final ReentrantAreaLock.Node scheduleLock = this.taskScheduler.schedulingLockArea.lock(minX, minZ, maxX, maxZ);
++            try {
++                for (final NewChunkHolder.UnloadState state : detached) {
++                    final NewChunkHolder holder = state.holder();
++                    // 卸下期間沒有持鎖，所有條件都要重新檢查
++                    if (holder.finishDetach()) {
++                        this.finishRegionRelease(holder);
++                    } else if (holder.getCurrentTicketLevel() > FULL_LOADED_TICKET_LEVEL) {
++                        this.releaseQueue.retryLater(holder.chunkX, holder.chunkZ);
++                    }
++                }
++            } finally {
++                this.taskScheduler.schedulingLockArea.unlock(scheduleLock);
++            }
++        } finally {
++            this.ticketLockArea.unlock(ticketLock);
++        }
++
++        return processed;
++    }
++
++    // 必須持有票券鎖與排程鎖，並由所屬區域呼叫
++    private void finishRegionRelease(final NewChunkHolder holder) {
++        this.getCurrentRegionData().autoSaveQueue.remove(holder);
++        ((ChunkSystemServerChunkCache)this.world.getChunkSource()).moonrise$chunkHolderUnload(holder);
++        holder.unregisterFromRegion();
++        lightcone.region.RegionCounters.RELEASES.increment();
++    }
++
++    // 票券的持有者可能假設資料一直都在，例如玩家載入器與光照工作；只有過渡用的票券可以忽略
++    private boolean hasTicketsUsingChunk(final long chunkKey) {
++        final TicketSet ticketsAtChunk = this.tickets.get(chunkKey);
++        if (ticketsAtChunk == null) {
++            return false;
++        }
++        for (final Ticket ticket : ticketsAtChunk) {
++            final TicketType type = ticket.getType();
++            if (type != TicketType.UNKNOWN && type != UNLOAD_COOLDOWN
++                && type != ca.spottedleaf.moonrise.patches.chunk_system.player.RegionizedPlayerChunkLoader.PLAYER_TICKET_DELAYED) {
++                return true;
++            }
++        }
++        return false;
++    }
++
++    private static final long UNOWNED_UNLOAD_BUDGET_NANOS = 5_000_000L;
++
++    /**
++     * 由全域 tick 執行：處理沒有區域的 section 的過期票券與卸載。
++     * 這些持有者都不帶世界狀態，所以不需要區域執行緒。
++     */
++    public void processUnownedSections() {
++        if (!lightcone.region.CompactRegions.enabled()) {
++            return;
++        }
++        final int shift = this.unloadQueue.coordinateShift;
++
++        final LongArrayList expiring = new LongArrayList();
++        for (final PrimitiveIterator.OfLong iterator = this.sectionToChunkToExpireCount.keyIterator(); iterator.hasNext();) {
++            final long sectionKey = iterator.nextLong();
++            if (this.world.regioniser.getRegionAtUnsynchronised(CoordinateUtils.getChunkX(sectionKey) << shift, CoordinateUtils.getChunkZ(sectionKey) << shift) == null) {
++                expiring.add(sectionKey);
++            }
++        }
++        if (!expiring.isEmpty()) {
++            this.tickSections(expiring.iterator());
++        }
++
++        final long deadline = System.nanoTime() + UNOWNED_UNLOAD_BUDGET_NANOS;
++        boolean processedTickets = false;
++        for (final ChunkUnloadQueue.SectionToUnload section : this.unloadQueue.retrieveForAllRegions()) {
++            if (this.world.regioniser.getRegionAtUnsynchronised(section.sectionX() << shift, section.sectionZ() << shift) != null) {
++                continue;
++            }
++            if (!processedTickets) {
++                processedTickets = true;
++                this.processTicketUpdates();
++            }
++            final ThreadedRegionizer.SectionReservation<io.papermc.paper.threadedregions.TickRegions.TickRegionData, io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData> reservation
++                = this.world.regioniser.tryReserveSection(section.sectionX(), section.sectionZ());
++            if (reservation == null) {
++                // 剛被某個區域擴張到，由該區域處理
++                continue;
++            }
++            try {
++                this.unloadSections(List.of(section), Integer.MAX_VALUE);
++            } finally {
++                this.world.regioniser.releaseSection(reservation);
++            }
++            if (System.nanoTime() - deadline >= 0L) {
++                break;
++            }
++        }
++    }
++
++    /** 停服時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
++    public void saveUnownedHoldersForShutdown(final boolean noRegions) {
++        if (!lightcone.region.CompactRegions.enabled()) {
++            return;
++        }
++        int saved = 0;
++        int count = 0;
++        for (final NewChunkHolder holder : this.getChunkHolders()) {
++            if (this.world.regioniser.getRegionAtUnsynchronised(holder.chunkX, holder.chunkZ) != null) {
++                continue;
++            }
++            ++count;
++            try {
++                if (holder.save(true) != null && ++saved % 200 == 0) {
++                    MoonriseRegionFileIO.partialFlush(this.world, 100);
++                }
++            } catch (final Throwable thr) {
++                LOGGER.error("Failed to save chunk (" + holder.chunkX + "," + holder.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
++            }
++        }
++        LOGGER.info("Saved " + saved + " of " + count + " chunkholders outside of any region in world '" + WorldUtil.getWorldName(this.world) + "'");
++        if (noRegions) {
++            // 最後一個區域負責寫入磁碟與關閉檔案；沒有區域時由這裡負責
++            this.close(true, true, false, true, false);
++        }
++    }
++    // LightCone end - 縮小區域
++
+     public enum TicketOperationType {
+         ADD, REMOVE, ADD_IF_REMOVED, ADD_AND_REMOVE
+     }
+@@ -1699,6 +1942,11 @@ public final class ChunkHolderManager {
+ 
+         NewChunkHolder holder;
+         while ((holder = pendingFullLoadUpdate.poll()) != null) {
++            // LightCone start - 已移出切區的區塊沒有狀態變更要處理，也不保證仍屬於目前區域
++            if (!holder.isRegisteredInRegion()) {
++                continue;
++            }
++            // LightCone end - 已移出切區的區塊沒有狀態變更要處理，也不保證仍屬於目前區域
+             ret |= holder.handleFullStatusChange(changedFullStatus);
+ 
+             if (!changedFullStatus.isEmpty()) {
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+index 0fa2babf1d726285f7dfa7e5750cc5762fbd0fb4..5b366e2e6de517fcfb05f21bf421e11d2825268a 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+@@ -672,6 +672,122 @@ public final class NewChunkHolder {
+         this.currentTicketLevel = toLevel;
+     }
+ 
++    // LightCone start - 縮小區域
++    // 是否計入切區。帶有世界狀態（LevelChunk、已載入的實體或 POI）時一定要計入；由票券鎖保護
++    private volatile boolean registeredInRegion;
++    // 開始卸載時是否計入切區。登記狀態可能在卸載途中改變，所以要先記下來
++    private boolean unloadingRegionData;
++
++    /** 縮小區域關閉時，所有持有者都計入切區。 */
++    boolean isRegisteredInRegion() {
++        return this.registeredInRegion || !lightcone.region.CompactRegions.enabled();
++    }
++
++    // 等級改變後呼叫，必須持有票券鎖
++    void updateRegionRegistration() {
++        if (!lightcone.region.CompactRegions.enabled()) {
++            return;
++        }
++        if (this.currentTicketLevel <= ChunkHolderManager.FULL_LOADED_TICKET_LEVEL) {
++            this.registerInRegion();
++            this.scheduler.chunkHolderManager.releaseQueue.remove(this.chunkX, this.chunkZ);
++        } else if (this.registeredInRegion) {
++            this.scheduler.chunkHolderManager.releaseQueue.add(this.chunkX, this.chunkZ);
++        }
++    }
++
++    // 必須持有票券鎖
++    void registerInRegion() {
++        if (this.registeredInRegion || !lightcone.region.CompactRegions.enabled()) {
++            return;
++        }
++        this.registeredInRegion = true;
++        this.world.regioniser.addChunk(this.chunkX, this.chunkZ);
++        if (this.currentTicketLevel > ChunkHolderManager.FULL_LOADED_TICKET_LEVEL) {
++            this.scheduler.chunkHolderManager.releaseQueue.add(this.chunkX, this.chunkZ);
++        }
++    }
++
++    // 必須持有票券鎖
++    void unregisterFromRegion() {
++        if (!this.registeredInRegion) {
++            return;
++        }
++        this.scheduler.chunkHolderManager.releaseQueue.remove(this.chunkX, this.chunkZ);
++        this.registeredInRegion = false;
++        this.world.regioniser.removeChunk(this.chunkX, this.chunkZ);
++    }
++
++    // 以下方法必須持有票券鎖與排程鎖
++
++    boolean hasRegionData() {
++        return this.currentChunk instanceof LevelChunk || this.entityChunk != null || (this.poiChunk != null && this.poiChunk.isLoaded())
++            || this.unloadState != null || this.chunkDataUnload != null || this.entityDataUnload != null || this.poiDataUnload != null;
++    }
++
++    /** 等級低於完整載入，而且沒有任何狀態變更或完整載入工作在進行。 */
++    boolean isFullStatusSettledBelowFull() {
++        return this.currentTicketLevel > ChunkHolderManager.FULL_LOADED_TICKET_LEVEL
++            && this.oldTicketLevel > ChunkHolderManager.FULL_LOADED_TICKET_LEVEL
++            && this.pendingFullChunkStatus == FullChunkStatus.INACCESSIBLE
++            && this.currentFullChunkStatus == FullChunkStatus.INACCESSIBLE
++            && !this.processingFullStatus
++            && this.generationTaskStatus != ChunkStatus.FULL
++            && this.requestedGenStatus != ChunkStatus.FULL;
++    }
++
++    /** 回傳還不能卸下資料的原因，可以卸下時回傳 {@code null}。 */
++    String whyNotDetachable() {
++        if (!this.isFullStatusSettledBelowFull()) {
++            return "full_status";
++        }
++        if (this.totalNeighboursUsingThisChunk != 0 || !this.neighboursWaitingForUs.isEmpty() || !this.neighboursBlockingGenTask.isEmpty()) {
++            return "neighbours_generating";
++        }
++        if (this.generationTask != null || this.requestedGenStatus != null) {
++            return "generating";
++        }
++        if (this.entityDataLoadTask != null || this.poiDataLoadTask != null) {
++            return "data_requested";
++        }
++        if (this.unloadState != null || this.chunkDataUnload != null || this.entityDataUnload != null || this.poiDataUnload != null) {
++            return "serialization";
++        }
++        if (this.entityChunk != null) {
++            for (final Entity entity : this.entityChunk.getAllEntities()) {
++                // 乘客跟著載具一起卸載；載具不在這個區塊時，乘客會被留下來
++                final Entity root = entity.getRootVehicle();
++                if (entity instanceof net.minecraft.world.entity.player.Player || !root.shouldBeSaved()
++                    || ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)root).moonrise$getSectionX() != this.chunkX
++                    || ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)root).moonrise$getSectionZ() != this.chunkZ) {
++                    return "entities";
++                }
++            }
++        }
++        // 完整載入的區塊更新光照時，會用到相鄰一格的資料
++        for (int dz = -1; dz <= 1; ++dz) {
++            for (int dx = -1; dx <= 1; ++dx) {
++                final NewChunkHolder neighbour = this.scheduler.chunkHolderManager.getChunkHolder(this.chunkX + dx, this.chunkZ + dz);
++                if (neighbour != null && neighbour.currentTicketLevel <= ChunkHolderManager.FULL_LOADED_TICKET_LEVEL) {
++                    return "full_neighbour";
++                }
++            }
++        }
++        return null;
++    }
++
++    /** 卸下資料後呼叫。回傳是否可以移出切區。 */
++    boolean finishDetach() {
++        this.chunkDataUnload = null;
++        this.poiDataUnload = null;
++        this.entityDataUnload = null;
++
++        final boolean ret = !this.unloaded && this.isFullStatusSettledBelowFull() && !this.hasRegionData();
++        this.checkUnload();
++        return ret;
++    }
++    // LightCone end - 縮小區域
++
+     private int totalNeighboursUsingThisChunk = 0;
+ 
+     // holds schedule lock
+@@ -835,6 +951,7 @@ public final class NewChunkHolder {
+         final ChunkAccess chunk = this.currentChunk;
+         final ChunkEntitySlices entityChunk = this.entityChunk;
+         final PoiChunk poiChunk = this.poiChunk;
++        this.unloadingRegionData = this.isRegisteredInRegion(); // LightCone - 縮小區域
+         // chunk state
+         this.currentChunk = null;
+         this.currentGenStatus = null;
+@@ -921,7 +1038,7 @@ public final class NewChunkHolder {
+                 this.savePOI(poiChunk, true, poiWrite);
+             }
+ 
+-            if (poiChunk.isLoaded()) {
++            if (poiChunk.isLoaded() && this.unloadingRegionData) { // LightCone - 空的 POI 讀取後就算已載入，沒有計入切區時不需要清理
+                 ((ChunkSystemPoiManager)this.world.getPoiManager()).moonrise$onUnload(CoordinateUtils.getChunkKey(this.chunkX, this.chunkZ));
+             }
+             this.asyncCompleteUnloadTask(MoonriseRegionFileIO.RegionFileType.POI_DATA, poiWrite[0]);
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 68751f44518a9451e1bf87a441926ce61d8c04dd..74e5cc2a7ce91d01544ce284f59779d2f560b1b0 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -202,6 +202,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+             LOGGER.info("Closed player inventories");
+ 
+             LOGGER.info("Saving chunks...");
++            world.moonrise$getChunkTaskScheduler().chunkHolderManager.saveUnownedHoldersForShutdown(regions.isEmpty()); // LightCone - 沒有區域的區塊也要存檔
+             for (int i = 0, len = regions.size(); i < len; ++i) {
+                 this.saveRegionChunks(regions.get(i), (i + 1) == len);
+             }
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 21552d86f7254e557b2d65f470246da32e48a348..dd09fad84328d5c583e16325a645b65ab602ddda 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -356,6 +356,8 @@ public final class RegionizedServer {
+         // this may not be the case - and thus, only the global tick thread can do anything.
+         world.taskQueueRegionData.drainGlobalChunkTasks();
+ 
++        world.moonrise$getChunkTaskScheduler().chunkHolderManager.processUnownedSections(); // LightCone - 沒有區域的區塊由這裡處理
++
+         // worldborder tick
+         this.tickWorldBorder(world);
+ 
+diff --git a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+index 4d4e446b0ac402ca3adf5312546f33b8ffe6c786..55b58f276853fabfdd08ffd5d23bcb8580e08903 100644
+--- a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
++++ b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+@@ -130,6 +130,12 @@ public final class RegionizedTaskQueue {
+         }
+ 
+         private void removeTicket(final long coord, final long id) {
++            // LightCone start - 縮小區域時改用工作參照
++            if (lightcone.region.CompactRegions.enabled()) {
++                lightcone.region.RegionReferences.remove(this.world, coord);
++                return;
++            }
++            // LightCone end - 縮小區域時改用工作參照
+             this.world.moonrise$getChunkTaskScheduler().chunkHolderManager.removeTicketAtLevel(
+                 TASK_QUEUE_TICKET, coord, ChunkHolderManager.MAX_TICKET_LEVEL, Long.valueOf(id)
+             );
+@@ -148,6 +154,12 @@ public final class RegionizedTaskQueue {
+         // note: only call on acquired referenceCountData
+         private void ensureTicketAdded(final long coord, final ReferenceCountData referenceCountData) {
+             if (!referenceCountData.addedTicket) {
++                // LightCone start - 縮小區域時改用工作參照
++                if (lightcone.region.CompactRegions.enabled()) {
++                    lightcone.region.RegionReferences.addOnce(this.world, coord, () -> !referenceCountData.addedTicket, () -> referenceCountData.addedTicket = true);
++                    return;
++                }
++                // LightCone end - 縮小區域時改用工作參照
+                 // fine if multiple threads do this, no removeTicket may be called for this coord due to reference count inc
+                 this.addTicket(coord, referenceCountData.id);
+                 this.processTicketUpdates(coord);
+diff --git a/io/papermc/paper/threadedregions/ThreadedRegionizer.java b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+index 6b142ca35fbb5d15c1b7df72f61c9b3c8d559a5a..3d13f4f3a824b22039b7adda1c80289dec4fd8d5 100644
+--- a/io/papermc/paper/threadedregions/ThreadedRegionizer.java
++++ b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+@@ -43,6 +43,10 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+     private final RegionCallbacks<R, S> callbacks;
+     private final StampedLock regionLock = new StampedLock();
+     private Thread writeLockOwner;
++    // LightCone start - 切區計入工作參照
++    // 沒有區域的 section 由背景工作者先「保留」再處理；由寫入鎖保護
++    private final Long2ReferenceOpenHashMap<SectionReservation<R, S>> reservations = new Long2ReferenceOpenHashMap<>();
++    // LightCone end - 切區計入工作參照
+ 
+     /*
+     static final record Operation(String type, int chunkX, int chunkZ) {}
+@@ -274,6 +278,10 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+      * </p>
+      */
+     public void addChunk(final int chunkX, final int chunkZ) {
++        this.addOccupant(chunkX, chunkZ, true);
++    }
++
++    private void addOccupant(final int chunkX, final int chunkZ, final boolean chunk) { // LightCone - 切區計入工作參照
+         final int sectionX = chunkX >> this.sectionChunkShift;
+         final int sectionZ = chunkZ >> this.sectionChunkShift;
+         final long sectionKey = CoordinateUtils.getChunkKey(sectionX, sectionZ);
+@@ -283,7 +291,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+         {
+             final ThreadedRegionSection<R, S> existing = this.sections.get(sectionKey);
+             if (existing != null && !existing.isEmpty()) {
+-                existing.addChunk(chunkX, chunkZ);
++                existing.addOccupant(chunkX, chunkZ, chunk); // LightCone - 切區計入工作參照
+                 return;
+             } // else: just acquire the write lock
+         }
+@@ -296,11 +304,14 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+ 
+             if (section == null) {
+                 // no section at all
+-                section = new ThreadedRegionSection<>(sectionX, sectionZ, this, chunkX, chunkZ);
++                // LightCone start - 切區計入工作參照
++                section = new ThreadedRegionSection<>(sectionX, sectionZ, this, chunkX, chunkZ, chunk);
++                this.claimReservation(section);
++                // LightCone end - 切區計入工作參照
+                 this.sections.put(sectionKey, section);
+                 newSections.add(section);
+             } else {
+-                section.addChunk(chunkX, chunkZ);
++                section.addOccupant(chunkX, chunkZ, chunk); // LightCone - 切區計入工作參照
+             }
+             // due to the fast check from above, we know the section is empty whether we needed to create it or not
+ 
+@@ -343,6 +354,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+                     if (null != this.sections.put(neighbourKey, neighbourSection)) {
+                         throw new IllegalStateException("Failed to insert new section");
+                     }
++                    this.claimReservation(neighbourSection); // LightCone - 切區計入工作參照
+                     newSections.add(neighbourSection);
+                 }
+             }
+@@ -357,11 +369,11 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+             if (nearbyRegions == null) {
+                 // we can simply create a new region, don't have neighbours to worry about merging into
+                 regionOfInterest = new ThreadedRegion<>(this);
+-                regionOfInterestAlive = true;
+ 
+                 for (int i = 0, len = newSections.size(); i < len; ++i) {
+                     regionOfInterest.addSection(newSections.get(i));
+                 }
++                regionOfInterestAlive = !regionOfInterest.isBlocked(); // LightCone - 切區計入工作參照
+ 
+                 // only call create callback after adding sections
+                 regionOfInterest.onCreate();
+@@ -374,7 +386,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+                         continue;
+                     }
+                     firstUnlockedRegion = region;
+-                    if (firstUnlockedRegion.state == ThreadedRegion.STATE_READY && (!firstUnlockedRegion.mergeIntoLater.isEmpty() || !firstUnlockedRegion.expectingMergeFrom.isEmpty())) {
++                    if (firstUnlockedRegion.state == ThreadedRegion.STATE_READY && firstUnlockedRegion.isBlocked()) {
+                         throw new IllegalStateException("Illegal state for unlocked region " + firstUnlockedRegion);
+                     }
+                     break;
+@@ -395,7 +407,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+                     regionOfInterest.onCreate();
+                 }
+ 
+-                if (firstUnlockedRegion != null && nearbyRegions.size() == 1) {
++                if (firstUnlockedRegion != null && nearbyRegions.size() == 1 && !firstUnlockedRegion.isBlocked()) { // LightCone - 切區計入工作參照
+                     // nothing to do further, no need to merge anything
+                     return;
+                 }
+@@ -416,26 +428,26 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+ 
+                 if (firstUnlockedRegion != null && firstUnlockedRegion.state == ThreadedRegion.STATE_READY) {
+                     // we need to retire this region if the merges added other pending merges
+-                    if (!firstUnlockedRegion.mergeIntoLater.isEmpty() || !firstUnlockedRegion.expectingMergeFrom.isEmpty()) {
++                    if (firstUnlockedRegion.isBlocked()) { // LightCone - 切區計入工作參照
+                         firstUnlockedRegion.state = ThreadedRegion.STATE_TRANSIENT;
+                         this.callbacks.onRegionInactive(firstUnlockedRegion);
+                     }
+                 }
+ 
+                 // need to set alive if we created it and there are no pending merges
+-                regionOfInterestAlive = firstUnlockedRegion == null && regionOfInterest.mergeIntoLater.isEmpty() && regionOfInterest.expectingMergeFrom.isEmpty();
++                regionOfInterestAlive = firstUnlockedRegion == null && !regionOfInterest.isBlocked(); // LightCone - 切區計入工作參照
+             }
+ 
+             if (regionOfInterestAlive) {
+                 regionOfInterest.state = ThreadedRegion.STATE_READY;
+-                if (!regionOfInterest.mergeIntoLater.isEmpty() || !regionOfInterest.expectingMergeFrom.isEmpty()) {
++                if (regionOfInterest.isBlocked()) { // LightCone - 切區計入工作參照
+                     throw new IllegalStateException("Should not happen on region " + this);
+                 }
+                 this.callbacks.onRegionActive(regionOfInterest);
+             }
+ 
+             if (regionOfInterest.state == ThreadedRegion.STATE_READY) {
+-                if (!regionOfInterest.mergeIntoLater.isEmpty() || !regionOfInterest.expectingMergeFrom.isEmpty()) {
++                if (regionOfInterest.isBlocked()) { // LightCone - 切區計入工作參照
+                     throw new IllegalStateException("Should not happen on region " + this);
+                 }
+             }
+@@ -449,6 +461,10 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+     }
+ 
+     public void removeChunk(final int chunkX, final int chunkZ) {
++        this.removeOccupant(chunkX, chunkZ, true);
++    }
++
++    private void removeOccupant(final int chunkX, final int chunkZ, final boolean chunk) { // LightCone - 切區計入工作參照
+         final int sectionX = chunkX >> this.sectionChunkShift;
+         final int sectionZ = chunkZ >> this.sectionChunkShift;
+         final long sectionKey = CoordinateUtils.getChunkKey(sectionX, sectionZ);
+@@ -461,13 +477,13 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+         }
+         if (!section.hasOnlyOneChunk()) {
+             // chunk will not go empty, so we don't need to acquire the lock
+-            section.removeChunk(chunkX, chunkZ);
++            section.removeOccupant(chunkX, chunkZ, chunk); // LightCone - 切區計入工作參照
+             return;
+         }
+ 
+         this.acquireWriteLock();
+         try {
+-            section.removeChunk(chunkX, chunkZ);
++            section.removeOccupant(chunkX, chunkZ, chunk); // LightCone - 切區計入工作參照
+ 
+             final int searchRadius = this.emptySectionCreateRadius;
+             for (int dx = -searchRadius; dx <= searchRadius; ++dx) {
+@@ -495,6 +511,86 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+         }
+     }
+ 
++    // LightCone start - 切區計入工作參照
++    /**
++     * 保留一個目前沒有區域的 section，讓背景工作者獨占處理其中的外圍區塊。
++     * 不建立區域、不建立鄰居，也不會讓兩側的區域相鄰。
++     *
++     * @return 保留憑證；section 已屬於某個區域或已被保留時回傳 {@code null}
++     */
++    public SectionReservation<R, S> tryReserveSection(final int sectionX, final int sectionZ) {
++        final long sectionKey = CoordinateUtils.getChunkKey(sectionX, sectionZ);
++        if (this.sections.get(sectionKey) != null) {
++            // 已有區域負責，不必拿寫入鎖
++            return null;
++        }
++        this.acquireWriteLock();
++        try {
++            if (this.sections.get(sectionKey) != null || this.reservations.containsKey(sectionKey)) {
++                return null;
++            }
++            final SectionReservation<R, S> ret = new SectionReservation<>(sectionX, sectionZ);
++            this.reservations.put(sectionKey, ret);
++            return ret;
++        } finally {
++            this.releaseWriteLock();
++        }
++    }
++
++    /**
++     * 釋放保留。期間若有區域擴張到這個 section，該區域在這裡才會恢復成可以 tick。
++     */
++    public void releaseSection(final SectionReservation<R, S> reservation) {
++        this.acquireWriteLock();
++        try {
++            final long sectionKey = CoordinateUtils.getChunkKey(reservation.sectionX, reservation.sectionZ);
++            if (!this.reservations.remove(sectionKey, reservation)) {
++                throw new IllegalStateException("Section is not reserved: " + reservation.sectionX + "," + reservation.sectionZ);
++            }
++            final ThreadedRegionSection<R, S> section = reservation.claimed;
++            if (section == null) {
++                return;
++            }
++            section.reserved = false;
++            final ThreadedRegion<R, S> region = section.getRegionPlain();
++            if (region.state != ThreadedRegion.STATE_TRANSIENT) {
++                throw new IllegalStateException("Region owning a reserved section must be transient: " + region);
++            }
++            --region.reservedSections;
++            if (!region.isBlocked()) {
++                region.state = ThreadedRegion.STATE_READY;
++                this.callbacks.onRegionActive(region);
++            }
++        } finally {
++            this.releaseWriteLock();
++        }
++    }
++
++    // 必須持有 regionLock；新建 section 後、加入區域前呼叫
++    private void claimReservation(final ThreadedRegionSection<R, S> section) {
++        if (this.reservations.isEmpty()) {
++            return;
++        }
++        final SectionReservation<R, S> reservation = this.reservations.get(section.sectionKey);
++        if (reservation != null) {
++            reservation.claimed = section;
++            section.reserved = true;
++        }
++    }
++
++    /**
++     * 讓一個區塊座標在分組器內保持存在，但不代表該區塊已載入。給排入該位置的工作使用。
++     * 與 {@link #addChunk(int, int)} 相同，同一個 section 不可同時呼叫。
++     */
++    public void addReference(final int chunkX, final int chunkZ) {
++        this.addOccupant(chunkX, chunkZ, false);
++    }
++
++    public void removeReference(final int chunkX, final int chunkZ) {
++        this.removeOccupant(chunkX, chunkZ, false);
++    }
++    // LightCone end - 切區計入工作參照
++
+     // must hold regionLock
+     private void onRegionRelease(final ThreadedRegion<R, S> region) {
+         if (!region.mergeIntoLater.isEmpty()) {
+@@ -517,7 +613,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+                 throw new IllegalStateException("Region " + region + " should no longer have merge requests after mering from " + expectingMergeFrom);
+             }
+ 
+-            if (!region.mergeIntoLater.isEmpty()) {
++            if (region.isBlocked()) { // LightCone - 切區計入工作參照 - 也可能是在等背景工作者放開 section
+                 // There is another nearby ticking region that we need to merge into
+                 region.state = ThreadedRegion.STATE_TRANSIENT;
+                 this.callbacks.onRegionInactive(region);
+@@ -693,6 +789,14 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+ 
+         private final ReferenceOpenHashSet<ThreadedRegion<R, S>> mergeIntoLater = new ReferenceOpenHashSet<>();
+         private final ReferenceOpenHashSet<ThreadedRegion<R, S>> expectingMergeFrom = new ReferenceOpenHashSet<>();
++        // LightCone start - 切區計入工作參照
++        // 屬於本區域、但背景工作者尚未放開的 section 數量；大於 0 時不可 tick
++        private int reservedSections;
++
++        private boolean isBlocked() {
++            return this.reservedSections != 0 || !this.mergeIntoLater.isEmpty() || !this.expectingMergeFrom.isEmpty();
++        }
++        // LightCone end - 切區計入工作參照
+ 
+         public ThreadedRegion(final ThreadedRegionizer<R, S> regioniser) {
+             this.regioniser = regioniser;
+@@ -949,6 +1053,11 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+             if (this.sectionByKey.putIfAbsent(section.sectionKey, section) != null) {
+                 throw new IllegalStateException("Already have section " + section + ", mapped to " + this.sectionByKey.get(section.sectionKey));
+             }
++            // LightCone start - 切區計入工作參照
++            if (section.reserved) {
++                ++this.reservedSections;
++            }
++            // LightCone end - 切區計入工作參照
+             section.setRegionRelease(this);
+         }
+ 
+@@ -963,7 +1072,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+                     return false;
+                 }
+ 
+-                if (!this.mergeIntoLater.isEmpty() || !this.expectingMergeFrom.isEmpty()) {
++                if (this.isBlocked()) { // LightCone - 切區計入工作參照
+                     throw new IllegalStateException("Region " + this + " should not be ready");
+                 }
+ 
+@@ -1028,6 +1137,7 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+         private final long[] chunksBitset;
+         private int chunkCount;
+         private int nonEmptyNeighbours;
++        private boolean reserved; // LightCone - 切區計入工作參照
+ 
+         private ThreadedRegion<R, S> region;
+         private static final VarHandle REGION_HANDLE = ConcurrentUtil.getVarHandle(ThreadedRegionSection.class, "region", ThreadedRegion.class);
+@@ -1066,11 +1176,12 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+ 
+         // creates a section with an initial chunk with zero non-empty neighbours
+         private ThreadedRegionSection(final int sectionX, final int sectionZ, final ThreadedRegionizer<R, S> regioniser,
+-                                      final int chunkXInit, final int chunkZInit) {
++                                      final int chunkXInit, final int chunkZInit, final boolean chunk) { // LightCone - 切區計入工作參照
+             this(sectionX, sectionZ, regioniser);
+ 
+-            final int initIndex = this.getChunkIndex(chunkXInit, chunkZInit);
+             this.chunkCount = 1;
++            if (!chunk) return; // LightCone - 切區計入工作參照
++            final int initIndex = this.getChunkIndex(chunkXInit, chunkZInit);
+             this.chunksBitset[initIndex >>> 6] = 1L << (initIndex & (Long.SIZE - 1)); // index / Long.SIZE
+         }
+ 
+@@ -1175,13 +1286,16 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+          * Returns whether the chunk was zero. Effectively returns whether the caller needs to create
+          * dead sections / increase non-empty neighbour count for neighbouring sections.
+          */
+-        private boolean addChunk(final int chunkX, final int chunkZ) {
++        // LightCone - 切區計入工作參照 - chunkCount 同時計入區塊與工作參照，只有區塊會寫入 bitset
++        private boolean addOccupant(final int chunkX, final int chunkZ, final boolean chunk) {
++            if (chunk) {
+             final int index = this.getChunkIndex(chunkX, chunkZ);
+             final long bitset = this.chunksBitset[index >>> 6]; // index / Long.SIZE
+             final long after = this.chunksBitset[index >>> 6] = bitset | (1L << (index & (Long.SIZE - 1)));
+             if (after == bitset) {
+                 throw new IllegalStateException("Cannot add a chunk to a section which already has the chunk! RegionSection: " + this + ", global chunk: " + new ChunkPos(chunkX, chunkZ).toString());
+             }
++            } // LightCone - 切區計入工作參照
+             final boolean notEmpty = ++this.chunkCount == 1;
+             if (notEmpty && this.nonEmptyNeighbours == 0) {
+                 this.markAlive();
+@@ -1193,13 +1307,15 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+          * Returns whether the chunk count is now zero. Effectively returns whether
+          * the caller needs to decrement the neighbour count for neighbouring sections.
+          */
+-        private boolean removeChunk(final int chunkX, final int chunkZ) {
++        private boolean removeOccupant(final int chunkX, final int chunkZ, final boolean chunk) { // LightCone - 切區計入工作參照
++            if (chunk) { // LightCone - 切區計入工作參照
+             final int index = this.getChunkIndex(chunkX, chunkZ);
+             final long before = this.chunksBitset[index >>> 6]; // index / Long.SIZE
+             final long bitset = this.chunksBitset[index >>> 6] = before & ~(1L << (index & (Long.SIZE - 1)));
+             if (before == bitset) {
+                 throw new IllegalStateException("Cannot remove a chunk from a section which does not have that chunk! RegionSection: " + this + ", global chunk: " + new ChunkPos(chunkX, chunkZ).toString());
+             }
++            } // LightCone - 切區計入工作參照
+             final boolean empty = --this.chunkCount == 0;
+             if (empty && this.nonEmptyNeighbours == 0) {
+                 this.markDead();
+@@ -1245,6 +1361,22 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+         }
+     }
+ 
++    // LightCone start - 切區計入工作參照
++    /** 背景工作者對單一 section 的獨占憑證。 */
++    public static final class SectionReservation<R extends ThreadedRegionData<R, S>, S extends ThreadedRegionSectionData> {
++
++        public final int sectionX;
++        public final int sectionZ;
++        // 有區域擴張到這裡時，指向該區域建立的 section；由 regionLock 保護
++        private ThreadedRegionSection<R, S> claimed;
++
++        private SectionReservation(final int sectionX, final int sectionZ) {
++            this.sectionX = sectionX;
++            this.sectionZ = sectionZ;
++        }
++    }
++    // LightCone end - 切區計入工作參照
++
+     public static interface ThreadedRegionData<R extends ThreadedRegionData<R, S>, S extends ThreadedRegionSectionData> {
+ 
+         /**
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index e49c1df38f67f913c59652191ca4ad7f30b69371..865b42f71a460ae2dfbcf2776abbbcbe6893edf3 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -64,7 +64,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+         int gridExponent = config.gridExponent;
+         gridExponent = Math.max(0, gridExponent);
+         gridExponent = Math.min(31, gridExponent);
+-        regionShift = gridExponent;
++        regionShift = lightcone.region.CompactRegions.sectionShift(gridExponent); // LightCone - 縮小區域
+         scheduler = new TickRegionScheduler(config.scheduler, tickThreads);
+         LOGGER.info("Initialised " + config.scheduler + " Folia scheduler with initial " + tickThreads + " target thread(s)");
+     }
+@@ -299,6 +299,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+         public void split(final ThreadedRegionizer<TickRegionData, TickRegionSectionData> regioniser,
+                           final Long2ReferenceOpenHashMap<ThreadedRegionizer.ThreadedRegion<TickRegionData, TickRegionSectionData>> into,
+                           final ReferenceOpenHashSet<ThreadedRegionizer.ThreadedRegion<TickRegionData, TickRegionSectionData>> regions) {
++            lightcone.region.RegionCounters.SPLITS.increment(); // LightCone - 區域合併與分割次數
+             final int shift = regioniser.sectionChunkShift;
+ 
+             // tick data
+@@ -368,6 +369,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+ 
+         @Override
+         public void mergeInto(final ThreadedRegionizer.ThreadedRegion<TickRegionData, TickRegionSectionData> into) {
++            lightcone.region.RegionCounters.MERGES.increment(); // LightCone - 區域合併與分割次數
+             // Note: merge target is always a region being released from ticking
+             final TickRegionData data = into.getData();
+             final long currentTickTo = data.getCurrentTick();
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index d13ece2abf20975dd7b35656900ea842ea57f264..49d6cd04eede0fed3aaf13e05ecbf900c30d8fc9 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -200,6 +200,12 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+             final int chunkX = sectionX << shift;
+             final int chunkZ = sectionZ << shift;
+ 
++            // LightCone start - 縮小區域時改用工作參照
++            if (lightcone.region.CompactRegions.enabled()) {
++                lightcone.region.RegionReferences.add(world, CoordinateUtils.getChunkKey(chunkX, chunkZ));
++                return;
++            }
++            // LightCone end - 縮小區域時改用工作參照
+             world.moonrise$getChunkTaskScheduler().chunkHolderManager.addTicketAtLevel(
+                 TicketType.REGION_SCHEDULER_API_HOLD, chunkX, chunkZ, ChunkHolderManager.MAX_TICKET_LEVEL, null
+             );
+@@ -211,6 +217,12 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+             final int chunkX = CoordinateUtils.getChunkX(sectionKey) << shift;
+             final int chunkZ = CoordinateUtils.getChunkZ(sectionKey) << shift;
+ 
++            // LightCone start - 縮小區域時改用工作參照
++            if (lightcone.region.CompactRegions.enabled()) {
++                lightcone.region.RegionReferences.remove(world, CoordinateUtils.getChunkKey(chunkX, chunkZ));
++                return;
++            }
++            // LightCone end - 縮小區域時改用工作參照
+             world.moonrise$getChunkTaskScheduler().chunkHolderManager.removeTicketAtLevel(
+                 TicketType.REGION_SCHEDULER_API_HOLD, chunkX, chunkZ, ChunkHolderManager.MAX_TICKET_LEVEL, null
+             );
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 4f52b4d4f1d64599435bb0c252764275e640b83e..3452d42f8bebbc9c6113f27eddbab1a860577f9c 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -97,6 +97,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+ 
+     @Override
+     public void moonrise$chunkHolderUnload(final ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder chunkHolder) {
++        if (this.level.getCurrentWorldData() == null) return; // LightCone - 沒有區域的區塊不會在廣播清單內
+         this.level.getCurrentWorldData().chunkHoldersToBroadcast.remove(chunkHolder.vanillaChunkHolder); // Folia - region threading
+     }
+ 
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 0c3993cabba01bc84333d250b221f55aaf36832a..a652018bf38070955bcb7f6bdd5b951c287c9253 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -711,7 +711,13 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     public final io.papermc.paper.threadedregions.TickRegions tickRegions = new io.papermc.paper.threadedregions.TickRegions();
+     public final io.papermc.paper.threadedregions.ThreadedRegionizer<io.papermc.paper.threadedregions.TickRegions.TickRegionData, io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData> regioniser;
+     {
+-        this.regioniser = new io.papermc.paper.threadedregions.ThreadedRegionizer<>(
++        // LightCone start - 縮小區域
++        final lightcone.config.LightConeConfig.Regions compactRegions = lightcone.config.LightConeConfig.get().regions;
++        this.regioniser = compactRegions.compact() ? new io.papermc.paper.threadedregions.ThreadedRegionizer<>(
++                lightcone.region.CompactRegions.MIN_SECTIONS_FOR_SPLIT_CHECK, lightcone.region.CompactRegions.MAX_DEAD_SECTION_FRACTION,
++                lightcone.region.CompactRegions.bufferSections(), compactRegions.mergeRadius(), compactRegions.sectionExponent(), this, this.tickRegions
++        ) : new io.papermc.paper.threadedregions.ThreadedRegionizer<>(
++        // LightCone end - 縮小區域
+                 (int)Math.max(1L, (8L * 16L * 16L) / (1L << (2 * (io.papermc.paper.threadedregions.TickRegions.getRegionChunkShift())))),
+                 (1.0 / 6.0),
+                 Math.max(1, 8 / (1 << io.papermc.paper.threadedregions.TickRegions.getRegionChunkShift())),
+diff --git a/net/minecraft/server/level/Ticket.java b/net/minecraft/server/level/Ticket.java
+index b075d7f68a263422cfa1f35b1f896038d3c712dd..c02dfdb1e456510113be342efee1ae38c80cb338 100644
+--- a/net/minecraft/server/level/Ticket.java
++++ b/net/minecraft/server/level/Ticket.java
+@@ -19,6 +19,7 @@ public class Ticket<T> implements Comparable<Ticket>, ca.spottedleaf.moonrise.pa
+     private final TicketType type;
+     private final int ticketLevel;
+     private long ticksLeft;
++    public boolean holdsRegionReference; // LightCone - 這張票券同時持有一個工作參照；由票券鎖保護
+     // Paper start - add identifier
+     private T identifier; // Paper - rewrite chunk system
+ 
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index ba0bc5e5b28e42ac78f185441f438b6cd5389bca..1c293737f17042b028a549c90c7f666d5864f173 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -1638,6 +1638,12 @@ public class ServerGamePacketListenerImpl
+                     } else {
+                         speed = this.player.getAbilities().getWalkingSpeed() * 10f;
+                     }
++                    // LightCone start - 目標不屬於目前區域時不可以移動，否則玩家座標會脫離區域
++                    if (lightcone.region.CompactRegions.isOutsideCurrentRegion(this.player, targetX, targetZ)) {
++                        this.internalTeleport(PositionMoveRotation.of(this.player), Collections.emptySet());
++                        return;
++                    }
++                    // LightCone end - 目標不屬於目前區域時不可以移動，否則玩家座標會脫離區域
+                     // Paper start - Prevent moving into unloaded chunks
+                     if (this.player.level().paperConfig().chunks.preventMovingIntoUnloadedChunks && (this.player.getX() != targetX || this.player.getZ() != targetZ) && !level.areChunksLoadedForMove(this.player.getBoundingBox().expandTowards(new Vec3(targetX, targetY, targetZ).subtract(this.player.position())))) {
+                         // Paper start - Add fail move event
+diff --git a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+index f40a1d56d7c5e47d20bce5fe7ea0e29a1afeadec..01faa5a32f2c11eac3df961e511bddd4a851b1e0 100644
+--- a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
++++ b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+@@ -490,7 +490,7 @@ public record SerializableChunkData(
+             heightmaps.put(entry.getKey(), (long[])data.clone());
+         }
+ 
+-        ChunkAccess.PackedTicks ticksForSerialization = chunk.getTicksForSerialization(level.getRedstoneGameTime()); // Folia - region threading
++        ChunkAccess.PackedTicks ticksForSerialization = chunk.getTicksForSerialization(level.getCurrentWorldData() == null && chunk instanceof ProtoChunk ? 0L : level.getRedstoneGameTime()); // Folia - region threading // LightCone - 沒有區域時也會儲存未完成的區塊，它的排程不使用時間
+         ShortList[] postProcessingSections = Arrays.stream(chunk.getPostProcessing())
+             .map(shorts -> shorts != null && !shorts.isEmpty() ? new ShortArrayList(shorts) : null)
+             .toArray(ShortList[]::new);

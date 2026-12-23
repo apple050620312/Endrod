@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 02:43:30 +0800
+Subject: [PATCH] Pull back entities whose position is outside their region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+移動途中丟出例外時，實體的座標可能和登記的區塊不同。放著不管，下一次移動會再丟例外，實體就會被移除。
+分割後由登記的區塊所屬的區域，在 tick 開始時把座標拉回登記的區塊。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index d8cd48a60be6c90aedd3de3ee5c3561e8c696e49..91b90c367ca07920f186de28279290a5ab583b05 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -93,6 +93,7 @@ public final class RegionizedWorldData {
+                 entity.updateTicks(fromTickOffset, fromRedstoneTimeOffset);
+                 entity.getBukkitEntity().taskScheduler.registerTo(into.entitySchedulerTickList);
+             }
++            into.misplacedEntities.addAll(from.misplacedEntities); // LightCone - 座標不屬於所在區域的實體
+             for (final Entity entity : from.loadedEntities) {
+                 into.loadedEntities.add(entity);
+             }
+@@ -182,6 +183,11 @@ public final class RegionizedWorldData {
+             for (final Entity entity : from.allEntities) {
+                 final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, entity, "實體"); // LightCone - 找不到歸屬時不可以拋例外
+                 into.allEntities.add(entity);
++                // LightCone start - 座標不屬於所在區域的實體
++                if (!lightcone.region.SplitFallback.isOwned(regionToData, chunkToRegionShift, entity) || from.misplacedEntities.contains(entity)) {
++                    into.misplacedEntities.add(entity);
++                }
++                // LightCone end - 座標不屬於所在區域的實體
+                 // Note: entityTickList is a subset of allEntities
+                 if (from.entityTickList.contains(entity)) {
+                     into.entityTickList.add(entity);
+@@ -322,6 +328,18 @@ public final class RegionizedWorldData {
+     private final ReferenceList<Connection> connections = new ReferenceList<>(EMPTY_CONNECTION_ARRAY);
+     private final ReferenceOpenHashSet<Connection> misplacedConnections = new ReferenceOpenHashSet<>(); // LightCone - 分割時座標不屬於任何新區域的連線，下次處理連線時中斷
+ 
++    // LightCone start - 座標不屬於所在區域的實體
++    private final ReferenceOpenHashSet<Entity> misplacedEntities = new ReferenceOpenHashSet<>();
++
++    public void recoverMisplacedEntities() {
++        if (!this.misplacedEntities.isEmpty()) {
++            final List<Entity> misplaced = new ArrayList<>(this.misplacedEntities);
++            this.misplacedEntities.clear();
++            lightcone.region.MisplacedEntities.recover(this.world, this, misplaced);
++        }
++    }
++    // LightCone end - 座標不屬於所在區域的實體
++
+     // misc. fields
+     private boolean isHandlingTick;
+ 
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index f1b703eb2dfdbd0a192a2e68ff479f9799e7f075..8e2e05fc8a5d413c7342d3e6392438ef60815fbb 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1675,6 +1675,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+ 
+         // Folia start - region threading
+         region.world.getCurrentWorldData().updateTickData();
++        region.world.getCurrentWorldData().recoverMisplacedEntities(); // LightCone - 座標不屬於所在區域的實體
+         BooleanSupplier haveTime = () -> {
+             return scheduledEnd - System.nanoTime() > targetBuffer;
+         };
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index aeebbdeb8530b572871eb211d06e262b0dc901e1..0331a045c2e9760d04042d70c687a160f1f7d9e2 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4520,6 +4520,12 @@ public abstract class Entity
+         this.resetStoredPositions();
+     }
+ 
++    // LightCone start - 座標不屬於所在區域的實體
++    public final void lightcone$pullBack(Vec3 pos) {
++        this.teleportSyncSameRegion(pos, null, null, Vec3.ZERO);
++    }
++    // LightCone end - 座標不屬於所在區域的實體
++
+     protected final void transform(TeleportTransition telpeort) {
+         PositionMoveRotation move = PositionMoveRotation.calculateAbsolute(
+             PositionMoveRotation.of(this), PositionMoveRotation.of(telpeort), telpeort.relatives()

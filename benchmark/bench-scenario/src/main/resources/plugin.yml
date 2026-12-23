@@ -1,6 +1,6 @@
 name: bench-scenario
 version: '${version}'
-main: io.github.apple050620312.endrod.benchmark.scenario.server.BenchScenarioPlugin
+main: io.github.apple050620312.lightcone.benchmark.scenario.server.BenchScenarioPlugin
 api-version: '26.3'
 folia-supported: true
 description: 布置測試情境、檢查前提，並記錄紅石與漏斗裝置的計數

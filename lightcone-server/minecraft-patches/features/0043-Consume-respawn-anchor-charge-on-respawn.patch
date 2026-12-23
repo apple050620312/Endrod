@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:20:46 +0800
+Subject: [PATCH] Consume respawn anchor charge on respawn
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家在重生錨重生之後，電量沒有減少，一格電可以一直用。改成找到站立點時就扣一格，
+和單一主執行緒的伺服器相同。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 2a87f398e5805645c0adecb95f11965dfa832a6c..e1c11de5135f4dcc9134a2805d1ea1ba88af9270 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1862,6 +1862,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                     boolean isRespawnAnchor = respawnWorld.getBlockState(respawnConfig.respawnData.pos()).is(net.minecraft.world.level.block.Blocks.RESPAWN_ANCHOR);
+                     boolean isBed = respawnWorld.getBlockState(respawnConfig.respawnData.pos()).is(net.minecraft.tags.BlockTags.BEDS);
+                     usedRespawnAnchor[0] = !alive && isRespawnAnchor;
++                    if (spawnPos.consumeAnchorCharge() != null) spawnPos.consumeAnchorCharge().run(); // LightCone - 重生錨要扣電量
+ 
+                     // finished now, pass the location on
+                     spawnPosComplete.complete(

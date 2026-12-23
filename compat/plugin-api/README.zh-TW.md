@@ -2,9 +2,9 @@
 
 [<kbd>English</kbd>](README.md) <kbd><b>繁體中文</b></kbd>
 
-同一組外掛 jar 在 Paper 與 Endrod 上各跑一次，逐項比對結果。外掛用一般 Paper 外掛的寫法：沒有標示支援區域執行緒，也不使用區域排程器。
+同一組外掛 jar 在 Paper 與 LightCone 上各跑一次，逐項比對結果。外掛用一般 Paper 外掛的寫法：沒有標示支援區域執行緒，也不使用區域排程器。
 
-標準答案是 Paper 26.3 的實際結果，不是 Endrod 目前做得到的程度。Endrod 做不到的項目就應該失敗。
+標準答案是 Paper 26.3 的實際結果，不是 LightCone 目前做得到的程度。LightCone 做不到的項目就應該失敗。
 
 ## 內容
 
@@ -24,8 +24,8 @@
 
 ```text
 python run.py build --api <paper-api.jar> --libs <函式庫所在資料夾> --javac <javac>
-python run.py run --server <伺服器資料夾> --label endrod --seconds 420 -- <啟動指令>
-python run.py compare build/results/endrod-1.jsonl
+python run.py run --server <伺服器資料夾> --label lightcone --seconds 420 -- <啟動指令>
+python run.py compare build/results/lightcone-1.jsonl
 ```
 
 `--` 之後的啟動指令負責啟動伺服器、讓模擬玩家加入，結束後正常關閉伺服器。`run.py` 會取代這些參數：
@@ -51,7 +51,7 @@ python run.py compare build/results/endrod-1.jsonl
 python run.py run --label a --only "^(sched|event|life)" ...
 python run.py run --label b --only "^(shared|lock|cmd)" ...
 python run.py run --label c --only "^(cross|tp|api)" ...
-python run.py merge build/results/a-1.jsonl build/results/b-1.jsonl build/results/c-1.jsonl --out build/results/endrod-1.jsonl
+python run.py merge build/results/a-1.jsonl build/results/b-1.jsonl build/results/c-1.jsonl --out build/results/lightcone-1.jsonl
 ```
 
 少跑一批，或任何一批沒有跑到最後，合併後的結果都不會通過。電腦忙的時候，建立世界這類情境會慢好幾倍，出現「沒跑到」而且伺服器沒有異常時，先把 `--seconds` 加長再跑一次。

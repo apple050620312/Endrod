@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "runId": "001_A_S3-example",
-  "comparisonId": "2026-12-28_folia-vs-endrod_S3",
+  "comparisonId": "2026-12-28_folia-vs-lightcone_S3",
   "arm": "A",
   "pairIndex": 0,
   "orderInPair": 0,

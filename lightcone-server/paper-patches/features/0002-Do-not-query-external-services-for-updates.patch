@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 20:15:44 +0800
+Subject: [PATCH] Do not query external services for updates
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+沒有公開的版本來源，查詢只會把伺服器名稱與 commit 送到外部服務，得到的結果也沒有意義。
+
+diff --git a/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java b/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java
+index 30815c8970b1f1c88a3c7bb5fd36efd915f1687d..0f0eb0b9387f23df10d6c1d1a790c0d3024b0b28 100644
+--- a/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java
++++ b/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java
+@@ -45,6 +45,7 @@ public class PaperVersionFetcher implements VersionFetcher {
+     private static final ServerBuildInfo BUILD_INFO = ServerBuildInfo.buildInfo();
+     private static final String USER_AGENT = BUILD_INFO.brandName() + "/" + BUILD_INFO.asString(VERSION_SIMPLE) + " (https://papermc.io)";
+     private static final Gson GSON = new Gson();
++    private static final boolean HAS_UPDATE_SOURCE = false; // LightCone - 沒有公開的版本來源，不對外查詢
+ 
+     @Override
+     public long getCacheTime() {
+@@ -54,6 +55,7 @@ public class PaperVersionFetcher implements VersionFetcher {
+     @Override
+     public Component getVersionMessage() {
+         final Component updateMessage;
++        if (!HAS_UPDATE_SOURCE) return text("沒有線上版本檢查", NamedTextColor.GRAY); // LightCone - 沒有公開的版本來源，不對外查詢
+         if (BUILD_INFO.buildNumber().isEmpty() && BUILD_INFO.gitCommit().isEmpty()) {
+             updateMessage = text("You are running a development version without access to version information", color(0xFF5300));
+         } else {
+@@ -65,6 +67,7 @@ public class PaperVersionFetcher implements VersionFetcher {
+     }
+ 
+     public static void getUpdateStatusStartupMessage() {
++        if (!HAS_UPDATE_SOURCE) return; // LightCone - 沒有公開的版本來源，不對外查詢
+         int distance = DISTANCE_ERROR;
+ 
+         final OptionalInt buildNumber = BUILD_INFO.buildNumber();

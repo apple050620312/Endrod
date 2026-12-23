@@ -1,4 +1,4 @@
-# Endrod
+# LightCone
 
 [<kbd>English</kbd>](README.md) <kbd><b>繁體中文</b></kbd>
 
@@ -6,14 +6,14 @@
 
 以 [Folia](https://github.com/PaperMC/Folia) 26.3 為基底，修改以 patch 形式保存。
 
-> **想法來自誰**：名稱和大部分核心想法來自 **廢土貓大（LogoCat）**，也就是 Endrod 的原作者。這裡是依公開影片與貼文獨立重做的非官方版本，詳見[來源與致謝](#來源與致謝)。
+> **想法來自誰**：大部分核心想法，包括名稱裡的「光錐」，都來自 Endrod 的作者**廢土貓大（LogoCat）**。這裡是依公開影片與貼文獨立重做的非官方版本，詳見[來源與致謝](#來源與致謝)。
 
-Endrod 還在開發階段，**不要用在正式環境，也不要拿重要的存檔來測試**。
+LightCone 還在開發階段，**不要用在正式環境，也不要拿重要的存檔來測試**。
 
 ## 目前可以做到
 
 - 建置、啟動、連線與正常關閉。
-- `/endrod` 顯示全伺服器 TPS 與每位玩家實際得到的 TPS。
+- `/lightcone` 顯示全伺服器 TPS 與每位玩家實際得到的 TPS。
 - 預設用四分之三的處理器執行區域。
 - 區域比 Folia 小：只有完整載入的區塊才影響區域大小。視距 7 時，兩名玩家相距約 36 個區塊就能分開執行，關閉這項功能時約要 91 個。
 - 同一個區域內，平行找出哪些玩家看得到哪些實體。事件順序與送出的封包不變。
@@ -25,7 +25,7 @@ Endrod 還在開發階段，**不要用在正式環境，也不要拿重要的�
 - 外掛可以在執行中加入進度，線上玩家的進度不會倒退。
 - 一位玩家存檔或離線失敗時只記錄錯誤，伺服器繼續執行。
 
-設定檔是 `config/endrod.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`plugins` 已經可以讀取，但對應的功能還在開發，目前改了沒有效果。
+設定檔是 `config/lightcone.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`plugins` 已經可以讀取，但對應的功能還在開發，目前改了沒有效果。
 
 ## 目前的限制
 
@@ -59,14 +59,14 @@ Endrod 還在開發階段，**不要用在正式環境，也不要拿重要的�
 
 ## 建置
 
-需要 Git 與 JDK 21 以上；編譯用的 JDK 25 會自動下載。
+需要 Git 與 JDK 21 以上；編譯用的 JDK 25 會自動下載。建置時會用 Git 套用 patch，所以要先在 Git 設定名稱與信箱（`git config --global user.name` 與 `git config --global user.email`）。
 
 ```sh
 ./gradlew applyAllPatches
 ./gradlew createPaperclipJar
 ```
 
-執行檔會放在 `endrod-server/build/libs/`。Windows 要先執行 `git config --global core.longpaths true`。
+執行檔會放在 `lightcone-server/build/libs/`。Windows 要先執行 `git config --global core.longpaths true`。
 
 外掛看到的版本是 `26.3.build.<編號>-alpha`，編號用環境變數 `BUILD_NUMBER` 指定，沒有指定時是 0。
 
@@ -76,8 +76,8 @@ Endrod 還在開發階段，**不要用在正式環境，也不要拿重要的�
 
 | 路徑 | 內容 |
 | --- | --- |
-| `endrod-server/` | 伺服器程式與 patch |
-| `endrod-api/` | API 與 patch |
+| `lightcone-server/` | 伺服器程式與 patch |
+| `lightcone-api/` | API 與 patch |
 | `benchmark/` | 量測工具與情境 |
 | `compat/` | 和 Paper 比對行為的測試 |
 | `tools/` | 開發用的工具 |
@@ -85,14 +85,14 @@ Endrod 還在開發階段，**不要用在正式環境，也不要拿重要的�
 
 ## 來源與致謝
 
-**想法：廢土貓大（LogoCat）。** 貓大為台灣的 Minecraft 伺服器「廢土」打造了原本的 Endrod。以下想法都來自貓大公開的[影片](https://www.youtube.com/@LogoCat)與貼文：
+**想法：廢土貓大（LogoCat）。** 貓大為台灣的 Minecraft 伺服器「廢土」打造了 Endrod。以下想法都來自貓大公開的[影片](https://www.youtube.com/@LogoCat)與貼文：
 
 - 在 Folia 上加一層，讓沒改過的 Paper 外掛也能執行。
 - 「時空光錐」：盡量縮小每位玩家影響的範圍，讓區域早點分開。
 - 把單一區域內的工作分給多顆核心，最後依序彙整結果。
 - 以玩家實際感受為準的 TPS 指標。
 
-我們的做法不一定和貓大相同，測試後改掉的地方也寫在來源說明裡。就我們所知，原本 Endrod 的程式碼沒有公開。這個 repository 沒有使用它的程式碼，和廢土貓大、廢土伺服器沒有合作關係，也沒有經過對方認可。這裡的錯誤由我們負責。
+我們的做法不一定和貓大相同，測試後改掉的地方也寫在來源說明裡。就我們所知，Endrod 的程式碼沒有公開。這個 repository 沒有使用它的程式碼，和廢土貓大、廢土伺服器沒有合作關係，也沒有經過對方認可。這裡的錯誤由我們負責。
 
 **程式碼：** 建立在 Folia、Paper 與它們的上游專案之上。
 

@@ -2,7 +2,7 @@
 
 <kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
-The same contraptions run once each on unmodified Paper, unmodified Folia and Endrod, and are compared tick by tick. The question to answer is: does cutting the world into several regions that compute at the same time change vanilla mechanics?
+The same contraptions run once each on unmodified Paper, unmodified Folia and LightCone, and are compared tick by tick. The question to answer is: does cutting the world into several regions that compute at the same time change vanilla mechanics?
 
 The expected results (`expected/`) are what Paper 26.3 actually produced, and they are written only when at least three runs agree completely. For the scenarios, see [SCENARIOS.md](SCENARIOS.md).
 
@@ -12,19 +12,19 @@ You need JDK 25, Python 3.12 or newer, and a prepared test server folder. The se
 
 ```
 # Compile. The classpath is the Paper API and its dependencies; you can give jars or the whole libraries folder
-python run.py build --classpath <server>/libraries --jdk <JDK> --output <output>/EndrodMechanics.jar
+python run.py build --classpath <server>/libraries --jdk <JDK> --output <output>/LightConeMechanics.jar
 
 # Run and compare. launch is a command that starts the server, connects 30 bots, waits for `全部情境結束` ("all scenarios finished") on the console and then shuts down cleanly; it takes about 2 minutes
-python run.py run --server <server> --jar <output>/EndrodMechanics.jar --fresh-world --launch "<command>"
+python run.py run --server <server> --jar <output>/LightConeMechanics.jar --fresh-world --launch "<command>"
 
 # Only compare existing results
-python run.py compare <server>/plugins/EndrodMechanics/out
+python run.py compare <server>/plugins/LightConeMechanics/out
 ```
 
 - You can use `benchmark/loadgen` for the bots, with the movement mode `stand`. The bots only need to be able to log in and accept teleports; the plugin arranges their positions.
 - `--fresh-world` deletes `world*` in the server folder. Use it only on a folder dedicated to testing.
 - `--only <prefix>` runs only some of the scenarios.
-- The same plugin also runs on Folia. Only differences that appear on Endrod alone are caused by Endrod; those that Folia also has are inherent limits of regionized execution.
+- The same plugin also runs on Folia. Only differences that appear on LightCone alone are caused by LightCone; those that Folia also has are inherent limits of regionized execution.
 - Exit code 0 means everything is the same; 1 means there are differences or some scenario did not finish.
 
 To update the expected results: run `run --no-compare --save <folder>` on Paper three or more times, then run `python run.py accept <folder> <folder> <folder>`. Nothing is written if anything disagrees anywhere.
@@ -73,7 +73,7 @@ Each region uses its own random sequence, so step-by-step equality is impossible
 
 ## Known differences
 
-The differences below appear on unmodified Folia and are inherent limits of regionized execution. Endrod must pass all of them; if Endrod shows these differences, the fixes to execution order or period timing have stopped working:
+The differences below appear on unmodified Folia and are inherent limits of regionized execution. LightCone must pass all of them; if LightCone shows these differences, the fixes to execution order or period timing have stopped working:
 
 | Scenario | Difference | Cause |
 | --- | --- | --- |

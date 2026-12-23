@@ -2,7 +2,7 @@
 
 [<kbd>English</kbd>](README.md) <kbd><b>繁體中文</b></kbd>
 
-在 Paper、Folia、Canvas 與 Endrod 26.3 上布置 S1b、S2、S3、S8 情境的外掛。四種伺服器用同一個 jar。
+在 Paper、Folia、Canvas 與 LightCone 26.3 上布置 S1b、S2、S3、S8 情境的外掛。四種伺服器用同一個 jar。
 指令、事件與檔案格式以 [`contract/`](../contract/README.zh-TW.md) 為準。
 
 ## 建置與測試
@@ -29,7 +29,7 @@ python benchmark/contract/validate.py --run-dir benchmark/bench-scenario/build/c
 3. 先用 Paper 跑 S3：時鐘每 20 tick 一次、漏斗每 8 tick 搬一個，`rigs_running` 全數通過。這是裝置設計第一次在真的紅石上執行。
 4. 村民認得床與工作站；生物沒有穿牆或離開布置範圍。
 5. S2 最大的 step 能在 300 秒內布置完 25,000 隻生物，`entity_count` 通過。
-6. Folia、Canvas、Endrod 上，S2 與 S8 的 `groups_separate` 判斷正確。
+6. Folia、Canvas、LightCone 上，S2 與 S8 的 `groups_separate` 判斷正確。
 7. S8 的 region 合併與分割之後，裝置計數沒有中斷；shuttle 整段時間都有物品可丟；停服後的物品與生物檢查通過。
 8. 量測期間送 `abort`，以及中途讓玩家離線，都會收到契約規定的回覆。
 9. 比較有沒有啟動裝置計數時的 MSPT。外掛每 tick 讀取所有時鐘的輸出，並監聽漏斗搬運事件。

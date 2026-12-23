@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/bench-event.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/bench-event.schema.json",
   "title": "伺服器 log 中 BENCH 之後的 JSON",
   "type": "object",
   "required": [

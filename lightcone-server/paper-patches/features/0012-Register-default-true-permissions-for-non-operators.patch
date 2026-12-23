@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:51:28 +0800
+Subject: [PATCH] Register default-true permissions for non-operators
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+預設為 true 的權限在登記給管理員之後就提早返回，沒有登記給一般玩家。結果是：
+- 這類權限的子權限對一般玩家沒有作用。
+- 一般玩家沒有訂閱 bukkit.broadcast.user，broadcastMessage 不會送給他們，回傳的人數也不對。
+
+改成兩種玩家都登記，並在放開鎖之後各重新計算一次。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
+index 9ddbb2d72e11c6abbbdb866f3010f276efceda41..9ff97aa70ae55fd65759a96ee57653c25ad6127b 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
+@@ -54,7 +54,7 @@ abstract class PaperPermissionManager implements PermissionManager {
+     private void addPermission(@NotNull Permission perm, boolean dirty) {
+         String name = perm.getName().toLowerCase(java.util.Locale.ENGLISH);
+ 
+-        Boolean recalc; // Folia - synchronized
++        boolean recalc; // Folia - synchronized
+         synchronized (this) { // Folia - synchronized
+         if (this.permissions().containsKey(name)) {
+             throw new IllegalArgumentException("The permission " + name + " is already defined!");
+@@ -64,13 +64,7 @@ abstract class PaperPermissionManager implements PermissionManager {
+         recalc = this.calculatePermissionDefault(perm, dirty);
+         } // Folia - synchronized
+         // Folia start - synchronize this class - we hold a lock now, prevent deadlock by moving this out
+-        if (recalc != null) {
+-            if (recalc.booleanValue()) {
+-                this.dirtyPermissibles(true);
+-            } else {
+-                this.dirtyPermissibles(false);
+-            }
+-        }
++        this.lightcone$dirty(perm, recalc); // LightCone - 預設為 true 的權限兩種玩家都要重新計算
+         // Folia end - synchronize this class - we hold a lock now, prevent deadlock by moving this out
+     }
+ 
+@@ -94,7 +88,7 @@ abstract class PaperPermissionManager implements PermissionManager {
+ 
+     @Override
+     public void recalculatePermissionDefaults(@NotNull Permission perm) {
+-        Boolean recalc = null; // Folia - synchronized
++        boolean recalc = false; // Folia - synchronized
+         synchronized (this) { // Folia - synchronized
+         // we need a null check here because some plugins for some unknown reason pass null into this?
+         if (perm != null && this.permissions().containsKey(perm.getName().toLowerCase(Locale.ROOT))) {
+@@ -105,31 +99,41 @@ abstract class PaperPermissionManager implements PermissionManager {
+         }
+         } // Folia - synchronized
+         // Folia start - synchronize this class - we hold a lock now, prevent deadlock by moving this out
+-        if (recalc != null) {
+-            if (recalc.booleanValue()) {
+-                this.dirtyPermissibles(true);
+-            } else {
+-                this.dirtyPermissibles(false);
+-            }
+-        }
++        this.lightcone$dirty(perm, recalc); // LightCone - 預設為 true 的權限兩種玩家都要重新計算
+         // Folia end - synchronize this class - we hold a lock now, prevent deadlock by moving this out
+     }
+ 
+-    private Boolean calculatePermissionDefault(@NotNull Permission perm, boolean dirty) { // Folia - synchronize this class
++    private boolean calculatePermissionDefault(@NotNull Permission perm, boolean dirty) { // Folia - synchronize this class
++        boolean dirtied = false; // LightCone - 預設為 true 的權限兩種玩家都要登記
+         if ((perm.getDefault() == PermissionDefault.OP) || (perm.getDefault() == PermissionDefault.TRUE)) {
+             this.defaultPerms().get(true).add(perm);
+             if (dirty) {
+-                return Boolean.TRUE; // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
++                dirtied = true; // LightCone - 不可以提早返回，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
+             }
+         }
+         if ((perm.getDefault() == PermissionDefault.NOT_OP) || (perm.getDefault() == PermissionDefault.TRUE)) {
+             this.defaultPerms().get(false).add(perm);
+             if (dirty) {
+-                return Boolean.FALSE; // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
++                dirtied = true; // LightCone - 不可以提早返回，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
+             }
+         }
+-        return null; // Folia - synchronize this class
++        return dirtied; // Folia - synchronize this class
++    }
++
++    // LightCone start - 預設為 true 的權限兩種玩家都要重新計算
++    private void lightcone$dirty(final Permission perm, final boolean dirtied) {
++        if (!dirtied) {
++            return;
++        }
++        final PermissionDefault value = perm.getDefault();
++        if (value == PermissionDefault.OP || value == PermissionDefault.TRUE) {
++            this.dirtyPermissibles(true);
++        }
++        if (value == PermissionDefault.NOT_OP || value == PermissionDefault.TRUE) {
++            this.dirtyPermissibles(false);
++        }
+     }
++    // LightCone end - 預設為 true 的權限兩種玩家都要重新計算
+ 
+ 
+     @Override

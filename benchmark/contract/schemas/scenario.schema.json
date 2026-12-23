@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/scenario.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/scenario.schema.json",
   "title": "情境參數檔",
   "type": "object",
   "required": [

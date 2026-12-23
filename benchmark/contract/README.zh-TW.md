@@ -1,4 +1,4 @@
-# Endrod benchmark 契約
+# LightCone benchmark 契約
 
 [<kbd>English</kbd>](README.md) <kbd><b>繁體中文</b></kbd>
 
@@ -87,7 +87,7 @@
 runner 在啟動伺服器前檢查下列項目，任何一項不符合就不執行，並印出原因：
 
 - 情境檔符合 schema 與跨欄位規則 `C01`～`C07`。每個 variant 都要套用後再檢查，訊息會寫出是哪一條規則。
-- 每個 arm 的 `server.properties` 符合要求（監聽位址、線上模式、壓縮、世界類型、視距與模擬距離等）。Paper、Folia、Canvas 與 Endrod 都要設定 `sync-chunk-writes=false`，並在 `paper-global.yml` 把 `spark.enabled` 設為 `false`。
+- 每個 arm 的 `server.properties` 符合要求（監聽位址、線上模式、壓縮、世界類型、視距與模擬距離等）。Paper、Folia、Canvas 與 LightCone 都要設定 `sync-chunk-writes=false`，並在 `paper-global.yml` 把 `spark.enabled` 設為 `false`。
 - region tick 執行緒數與 `tickThreads` 相同。
 
 [SCENARIOS.md](SCENARIOS.zh-TW.md) 第 1 節的其他設定（漏斗、activation range、碰撞、延遲卸載）runner 不檢查，要自己確認每個 arm 相同。
@@ -109,7 +109,7 @@ uv pip install --python .venv/Scripts/python.exe jsonschema
 .venv/Scripts/python.exe benchmark/contract/validate.py --comparison <comparison.json>
 ```
 
-通過時結束代碼是 0，有問題是 1。其他語言的元件可以直接用 `examples/` 與 `metrics-cases/` 當測試資料。schema 的 `$id` 使用不存在的網域 `endrod.invalid`，驗證器要從 `schemas/` 載入，不要連網。
+通過時結束代碼是 0，有問題是 1。其他語言的元件可以直接用 `examples/` 與 `metrics-cases/` 當測試資料。schema 的 `$id` 使用不存在的網域 `lightcone.invalid`，驗證器要從 `schemas/` 載入，不要連網。
 
 ## 版本規則
 

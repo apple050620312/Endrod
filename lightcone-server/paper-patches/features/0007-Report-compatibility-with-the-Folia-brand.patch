@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 07:31:33 +0800
+Subject: [PATCH] Report compatibility with the Folia brand
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛用 ServerBuildInfo.isBrandCompatible 判斷要不要使用區域排程器。原本只承認自己的名稱，
+外掛只能靠猜測，有些會改用單執行緒的寫法。現在同時回報和 papermc:folia 相容。
+
+不回報 papermc:paper，避免外掛以為可以在任何執行緒直接操作世界。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+index 10a0be7a4db1a51579d113d279af7a9effe7f438..a4413b2ca8043c621b185dc9be024119b81c785e 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -31,6 +31,7 @@ public record ServerBuildInfoImpl(
+     private static final String ATTRIBUTE_GIT_COMMIT = "Git-Commit";
+ 
+     private static final String BRAND_PAPER_NAME = "Paper";
++    private static final Key BRAND_FOLIA_ID = Key.key("papermc", "folia"); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+ 
+     private static final String BUILD_DEV = "DEV";
+ 
+@@ -61,7 +62,7 @@ public record ServerBuildInfoImpl(
+ 
+     @Override
+     public boolean isBrandCompatible(final @NotNull Key brandId) {
+-        return brandId.equals(this.brandId);
++        return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+     }
+ 
+     @Override

@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/loadgen-command.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/loadgen-command.schema.json",
   "title": "loadgen 的 stdin 指令",
   "type": "object",
   "required": [

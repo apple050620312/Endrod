@@ -1,4 +1,4 @@
-val mainClassName = "io.github.apple050620312.endrod.benchmark.loadgen.Main"
+val mainClassName = "io.github.apple050620312.lightcone.benchmark.loadgen.Main"
 
 dependencies {
     "testImplementation"(platform("org.junit:junit-bom:6.0.1"))

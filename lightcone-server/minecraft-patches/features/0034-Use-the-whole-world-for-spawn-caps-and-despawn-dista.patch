@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:58:08 +0800
+Subject: [PATCH] Use the whole world for spawn caps and despawn distance
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 沒有玩家的區域，怪物原本永遠不會消失。現在和整個世界最近的玩家比較距離。
+- 關閉「每位玩家各自計算上限」時，生怪上限改用整個世界的數量。每個區域發布自己
+  上次的結果，其他區域加總後使用，最多晚一個 tick。
+- 大範圍的生怪磚看得到其他區域的玩家。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index 865b42f71a460ae2dfbcf2776abbbcbe6893edf3..0d1300d91a97e178ca2c253762daf440491edfd7 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -282,6 +282,8 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+             return (T)this.regionizedData.get(regionizedData);
+         }
+ 
++        public volatile lightcone.region.SpawnCounts lightcone$spawnCounts; // LightCone - 生怪上限以整個世界計算
++
+         <T> T getOrCreateRegionizedData(final RegionizedData<T> regionizedData) {
+             T ret = (T)this.regionizedData.get(regionizedData);
+ 
+@@ -308,6 +310,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+             for (final ThreadedRegionizer.ThreadedRegion<TickRegionData, TickRegionSectionData> region : regions) {
+                 final TickRegionData data = region.getData();
+                 data.tickHandle.copyDeadlineAndTickCount(this.tickHandle);
++                data.lightcone$spawnCounts = this.lightcone$spawnCounts; // LightCone - 新區域重新計算之前寧可高估，避免多生
+                 // just be lazy about this one, it's not very important
+                 if (this.hasPackets.getOpaque()) {
+                     data.hasPackets.setOpaque(true);
+@@ -380,6 +383,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+             // there's not really a great solution to the tick problem, no matter what it'll be messed up
+             // we will pick the greatest time delay so that tps will not exceed TICK_RATE
+             data.tickHandle.updateSchedulingToMax(this.tickHandle);
++            data.lightcone$spawnCounts = lightcone.region.SpawnCounts.sum(data.lightcone$spawnCounts, this.lightcone$spawnCounts); // LightCone - 生怪上限以整個世界計算
+             // just be lazy about this one, it's not very important
+             if (this.hasPackets.getOpaque()) {
+                 data.hasPackets.setOpaque(true);
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 866d9c8c1f3d021f582198fedf5d4a582c1206cc..d4b9835b86f15c51dd83b4255117223ceda83a9e 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -593,6 +593,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.MOB_SPAWN_ENTITY_COUNT); } // Folia - profiler
+         // Paper end - Optional per player mob spawns
+         regionizedWorldData.lastSpawnState = spawnCookie; // Folia - region threading
++        if (!this.level.paperConfig().entities.spawning.perPlayerMobSpawns) spawnCookie.lightcone$exchange(this.level); // LightCone - 生怪上限以整個世界計算
+         boolean doMobSpawning = this.level.getGameRules().get(GameRules.SPAWN_MOBS) && !this.level.getLocalPlayers().isEmpty(); // CraftBukkit // Folia - region threading
+         int tickSpeed = this.level.getGameRules().get(GameRules.RANDOM_TICK_SPEED);
+         List<MobCategory> spawningCategories;
+diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
+index 57d133238daddc8b78d62a4491eaf1fd42c87dd3..8cd884968caaa317a391660c8e5a6ca408ada89b 100644
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -815,14 +815,33 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+         } else {
+             boolean isPersistent = this.isPersistenceRequired() || this.requiresCustomPersistence();
+             Entity player = this.level().findNearbyPlayer(this, -1.0, EntitySelector.PLAYER_AFFECTS_SPAWNING); // Paper - Affects Spawning API
+-            if (player != null) {
++            // LightCone start - 其他區域的玩家
++            final double playerX;
++            final double playerY;
++            final double playerZ;
++            // 目前區域有玩家在 128 格內時，其他區域的玩家不會更近
++            final lightcone.region.PlayerView remote = (player == null || player.distanceToSqr(this) > 128.0 * 128.0) && this.level() instanceof ServerLevel serverLevel
++                ? lightcone.region.PlayerView.nearest(serverLevel, this.getX(), this.getY(), this.getZ(), lightcone.region.PlayerView::affectsSpawning) : null;
++            if (remote != null && (player == null || remote.distanceToSqr(this.getX(), this.getY(), this.getZ()) < player.distanceToSqr(this))) {
++                playerX = remote.x();
++                playerY = remote.y();
++                playerZ = remote.z();
++            } else if (player != null) {
++                playerX = player.getX();
++                playerY = player.getY();
++                playerZ = player.getZ();
++            } else {
++                playerX = playerY = playerZ = 0.0;
++            }
++            if (player != null || remote != null) {
++            // LightCone end - 其他區域的玩家
+                 // Paper start - Configurable despawn distances
+                 final io.papermc.paper.configuration.WorldConfiguration.Entities.Spawning.DespawnRangePair despawnRangePair = this.level().paperConfig().entities.spawning.despawnRanges.get(this.getType().getCategory());
+                 final io.papermc.paper.configuration.type.DespawnRange.Shape shape = this.level().paperConfig().entities.spawning.despawnRangeShape;
+-                final double dy = Math.abs(player.getY() - this.getY());
++                final double dy = Math.abs(playerY - this.getY()); // LightCone - 其他區域的玩家
+                 final double dySqr = Mth.square(dy);
+-                final double dxSqr = Mth.square(player.getX() - this.getX());
+-                final double dzSqr = Mth.square(player.getZ() - this.getZ());
++                final double dxSqr = Mth.square(playerX - this.getX()); // LightCone - 其他區域的玩家
++                final double dzSqr = Mth.square(playerZ - this.getZ()); // LightCone - 其他區域的玩家
+                 final double distanceSquared = dxSqr + dzSqr + dySqr;
+                 // Despawn if hard/soft limit is exceeded
+                 if (!isPersistent && despawnRangePair.hard().shouldDespawn(shape, dxSqr, dySqr, dzSqr, dy) && this.removeWhenFarAway(distanceSquared)) {
+diff --git a/net/minecraft/world/level/EntityGetter.java b/net/minecraft/world/level/EntityGetter.java
+index f3f26db1c7fe6879dedeee470f25a226b32299ef..c2c36be5ddc52fbe6fb93a2ba0b9631095e7e3c2 100644
+--- a/net/minecraft/world/level/EntityGetter.java
++++ b/net/minecraft/world/level/EntityGetter.java
+@@ -183,6 +183,12 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+                 }
+             }
+         }
++        // LightCone start - 其他區域的玩家
++        if ((range < 0.0 || range > 32.0) && this instanceof net.minecraft.server.level.ServerLevel level) {
++            final lightcone.region.PlayerView nearest = lightcone.region.PlayerView.nearest(level, x, y, z, lightcone.region.PlayerView::affectsSpawning);
++            return nearest != null && (range < 0.0 || nearest.distanceToSqr(x, y, z) < range * range);
++        }
++        // LightCone end - 其他區域的玩家
+         return false;
+     }
+     // Paper end - Affects Spawning API
+@@ -197,6 +203,12 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+             }
+         }
+ 
++        // LightCone start - 其他區域的玩家
++        if ((range < 0.0 || range > 32.0) && this instanceof net.minecraft.server.level.ServerLevel level) {
++            final lightcone.region.PlayerView nearest = lightcone.region.PlayerView.nearest(level, x, y, z, view -> !view.spectator() && view.alive());
++            return nearest != null && (range < 0.0 || nearest.distanceToSqr(x, y, z) < range * range);
++        }
++        // LightCone end - 其他區域的玩家
+         return false;
+     }
+ 
+diff --git a/net/minecraft/world/level/NaturalSpawner.java b/net/minecraft/world/level/NaturalSpawner.java
+index c9217d494c7cafd455c2bb75de1c31f4067be05b..4d9133600ef73a695e6c9e6460a4d5a3f86a61f2 100644
+--- a/net/minecraft/world/level/NaturalSpawner.java
++++ b/net/minecraft/world/level/NaturalSpawner.java
+@@ -617,6 +617,7 @@ public final class NaturalSpawner {
+         private @Nullable BlockPos lastCheckedPos;
+         private @Nullable EntityType<?> lastCheckedType;
+         private double lastCharge;
++        private lightcone.region.SpawnCounts lightcone$others = lightcone.region.SpawnCounts.EMPTY; // LightCone - 生怪上限以整個世界計算
+ 
+         private SpawnState(
+             final int spawnableChunkCount,
+@@ -669,6 +670,13 @@ public final class NaturalSpawner {
+             if (this.localMobCapCalculator != null) this.localMobCapCalculator.addMob(ChunkPos.containing(pos), category); // Paper - Optional per player mob spawns
+         }
+ 
++        // LightCone start - 生怪上限以整個世界計算
++        /** 沒有玩家的區域也要呼叫，那裡的生物同樣占用上限。 */
++        public void lightcone$exchange(final ServerLevel level) {
++            this.lightcone$others = lightcone.region.SpawnCounts.exchange(level, lightcone.region.SpawnCounts.of(this.spawnableChunkCount, this.mobCategoryCounts));
++        }
++        // LightCone end - 生怪上限以整個世界計算
++
+         public int getSpawnableChunkCount() {
+             return this.spawnableChunkCount;
+         }
+@@ -679,9 +687,11 @@ public final class NaturalSpawner {
+ 
+         // CraftBukkit start
+         private boolean canSpawnForCategoryGlobal(final MobCategory mobCategory, final int limit) {
+-            int maxMobCount = limit * this.spawnableChunkCount / NaturalSpawner.MAGIC_NUMBER;
++            // LightCone start - 生怪上限以整個世界計算
++            int maxMobCount = limit * (this.spawnableChunkCount + this.lightcone$others.chunks()) / NaturalSpawner.MAGIC_NUMBER;
+             // CraftBukkit end
+-            return this.mobCategoryCounts.getInt(mobCategory) < maxMobCount;
++            return this.mobCategoryCounts.getInt(mobCategory) + this.lightcone$others.count(mobCategory) < maxMobCount;
++            // LightCone end - 生怪上限以整個世界計算
+         }
+ 
+         private boolean canSpawnForCategoryLocal(final MobCategory mobCategory, final ChunkPos chunkPos) {

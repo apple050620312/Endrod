@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 04:20:57 +0800
+Subject: [PATCH] Save shared world data on the autosave interval
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+天氣、時鐘、世界邊界、亂數序列、襲擊、龍戰與記分板等整個世界共用的資料，
+原本只在正常關機時寫入。伺服器當掉或被強制結束時，會退回上次關機時的狀態。
+
+現在由全域 tick 依 bukkit.yml 的 ticks-per.autosave 定期儲存，週期和 Paper 相同，
+設為 0 就會關閉。襲擊與龍戰由所在的區域編碼，亂數序列編碼時持有同一個鎖，
+其他區域不必停下來。編碼失敗時保留需要存檔的標記，下一個週期再試。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 0fd1604bd75161ecc4ddf84dffa0d345d4122e39..5c619c102149f1f7c4d63005459f8953409bc5e9 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -38,7 +38,6 @@ public final class RegionizedServer {
+ 
+     public final RegionizedTaskQueue taskQueue = new RegionizedTaskQueue();
+ 
+-    private long lastMapAutoSave = System.nanoTime();
+     private final CopyOnWriteArrayList<ServerLevel> worlds = new CopyOnWriteArrayList<>();
+     private final CopyOnWriteArrayList<Connection> connections = new CopyOnWriteArrayList<>();
+ 
+@@ -260,7 +259,7 @@ public final class RegionizedServer {
+             this.globalTick(world, tickCount);
+         }
+ 
+-        this.autoSaveMaps();
++        lightcone.world.SharedDataSaver.tick(MinecraftServer.getServer(), this.tickCount); // LightCone - 定期儲存共用資料，包含地圖
+ 
+         // tick connections
+         this.tickConnections();
+@@ -421,16 +420,5 @@ public final class RegionizedServer {
+         }
+     }
+ 
+-    private void autoSaveMaps() {
+-        final MinecraftServer server = MinecraftServer.getServer();
+-        final int autoSavePeriod = server.autosavePeriod;
+-        final long currTime = System.nanoTime();
+-        if (autoSavePeriod > 0 && (currTime - this.lastMapAutoSave) > (java.util.concurrent.TimeUnit.SECONDS.toNanos((long)autoSavePeriod) / 20L)) {
+-            this.lastMapAutoSave = currTime;
+-            server.mapDataCache.unloadUnused();
+-            server.getDataStorage().saveMaps();
+-        }
+-    }
+-
+     public static final record WorldLevelData(ServerLevel world, long nonRedstoneGameTime) {}
+ }
+\ No newline at end of file
+diff --git a/net/minecraft/server/ServerScoreboard.java b/net/minecraft/server/ServerScoreboard.java
+index 3c1d3c873e857a16ed33dcd77ab937017256776c..292f18c665f46adc702317705a4ebc2723036429 100644
+--- a/net/minecraft/server/ServerScoreboard.java
++++ b/net/minecraft/server/ServerScoreboard.java
+@@ -217,6 +217,13 @@ public class ServerScoreboard extends Scoreboard {
+         this.dirty = true;
+     }
+ 
++    // LightCone start - 定期儲存共用資料
++    /** 存檔失敗後重新標記，下一個週期再試。 */
++    public void lightcone$retrySave() {
++        this.setDirty();
++    }
++    // LightCone end - 定期儲存共用資料
++
+     public void storeToSaveDataIfDirty(final ScoreboardSaveData saveData) {
+         if (this.dirty) {
+             this.dirty = false;
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 78b21d1fc09fd241e735d05c20a78fa32e4b1098..bb893936c7ebe5d11d494e82845d067161036216 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -1613,6 +1613,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         if (doFull) {
+             org.bukkit.Bukkit.getPluginManager().callEvent(new org.bukkit.event.world.WorldSaveEvent(this.getWorld()));
+             this.saveLevelData(false);
++            lightcone.world.SharedDataSaver.saveRegionOwned(this); // LightCone - 襲擊與龍戰由所在的區域編碼
+         }
+         // chunk autosave is already called by the ChunkSystem during unload processing (ChunkMap#processUnloads)
+     }
+@@ -1632,6 +1633,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             }
+ 
+             this.saveLevelData(flush);
++            if (!close) lightcone.world.SharedDataSaver.saveRegionOwned(this); // LightCone - 襲擊與龍戰由所在的區域編碼
+             if (progressListener != null) {
+                 progressListener.progressStage(Component.translatable("menu.savingChunks"));
+             }
+diff --git a/net/minecraft/world/RandomSequences.java b/net/minecraft/world/RandomSequences.java
+index 1233e44878e878e5b5b8ad3b3b23011c305a895f..2eefa3a9af88085b188300b4292c583ad777cf33 100644
+--- a/net/minecraft/world/RandomSequences.java
++++ b/net/minecraft/world/RandomSequences.java
+@@ -20,7 +20,7 @@ public class RandomSequences extends SavedData {
+                 Codec.INT.fieldOf("salt").forGetter(RandomSequences::salt),
+                 Codec.BOOL.optionalFieldOf("include_world_seed", true).forGetter(RandomSequences::includeWorldSeed),
+                 Codec.BOOL.optionalFieldOf("include_sequence_id", true).forGetter(RandomSequences::includeSequenceId),
+-                Codec.unboundedMap(Identifier.CODEC, RandomSequence.CODEC).fieldOf("sequences").forGetter(rs -> rs.sequences)
++                Codec.unboundedMap(Identifier.CODEC, new lightcone.world.LockedCodec<>(RandomSequence.CODEC, RandomSequence::random)).fieldOf("sequences").forGetter(rs -> rs.sequences) // LightCone - 其他區域可能正在抽亂數，編碼時要用同一個鎖
+             )
+             .apply(i, RandomSequences::new)
+     );
+diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
+index 8adacae6942da486e6858abfb02f933891ab64b4..8df017f7464ea672d6a977c5952d99c4f0cd69b5 100644
+--- a/net/minecraft/world/entity/raid/Raids.java
++++ b/net/minecraft/world/entity/raid/Raids.java
+@@ -178,6 +178,25 @@ public class Raids extends SavedData {
+         return CODEC.parse(NbtOps.INSTANCE, tag).resultOrPartial().orElseGet(Raids::new);
+     }
+ 
++    // LightCone start - 定期儲存共用資料
++    /** 只由襲擊所在的區域呼叫。已經結束的襲擊回傳 null。 */
++    public net.minecraft.nbt.@Nullable Tag lightcone$pack(final Raid raid, final net.minecraft.resources.RegistryOps<net.minecraft.nbt.Tag> ops) {
++        final OptionalInt id = this.getId(raid);
++        return id.isEmpty() ? null : Raids.RaidWithId.CODEC.encodeStart(ops, new Raids.RaidWithId(id.getAsInt(), raid)).getOrThrow();
++    }
++
++    /** 合成和 {@link #CODEC} 相同的格式。 */
++    public CompoundTag lightcone$pack(final net.minecraft.nbt.ListTag raids) {
++        final CompoundTag ret = new CompoundTag();
++        if (!raids.isEmpty()) {
++            ret.put("raids", raids);
++        }
++        ret.putInt("next_id", this.nextAvailableID.get());
++        ret.putInt("tick", this.tick);
++        return ret;
++    }
++    // LightCone end - 定期儲存共用資料
++
+     private int getUniqueId() {
+         return this.nextAvailableID.incrementAndGet(); // Folia - make raids thread-safe
+     }
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index 296627f8256a05858c285f175c4c2847388dfec9..8d37a0fb997318daaae4060e804cd1025e510943 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -44,7 +44,7 @@ public class SavedDataStorage implements AutoCloseable {
+     private final DataFixer fixerUpper;
+     private final HolderLookup.Provider registries;
+     private final Path dataFolder;
+-    private CompletableFuture<?> pendingWriteFuture = CompletableFuture.completedFuture(null);
++    private volatile CompletableFuture<?> pendingWriteFuture = CompletableFuture.completedFuture(null); // LightCone - 各區域都可能排入寫入
+     private boolean closed;
+ 
+     public SavedDataStorage(final Path dataFolder, final DataFixer fixerUpper, final HolderLookup.Provider registries) {
+@@ -188,13 +188,7 @@ public class SavedDataStorage implements AutoCloseable {
+         if (savedData.isEmpty()) {
+             return CompletableFuture.completedFuture(null);
+         } else {
+-            this.pendingWriteFuture = this.pendingWriteFuture
+-                .thenCompose(
+-                    v -> CompletableFuture.allOf(
+-                        savedData.entrySet().stream().map(entry -> CompletableFuture.runAsync(() -> tryWrite(entry.getKey(), entry.getValue()), Util.DIMENSION_DATA_IO_POOL)).toArray(CompletableFuture[]::new)
+-                    )
+-                );
+-            return this.pendingWriteFuture;
++            return this.lightcone$append(savedData); // LightCone - 各區域都可能排入寫入
+         }
+     }
+     // Folia end - region threading
+@@ -227,26 +221,59 @@ public class SavedDataStorage implements AutoCloseable {
+                 return CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new));
+             });
+         } else {
+-            this.pendingWriteFuture = this.pendingWriteFuture
+-                .thenCompose(
+-                    ignored -> CompletableFuture.allOf(
+-                        tagsToSave.entrySet()
+-                            .stream()
+-                            .map(entry -> CompletableFuture.runAsync(() -> this.tryWrite(entry.getKey(), entry.getValue()), Util.DIMENSION_DATA_IO_POOL)) // Paper - Separate dimension data IO pool
+-                            .toArray(CompletableFuture[]::new)
+-                    )
+-                );
++            return this.lightcone$append(tagsToSave); // LightCone - 各區域都可能排入寫入
+         }
+ 
+         return this.pendingWriteFuture;
+     }
+ 
++    // LightCone start - 定期儲存共用資料
++    private boolean lightcone$closing;
++
++    /** 在目前的執行緒編碼並排入背景寫入。呼叫端要擁有這份資料。 */
++    public void lightcone$saveNow(final SavedDataType<?> type, final SavedData data) {
++        data.setDirty(false);
++        try {
++            this.lightcone$append(Map.of(type, this.encodeUnchecked(type, data, this.registries.createSerializationContext(NbtOps.INSTANCE))));
++        } catch (final RuntimeException ex) {
++            data.setDirty();
++            LOGGER.error("Could not encode saved data {}", type.id(), ex);
++        }
++    }
++
++    /** 寫入已經編碼好的內容，任何執行緒都可以呼叫。 */
++    public void lightcone$write(final SavedDataType<?> type, final CompoundTag data) {
++        final CompoundTag tag = new CompoundTag();
++        tag.put("data", data);
++        NbtUtils.addCurrentDataVersion(tag);
++        this.lightcone$append(Map.of(type, tag));
++    }
++
++    // 各區域都可能排入寫入，要一個接一個，同一個檔案才不會被舊內容蓋掉
++    private synchronized CompletableFuture<?> lightcone$append(final Map<SavedDataType<?>, CompoundTag> tags) {
++        this.pendingWriteFuture = this.pendingWriteFuture.thenCompose(ignored -> CompletableFuture.allOf(
++            tags.entrySet().stream()
++                .map(entry -> CompletableFuture.runAsync(() -> this.tryWrite(entry.getKey(), entry.getValue()), Util.DIMENSION_DATA_IO_POOL))
++                .toArray(CompletableFuture[]::new)
++        ));
++        return this.pendingWriteFuture;
++    }
++    // LightCone end - 定期儲存共用資料
++
+     private Map<SavedDataType<?>, CompoundTag> collectDirtyTagsToSave() {
+         Map<SavedDataType<?>, CompoundTag> tagsToSave = new Object2ObjectArrayMap<>();
+         RegistryOps<Tag> ops = this.registries.createSerializationContext(NbtOps.INSTANCE);
+         this.cache.forEach((type, optional) -> optional.filter(SavedData::isDirty).ifPresent(data -> {
++            if (!this.lightcone$closing && lightcone.world.SharedDataSaver.isRegionOwned(data) && !ca.spottedleaf.moonrise.common.util.TickThread.isShutdownThread()) return; // LightCone - 由所在的區域編碼
+             data.setDirty(false); // Folia - region threading - moved up
++            // LightCone start - 編碼失敗時留到下次再存，不可以遺失
++            try {
+             tagsToSave.put(type, this.encodeUnchecked(type, data, ops));
++            } catch (final RuntimeException ex) {
++                data.setDirty();
++                LOGGER.error("Could not encode saved data {}", type.id(), ex);
++            }
++            // LightCone end - 編碼失敗時留到下次再存，不可以遺失
+             //data.setDirty(false); // Folia - region threading - move up
+         }));
+         return tagsToSave;
+@@ -289,6 +316,7 @@ public class SavedDataStorage implements AutoCloseable {
+             throw new IllegalStateException("Trying to close SavedDataStorage when it is already closed");
+         }
+ 
++        this.lightcone$closing = true; // LightCone - 世界已經停止，沒有區域會再修改
+         this.saveAndJoin();
+         this.closed = true;
+     }

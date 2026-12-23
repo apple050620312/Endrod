@@ -1,7 +1,7 @@
 [project]
-name = "endrod-benchmark-runner"
+name = "lightcone-benchmark-runner"
 version = "0.1.0"
-description = "Endrod benchmark 的執行腳本"
+description = "LightCone benchmark 的執行腳本"
 requires-python = ">=3.12"
 # jsonschema：收到的每則事件與寫出的檔案都要照契約的 schema 檢查，
 # 不合格的訊息不能寫進 control.ndjson；契約的驗證工具本來就需要它。

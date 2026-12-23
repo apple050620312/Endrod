@@ -1,6 +1,6 @@
 name: CompatSuite
 version: '1'
-main: endrod.compat.SuitePlugin
+main: lightcone.compat.SuitePlugin
 api-version: '26.3'
 description: 外掛相容性差異測試的情境
 depend: [CompatHelper]

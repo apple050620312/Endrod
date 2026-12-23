@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:31:49 +0800
+Subject: [PATCH] Guard default permissions against concurrent changes
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+有人登入時會讀取預設權限。外掛剛好在這時註冊權限，讀取會丟出例外，伺服器停機。
+讀取與移除時改用和註冊相同的鎖。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
+index 9ff97aa70ae55fd65759a96ee57653c25ad6127b..e8f89c8650239eb96f73b6fd09ffe606aeb9fe8e 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
+@@ -71,7 +71,9 @@ abstract class PaperPermissionManager implements PermissionManager {
+     @Override
+     @NotNull
+     public Set<Permission> getDefaultPermissions(boolean op) {
++        synchronized (this) { // LightCone - 其他區域可能同時加入權限
+         return ImmutableSet.copyOf(this.defaultPerms().get(op));
++        } // LightCone - 其他區域可能同時加入權限
+     }
+ 
+ 
+@@ -83,7 +85,9 @@ abstract class PaperPermissionManager implements PermissionManager {
+ 
+     @Override
+     public void removePermission(@NotNull String name) {
++        synchronized (this) { // LightCone - 其他區域可能同時加入權限
+         this.permissions().remove(name.toLowerCase(java.util.Locale.ENGLISH));
++        } // LightCone - 其他區域可能同時加入權限
+     }
+ 
+     @Override

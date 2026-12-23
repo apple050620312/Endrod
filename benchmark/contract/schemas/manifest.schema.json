@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/manifest.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/manifest.schema.json",
   "title": "manifest.json：S8 開始量測前的守恆清單",
   "type": "object",
   "additionalProperties": false,

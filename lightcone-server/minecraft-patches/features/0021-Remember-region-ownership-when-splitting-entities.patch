@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:25:19 +0800
+Subject: [PATCH] Remember region ownership when splitting entities
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+分割時先記下每個實體分到哪個區域，再依執行順序分配，不必對每個實體逐一詢問所有新區域。一次分成很多區域時成本不會跟著增加。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 211f59e156be8e3f2d9fdee6e878bd5f4550ab91..910fc395f61eb05acaed9424c3250fc81d7ea71e 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -180,6 +180,7 @@ public final class RegionizedWorldData {
+                 }
+                 // LightCone end - 找不到歸屬時不可以拋例外
+             }
++            final it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap<Entity, RegionizedWorldData> lightcone$owners = new it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap<>(from.allEntities.size()); // LightCone - 分割後維持執行順序
+             // entities
+             for (final ServerPlayer player : from.localPlayers) {
+                 final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, player, "玩家"); // LightCone - 找不到歸屬時不可以拋例外
+@@ -197,7 +198,7 @@ public final class RegionizedWorldData {
+                 }
+                 // LightCone end - 座標不屬於所在區域的實體
+                 // Note: entityTickList is a subset of allEntities
+-                // LightCone - 分割後維持執行順序，移到下方。allEntities 移除時會把最後一個搬到空位，順序不可靠
++                lightcone$owners.put(entity, into); // LightCone - 分割後維持執行順序，移到下方。allEntities 移除時會把最後一個搬到空位，順序不可靠
+                 // Note: loadedEntities is a subset of allEntities
+                 if (from.loadedEntities.contains(entity)) {
+                     into.loadedEntities.add(entity);
+@@ -214,11 +215,9 @@ public final class RegionizedWorldData {
+             // LightCone start - 分割後維持執行順序
+             for (final Iterator<Entity> iterator = from.entityTickList.unsafeIterator(); iterator.hasNext();) {
+                 final Entity entity = iterator.next();
+-                for (final RegionizedWorldData into : dataSet) {
+-                    if (into.allEntities.contains(entity)) {
+-                        into.entityTickList.add(entity);
+-                        break;
+-                    }
++                final RegionizedWorldData into = lightcone$owners.get(entity);
++                if (into != null) {
++                    into.entityTickList.add(entity);
+                 }
+             }
+             // LightCone end - 分割後維持執行順序

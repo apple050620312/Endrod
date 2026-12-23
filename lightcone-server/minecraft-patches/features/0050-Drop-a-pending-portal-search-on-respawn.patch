@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:14:39 +0800
+Subject: [PATCH] Drop a pending portal search on respawn
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家在找門期間死亡，重生之後又會被傳到原本的目的地。條件是有外掛監聽傳送事件，
+但沒有外掛監聽重生事件。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 13370a4eebfd75aa4cc8c185b557ad5d804c8f51..440469f4d0b6443736b6f7f3d2b73304d4d041b7 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1761,6 +1761,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             lightcone.event.RespawnEvents.begin(this, reason, respawnComplete);
+             return;
+         }
++        this.lightcone$travel = null; // 死亡之前還在找門的話，重生後不可以再傳過去
+         // LightCone end - 重生事件
+ 
+         if (!this.hasNullCallback()) {

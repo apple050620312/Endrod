@@ -1,0 +1,183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:31:48 +0800
+Subject: [PATCH] Protect the remaining steps when a player leaves
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+離線流程還有幾個步驟沒有保護：清除權限（第三方權限外掛會換掉這個物件）、boss bar、
+移除載具上的其他實體、通知其他玩家、重設記分板。其中一步失敗，後面都不會執行，
+玩家留在名單裡，同一個名稱無法再登入。
+
+現在每一步各自處理例外，並記錄是哪位玩家。堆疊溢位也一樣處理，其他玩家照常存檔。
+
+切換到設定階段時，如果無法把玩家移出世界，連線留在原本的區域，斷線時才有人處理。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
+index c0d37a7b4439219205ded74a0a56b31bce7c9353..3ad0d9d40c9623f91b46b15c932feb5c4c684a6a 100644
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -1024,8 +1024,9 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+                     // LightCone start - 離線處理失敗時伺服器繼續執行，同一個名稱也能重新登入
+                     try {
+                         disconnectListener.onDisconnect(details);
+-                    } catch (final RuntimeException ex) {
+-                        LOGGER.error("Failed to finish the disconnection of {}", this.getLoggableAddress(net.minecraft.server.MinecraftServer.getServer().logIPs()), ex);
++                    } catch (final RuntimeException | StackOverflowError ex) {
++                        LOGGER.error("Failed to finish the disconnection of {}", disconnectListener instanceof net.minecraft.server.network.ServerCommonPacketListenerImpl player
++                            ? player.getOwner().name() : this.getLoggableAddress(net.minecraft.server.MinecraftServer.getServer().logIPs()), ex);
+                     }
+                     // LightCone end - 離線處理失敗時伺服器繼續執行，同一個名稱也能重新登入
+                 }
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 1da559acdd16b8961a5a526c15aa5164cd5d61d5..b1b58d8ade316a423c408f85568a4305afa93358 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2433,7 +2433,14 @@ public class ServerGamePacketListenerImpl
+             .getPlayerList()
+             .broadcastSystemMessage(Component.translatable("multiplayer.player.left", this.player.getDisplayName()).withStyle(ChatFormatting.YELLOW), false);
+          */
+-        this.player.disconnect();
++        // LightCone start - 其中一步失敗，仍要把玩家移出世界
++        try {
++            this.player.disconnect();
++        } catch (final RuntimeException | StackOverflowError ex) {
++            LOGGER.error("Failed to dismount or wake up {}", this.player.getPlainTextName(), ex);
++        }
++        // LightCone end - 其中一步失敗，仍要把玩家移出世界
++        try { // LightCone - 恢復終界片尾
+         // Paper start - Adventure
+         net.kyori.adventure.text.Component quitMessage;
+         if (details == null || details.disconnectionReason().isEmpty()) {
+@@ -2449,11 +2456,11 @@ public class ServerGamePacketListenerImpl
+         quitMessage = this.server.getPlayerList().remove(this.player, quitMessage); // Paper - pass in quitMessage to fix kick message not being used
+         if (!this.hackSwitchingConfig) this.disconnectPos = this.player.chunkPosition(); // Folia - region threading - note: only set after removing, since it can tick the player
+         if (!this.hackSwitchingConfig) this.player.level().moonrise$getChunkTaskScheduler().chunkHolderManager.addTicketAtLevel(DISCONNECT_TICKET, this.disconnectPos, ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.MAX_TICKET_LEVEL, this.disconnectTicketId); // Folia - region threading - force chunk to be loaded so that the region is not lost
+-        lightcone.world.EndCredits.end(this.player); // LightCone - 恢復終界片尾
+         if ((quitMessage != null) && !quitMessage.equals(net.kyori.adventure.text.Component.empty())) {
+             this.server.getPlayerList().broadcastSystemMessage(PaperAdventure.asVanilla(quitMessage), false);
+             // Paper end - Adventure
+         }
++        } finally { lightcone.world.EndCredits.end(this.player); } // LightCone - 恢復終界片尾
+         // CraftBukkit end
+         this.player.getTextFilter().leave();
+     }
+@@ -2989,11 +2996,17 @@ public class ServerGamePacketListenerImpl
+         try { // Folia - rewrite login process - move connection ownership to global region
+             this.hackSwitchingConfig = true; // Folia - rewrite login process - avoid adding logout ticket here
+         this.removePlayerFromWorld();
+-        } finally { // Folia start - rewrite login process - move connection ownership to global region
++        // LightCone start - 移出世界失敗時連線留在原本的區域，否則沒有人會處理它
++        } catch (final Throwable ex) {
++            this.hackSwitchingConfig = false;
++            throw ex;
++        }
++        // LightCone end - 移出世界失敗時連線留在原本的區域，否則沒有人會處理它
++        // Folia start - rewrite login process - move connection ownership to global region
+             io.papermc.paper.threadedregions.RegionizedWorldData worldData = this.player.level().getCurrentWorldData();
+             worldData.removeConnection(this.player);
+             // once waitingForSwitchToConfig is set, the global tick thread will own the connection
+-        } // Folia end - rewrite login process - move connection ownership to global region
++        // Folia end - rewrite login process - move connection ownership to global region
+         this.waitingForSwitchToConfig = true; // Folia - rewrite login process - fix bad ordering of this field write - moved down
+         this.send(ClientboundStartConfigurationPacket.INSTANCE);
+         this.connection.setupOutboundProtocol(ConfigurationProtocols.CLIENTBOUND);
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 6f997c80d1174d4f44a025972f59ced36b091caf..a6c2af1374d3072907b5ffb11d31ff27838f72d0 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -506,7 +506,7 @@ public abstract class PlayerList {
+     private static void lightcone$attempt(final ServerPlayer player, final String description, final Runnable step) {
+         try {
+             step.run();
+-        } catch (final RuntimeException ex) {
++        } catch (final RuntimeException | StackOverflowError ex) {
+             LOGGER.error("Failed to {} of {}", description, player.getPlainTextName(), ex);
+         }
+     }
+@@ -533,7 +533,7 @@ public abstract class PlayerList {
+ 
+         org.bukkit.event.player.PlayerQuitEvent playerQuitEvent = new org.bukkit.event.player.PlayerQuitEvent(player.getBukkitEntity(), leaveMessage, player.quitReason); // Paper - Adventure & Add API for quit reason
+         this.cserver.getPluginManager().callEvent(playerQuitEvent);
+-        player.getBukkitEntity().disconnect();
++        lightcone$attempt(player, "clear the permissions", () -> player.getBukkitEntity().disconnect()); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+ 
+         // CraftBukkit end
+ 
+@@ -551,7 +551,7 @@ public abstract class PlayerList {
+         if (!player.containerMenu.getCarried().isEmpty()) {
+             net.minecraft.world.item.ItemStack carried = player.containerMenu.getCarried();
+             player.containerMenu.setCarried(net.minecraft.world.item.ItemStack.EMPTY);
+-            lightcone$attempt(player, "drop the carried item", () -> player.drop(carried, false, net.minecraft.util.Prediction.PREDICTED)); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
++            lightcone$attempt(player, "drop the carried item (" + carried + ")", () -> player.drop(carried, false, net.minecraft.util.Prediction.PREDICTED)); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         }
+         // Paper end - Drop carried item when player has disconnected
+         lightcone$attempt(player, "finish the results from other regions", () -> player.lightcone$inbox.close(player)); // LightCone - 存檔前處理完其他區域交來的結果
+@@ -562,7 +562,7 @@ public abstract class PlayerList {
+             if (vehicle.hasExactlyOnePlayerPassenger()) {
+                 LOGGER.debug("Removing player mount");
+                 player.stopRiding();
+-                vehicle.getPassengersAndSelf().forEach(e -> {
++                vehicle.getPassengersAndSelf().forEach(e -> lightcone$attempt(player, "remove " + e + " together with the vehicle", () -> { // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+                     // Paper start - Fix villager boat exploit
+                     if (e instanceof net.minecraft.world.entity.npc.villager.AbstractVillager villager) {
+                         final net.minecraft.world.entity.player.Player human = villager.getTradingPlayer();
+@@ -572,7 +572,7 @@ public abstract class PlayerList {
+                     }
+                     // Paper end - Fix villager boat exploit
+                     e.setRemoved(Entity.RemovalReason.UNLOADED_WITH_PLAYER, org.bukkit.event.entity.EntityRemoveEvent.Cause.PLAYER_QUIT); // CraftBukkit - add Bukkit remove cause
+-                });
++                })); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+             }
+         }); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+ 
+@@ -584,7 +584,7 @@ public abstract class PlayerList {
+         lightcone$attempt(player, "clear the advancement triggers", () -> player.getAdvancements().clearTriggers()); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         this.players.remove(player);
+         this.playersByName.remove(player.getScoreboardName().toLowerCase(java.util.Locale.ROOT)); // Spigot
+-        this.server.getCustomBossEvents().onPlayerDisconnect(player);
++        lightcone$attempt(player, "remove the boss bars", () -> this.server.getCustomBossEvents().onPlayerDisconnect(player)); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         UUID uuid = player.getUUID();
+         ServerPlayer serverPlayer = this.playersByUUID.get(uuid);
+         if (serverPlayer == player) {
+@@ -593,22 +593,22 @@ public abstract class PlayerList {
+             // this.stats.remove(uuid);
+             // this.advancements.remove(uuid);
+             // CraftBukkit end
+-            this.server.notificationManager().playerLeft(player);
++            lightcone$attempt(player, "announce the departure", () -> this.server.notificationManager().playerLeft(player)); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         }
+ 
+         // CraftBukkit start
+         // this.broadcastAll(new ClientboundPlayerInfoRemovePacket(List.of(player.getUUID())));
+         ClientboundPlayerInfoRemovePacket packet = new ClientboundPlayerInfoRemovePacket(List.of(player.getUUID()));
+-        for (ServerPlayer otherPlayer : this.players) { // Folia - region threading
++        for (ServerPlayer otherPlayer : this.players) lightcone$attempt(player, "update the player list of another player", () -> { // Folia - region threading // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+ 
+             if (otherPlayer.getBukkitEntity().canSee(player.getBukkitEntity())) {
+                 otherPlayer.connection.send(packet);
+             } else {
+                 otherPlayer.getBukkitEntity().onEntityRemove(player);
+             }
+-        }
++        }); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         // This removes the scoreboard (and player reference) for the specific player in the manager
+-        this.cserver.getScoreboardManager().removePlayer(player.getBukkitEntity());
++        lightcone$attempt(player, "reset the scoreboard", () -> this.cserver.getScoreboardManager().removePlayer(player.getBukkitEntity())); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         // CraftBukkit end
+         return playerQuitEvent.quitMessage(); // Paper - Adventure
+     }
+@@ -1064,7 +1064,7 @@ public abstract class PlayerList {
+             // Folia end - region threading
+             if (interval == -1 || now - player.lastSave >= timeInterval) { // Folia - region threading
+                 profiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.PLAYER_SAVE); try { // Folia - profiler
+-                this.save(player);
++                lightcone$attempt(player, "save the data", () -> this.save(player)); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+                 } finally { profiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.PLAYER_SAVE); } // Folia - profiler
+                 if (interval != -1 && ++numSaved >= io.papermc.paper.configuration.GlobalConfiguration.get().playerAutoSave.maxPerTick()) {
+                     break;

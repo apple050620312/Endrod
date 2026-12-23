@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/comparison.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/comparison.schema.json",
   "title": "comparison.json：比較設定與執行順序",
   "type": "object",
   "additionalProperties": false,

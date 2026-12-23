@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/scenario-S1b.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/scenario-S1b.schema.json",
   "title": "情境 S1b：最短分離距離",
   "type": "object",
   "additionalProperties": false,

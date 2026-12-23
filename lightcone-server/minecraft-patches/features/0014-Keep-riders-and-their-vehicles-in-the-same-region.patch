@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 03:32:19 +0800
+Subject: [PATCH] Keep riders and their vehicles in the same region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+互相乘坐的實體如果分到不同區域，任何一邊讀寫對方都會出錯：載具被刪除、玩家斷線，玩家離線時整台伺服器停止。
+逐處加上檢查一定會有遺漏，所以改成保證兩者一定在同一個區域。會讓兩者分開的只有三個時機：
+
+- 開始乘坐：兩者不在同一個區域時拒絕。
+- 乘坐後才加入世界：載具或乘客已經在別的區域時，不可以加入，並由對方所在的區域解除乘坐。
+- 區域分割：分配實體之前，先解除會落在不同區域的乘坐關係，乘客留在原地。
+
+同步乘客座標時忽略還沒加入世界的乘客，避免為了接上它們而載入沿途的區塊。
+
+取代先前「等待合併再修正」的做法。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+index ff6d0b83db376e7cfe0d2a5e61270b76a4c73c49..0430c7b54a5c6819d88c078725c458bc491cf8e5 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+@@ -422,6 +422,14 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+             return false;
+         }
+ 
++        // LightCone start - 互相乘坐的實體一定在同一個區域
++        if (!lightcone.region.RiderRegions.canJoin(entity, this.world, sectionX, sectionZ)) {
++            LOGGER.warn("Refusing to add entity because its vehicle or passenger is in another region: " + entity);
++            lightcone.region.RiderRegions.release(entity);
++            return false;
++        }
++        // LightCone end - 互相乘坐的實體一定在同一個區域
++
+         if (!this.screenEntity(entity, fromDisk, event)) {
+             return false;
+         }
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 3ba6562de2c668c6b62cd01477c99c9fe4bf01c2..d476079ae1438d91443c5cd100ee6b28b79424a6 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -180,6 +180,7 @@ public final class RegionizedWorldData {
+                 player.getBukkitEntity().updateRegion(into);
+                 into.nearbyPlayers.addPlayer(player);
+             }
++            lightcone.region.RiderRegions.separate(regionToData, chunkToRegionShift, from.allEntities); // LightCone - 互相乘坐的實體一定在同一個區域
+             for (final Entity entity : from.allEntities) {
+                 final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, entity, "實體"); // LightCone - 找不到歸屬時不可以拋例外
+                 into.allEntities.add(entity);
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 0331a045c2e9760d04042d70c687a160f1f7d9e2..3fdba1790ae89a7644c42608c17bfb0117535a6d 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -3428,6 +3428,8 @@ public abstract class Entity
+             return false;
+         }
+ 
++        if (!lightcone.region.RiderRegions.canRide(this, entityToRide)) return false; // LightCone - 互相乘坐的實體一定在同一個區域
++
+         if (!entityToRide.couldAcceptPassenger()) {
+             return false;
+         }
+@@ -3520,6 +3522,18 @@ public abstract class Entity
+         }
+     }
+ 
++    // LightCone start - 互相乘坐的實體一定在同一個區域
++    /** 只解除乘坐關係，不觸發事件，也不移動。兩個實體都必須由目前的執行緒獨占。 */
++    public final void unlinkVehicle() {
++        final Entity oldVehicle = this.vehicle;
++        if (oldVehicle == null) {
++            return;
++        }
++        this.vehicle = null;
++        oldVehicle.passengers = oldVehicle.passengers.stream().filter(passenger -> passenger != this).collect(ImmutableList.toImmutableList());
++    }
++    // LightCone end - 互相乘坐的實體一定在同一個區域
++
+     public void stopRiding() {
+         // Paper start - Force entity dismount during teleportation
+         this.stopRiding(false);
+@@ -5027,9 +5041,10 @@ public abstract class Entity
+         }
+ 
+         List<Entity> indirectPassengers = (List<Entity>)this.getIndirectPassengers();
++        indirectPassengers.removeIf(Entity::hasNullCallback); // LightCone - 還沒加入世界的乘客不需要同步，也不可以為了它載入沿途的區塊
+         List<ChunkPos> positions = new java.util.ArrayList<>(indirectPassengers.size() + 1);
+         positions.add(this.chunkPosition);
+-        for (Entity passenger : this.getIndirectPassengers()) {
++        for (Entity passenger : indirectPassengers) { // LightCone - 還沒加入世界的乘客不需要同步，也不可以為了它載入沿途的區塊
+             positions.add(passenger.chunkPosition);
+         }
+         int maxDistance = Integer.MIN_VALUE;

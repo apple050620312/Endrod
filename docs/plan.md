@@ -18,11 +18,11 @@ The design is in [design.md](design.md). This document describes the phases, whe
 
 | Code | Work | Main scope | Done when |
 | --- | --- | --- | --- |
-| 1A | Monitoring | `endrod.metrics` | Player TPS matches the value measured independently by the benchmark plugin; the memory used by each region's records is fixed and does not grow with run time |
-| 1B | Region splitting | `endrod.region`, the regionizer, the life cycle of holders | At view distance 7, the separation distance matches the design; random tests never break R1–R5; the number of items and entities does not change |
-| 1C | Plugin token and exclusive access | `endrod.plugin`, event and scheduler entry points | The total of all money transfers and the total number of items in remote trades do not change; random cross-region tests have no deadlock; EssentialsX and Vault can be loaded and complete basic operations |
-| 1D | Parallel work inside a region: entity tracking | `endrod.parallel`, `endrod.tracker` | 1 thread and several threads produce the same tracking relations and packet contents; a single region can carry more entities |
-| 1E | Memory | `endrod.memory` | Heap dumps before and after show a clear difference, and behaviour does not change |
+| 1A | Monitoring | `lightcone.metrics` | Player TPS matches the value measured independently by the benchmark plugin; the memory used by each region's records is fixed and does not grow with run time |
+| 1B | Region splitting | `lightcone.region`, the regionizer, the life cycle of holders | At view distance 7, the separation distance matches the design; random tests never break R1–R5; the number of items and entities does not change |
+| 1C | Plugin token and exclusive access | `lightcone.plugin`, event and scheduler entry points | The total of all money transfers and the total number of items in remote trades do not change; random cross-region tests have no deadlock; EssentialsX and Vault can be loaded and complete basic operations |
+| 1D | Parallel work inside a region: entity tracking | `lightcone.parallel`, `lightcone.tracker` | 1 thread and several threads produce the same tracking relations and packet contents; a single region can carry more entities |
+| 1E | Memory | `lightcone.memory` | Heap dumps before and after show a clear difference, and behaviour does not change |
 
 ### Phase 2: built on phase 1
 
@@ -78,7 +78,7 @@ Core pinning is only considered as a default if it beats "no pinning, with the s
 
 ### File scope
 
-- Our own code goes into `endrod-server/src/main/java/endrod/<module>/`. Each piece of work only changes its own module.
+- Our own code goes into `lightcone-server/src/main/java/lightcone/<module>/`. Each piece of work only changes its own module.
 - When changing files from Minecraft, Paper or Folia, add only a single line that calls our code where possible, and keep the logic in our own modules.
 - When two pieces of work need to change the same file, each change must be able to apply on its own. If they cannot be separated, merge one of them first.
 - The person in charge of integration decides the names of configuration keys, commands and permission nodes.

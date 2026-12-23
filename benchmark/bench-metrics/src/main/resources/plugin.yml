@@ -1,6 +1,6 @@
 name: bench-metrics
 version: '${version}'
-main: io.github.apple050620312.endrod.benchmark.metrics.server.BenchMetricsPlugin
+main: io.github.apple050620312.lightcone.benchmark.metrics.server.BenchMetricsPlugin
 api-version: '26.3'
 folia-supported: true
 description: 記錄玩家 tick 數、region 的 tick 耗時與狀態

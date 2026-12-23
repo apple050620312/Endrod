@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/os-line.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/os-line.schema.json",
   "title": "os.ndjson 的一行",
   "type": "object",
   "additionalProperties": false,

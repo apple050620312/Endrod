@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/run.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/run.schema.json",
   "title": "run.json：單次測試的環境、參數與有效性",
   "type": "object",
   "additionalProperties": false,

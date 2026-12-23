@@ -18,7 +18,7 @@ import contract_checks as checks  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Endrod benchmark 契約驗證")
+    parser = argparse.ArgumentParser(description="LightCone benchmark 契約驗證")
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--run-dir", type=Path)
     target.add_argument("--scenario", type=Path)

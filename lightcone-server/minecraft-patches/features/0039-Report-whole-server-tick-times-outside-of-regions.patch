@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:50:14 +0800
+Subject: [PATCH] Report whole-server tick times outside of regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+getAverageTickTime()、getTickTimes() 與 getTPS() 在區域之外會丟出例外、回傳 0 或空的資料。
+改成任何執行緒都能查詢：在區域執行緒上是自己的區域，其他情況是全伺服器的數值。
+
+全伺服器的 tick 耗時是所有玩家所在區域上一個 tick 耗時的平均，沒有玩家時是全域區域的耗時，
+和全伺服器 TPS 一樣以玩家感受到的為準，不會被大量沒有玩家的區域稀釋。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index c9a1d18de1244d1c5b8b6384637fc6fee43169e3..5d8b9d8c600c4ad51b3bf3a92d6c10210c93cb62 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -220,6 +220,13 @@ public final class TickRegionScheduler {
+      * Returns the current ticking task, or {@code null} if there is no ticking region.
+      * If this thread is not a TickThread, then returns {@code null}.
+      */
++    // LightCone start - 全伺服器 tick 耗時
++    /** 目前區域上一個 tick 的耗時；不在區域內或區域剛建立時是 0。 */
++    public static long lightcone$currentLastTickNanos() {
++        return getCurrentTickingTask() instanceof RegionScheduleHandle handle ? handle.lightcone$lastTickNanos : 0L;
++    }
++    // LightCone end - 全伺服器 tick 耗時
++
+     public static SchedulableTick getCurrentTickingTask() {
+         final Thread currThread = Thread.currentThread();
+         if (!(currThread instanceof TickThreadRunner tickThreadRunner)) {
+@@ -333,6 +340,7 @@ public final class TickRegionScheduler {
+         protected final lightcone.metrics.TickRateWindow tickRate5m;
+         protected final lightcone.metrics.TickRateWindow tickRate15m;
+         // LightCone end - 固定記憶體的長時間 TPS
++        private volatile long lightcone$lastTickNanos; // LightCone - 全伺服器 tick 耗時
+         protected TickTime currentTickData;
+         protected long intermediateTaskTime = 0L;
+         protected long intermediateTaskTimeCPU = 0L;
+@@ -552,6 +560,7 @@ public final class TickRegionScheduler {
+             synchronized (this) {
+                 this.currentTickData = null;
+                 this.currentTickingThread = null;
++                this.lightcone$lastTickNanos = time.tickLength() + time.intermediateTaskExecutionTime(); // LightCone - 全伺服器 tick 耗時
+                 this.tickTimes5s.addDataFrom(time);
+                 this.tickTimes15s.addDataFrom(time);
+                 this.tickTimes1m.addDataFrom(time);
+@@ -596,6 +605,12 @@ public final class TickRegionScheduler {
+             }
+         }
+ 
++        // LightCone start - 全伺服器 tick 耗時
++        public final long lightcone$lastTickNanos() {
++            return this.lightcone$lastTickNanos;
++        }
++        // LightCone end - 全伺服器 tick 耗時
++
+         // LightCone start - 固定記憶體的長時間 TPS
+         public final double getAverageTPS5m(final long currTime) {
+             synchronized (this) {
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index d182b32a8abcf17c091345620f6a8d60157b1ff3..5b357f3d415ae42ef14d48c21dd6f91dbb27d126 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -378,6 +378,24 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         }
+     }
+ 
++    // LightCone start - 全伺服器 tick 耗時
++    private long lightcone$lastSample;
++
++    /** 全域 tick 結尾呼叫；{@code busyNanos} 的定義見 {@link lightcone.metrics.ServerTps}。 */
++    public void lightcone$addTickTime(final long now, final long busyNanos) {
++        final long start = now - busyNanos;
++        final long previous = this.lightcone$lastSample == 0L ? ca.spottedleaf.common.util.TimeUtil.DEADLINE_NOT_SET : this.lightcone$lastSample;
++        this.lightcone$lastSample = start;
++        this.addTickTime(new ca.spottedleaf.common.time.TickTime(previous, start, start, 0L, now, 0L, 0L, 0L, false));
++    }
++
++    public ca.spottedleaf.common.time.TickData.TickReportData lightcone$tickReport(final ca.spottedleaf.common.time.TickData data) {
++        synchronized (this.statsLock) {
++            return data.generateTickReport(null, System.nanoTime(), io.papermc.paper.threadedregions.TickRegionScheduler.TIME_BETWEEN_TICKS);
++        }
++    }
++    // LightCone end - 全伺服器 tick 耗時
++
+     private void clearTickTimeStatistics() {
+         this.msptData5s = null;
+         this.tps = null;
+@@ -393,6 +411,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     }
+ 
+     public double[] getTPS() {
++        if (true) return lightcone.metrics.Metrics.serverTps(); // LightCone - 全伺服器 TPS 以玩家得到的 tick 數計算
+         synchronized (this.statsLock) {
+             double @Nullable [] tps = this.tps;
+             if (tps == null) {
+@@ -2743,16 +2762,11 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     }
+ 
+     public long getAverageTickTimeNanos() {
+-        // Folia start - region threading
+-        if (io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentTickingTask() instanceof io.papermc.paper.threadedregions.TickRegionScheduler.RegionScheduleHandle handle) {
+-            return (long)Math.ceil(handle.getTickReport5s(System.nanoTime()).timePerTickData().segmentAll().average());
+-        }
+-        return 0L;
+-        // Folia end - region threading
++        return this.server == null ? 0L : (long)Math.ceil(this.server.getAverageTickTime() * 1.0E6); // Folia - region threading // LightCone - 不在區域內時是全伺服器的數值
+     }
+ 
+     public long[] getTickTimesNanos() {
+-        return this.tickTimesNanos;
++        return this.server == null ? this.tickTimesNanos : this.server.getTickTimes(); // LightCone - 不在區域內時是全伺服器的數值
+     }
+ 
+     public LevelBasedPermissionSet getProfilePermissions(final NameAndId nameAndId) {
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index a1d77c1c7fe8a6c823f2db32f84bb927bbad69f3..c7c37f2d3948ec67698d7d584dbc431779da245f 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -376,7 +376,7 @@ public class ServerGamePacketListenerImpl
+ 
+     @Override
+     public void tick() {
+-        this.lightcone$tickMeter.tick(System.nanoTime()); // LightCone - 玩家 TPS
++        this.lightcone$tickMeter.tick(System.nanoTime(), io.papermc.paper.threadedregions.TickRegionScheduler.lightcone$currentLastTickNanos()); // LightCone - 玩家 TPS 與所在區域的耗時
+         // Folia start - region threading
+         this.keepConnectionAlive();
+         if (this.player.wonGame) {

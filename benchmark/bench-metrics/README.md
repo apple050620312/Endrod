@@ -2,7 +2,7 @@
 
 <kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
-A server plugin that does the measuring: it records the number of ticks each player actually gets, and the duration of every tick of every region. The same jar can be installed on Paper, Folia, Canvas and Endrod 26.3.
+A server plugin that does the measuring: it records the number of ticks each player actually gets, and the duration of every tick of every region. The same jar can be installed on Paper, Folia, Canvas and LightCone 26.3.
 
 The output format and control protocol are defined by [`contract/`](../contract/); this document only explains how this plugin does it.
 
@@ -61,13 +61,13 @@ The cost includes only the plugin's own code, not the time the server spends cal
 
 Unit tests cannot confirm the following:
 
-1. The same jar loads on Paper, Folia, Canvas and Endrod, and the `regionSource` in `ready` is `paper`, `folia`, `canvas` and `endrod` respectively.
+1. The same jar loads on Paper, Folia, Canvas and LightCone, and the `regionSource` in `ready` is `paper`, `folia`, `canvas` and `lightcone` respectively.
 2. The JSON received by the console has not had its quotes or whitespace rewritten, and `BENCH` lines match the contract's format.
 3. When a regionized server has several regions, every region has samples, and no `region_source_failed` appears.
 4. At 20 TPS each player gets about 100 ticks per bucket. The total stays continuous when crossing a region boundary, and `regionChanges` increases.
 5. When two players come close and then move apart, `isNew` and `isGone` match the actual merges and splits, and the uncounted ticks in the log are only a tiny fraction.
 6. Stall one region for 10 seconds: the other regions keep producing output, and the stalled players have 0 `ticks` and about 5 `seconds`.
 7. Counting continues after a player dies and respawns or changes worlds, and the player no longer appears after leaving.
-8. On Endrod, this plugin runs natively, without being queued and without requiring exclusive access.
+8. On LightCone, this plugin runs natively, without being queued and without requiring exclusive access.
 9. The whole run directory passes `contract/validate.py --run-dir`.
 10. For the same scenario with and without the plugin, the median MSPT differs by less than 1%.

@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:51:13 +0800
+Subject: [PATCH] Notify the entity tracker before plugin code runs
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+事件與外掛的地圖繪製器都可能在實體追蹤途中執行，並改變可見性或傳送玩家。
+執行之前先讓追蹤停止收集封包、放掉所有玩家，剩下的實體改用原本的方式。
+目前執行緒不在追蹤途中時只多一次欄位檢查。
+
+關閉方式：config/lightcone.yml 的 parallel.entity-tracker 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+index 8b7a15af1eb2cc0318e26d7199c8e684de63cd72..af324e3d402d6fe70b422cd3ad18ac99c69f0c96 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+@@ -42,6 +42,7 @@ class PaperEventManager {
+ 
+         HandlerList handlers = event.getHandlers();
+         RegisteredListener[] listeners = handlers.getRegisteredListeners();
++        if (listeners.length != 0) lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 平行計算實體追蹤
+ 
+         for (RegisteredListener registration : listeners) {
+             if (!registration.getPlugin().isEnabled()) {
+diff --git a/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java b/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
+index 95ad79aadf965320d9d99b25f7baf4b52627ad1e..5b6c3739e93a7939d5794e2cb30de5096e84fa7b 100644
+--- a/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
++++ b/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
+@@ -176,6 +176,7 @@ public final class CraftMapView implements MapView {
+     }
+ 
+     public RenderData render(CraftPlayer player) {
++        lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 平行計算實體追蹤；只有外掛改過繪製器時才會走到這裡
+         synchronized (this.worldMap) { // Folia - region threading
+         boolean context = this.isContextual();
+         RenderData render = this.renderCache.get(context ? player : null);

@@ -18,11 +18,11 @@
 
 | 代號 | 工作 | 主要範圍 | 完成條件 |
 | --- | --- | --- | --- |
-| 1A | 觀測 | `endrod.metrics` | 玩家 TPS 與 benchmark 外掛獨立量到的值一致；每區域紀錄的記憶體固定，不隨執行時間增加 |
-| 1B | 區域切分 | `endrod.region`、分組器、持有者生命週期 | 視距 7 時的分離距離符合設計推算；隨機測試沒有違反 R1～R5；物品與實體數量不變 |
-| 1C | 外掛權杖與獨占 | `endrod.plugin`、事件與排程入口 | 匯款總額與遠端交易的物品總數不變；隨機跨區測試沒有死鎖；EssentialsX 與 Vault 能載入並完成基本操作 |
-| 1D | 區域內平行：實體追蹤 | `endrod.parallel`、`endrod.tracker` | 1 條與多條執行緒產生相同的追蹤關係與封包內容；單一區域的可承載實體數提高 |
-| 1E | 記憶體 | `endrod.memory` | heap dump 前後對照有明顯差異，行為不變 |
+| 1A | 觀測 | `lightcone.metrics` | 玩家 TPS 與 benchmark 外掛獨立量到的值一致；每區域紀錄的記憶體固定，不隨執行時間增加 |
+| 1B | 區域切分 | `lightcone.region`、分組器、持有者生命週期 | 視距 7 時的分離距離符合設計推算；隨機測試沒有違反 R1～R5；物品與實體數量不變 |
+| 1C | 外掛權杖與獨占 | `lightcone.plugin`、事件與排程入口 | 匯款總額與遠端交易的物品總數不變；隨機跨區測試沒有死鎖；EssentialsX 與 Vault 能載入並完成基本操作 |
+| 1D | 區域內平行：實體追蹤 | `lightcone.parallel`、`lightcone.tracker` | 1 條與多條執行緒產生相同的追蹤關係與封包內容；單一區域的可承載實體數提高 |
+| 1E | 記憶體 | `lightcone.memory` | heap dump 前後對照有明顯差異，行為不變 |
 
 ### 階段 2：建立在階段 1 之上
 
@@ -78,7 +78,7 @@
 
 ### 檔案範圍
 
-- 自有程式碼放在 `endrod-server/src/main/java/endrod/<模組>/`，每項工作只改自己的模組。
+- 自有程式碼放在 `lightcone-server/src/main/java/lightcone/<模組>/`，每項工作只改自己的模組。
 - 改動 Minecraft、Paper 或 Folia 的檔案時，盡量只加一行呼叫，邏輯留在自有模組。
 - 兩項工作要改同一個檔案時，改動要能各自套用；無法分開就先合併其中一項。
 - 設定鍵、指令與權限節點的名稱由負責整合的人統一決定。

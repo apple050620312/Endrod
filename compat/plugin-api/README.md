@@ -2,9 +2,9 @@
 
 <kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](README.zh-TW.md)
 
-The same set of plugin jars runs once each on Paper and Endrod, and the results are compared item by item. The plugins are written like ordinary Paper plugins: they do not declare Folia support and do not use the region scheduler.
+The same set of plugin jars runs once each on Paper and LightCone, and the results are compared item by item. The plugins are written like ordinary Paper plugins: they do not declare Folia support and do not use the region scheduler.
 
-The expected results are what Paper 26.3 actually does, not what Endrod can currently manage. Items that Endrod cannot do are supposed to fail.
+The expected results are what Paper 26.3 actually does, not what LightCone can currently manage. Items that LightCone cannot do are supposed to fail.
 
 ## Contents
 
@@ -24,8 +24,8 @@ You need Python 3.10 or newer, JDK 25, the `paper-api` 26.3 jar, and the librari
 
 ```text
 python run.py build --api <paper-api.jar> --libs <folder containing the libraries> --javac <javac>
-python run.py run --server <server folder> --label endrod --seconds 420 -- <launch command>
-python run.py compare build/results/endrod-1.jsonl
+python run.py run --server <server folder> --label lightcone --seconds 420 -- <launch command>
+python run.py compare build/results/lightcone-1.jsonl
 ```
 
 The launch command after `--` is responsible for starting the server, having the bots join, and shutting the server down cleanly at the end. `run.py` replaces these placeholders:
@@ -51,7 +51,7 @@ All scenarios take about four minutes on Paper. To shorten a single run, use `--
 python run.py run --label a --only "^(sched|event|life)" ...
 python run.py run --label b --only "^(shared|lock|cmd)" ...
 python run.py run --label c --only "^(cross|tp|api)" ...
-python run.py merge build/results/a-1.jsonl build/results/b-1.jsonl build/results/c-1.jsonl --out build/results/endrod-1.jsonl
+python run.py merge build/results/a-1.jsonl build/results/b-1.jsonl build/results/c-1.jsonl --out build/results/lightcone-1.jsonl
 ```
 
 If a batch is left out, or any batch did not run to the end, the merged result will not pass. When the computer is busy, scenarios such as creating worlds can be several times slower; if `沒跑到` appears and the server shows nothing abnormal, first increase `--seconds` and run again.

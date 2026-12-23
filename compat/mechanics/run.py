@@ -6,7 +6,7 @@ import argparse, json, math, pathlib, re, shlex, shutil, subprocess, sys, tempfi
 
 HERE = pathlib.Path(__file__).resolve().parent
 EXPECTED = HERE / "expected"
-PLUGIN = "EndrodMechanics"
+PLUGIN = "LightConeMechanics"
 REGION_SITE = re.compile(r"^region\.(\w+)\.\d[ab]$")
 # 統計類的界線：四個半標準差。全部數值都正常時，誤判機率約十萬分之一
 Z = 4.5

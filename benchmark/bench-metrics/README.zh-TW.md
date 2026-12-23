@@ -2,7 +2,7 @@
 
 [<kbd>English</kbd>](README.md) <kbd><b>繁體中文</b></kbd>
 
-量測用的伺服器外掛：記錄每位玩家實際得到的 tick 數，以及每個 region 每個 tick 的耗時。同一個 jar 可以裝在 Paper、Folia、Canvas 與 Endrod 26.3 上。
+量測用的伺服器外掛：記錄每位玩家實際得到的 tick 數，以及每個 region 每個 tick 的耗時。同一個 jar 可以裝在 Paper、Folia、Canvas 與 LightCone 26.3 上。
 
 輸出格式與控制協定以 [`contract/`](../contract/README.zh-TW.md) 為準，本文只說明這個外掛怎麼做到。
 
@@ -61,13 +61,13 @@ python bench-metrics/tools/check_contract.py   # 用契約的程式檢查重播�
 
 以下項目無法用單元測試確認：
 
-1. 同一個 jar 在 Paper、Folia、Canvas、Endrod 上都能載入，`ready` 的 `regionSource` 分別是 `paper`、`folia`、`canvas`、`endrod`。
+1. 同一個 jar 在 Paper、Folia、Canvas、LightCone 上都能載入，`ready` 的 `regionSource` 分別是 `paper`、`folia`、`canvas`、`lightcone`。
 2. console 收到的 JSON 沒有被改寫引號或空白，`BENCH` 行符合契約的格式。
 3. 分區伺服器有多個 region 時，每個 region 都有樣本，而且沒有出現 `region_source_failed`。
 4. 20 TPS 時每位玩家每格約 100 個 tick。跨越 region 邊界時總數連續，`regionChanges` 有增加。
 5. 兩名玩家靠近再分開時，`isNew`、`isGone` 與實際的合併、分割相符，log 裡沒計入的 tick 只占極少數。
 6. 讓一個 region 停住 10 秒：其他 region 照常輸出，停住的玩家 `ticks` 為 0、`seconds` 約 5。
 7. 玩家死亡重生、換世界後繼續計數，離線後不再出現。
-8. 在 Endrod 上，這個外掛以原生方式執行，沒有排隊，也沒有要求獨占。
+8. 在 LightCone 上，這個外掛以原生方式執行，沒有排隊，也沒有要求獨占。
 9. 整個 run 目錄通過 `contract/validate.py --run-dir`。
 10. 同一情境裝與不裝外掛，MSPT 中位數相差不到 1%。

@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:05:23 +0800
+Subject: [PATCH] Expose inverted visibility to the entity tracker
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+平行計算實體追蹤時不能使用會檢查執行緒的 canSee，因此提供唯讀的反轉可見性清單。
+只有開啟 parallel.entity-tracker 時會用到。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+index 8852a7116c6d1978ebe7c2ad333dbf871ad281ae..b58b59596d6dc07586edbd17681f85ec6479e817 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+@@ -2104,6 +2104,13 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+         return this.equals(entity) || entity.isVisibleByDefault() ^ this.invertedVisibilityEntities.containsKey(entity.getUniqueId()); // SPIGOT-7312: Can always see self
+     }
+ 
++    // LightCone start - 平行計算實體追蹤
++    /** 唯讀，內容和 {@link #canSee(org.bukkit.entity.Entity)} 使用的相同。 */
++    public Map<UUID, ?> lightcone$invertedVisibility() {
++        return this.invertedVisibilityEntities;
++    }
++    // LightCone end - 平行計算實體追蹤
++
+     public boolean canSeePlayer(UUID uuid) {
+         org.bukkit.entity.Entity entity = this.getServer().getPlayer(uuid);
+ 

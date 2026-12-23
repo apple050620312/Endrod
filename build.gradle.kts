@@ -13,23 +13,23 @@ paperweight {
 
         patchFile {
             path = "folia-server/build.gradle.kts"
-            outputFile = file("endrod-server/build.gradle.kts")
-            patchFile = file("endrod-server/build.gradle.kts.patch")
+            outputFile = file("lightcone-server/build.gradle.kts")
+            patchFile = file("lightcone-server/build.gradle.kts.patch")
         }
         patchFile {
             path = "folia-api/build.gradle.kts"
-            outputFile = file("endrod-api/build.gradle.kts")
-            patchFile = file("endrod-api/build.gradle.kts.patch")
+            outputFile = file("lightcone-api/build.gradle.kts")
+            patchFile = file("lightcone-api/build.gradle.kts.patch")
         }
         patchRepo("paperApi") {
             upstreamPath = "paper-api"
-            patchesDir = file("endrod-api/paper-patches")
+            patchesDir = file("lightcone-api/paper-patches")
             outputDir = file("paper-api")
         }
         patchDir("foliaApi") {
             upstreamPath = "folia-api"
             excludes = listOf("build.gradle.kts", "build.gradle.kts.patch", "paper-patches")
-            patchesDir = file("endrod-api/folia-patches")
+            patchesDir = file("lightcone-api/folia-patches")
             outputDir = file("folia-api")
         }
     }

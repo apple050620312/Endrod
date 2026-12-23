@@ -38,7 +38,7 @@ def build(directory: Path, aa: Path | None = None, s8: Path | None = None, out: 
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Endrod benchmark 報表工具")
+    parser = argparse.ArgumentParser(description="LightCone benchmark 報表工具")
     parser.add_argument("comparison_dir", type=Path)
     parser.add_argument("--aa", type=Path, help="同一情境的 A/A 比較目錄，用來估計雜訊")
     parser.add_argument("--s8", type=Path, help="S8 比較目錄，用來確認受測 jar 的正確性")

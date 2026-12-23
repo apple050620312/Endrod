@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 08:02:39 +0800
+Subject: [PATCH] Answer the number of ticking block entities
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+上游對 `World#getTickableTileEntityCount` 丟出 UnsupportedOperationException，
+在區域裡查詢伺服器狀態的外掛會壞掉。改成加總各區域的數量；其他區域可能正在
+增減，結果是接近的數字。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 177b1a93bb0812076b9fea57078daa63f75e746b..e617fb59b6c675ef9e76b007c4330c02dd2df2f7 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -241,7 +241,17 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+ 
+     @Override
+     public int getTickableTileEntityCount() {
+-        throw new UnsupportedOperationException(); // Folia - region threading - TODO fix this?
++        // LightCone start - 回答會執行的方塊實體數量
++        // 各區域分開記錄，加總時其他區域可能正在增減，結果是接近的數字
++        final int[] count = {0};
++        this.world.regioniser.computeForAllRegionsUnsynchronised(region -> {
++            final io.papermc.paper.threadedregions.RegionizedWorldData data = region.getData().getRegionizedData(this.world.worldRegionData);
++            if (data != null) {
++                count[0] += data.getBlockEntityTickers().size();
++            }
++        });
++        return count[0];
++        // LightCone end - 回答會執行的方塊實體數量
+     }
+ 
+     @Override

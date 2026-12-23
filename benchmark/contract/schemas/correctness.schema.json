@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://endrod.invalid/benchmark/contract/v1/correctness.schema.json",
+  "$id": "https://lightcone.invalid/benchmark/contract/v1/correctness.schema.json",
   "title": "correctness.json：正確性檢查結果",
   "type": "object",
   "additionalProperties": false,

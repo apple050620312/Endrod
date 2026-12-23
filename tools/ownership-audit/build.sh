@@ -23,18 +23,18 @@ mkdir -p "$OUT"
 cd "$HERE"
 compile "$OUT/classes" "$CP" $(find src/main/java -name '*.java')
 cp src/main/resources/* "$OUT/classes/"
-printf 'Premain-Class: endrod.audit.AuditAgent\n' > "$OUT/manifest.txt"
+printf 'Premain-Class: lightcone.audit.AuditAgent\n' > "$OUT/manifest.txt"
 # 先寫到新檔再換名稱：執行中的伺服器可能正在使用舊的 jar
 "$JDK/bin/jar" --create --file "$OUT/ownership-audit.new.jar" --manifest "$OUT/manifest.txt" -C "$OUT/classes" .
 
 compile "$OUT/test-classes" "$OUT/classes;$JUNIT;$CP" $(find src/test/java -name '*.java')
 printf '"%s"\n' "-cp" "${OUT//\\//}/classes;$OUT/test-classes;$JUNIT;${CP//\\//}" > "$OUT/test.args"
-"$JDK/bin/java" -Xmx256m -Dstdout.encoding=UTF-8 "@$OUT/test.args" org.junit.platform.console.ConsoleLauncher execute --select-package endrod.audit --details=summary --disable-banner
-"$JDK/bin/java" -Xmx512m -Dstdout.encoding=UTF-8 "@$OUT/test.args" endrod.audit.VerifyServer "$SERVER"
+"$JDK/bin/java" -Xmx256m -Dstdout.encoding=UTF-8 "@$OUT/test.args" org.junit.platform.console.ConsoleLauncher execute --select-package lightcone.audit --details=summary --disable-banner
+"$JDK/bin/java" -Xmx512m -Dstdout.encoding=UTF-8 "@$OUT/test.args" lightcone.audit.VerifyServer "$SERVER"
 
 # agent 由系統類別載入器載入，不可以同時放在 classpath 上
 printf '"%s"\n' "-javaagent:${OUT//\\//}/ownership-audit.new.jar" "-cp" "${OUT//\\//}/test-classes;${CP//\\//}" > "$OUT/agent.args"
-(cd "$OUT" && "$JDK/bin/java" -Xmx512m -Dstdout.encoding=UTF-8 "@$OUT/agent.args" endrod.audit.AgentCheck)
+(cd "$OUT" && "$JDK/bin/java" -Xmx512m -Dstdout.encoding=UTF-8 "@$OUT/agent.args" lightcone.audit.AgentCheck)
 
 if [ "$1" = "--plugins" ]; then
   for name in faults play; do

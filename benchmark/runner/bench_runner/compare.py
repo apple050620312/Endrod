@@ -55,7 +55,7 @@ def build_context(config: Config, options: Options) -> Context:
 @contextlib.contextmanager
 def single_server_lock(path: Path | None = None):
     """同時最多一個測試伺服器。程序結束時作業系統會放開鎖。"""
-    path = path or Path(tempfile.gettempdir()) / "endrod-bench-server.lock"
+    path = path or Path(tempfile.gettempdir()) / "lightcone-bench-server.lock"
     handle = open(path, "a+b")
     try:
         try:

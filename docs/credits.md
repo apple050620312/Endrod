@@ -6,10 +6,10 @@ This page lists where the ideas, the code and the reference material behind this
 
 ## 1. Ideas: 廢土貓大 (LogoCat)
 
-廢土貓大 (LogoCat) is the author of the original Endrod, a multi-core platform built for 廢土, a Minecraft server in Taiwan. This project takes its name, its goal and most of its core ideas from the material they published.
+廢土貓大 (LogoCat) is the author of Endrod, a multi-core platform built for 廢土, a Minecraft server in Taiwan. This project takes its goal and most of its core ideas from the material they published. Its name comes from one of those ideas, the spacetime light cone (時空光錐).
 
 - This is an independent reimplementation based only on public material.
-- It contains no code from the original Endrod. As far as we know, that code has not been published.
+- It contains no code from Endrod. As far as we know, that code has not been published.
 - It is not affiliated with or endorsed by 廢土貓大 or the 廢土 server. Any mistakes here are ours.
 
 The term "light cone" is borrowed from physics. Nothing travels faster than light, so an event can only affect what lies inside its light cone. Wikipedia explains it under [Light cone](https://en.wikipedia.org/wiki/Light_cone).
@@ -39,11 +39,11 @@ The numbers in the second column refer to the list of material below.
 | 4 | Video [賣3億份 ... 卻用古典物理框架 ... 那可不行](https://www.youtube.com/watch?v=cxt_CNjBGo4), about converting plugins and the spacetime light cone | 2026-11-17 |
 | 5 | [Community post introducing EndRod](https://www.youtube.com/post/Ugkx5_-AS-NKZ1NXV27XquhRrVip4P7PAtr-) | About July 2026 |
 | 6 | Announcement to the 廢土 community about Endrod, with charts of server metrics | About November 2026 |
-| 7 | Repositories [LazyContainerAgent](https://github.com/kuohsuanlo/LazyContainerAgent) and [BetterRecipeMemory-Datapack](https://github.com/kuohsuanlo/BetterRecipeMemory-Datapack), linked from videos 1 and 3 | 2026 |
+| 7 | [GitHub account kuohsuanlo](https://github.com/kuohsuanlo): [LazyContainerAgent](https://github.com/kuohsuanlo/LazyContainerAgent), [BetterRecipeMemory-Datapack](https://github.com/kuohsuanlo/BetterRecipeMemory-Datapack), [ChunkGuardAgent](https://github.com/kuohsuanlo/ChunkGuardAgent) and [PlaceRevertDropFix](https://github.com/kuohsuanlo/PlaceRevertDropFix) | 2026 |
 
 The videos and posts are on the [廢土貓大 LogoCat](https://www.youtube.com/@LogoCat) channel. The website of the server is [mcfallout.net](https://www.mcfallout.net/).
 
-Neither repository had a license when we read it, so we only read them to understand the ideas and copied no code. This repository does not include any of the videos, posts, charts or transcripts.
+When we read these repositories, only PlaceRevertDropFix had a license (MIT). We read all of them to understand the ideas and copied no code. This repository does not include any of the videos, posts, charts or transcripts.
 
 ## 2. Code this project is built on
 

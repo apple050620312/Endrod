@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 13:50:00 +0800
+Subject: [PATCH] Let fast entities pass chunks that were loaded in the same
+ tick
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域邊緣的區塊剛載入時，外側的緩衝要等這個 tick 結束才會併進目前的區域。碰撞檢查會把
+附近不完全屬於自己的區塊當成一整塊牆，所以同一個 tick 內飛過去的實體會停在那裡，速度
+歸零。連續往同一個方向發射時，前一發載入的區塊就會擋住下一發。
+
+跨區移動本來就會逐段確認擁有權，這時略過不屬於自己的區塊，不當成牆。其他碰撞檢查不變。
+
+這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
+index ca5065d057d039aaaa2334534edae351749cc7a0..a8b8de8e957b1d77fc393a71432195883c90e301 100644
+--- a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
++++ b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
+@@ -1885,6 +1885,7 @@ public final class CollisionUtil {
+     public static final int COLLISION_FLAG_COLLIDE_WITH_UNLOADED_CHUNKS = 1 << 1;
+     public static final int COLLISION_FLAG_CHECK_BORDER = 1 << 2;
+     public static final int COLLISION_FLAG_CHECK_ONLY = 1 << 3;
++    public static final int COLLISION_FLAG_OWNED_CHUNKS = 1 << 4; // LightCone - 移動中的實體跨過區域邊界；略過不屬於目前區域的區塊，不當成牆
+ 
+     public static boolean getCollisionsForBlocksOrWorldBorder(final Level world, final Entity entity, final AABB aabb,
+                                                               final List<VoxelShape> intoVoxel, final List<AABB> intoAABB,
+@@ -1942,6 +1943,13 @@ public final class CollisionUtil {
+             for (int currChunkX = minChunkX; currChunkX <= maxChunkX; ++currChunkX) {
+                 // Folia start - region threading
+                 if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, currChunkX, currChunkZ, 4)) {
++                    // LightCone start - 移動中的實體跨過區域邊界
++                    if ((collisionFlags & COLLISION_FLAG_OWNED_CHUNKS) != 0) {
++                        if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, currChunkX, currChunkZ)) {
++                            continue;
++                        }
++                    } else
++                    // LightCone end - 移動中的實體跨過區域邊界
+                     if (checkOnly) {
+                         return true;
+                     } else {
