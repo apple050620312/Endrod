@@ -131,7 +131,7 @@ class AuditTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ownWrites", "foreignListOnlyRead", "notInWorld", "sequential", "handedOver", "mergeUnderLock", "looseHandedOver", "exclusiveClean"})
+    @ValueSource(strings = {"ownWrites", "foreignListOnlyRead", "notInWorld", "sequential", "handedOver", "mergeUnderLock", "looseHandedOver", "exclusiveClean", "exclusiveBeforeUnit"})
     void acceptsLegalWrites(final String name) {
         final String text = run(name);
         assertTrue(text.startsWith("AUDIT 違規 0 種 0 次"), text);

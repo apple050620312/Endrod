@@ -195,6 +195,10 @@ public final class Cases {
         exclusive("CLEAN");
     }
 
+    public static void exclusiveBeforeUnit() {
+        exclusive("CLAIMING");
+    }
+
     public static void exclusiveHalfway() {
         exclusive("QUEUED");
     }

@@ -79,9 +79,9 @@ final class ThreadState {
         }
     }
 
-    /** 停在工作單位之間，沒有做到一半的操作。 */
+    /** 停在工作單位之間，沒有做到一半的操作。CLAIMING 是工作單位開始之前先等權杖。 */
     boolean isParkedClean() {
         final String parked = this.parked;
-        return parked != null && (parked.equals("CLEAN") || parked.equals("RESERVING"));
+        return parked != null && (parked.equals("CLEAN") || parked.equals("RESERVING") || parked.equals("CLAIMING"));
     }
 }

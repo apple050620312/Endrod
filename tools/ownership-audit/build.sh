@@ -4,7 +4,7 @@
 set -eo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -W 2>/dev/null || pwd)
 ROOT=${HERE%/tools/ownership-audit}
-OUT=$ROOT/.cache/ownership-audit
+OUT=${AUDIT_OUT:-$ROOT/.cache/ownership-audit}
 BASE=${AUDIT_BASE:-$ROOT/.cache/devbase-next}
 JDK=${AUDIT_JDK:-$ROOT/.cache/gradle/jdks/eclipse_adoptium-25-amd64-windows.2}
 JUNIT=$ROOT/.cache/parallel-lab/lib/junit.jar
