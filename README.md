@@ -33,7 +33,7 @@ The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.e
 
 ## Current limits
 
-- We compared 502 public plugins with Paper 26.3 line by line, using basic actions such as logging in, running commands, placing and breaking blocks, moving items and fighting. Paper could enable 458 of them in our test environment: 402 gave the same results as Paper, 49 differed and 7 could not be enabled. We are still checking the differences, and some are only a matter of timing. Most features of these plugins have not been tested.
+- We compared 502 public plugins with Paper 26.3 line by line, using basic actions such as logging in, running commands, placing blocks, moving items and fighting. This round did not cover breaking blocks. Paper could enable 458 of them in our test environment: 402 gave the same results as Paper, 49 differed and 7 could not be enabled. We are still checking the differences, and some are only a matter of timing. Most features of these plugins have not been tested.
 - The busier the queued plugins are, the longer the other regions wait and the less several cores help. See [design, section 8.6](docs/design.md#86-cost).
 - Plugins cannot create or unload worlds while the server is running.
 - Functional tests run on Linux, but there have been no runs lasting several days, and there are no official performance numbers yet.
