@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 沒有公開的版本來源，查詢只會把伺服器名稱與 commit 送到外部服務，得到的結果也沒有意義。
 
 diff --git a/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java b/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java
-index 30815c8970b1f1c88a3c7bb5fd36efd915f1687d..0f0eb0b9387f23df10d6c1d1a790c0d3024b0b28 100644
+index 30815c8970b1f1c88a3c7bb5fd36efd915f1687d..02c690a2cadc8488ffcdd7fb81916aa9ddb68928 100644
 --- a/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java
 +++ b/src/main/java/com/destroystokyo/paper/PaperVersionFetcher.java
 @@ -45,6 +45,7 @@ public class PaperVersionFetcher implements VersionFetcher {

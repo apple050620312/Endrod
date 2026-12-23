@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index d476079ae1438d91443c5cd100ee6b28b79424a6..a33e9dcbcbb8b5c7d680f4ba113cab400fa300e3 100644
+index bd07b3f102bbacc14e7e13d5ec4bc6e6d4b96c43..a3f43348fe7ba5ecdb50c90397e25c6c852e953a 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -97,9 +97,7 @@ public final class RegionizedWorldData {
@@ -128,7 +128,7 @@ index d476079ae1438d91443c5cd100ee6b28b79424a6..a33e9dcbcbb8b5c7d680f4ba113cab40
              this.pendingBlockEntityTickers.clear();
          }
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 5930137785b88dcfca20a728ff45cc4959d98697..939fc189c041881f30e6271d3d2578010fd2cf57 100644
+index 20159209b7ea1d4c2e241cb04484ca7b61fafd05..66d9a671af1a4d90b84f0a5dafe08121ca0bd2c4 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -613,6 +613,8 @@ public abstract class Entity
@@ -141,7 +141,7 @@ index 5930137785b88dcfca20a728ff45cc4959d98697..939fc189c041881f30e6271d3d257801
          if (this.activatedTick != Integer.MIN_VALUE) {
              this.activatedTick += fromTickOffset;
 diff --git a/net/minecraft/world/level/block/RedstoneTorchBlock.java b/net/minecraft/world/level/block/RedstoneTorchBlock.java
-index 51c652b14148ae77957a479e563d8f4f67cddbf3..2922de46116ec6011a2013966a3f49a7a658f82a 100644
+index 51c652b14148ae77957a479e563d8f4f67cddbf3..d472280aaf9ca18e3247415fa6c3f65a63d14a44 100644
 --- a/net/minecraft/world/level/block/RedstoneTorchBlock.java
 +++ b/net/minecraft/world/level/block/RedstoneTorchBlock.java
 @@ -180,5 +180,11 @@ public class RedstoneTorchBlock extends BaseTorchBlock {
@@ -157,7 +157,7 @@ index 51c652b14148ae77957a479e563d8f4f67cddbf3..2922de46116ec6011a2013966a3f49a7
      }
  }
 diff --git a/net/minecraft/world/level/block/entity/TickingBlockEntity.java b/net/minecraft/world/level/block/entity/TickingBlockEntity.java
-index c8facee29ee08e0975528083f89b64f0b593957f..60bae27fcc635f99ffef93d258aeb6c5ab833311 100644
+index c8facee29ee08e0975528083f89b64f0b593957f..d9a86edeaa7fa20e8a6064d73fa93be58ea8de87 100644
 --- a/net/minecraft/world/level/block/entity/TickingBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/TickingBlockEntity.java
 @@ -12,4 +12,12 @@ public interface TickingBlockEntity {
@@ -174,7 +174,7 @@ index c8facee29ee08e0975528083f89b64f0b593957f..60bae27fcc635f99ffef93d258aeb6c5
 +    // LightCone end - 合併後維持執行順序
  }
 diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
-index b5508c0488ba395ad9eb03baeee01922e2ec3364..45ace76c284332cb6bc1d2a582a4ae26f9238828 100644
+index b5508c0488ba395ad9eb03baeee01922e2ec3364..bfac2c2e85451ca754324ca5ab6f0c66fe534d9e 100644
 --- a/net/minecraft/world/level/chunk/LevelChunk.java
 +++ b/net/minecraft/world/level/chunk/LevelChunk.java
 @@ -1039,6 +1039,20 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot

@@ -13,7 +13,7 @@ API 的規則不變。
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java b/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
-index 53afb4bcb25c3723ce214650f2d621ba52e4c5d4..c963abf4f88913e2ea2d8d65e9283578c82e3a00 100644
+index 1772314886f8dc406fc62aa2cf60d56a626a1c14..7ef63a5e84f0ca9df7b80c68918e6043915c9d0d 100644
 --- a/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
 +++ b/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
 @@ -58,8 +58,7 @@ public class TickThread extends Thread {
@@ -87,7 +87,7 @@ index 53afb4bcb25c3723ce214650f2d621ba52e4c5d4..c963abf4f88913e2ea2d8d65e9283578
      }
  
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
-index 174b438c835042904444c65b557c570427f3b008..2c884b44dcbe7945c3ca6afe6b3baee0747746e0 100644
+index 174b438c835042904444c65b557c570427f3b008..521c35907609371e84c23b3ca4f4298c5cc044f2 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 @@ -1044,6 +1044,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
@@ -99,7 +99,7 @@ index 174b438c835042904444c65b557c570427f3b008..2c884b44dcbe7945c3ca6afe6b3baee0
          List<Entity> bukkitEntityList = new ArrayList<org.bukkit.entity.Entity>(entityList.size());
  
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
-index 359b4f32cff7566dbdfeaddf003779abab74b8c5..2a75ba1df18dd1cd68b569ec538a91a3e6fc0784 100644
+index 359b4f32cff7566dbdfeaddf003779abab74b8c5..b6a47595726670c7440fa1a9bf21376b64ebcbc3 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 @@ -411,6 +411,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {

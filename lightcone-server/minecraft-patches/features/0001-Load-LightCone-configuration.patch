@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 外掛載入時就會用到設定，所以在載入外掛之前讀取 config/lightcone.yml。
 
 diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
-index a6d9b95c42926754acd2e54e7af7ade3f7d2c322..433eaaccb90f2f76e3d26fd0ea3246dfefb6ea71 100644
+index a6d9b95c42926754acd2e54e7af7ade3f7d2c322..973f6a7528afacc7bda83d7f1bcf9ead0a819941 100644
 --- a/net/minecraft/server/Main.java
 +++ b/net/minecraft/server/Main.java
 @@ -110,6 +110,7 @@ public class Main {

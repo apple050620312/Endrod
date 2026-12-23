@@ -14,7 +14,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 4402089298c1ecf8ca897df719e398f4950b84ff..87aa5b7fef838fb8ed45af1a561c329c8415601d 100644
+index 8881a162c1075cf2349c1db42534632b97672439..12a8840857cec67dc44c7fcbd43a8434183128aa 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1906,7 +1906,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -69,7 +69,7 @@ index 4402089298c1ecf8ca897df719e398f4950b84ff..87aa5b7fef838fb8ed45af1a561c329c
              this.stopUsingItem();
  
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index b49bbfabd2628037cd57e3bf56cf97fbb9ecd40e..d570a5b8e1d83128ce5acf65fe3b2d4909de8ad5 100644
+index ce3b15af0ddaf2a390ec8ccb4de0b00735fbd80c..16095c861b2cefe25e701a75d304c045a2937f21 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4627,7 +4627,7 @@ public abstract class Entity

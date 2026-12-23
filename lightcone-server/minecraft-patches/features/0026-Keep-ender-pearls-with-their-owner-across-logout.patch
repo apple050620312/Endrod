@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
-index 0c208347ce17427dacd70e1d8707edb28a6f2419..5da1195cff177c71e1da12037d869edd4541511c 100644
+index 63fc36ce8f9e7cb466b5fb3838acee049d0801f7..8a859d415a5832fb37c760574147ed7deb07d721 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
 @@ -115,6 +115,13 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
@@ -33,7 +33,7 @@ index 0c208347ce17427dacd70e1d8707edb28a6f2419..5da1195cff177c71e1da12037d869edd
          return "count_id:" + this.entityById.size() + ",count_uuid:" + this.entityByUUID.size() + ",count_accessible:" + this.getEntityCount() + ",region_count:" + this.regions.size();
      }
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 3fd7e54fb415187e542bcc919aedaf263e102010..6b4111d646ceef591320da2446f8cff73b39f009 100644
+index 7aa41c1eb381d9bfcb6f92cd0bbe41c50c8f534e..35263f5019985d6c6c6e4a36ebea12aef134ef38 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -188,6 +188,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -45,7 +45,7 @@ index 3fd7e54fb415187e542bcc919aedaf263e102010..6b4111d646ceef591320da2446f8cff7
          LOGGER.info("Saving all worlds");
          for (final ServerLevel world : MinecraftServer.getServer().getAllLevels()) {
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index b282b0c9b42c682ca5138872db0a6b7637b5f644..dca54ff040a575c22cc11226ef82b0712c9dba2e 100644
+index 047ded86ae6615bdab2e93a2250c867087c13a84..087c09b5d3443451909f40f80b85e487fd5e44fa 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -280,7 +280,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -117,7 +117,7 @@ index b282b0c9b42c682ca5138872db0a6b7637b5f644..dca54ff040a575c22cc11226ef82b071
  
      public CompoundTag getShoulderEntityLeft() {
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
-index 538040567152809f1e614969b858fa6cf42fe358..45541be3fb087101eb7e99cf3924b70f6c25a8f3 100644
+index 538040567152809f1e614969b858fa6cf42fe358..2fb0c9e0f5b8516f69ef9fd5bc8255dd0993574b 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -84,7 +84,6 @@ import net.minecraft.world.entity.Entity;
@@ -152,7 +152,7 @@ index 538040567152809f1e614969b858fa6cf42fe358..45541be3fb087101eb7e99cf3924b70f
          player.retireScheduler(); // Paper - Folia schedulers
          player.getBukkitEntity().packetProcessor.close(); // Folia - region threading
 diff --git a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
-index 0d6739bfc20a93367944eeca3a23b381da27aebe..3c7e003f56d31e1f502258029aa4dd31a41125d9 100644
+index 0d6739bfc20a93367944eeca3a23b381da27aebe..3b3c0fa40693370d8391642acd96fea72900a962 100644
 --- a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
 +++ b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
 @@ -32,6 +32,31 @@ import org.jspecify.annotations.Nullable;

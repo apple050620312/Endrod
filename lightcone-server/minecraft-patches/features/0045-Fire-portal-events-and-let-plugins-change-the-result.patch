@@ -19,7 +19,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index d86a2e9b8d0bea2bbc1af38993b087b531092e91..4402089298c1ecf8ca897df719e398f4950b84ff 100644
+index fcd0baa9901c333095a763f915830d9e63c83774..8881a162c1075cf2349c1db42534632b97672439 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -2055,6 +2055,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -31,7 +31,7 @@ index d86a2e9b8d0bea2bbc1af38993b087b531092e91..4402089298c1ecf8ca897df719e398f4
              // LightCone - 還沒看過片尾的玩家在 EndPortalBlock 就已經處理，到這裡的都看過了
              this.exitEndCredits();
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index b79edd990b970ec6fc0a6824fb00eb993063bbe5..b49bbfabd2628037cd57e3bf56cf97fbb9ecd40e 100644
+index 446676b784a8cc1d0628ec025826128bc3976a38..ce3b15af0ddaf2a390ec8ccb4de0b00735fbd80c 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4836,6 +4836,12 @@ public abstract class Entity
@@ -61,7 +61,7 @@ index b79edd990b970ec6fc0a6824fb00eb993063bbe5..b49bbfabd2628037cd57e3bf56cf97fb
          if (destination == null) {
              // wat
 diff --git a/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java b/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
-index 011f34c2ac4e88534e04cb9fa927b2a65d927458..17878db30818a864687e295d0e66d12019ba03eb 100644
+index 011f34c2ac4e88534e04cb9fa927b2a65d927458..da36af4b54ff97b6ef038e39a33100cfc28f3b1a 100644
 --- a/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
 @@ -191,6 +191,7 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
@@ -73,7 +73,7 @@ index 011f34c2ac4e88534e04cb9fa927b2a65d927458..17878db30818a864687e295d0e66d120
          // note: we handle the position from the TeleportTransition
          net.minecraft.world.level.portal.TeleportTransition teleport = net.minecraft.world.level.block.EndGatewayBlock.getTeleportTransition(
 diff --git a/net/minecraft/world/level/levelgen/feature/EndPlatformFeature.java b/net/minecraft/world/level/levelgen/feature/EndPlatformFeature.java
-index 7b1fb75a3a8e038fcc005f7c72b3e7af0c99cda1..d0c8ceba3107b7f689a10e27605be12f2edc6d4c 100644
+index 7b1fb75a3a8e038fcc005f7c72b3e7af0c99cda1..cb11bcf2d08a39347f5d46b6bde719a9052a8c37 100644
 --- a/net/minecraft/world/level/levelgen/feature/EndPlatformFeature.java
 +++ b/net/minecraft/world/level/levelgen/feature/EndPlatformFeature.java
 @@ -51,7 +51,7 @@ public record EndPlatformFeature() implements Feature {

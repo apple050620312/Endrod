@@ -18,7 +18,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
-index ca5065d057d039aaaa2334534edae351749cc7a0..a8b8de8e957b1d77fc393a71432195883c90e301 100644
+index ca5065d057d039aaaa2334534edae351749cc7a0..981ae774e4dec8080148d7a7f6c11d56e0c287eb 100644
 --- a/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
 +++ b/ca/spottedleaf/moonrise/patches/collisions/CollisionUtil.java
 @@ -1885,6 +1885,7 @@ public final class CollisionUtil {

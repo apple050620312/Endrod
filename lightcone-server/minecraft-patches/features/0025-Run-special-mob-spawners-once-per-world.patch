@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
-index 4574ae031d4d1f61a7afe358d39809438179cdf2..13c87d1caf209f5f0d455ecd2be00cc38d060097 100644
+index 7e686a16858c3fae46d5d5534083bc34b667b5e2..dc9de5d8bd260b76afc26e95ce050c019e2f670e 100644
 --- a/io/papermc/paper/threadedregions/RegionizedServer.java
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -241,11 +241,14 @@ public final class RegionizedServer {
@@ -37,7 +37,7 @@ index 4574ae031d4d1f61a7afe358d39809438179cdf2..13c87d1caf209f5f0d455ecd2be00cc3
          // commands
          ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index 54bf44ca7f8ca0b53381b8a6eb0ed2d6b1efcb7d..e072be97909fdf4590cfd99f9a8804dc7273907f 100644
+index 764687a82356e72a1296d1deec040cb639b1e3c4..ea29a9c5e4ece3f919c3052e87cc5a30e96ddfd2 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -31,7 +31,6 @@ import net.minecraft.world.attribute.EnvironmentAttribute;
@@ -104,7 +104,7 @@ index 54bf44ca7f8ca0b53381b8a6eb0ed2d6b1efcb7d..e072be97909fdf4590cfd99f9a8804dc
      public final alternate.current.wire.WireHandler wireHandler;
      public final io.papermc.paper.redstone.RedstoneWireTurbo turbo;
 diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
-index 3452d42f8bebbc9c6113f27eddbab1a860577f9c..866d9c8c1f3d021f582198fedf5d4a582c1206cc 100644
+index 830b78fbd4929586c5b445c347bb6d20e0e29988..44d2c7c2904ab45f3f672aa1ef5b4d659610519d 100644
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
 @@ -637,7 +637,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
@@ -117,7 +117,7 @@ index 3452d42f8bebbc9c6113f27eddbab1a860577f9c..866d9c8c1f3d021f582198fedf5d4a58
              foliaProfiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.MISC_MOB_SPAWN_TICK); try { // Folia - profiler
              this.level.tickCustomSpawners(this.spawnEnemies);
 diff --git a/net/minecraft/world/entity/ai/village/VillageSiege.java b/net/minecraft/world/entity/ai/village/VillageSiege.java
-index db46007d0d679d286b8bb62f6da65d7173e28720..5cefbf66bc96e1e7a44d8de434c92412fc202e67 100644
+index db46007d0d679d286b8bb62f6da65d7173e28720..9837e485d623336129987078160f11438fdbfb63 100644
 --- a/net/minecraft/world/entity/ai/village/VillageSiege.java
 +++ b/net/minecraft/world/entity/ai/village/VillageSiege.java
 @@ -23,83 +23,92 @@ import org.slf4j.Logger;
@@ -289,7 +289,7 @@ index db46007d0d679d286b8bb62f6da65d7173e28720..5cefbf66bc96e1e7a44d8de434c92412
 -    }
  }
 diff --git a/net/minecraft/world/entity/npc/CatSpawner.java b/net/minecraft/world/entity/npc/CatSpawner.java
-index 0e46f864226aee413440fa9226db530b19f3123d..8f40155321a3dcdb24077a0d133d01b5d0b9101a 100644
+index 0e46f864226aee413440fa9226db530b19f3123d..12a9c8c7ea541eef39f6ac72994037e68ff402ae 100644
 --- a/net/minecraft/world/entity/npc/CatSpawner.java
 +++ b/net/minecraft/world/entity/npc/CatSpawner.java
 @@ -11,22 +11,20 @@ import net.minecraft.world.entity.SpawnPlacements;
@@ -331,7 +331,7 @@ index 0e46f864226aee413440fa9226db530b19f3123d..8f40155321a3dcdb24077a0d133d01b5
      }
  
 diff --git a/net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner.java b/net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner.java
-index c34b1157f5fc0dd2630b2cfdb62dc072b61a79ac..96849aad0f5272d991a64d2d0b63239788ca95e7 100644
+index c34b1157f5fc0dd2630b2cfdb62dc072b61a79ac..62335f450bb5ada6fa21426853b9ee8860517d83 100644
 --- a/net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner.java
 +++ b/net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner.java
 @@ -32,27 +32,28 @@ public class WanderingTraderSpawner implements CustomSpawner {
@@ -430,7 +430,7 @@ index c34b1157f5fc0dd2630b2cfdb62dc072b61a79ac..96849aad0f5272d991a64d2d0b632397
          int radius = 48;
          PoiManager poiManager = level.getPoiManager();
 diff --git a/net/minecraft/world/level/levelgen/PatrolSpawner.java b/net/minecraft/world/level/levelgen/PatrolSpawner.java
-index ae6a7f4c11e765c3dd8d04a6bffb302ed8055417..e1af323b45a30a1bed6e8fb6351ef3fa0144671f 100644
+index ae6a7f4c11e765c3dd8d04a6bffb302ed8055417..d0af85c4a7a9179e63c5ca0e81765820f684fccf 100644
 --- a/net/minecraft/world/level/levelgen/PatrolSpawner.java
 +++ b/net/minecraft/world/level/levelgen/PatrolSpawner.java
 @@ -14,7 +14,7 @@ import net.minecraft.world.level.block.state.BlockState;
@@ -522,7 +522,7 @@ index ae6a7f4c11e765c3dd8d04a6bffb302ed8055417..e1af323b45a30a1bed6e8fb6351ef3fa
              }
          }
 diff --git a/net/minecraft/world/level/levelgen/PhantomSpawner.java b/net/minecraft/world/level/levelgen/PhantomSpawner.java
-index db0324595d7f5b6f92bd7724daf181b0903e1da4..a1abe64969f6f3cfc59dfe3dffc5c3c3490cec16 100644
+index db0324595d7f5b6f92bd7724daf181b0903e1da4..88002ab8f0a1d972bfb41dc5dae377c741d78d32 100644
 --- a/net/minecraft/world/level/levelgen/PhantomSpawner.java
 +++ b/net/minecraft/world/level/levelgen/PhantomSpawner.java
 @@ -19,7 +19,7 @@ import net.minecraft.world.level.gamerules.GameRules;

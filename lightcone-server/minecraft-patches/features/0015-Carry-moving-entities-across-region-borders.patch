@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
-index 0430c7b54a5c6819d88c078725c458bc491cf8e5..dfa5e97749632e513bb967c4c51407de8cf4a8ce 100644
+index f8198a96f4187c3ae4f0c3a0f6e90742043c2b3a..02b633992da6682ae518595ebfbf6ec7f953843c 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
 @@ -539,6 +539,51 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
@@ -71,7 +71,7 @@ index 0430c7b54a5c6819d88c078725c458bc491cf8e5..dfa5e97749632e513bb967c4c51407de
          // ensure we own the entity
          this.checkThread(entity, "Cannot move entity off-main");
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 74e5cc2a7ce91d01544ce284f59779d2f560b1b0..3fd7e54fb415187e542bcc919aedaf263e102010 100644
+index 217ad75b3407671302877cbf957331c96c68de6a..7aa41c1eb381d9bfcb6f92cd0bbe41c50c8f534e 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -64,6 +64,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -91,7 +91,7 @@ index 74e5cc2a7ce91d01544ce284f59779d2f560b1b0..3fd7e54fb415187e542bcc919aedaf26
          LOGGER.info("Finished pending teleports");
  
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
-index dd09fad84328d5c583e16325a645b65ab602ddda..0fd1604bd75161ecc4ddf84dffa0d345d4122e39 100644
+index d4e3004c2bf10631e2a75b43c2930a60c07e66a3..63e2c1ea767bcf8d7fd7e638e2da41f9660362dc 100644
 --- a/io/papermc/paper/threadedregions/RegionizedServer.java
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -358,6 +358,8 @@ public final class RegionizedServer {
@@ -104,7 +104,7 @@ index dd09fad84328d5c583e16325a645b65ab602ddda..0fd1604bd75161ecc4ddf84dffa0d345
          this.tickWorldBorder(world);
  
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index a652018bf38070955bcb7f6bdd5b951c287c9253..78b21d1fc09fd241e735d05c20a78fa32e4b1098 100644
+index 7297bc782ee2a40d035daf20751da404fe731466..06725a78df55629b60254abe5deb9604dbfb9860 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -729,6 +729,8 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -172,7 +172,7 @@ index a652018bf38070955bcb7f6bdd5b951c287c9253..78b21d1fc09fd241e735d05c20a78fa3
                  for (ServerPlayer player : ServerLevel.this.server.getPlayerList().getPlayers()) { // Paper - call onEntityRemove for all online players
                      player.getBukkitEntity().onEntityRemove(entity);
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 3fdba1790ae89a7644c42608c17bfb0117535a6d..d96ca58def217db35085cfceed9b42cc145a59de 100644
+index 99c672518232fbf603a8bb30d695934ba893e575..1e69de3edd980065d033395a30582bdd863ac05c 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -554,6 +554,60 @@ public abstract class Entity
@@ -292,7 +292,7 @@ index 3fdba1790ae89a7644c42608c17bfb0117535a6d..d96ca58def217db35085cfceed9b42cc
                      for (Direction.Axis axis : Direction.axisStepOrder(movement.axisDependentOriginalMovement().get())) {
                          double axisMove = delta.get(axis);
 diff --git a/net/minecraft/world/entity/ExperienceOrb.java b/net/minecraft/world/entity/ExperienceOrb.java
-index 3a594416e711fc6fdbf0ac7c3484a9830324d4d8..53441740e3d32e4d4b52ad7f47e9add30f862b8d 100644
+index 3a594416e711fc6fdbf0ac7c3484a9830324d4d8..556d954fe9538e3059beb3aab6f177613d968161 100644
 --- a/net/minecraft/world/entity/ExperienceOrb.java
 +++ b/net/minecraft/world/entity/ExperienceOrb.java
 @@ -174,7 +174,20 @@ public class ExperienceOrb extends Entity {
@@ -317,7 +317,7 @@ index 3a594416e711fc6fdbf0ac7c3484a9830324d4d8..53441740e3d32e4d4b52ad7f47e9add3
              float friction = this.getAirDrag();
              if (this.onGround()) {
 diff --git a/net/minecraft/world/entity/Leashable.java b/net/minecraft/world/entity/Leashable.java
-index 278ff63532717d0bc34f7110a60e4a95e56642b1..cb3c3e0ebdb35f8c1aa4933cb7cb0921430ed04c 100644
+index 278ff63532717d0bc34f7110a60e4a95e56642b1..e71440d229536ad33980c56bbd9f1e6094693562 100644
 --- a/net/minecraft/world/entity/Leashable.java
 +++ b/net/minecraft/world/entity/Leashable.java
 @@ -135,6 +135,11 @@ public interface Leashable {
@@ -355,7 +355,7 @@ index 278ff63532717d0bc34f7110a60e4a95e56642b1..cb3c3e0ebdb35f8c1aa4933cb7cb0921
          }
          // CraftBukkit end
 diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
-index dd5078c5d11e602588606eb3715e3a7d6a4f5487..57d133238daddc8b78d62a4491eaf1fd42c87dd3 100644
+index dd5078c5d11e602588606eb3715e3a7d6a4f5487..013ee8193db296db31956f128cf06bba60cde535 100644
 --- a/net/minecraft/world/entity/Mob.java
 +++ b/net/minecraft/world/entity/Mob.java
 @@ -294,6 +294,19 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
@@ -379,7 +379,7 @@ index dd5078c5d11e602588606eb3715e3a7d6a4f5487..57d133238daddc8b78d62a4491eaf1fd
          // CraftBukkit start - fire event
          this.setTarget(target, EntityTargetEvent.TargetReason.UNKNOWN);
 diff --git a/net/minecraft/world/entity/ai/Brain.java b/net/minecraft/world/entity/ai/Brain.java
-index e097bc1268b4050e3948413c52dea69950858458..182a28d924e4a8c86be7adf0b73ac87557339ee4 100644
+index e097bc1268b4050e3948413c52dea69950858458..707587d942a935a6561c977aed4412d33600a2a2 100644
 --- a/net/minecraft/world/entity/ai/Brain.java
 +++ b/net/minecraft/world/entity/ai/Brain.java
 @@ -399,6 +399,19 @@ public class Brain<E extends LivingEntity> {
@@ -403,7 +403,7 @@ index e097bc1268b4050e3948413c52dea69950858458..182a28d924e4a8c86be7adf0b73ac875
          // Folia start - region threading
          final List<BehaviorControl<? super E>> behaviors = this.getRunningBehaviors();
 diff --git a/net/minecraft/world/entity/item/FallingBlockEntity.java b/net/minecraft/world/entity/item/FallingBlockEntity.java
-index 97d137339aa6995b9c1044e5e072d278e0caf3fc..8999500cfa2b9835d19e92030345e367dce125ef 100644
+index 97d137339aa6995b9c1044e5e072d278e0caf3fc..6d633b26e004501a7c8de1c1c97220da82f9bdff 100644
 --- a/net/minecraft/world/entity/item/FallingBlockEntity.java
 +++ b/net/minecraft/world/entity/item/FallingBlockEntity.java
 @@ -156,7 +156,21 @@ public class FallingBlockEntity extends Entity {
@@ -429,7 +429,7 @@ index 97d137339aa6995b9c1044e5e072d278e0caf3fc..8999500cfa2b9835d19e92030345e367
              // Paper start - Configurable falling blocks height nerf
              if (this.level().paperConfig().fixes.fallingBlockHeightNerf.test(v -> this.getY() > v)) {
 diff --git a/net/minecraft/world/entity/item/ItemEntity.java b/net/minecraft/world/entity/item/ItemEntity.java
-index b9b35b714e26054e785594927b4a46d66db8cecb..2fe6716d2453db00afda3a9db782d131ec8e47ba 100644
+index b9b35b714e26054e785594927b4a46d66db8cecb..6a366a083e312d8149eef87b22f4aa2a960ea3de 100644
 --- a/net/minecraft/world/entity/item/ItemEntity.java
 +++ b/net/minecraft/world/entity/item/ItemEntity.java
 @@ -175,7 +175,28 @@ public class ItemEntity extends Entity implements TraceableEntity {
@@ -476,7 +476,7 @@ index b9b35b714e26054e785594927b4a46d66db8cecb..2fe6716d2453db00afda3a9db782d131
                  || Mth.floor(this.yo) != Mth.floor(this.getY())
                  || Mth.floor(this.zo) != Mth.floor(this.getZ());
 diff --git a/net/minecraft/world/entity/item/PrimedTnt.java b/net/minecraft/world/entity/item/PrimedTnt.java
-index e810c03fdbd480eb2b7e1b904f9f761d524b3a99..022eb4929b712e7f99855924b5ce1286c82703f4 100644
+index e810c03fdbd480eb2b7e1b904f9f761d524b3a99..4e15c8b41225a65d9b94ba7f21ba256e8b4f03ec 100644
 --- a/net/minecraft/world/entity/item/PrimedTnt.java
 +++ b/net/minecraft/world/entity/item/PrimedTnt.java
 @@ -108,7 +108,18 @@ public class PrimedTnt extends Entity implements TraceableEntity {
@@ -499,7 +499,7 @@ index e810c03fdbd480eb2b7e1b904f9f761d524b3a99..022eb4929b712e7f99855924b5ce1286
          // Paper start - Configurable TNT height nerf
          if (this.level().paperConfig().fixes.tntEntityHeightNerf.test(v -> this.getY() > v)) {
 diff --git a/net/minecraft/world/entity/projectile/ThrowableProjectile.java b/net/minecraft/world/entity/projectile/ThrowableProjectile.java
-index e131cd7180b5310f2b4392f0d547f112967b17b4..3be0446e7be589c6c95c0445951e67c2631b9b7b 100644
+index e131cd7180b5310f2b4392f0d547f112967b17b4..af90ad6c05346004258032113e6c8e4f1baf6fcb 100644
 --- a/net/minecraft/world/entity/projectile/ThrowableProjectile.java
 +++ b/net/minecraft/world/entity/projectile/ThrowableProjectile.java
 @@ -43,13 +43,19 @@ public abstract class ThrowableProjectile extends Projectile {
@@ -537,7 +537,7 @@ index e131cd7180b5310f2b4392f0d547f112967b17b4..3be0446e7be589c6c95c0445951e67c2
          this.updateRotation();
          this.applyEffectsFromBlocks();
 diff --git a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
-index 89a67fa2d9e9939f77b2311f53624c0fb2f2db93..397cf2797880a36f4daaf881721c7edff5f01fe4 100644
+index 89a67fa2d9e9939f77b2311f53624c0fb2f2db93..29a8ea77b87b98fccec7580e5335f4cf0b44206a 100644
 --- a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
 +++ b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
 @@ -183,7 +183,7 @@ public abstract class AbstractArrow extends Projectile {
@@ -646,7 +646,7 @@ index 89a67fa2d9e9939f77b2311f53624c0fb2f2db93..397cf2797880a36f4daaf881721c7edf
  
      private ProjectileDeflection hitTargetsOrDeflectSelf(final Collection<EntityHitResult> entityHitResults) {
 diff --git a/net/minecraft/world/entity/projectile/arrow/ThrownTrident.java b/net/minecraft/world/entity/projectile/arrow/ThrownTrident.java
-index 409fd5afe319cad4f1e92d9da080f000ff28c951..12c8f495763127ca0928da4681945532c88d0278 100644
+index 409fd5afe319cad4f1e92d9da080f000ff28c951..5f6b671b668982af9d1bae80a9543ac1740c46b2 100644
 --- a/net/minecraft/world/entity/projectile/arrow/ThrownTrident.java
 +++ b/net/minecraft/world/entity/projectile/arrow/ThrownTrident.java
 @@ -130,6 +130,13 @@ public class ThrownTrident extends AbstractArrow {
@@ -664,7 +664,7 @@ index 409fd5afe319cad4f1e92d9da080f000ff28c951..12c8f495763127ca0928da4681945532
      protected Collection<EntityHitResult> findHitEntities(final Vec3 from, final Vec3 to) {
          EntityHitResult e = this.findHitEntity(from, to);
 diff --git a/net/minecraft/world/entity/projectile/hurtingprojectile/AbstractHurtingProjectile.java b/net/minecraft/world/entity/projectile/hurtingprojectile/AbstractHurtingProjectile.java
-index fd11a2f4c7d0e35fdeccac9145d00ae808095558..cb9c3ee1108094ae9b40f30952e7e16aa3ab4544 100644
+index fd11a2f4c7d0e35fdeccac9145d00ae808095558..9a2a81ad40882756ad3b54d76de3f0a0bb38e9ab 100644
 --- a/net/minecraft/world/entity/projectile/hurtingprojectile/AbstractHurtingProjectile.java
 +++ b/net/minecraft/world/entity/projectile/hurtingprojectile/AbstractHurtingProjectile.java
 @@ -77,6 +77,12 @@ public abstract class AbstractHurtingProjectile extends Projectile {

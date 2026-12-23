@@ -10,7 +10,7 @@ Content-Transfer-Encoding: 8bit
 在 paper-global.yml 指定 threaded-regions.threads 時不受影響。
 
 diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
-index a6ab9cb01f4f49f5f44b6ed324fa6d51139aabb6..e49c1df38f67f913c59652191ca4ad7f30b69371 100644
+index a6ab9cb01f4f49f5f44b6ed324fa6d51139aabb6..65690255641198bc2a66557867603c3b728872f9 100644
 --- a/io/papermc/paper/threadedregions/TickRegions.java
 +++ b/io/papermc/paper/threadedregions/TickRegions.java
 @@ -44,12 +44,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic

@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index e072be97909fdf4590cfd99f9a8804dc7273907f..abadffb872ad9595e1e500236ee626b690dd1e30 100644
+index ea29a9c5e4ece3f919c3052e87cc5a30e96ddfd2..4615bef33a2da001b09cbaaab212632cc87ee036 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -511,6 +511,14 @@ public final class RegionizedWorldData {
@@ -32,7 +32,7 @@ index e072be97909fdf4590cfd99f9a8804dc7273907f..abadffb872ad9595e1e500236ee626b6
          return this.connections.contains(conn);
      }
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 8e2e05fc8a5d413c7342d3e6392438ef60815fbb..41e1cd003438edc75d05c2e3aab230be47f478db 100644
+index e2929f4f9418aa189091b67e5826b7958f60e83e..05f5336c6577cefc2fc07dacc04edecd4976c72d 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1694,6 +1694,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -44,7 +44,7 @@ index 8e2e05fc8a5d413c7342d3e6392438ef60815fbb..41e1cd003438edc75d05c2e3aab230be
              foliaProfiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.PLUGIN_TICK_TASKS); try { // Folia - profiler
              ((io.papermc.paper.threadedregions.scheduler.FoliaRegionScheduler)org.bukkit.Bukkit.getRegionScheduler()).tick();
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index dca54ff040a575c22cc11226ef82b0712c9dba2e..a1ad2a444c692dd3f774bd978939cdfd24d7b1ed 100644
+index 087c09b5d3443451909f40f80b85e487fd5e44fa..64dd2ecfe6674e19aec239013516268ba412591c 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1678,8 +1678,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -98,7 +98,7 @@ index dca54ff040a575c22cc11226ef82b0712c9dba2e..a1ad2a444c692dd3f774bd978939cdfd
              return true;
          } else {
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 20e1769f37f1e66de439e49a70a0ab289041c813..3b781ed4deec56c8127b59440a2b842e2087e7a2 100644
+index 87279d62122a7dea40544b0b30e0576a23431471..577bb9894549816393121276875b25c6ceb9552d 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -2437,6 +2437,7 @@ public class ServerGamePacketListenerImpl
@@ -110,7 +110,7 @@ index 20e1769f37f1e66de439e49a70a0ab289041c813..3b781ed4deec56c8127b59440a2b842e
              this.server.getPlayerList().broadcastSystemMessage(PaperAdventure.asVanilla(quitMessage), false);
              // Paper end - Adventure
 diff --git a/net/minecraft/world/level/block/EndPortalBlock.java b/net/minecraft/world/level/block/EndPortalBlock.java
-index a0aaacdb40ce2e9d305f9f234aa398ad8ecd1b65..4b4d555758bf3299f3cf57fdef460a0f1031a7ca 100644
+index a0aaacdb40ce2e9d305f9f234aa398ad8ecd1b65..226c66dc17f98d480ec68010f1c5709c03ca9b29 100644
 --- a/net/minecraft/world/level/block/EndPortalBlock.java
 +++ b/net/minecraft/world/level/block/EndPortalBlock.java
 @@ -65,7 +65,7 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {

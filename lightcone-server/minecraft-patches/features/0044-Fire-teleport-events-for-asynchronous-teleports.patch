@@ -20,7 +20,7 @@ EntityTeleportEvent，區域保護、返回指令與禁用珍珠都沒有作用�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/commands/TeleportCommand.java b/net/minecraft/server/commands/TeleportCommand.java
-index a3257b552c7e76269a00cc7416f630e41cf2b3c5..fd3540ddd4a20058a5e33ad4ddb7e0b55dbe4ed1 100644
+index a3257b552c7e76269a00cc7416f630e41cf2b3c5..13d66f93333c7439bfc3c324fbec77b28ab473b8 100644
 --- a/net/minecraft/server/commands/TeleportCommand.java
 +++ b/net/minecraft/server/commands/TeleportCommand.java
 @@ -238,11 +238,11 @@ public class TeleportCommand {
@@ -38,7 +38,7 @@ index a3257b552c7e76269a00cc7416f630e41cf2b3c5..fd3540ddd4a20058a5e33ad4ddb7e0b5
                  );
              }, null, 1L);
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index e1c11de5135f4dcc9134a2805d1ea1ba88af9270..d86a2e9b8d0bea2bbc1af38993b087b531092e91 100644
+index 500aca6db52246f12aeb8429310312b2c9eaf5e8..fcd0baa9901c333095a763f915830d9e63c83774 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -910,7 +910,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -93,7 +93,7 @@ index e1c11de5135f4dcc9134a2805d1ea1ba88af9270..d86a2e9b8d0bea2bbc1af38993b087b5
      }
  
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index c7c37f2d3948ec67698d7d584dbc431779da245f..1da559acdd16b8961a5a526c15aa5164cd5d61d5 100644
+index 9d50cc89f9ef12f4b82e4ffb592c7e723da5f2cc..60c4084f3be82d6309a54454ef3816487c8bb6ff 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -755,7 +755,7 @@ public class ServerGamePacketListenerImpl
@@ -125,7 +125,7 @@ index c7c37f2d3948ec67698d7d584dbc431779da245f..1da559acdd16b8961a5a526c15aa5164
                          }
  
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index cd18dc31c968995d802f47120bec1ffbb8b4a827..b79edd990b970ec6fc0a6824fb00eb993063bbe5 100644
+index a7b8f6b69673213b96afe622173fb9753d553d90..446676b784a8cc1d0628ec025826128bc3976a38 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4732,7 +4732,7 @@ public abstract class Entity
@@ -178,7 +178,7 @@ index cd18dc31c968995d802f47120bec1ffbb8b4a827..b79edd990b970ec6fc0a6824fb00eb99
          );
      }
 diff --git a/net/minecraft/world/entity/TamableAnimal.java b/net/minecraft/world/entity/TamableAnimal.java
-index b4fb28dea2f2fc2bbb33e94495eb9b96c5eda4f5..f0adeeb91fe7be3e91db22953b7309ab23bf2527 100644
+index b4fb28dea2f2fc2bbb33e94495eb9b96c5eda4f5..0dfddd63afea0094bc7bef11ff9a44bde4769d94 100644
 --- a/net/minecraft/world/entity/TamableAnimal.java
 +++ b/net/minecraft/world/entity/TamableAnimal.java
 @@ -301,7 +301,7 @@ public abstract class TamableAnimal extends Animal implements OwnableEntity {
@@ -191,7 +191,7 @@ index b4fb28dea2f2fc2bbb33e94495eb9b96c5eda4f5..f0adeeb91fe7be3e91db22953b7309ab
                  );
              }
 diff --git a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
-index d733fcb3720aa284f3216f7c1d848a44d6db5bf6..4d6997d883fe97d9fdbf497e20a31e76cc7bc55f 100644
+index a18059e85c7e809a5bcbd0ef73acadf138ca47cb..b826e84dc9010d5fb12abe9b4b1621e2efc3568d 100644
 --- a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
 +++ b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
 @@ -122,7 +122,7 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {

@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index a33e9dcbcbb8b5c7d680f4ba113cab400fa300e3..211f59e156be8e3f2d9fdee6e878bd5f4550ab91 100644
+index a3f43348fe7ba5ecdb50c90397e25c6c852e953a..1b80e6c3f7916666d2aeeb163a99dfe41b23d945 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -138,7 +138,11 @@ public final class RegionizedWorldData {
@@ -38,7 +38,7 @@ index a33e9dcbcbb8b5c7d680f4ba113cab400fa300e3..211f59e156be8e3f2d9fdee6e878bd5f
  
      public void checkWorld(final Level against) {
 diff --git a/net/minecraft/world/entity/raid/Raider.java b/net/minecraft/world/entity/raid/Raider.java
-index 7e969cd81d2ac788515f4d9ad7584ade4c684a42..fd8582a5ef55bcc62983387b625e718b00e9b963 100644
+index 7e969cd81d2ac788515f4d9ad7584ade4c684a42..442e67a3dc24593c7a3f4e1dfba8f8a14f48cc57 100644
 --- a/net/minecraft/world/entity/raid/Raider.java
 +++ b/net/minecraft/world/entity/raid/Raider.java
 @@ -90,7 +90,7 @@ public abstract class Raider extends PatrollingMonster {
@@ -51,7 +51,7 @@ index 7e969cd81d2ac788515f4d9ad7584ade4c684a42..fd8582a5ef55bcc62983387b625e718b
                          if (nearbyRaid != null && Raids.canJoinRaid(this)) {
                              nearbyRaid.joinRaid(level, nearbyRaid.getGroupsSpawned(), this, null, true);
 diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
-index cb569d164a29e4d910d47644a4d1691e6b15eeea..306b88a9b0bd54133e6d6a911154c55a230d8aa5 100644
+index cb569d164a29e4d910d47644a4d1691e6b15eeea..47afe1f4489ef0009974d29dc27a8d98ccd80e15 100644
 --- a/net/minecraft/world/level/Level.java
 +++ b/net/minecraft/world/level/Level.java
 @@ -2000,6 +2000,17 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
@@ -73,7 +73,7 @@ index cb569d164a29e4d910d47644a4d1691e6b15eeea..306b88a9b0bd54133e6d6a911154c55a
      public long getGameTime() {
          // Dumb world gen thread calls this for some reason. So, check for null.
 diff --git a/net/minecraft/world/level/block/DaylightDetectorBlock.java b/net/minecraft/world/level/block/DaylightDetectorBlock.java
-index 4291d35709e867c10497daf49802c736f8fce0ef..66eba2bd59b7dda80db450fc8e7a1c522c9e42db 100644
+index 4291d35709e867c10497daf49802c736f8fce0ef..5c22f84ee74af5bbc4c24b2dd74cd3dffcaf92f2 100644
 --- a/net/minecraft/world/level/block/DaylightDetectorBlock.java
 +++ b/net/minecraft/world/level/block/DaylightDetectorBlock.java
 @@ -104,7 +104,7 @@ public class DaylightDetectorBlock extends BaseEntityBlock {
@@ -86,7 +86,7 @@ index 4291d35709e867c10497daf49802c736f8fce0ef..66eba2bd59b7dda80db450fc8e7a1c52
          }
      }
 diff --git a/net/minecraft/world/level/block/HoneyBlock.java b/net/minecraft/world/level/block/HoneyBlock.java
-index 6898b12acf465231627fd418a51ebef64805c090..a72dabf3617c977931dbd12dafb05c313885fd8b 100644
+index 6898b12acf465231627fd418a51ebef64805c090..183d91ac31223c49deb39e40d354efc85f141e13 100644
 --- a/net/minecraft/world/level/block/HoneyBlock.java
 +++ b/net/minecraft/world/level/block/HoneyBlock.java
 @@ -101,7 +101,7 @@ public class HoneyBlock extends HalfTransparentBlock {
@@ -99,7 +99,7 @@ index 6898b12acf465231627fd418a51ebef64805c090..a72dabf3617c977931dbd12dafb05c31
          }
      }
 diff --git a/net/minecraft/world/level/block/entity/BeaconBlockEntity.java b/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
-index a3b95d765706f8780e25bfbd460c2ab0450ddaee..ddd1e32f5bd8e3d82db6197bd2838441a2ff7bb6 100644
+index a3b95d765706f8780e25bfbd460c2ab0450ddaee..913b26a9568884b26681ba7020925fda32b04534 100644
 --- a/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/BeaconBlockEntity.java
 @@ -211,7 +211,7 @@ public class BeaconBlockEntity extends BlockEntity implements MenuProvider, Name
@@ -112,7 +112,7 @@ index a3b95d765706f8780e25bfbd460c2ab0450ddaee..ddd1e32f5bd8e3d82db6197bd2838441
                  entity.levels = updateBase(level, x, y, z);
              }
 diff --git a/net/minecraft/world/level/block/entity/ConduitBlockEntity.java b/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
-index eab53d1b4573529db6ebb5e16c0b6a4b1d0ac204..b3ff0cbc6d59031c548038411b5ed550791898a5 100644
+index eab53d1b4573529db6ebb5e16c0b6a4b1d0ac204..763e083b28b57d8ef085b999f30a48e82ce89b24 100644
 --- a/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/ConduitBlockEntity.java
 @@ -91,7 +91,7 @@ public class ConduitBlockEntity extends BlockEntity {
@@ -125,7 +125,7 @@ index eab53d1b4573529db6ebb5e16c0b6a4b1d0ac204..b3ff0cbc6d59031c548038411b5ed550
          if (gameTime % 40L == 0L) {
              boolean active = updateShape(level, pos, effectBlocks);
 diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
-index 45ace76c284332cb6bc1d2a582a4ae26f9238828..35699abc622a49f1f0e33afa180619a04ad0c42f 100644
+index bfac2c2e85451ca754324ca5ab6f0c66fe534d9e..8e87f5085ccb8ace4406cda178e9d22ad065b333 100644
 --- a/net/minecraft/world/level/chunk/LevelChunk.java
 +++ b/net/minecraft/world/level/chunk/LevelChunk.java
 @@ -103,6 +103,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot

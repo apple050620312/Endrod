@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/SparksFly.java b/src/main/java/io/papermc/paper/SparksFly.java
-index b332645ed65928100f580221d8a9948bc77e362e..8ea5c963f535a82bd45765d70463fd78b585ceba 100644
+index b332645ed65928100f580221d8a9948bc77e362e..eb79067d296d353f6a3581499376626352af0eb3 100644
 --- a/src/main/java/io/papermc/paper/SparksFly.java
 +++ b/src/main/java/io/papermc/paper/SparksFly.java
 @@ -121,6 +121,11 @@ public final class SparksFly {
@@ -29,7 +29,7 @@ index b332645ed65928100f580221d8a9948bc77e362e..8ea5c963f535a82bd45765d70463fd78
                      this.disabledInConfigurationWarningLogged = true;
                  }
 diff --git a/src/main/java/org/spigotmc/RestartCommand.java b/src/main/java/org/spigotmc/RestartCommand.java
-index f2be113d9032215b824e8189e137d3959ad37127..dae21049748e9574cd934c67dd4d9928672159ed 100644
+index f2be113d9032215b824e8189e137d3959ad37127..dcf84c3a7fd8cb51c38895c85c4cf616c357b6e2 100644
 --- a/src/main/java/org/spigotmc/RestartCommand.java
 +++ b/src/main/java/org/spigotmc/RestartCommand.java
 @@ -3,10 +3,8 @@ package org.spigotmc;
@@ -95,7 +95,7 @@ index f2be113d9032215b824e8189e137d3959ad37127..dae21049748e9574cd934c67dd4d9928
              // Mark the server to shutdown at the end of the tick
              MinecraftServer.getServer().halt(false, isRestarting);
 diff --git a/src/main/java/org/spigotmc/SpigotConfig.java b/src/main/java/org/spigotmc/SpigotConfig.java
-index 78fd32976b9394d5a6ddeb0444eae3f5703ab940..dde28c4cd66fa2059501c855a15ffc42aaf90258 100644
+index 78fd32976b9394d5a6ddeb0444eae3f5703ab940..f4a099b8ec41cb5ef3b6b00812699c38a90cffb2 100644
 --- a/src/main/java/org/spigotmc/SpigotConfig.java
 +++ b/src/main/java/org/spigotmc/SpigotConfig.java
 @@ -183,7 +183,7 @@ public class SpigotConfig {

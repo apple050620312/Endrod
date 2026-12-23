@@ -14,7 +14,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
-index dfa5e97749632e513bb967c4c51407de8cf4a8ce..0c208347ce17427dacd70e1d8707edb28a6f2419 100644
+index 02b633992da6682ae518595ebfbf6ec7f953843c..63fc36ce8f9e7cb466b5fb3838acee049d0801f7 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
 @@ -574,14 +574,56 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
@@ -76,7 +76,7 @@ index dfa5e97749632e513bb967c4c51407de8cf4a8ce..0c208347ce17427dacd70e1d8707edb2
  
      protected ChunkEntitySlices moveEntity(final Entity entity) {
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index d96ca58def217db35085cfceed9b42cc145a59de..5930137785b88dcfca20a728ff45cc4959d98697 100644
+index 1e69de3edd980065d033395a30582bdd863ac05c..20159209b7ea1d4c2e241cb04484ca7b61fafd05 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -562,6 +562,10 @@ public abstract class Entity

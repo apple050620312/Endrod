@@ -17,7 +17,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index d72ce51bdd9ea49b4f9786442afe8fcff0db5bca..13370a4eebfd75aa4cc8c185b557ad5d804c8f51 100644
+index dcdd7e4bb5c9203d654691f48ba5210b5a82ec4c..823515e8a5fb9c485f36b118fe8a9a6b39c9898b 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -2040,7 +2040,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -30,7 +30,7 @@ index d72ce51bdd9ea49b4f9786442afe8fcff0db5bca..13370a4eebfd75aa4cc8c185b557ad5d
              // LightCone - 還沒看過片尾的玩家在 EndPortalBlock 就已經處理，到這裡的都看過了
              this.exitEndCredits();
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 9b08ee825fd81fe34e37b7b3eb1d3f55a9320da2..b5f70923b9d3b4bda0c51a3b5812b33bdbff191f 100644
+index 22f9112de1f2b34a727236fad5319459845a26a7..909e9b85f6b7fbb8a3569f55e6f198dd08d8e728 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4554,7 +4554,7 @@ public abstract class Entity
@@ -72,7 +72,7 @@ index 9b08ee825fd81fe34e37b7b3eb1d3f55a9320da2..b5f70923b9d3b4bda0c51a3b5812b33b
          }
          // LightCone end - 傳送門事件
 diff --git a/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java b/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
-index 17878db30818a864687e295d0e66d12019ba03eb..1fc82d76733f297e215b3bb44a9bfb3f1d9c8ff4 100644
+index da36af4b54ff97b6ef038e39a33100cfc28f3b1a..b9123aaa31b3745c7298e915d86f1316c95f5a6d 100644
 --- a/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
 @@ -191,7 +191,7 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {

@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
-index 8b7a15af1eb2cc0318e26d7199c8e684de63cd72..af324e3d402d6fe70b422cd3ad18ac99c69f0c96 100644
+index 8b7a15af1eb2cc0318e26d7199c8e684de63cd72..184dcddc775e9991397ceeca9f094807aa74d7a5 100644
 --- a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
 +++ b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
 @@ -42,6 +42,7 @@ class PaperEventManager {
@@ -27,7 +27,7 @@ index 8b7a15af1eb2cc0318e26d7199c8e684de63cd72..af324e3d402d6fe70b422cd3ad18ac99
          for (RegisteredListener registration : listeners) {
              if (!registration.getPlugin().isEnabled()) {
 diff --git a/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java b/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
-index 95ad79aadf965320d9d99b25f7baf4b52627ad1e..5b6c3739e93a7939d5794e2cb30de5096e84fa7b 100644
+index 95ad79aadf965320d9d99b25f7baf4b52627ad1e..a0f77534d1e1da2b077d49752a759d51cce70bc1 100644
 --- a/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
 +++ b/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
 @@ -176,6 +176,7 @@ public final class CraftMapView implements MapView {

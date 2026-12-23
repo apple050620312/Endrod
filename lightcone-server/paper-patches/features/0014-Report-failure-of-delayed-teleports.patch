@@ -14,7 +14,7 @@ teleportAsync 的結果永遠不會完成。改成回報失敗。
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
-index b3af1243a8ca80a99ff333fe3a54c7fa4de61c7c..b43d1a4eb17addee048b5d7f63f8e722a08d7f2f 100644
+index 8e2d3cf143515f1b94969782edd06ddbedd27305..0f29b7d857761c2dfbbccaad7b82a2ac447d2b36 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 @@ -1224,9 +1224,19 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {

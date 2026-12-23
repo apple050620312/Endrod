@@ -13,7 +13,7 @@ teleportAsync 忽略 TeleportFlag，速度一律歸零。改成依旗標保留�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
-index 2a75ba1df18dd1cd68b569ec538a91a3e6fc0784..b3af1243a8ca80a99ff333fe3a54c7fa4de61c7c 100644
+index b6a47595726670c7440fa1a9bf21376b64ebcbc3..8e2d3cf143515f1b94969782edd06ddbedd27305 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 @@ -1214,15 +1214,16 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {

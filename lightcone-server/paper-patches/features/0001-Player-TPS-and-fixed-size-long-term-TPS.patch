@@ -10,7 +10,7 @@ getTPS() 不在任何區域時回傳全伺服器 TPS，不再丟例外；5 分�
 新增 /lightcone 指令。
 
 diff --git a/src/main/java/io/papermc/paper/command/PaperCommands.java b/src/main/java/io/papermc/paper/command/PaperCommands.java
-index 6216147f4d4c04ba616375430a91232d5ebe838a..50c2df8c69ced6091f60f562684d4e718327a75d 100644
+index 6216147f4d4c04ba616375430a91232d5ebe838a..4432256a470ba46f53dc68d959035f432ef5152a 100644
 --- a/src/main/java/io/papermc/paper/command/PaperCommands.java
 +++ b/src/main/java/io/papermc/paper/command/PaperCommands.java
 @@ -25,6 +25,7 @@ public final class PaperCommands {
@@ -22,7 +22,7 @@ index 6216147f4d4c04ba616375430a91232d5ebe838a..50c2df8c69ced6091f60f562684d4e71
          COMMANDS.forEach((s, command) -> {
              server.server.getCommandMap().register(s, "Paper", command);
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
-index 25fb3d3fd8626ae6a5f24b2ff334e0100b629e9a..61a6daccac934524760dcb657e0ab2aa7669f3be 100644
+index 25fb3d3fd8626ae6a5f24b2ff334e0100b629e9a..e9ea3e6a82fcaa340bbe8eea1c6ff8efd6e3e91a 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
 @@ -2827,16 +2827,18 @@ public final class CraftServer implements Server {

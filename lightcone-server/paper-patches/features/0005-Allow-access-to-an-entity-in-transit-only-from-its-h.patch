@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java b/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
-index 72a3478a98912caae8899df37218dd2a628a6e05..53afb4bcb25c3723ce214650f2d621ba52e4c5d4 100644
+index 72a3478a98912caae8899df37218dd2a628a6e05..1772314886f8dc406fc62aa2cf60d56a626a1c14 100644
 --- a/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
 +++ b/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
 @@ -292,6 +292,12 @@ public class TickThread extends Thread {

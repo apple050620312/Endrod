@@ -11,7 +11,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 1c293737f17042b028a549c90c7f666d5864f173..20e1769f37f1e66de439e49a70a0ab289041c813 100644
+index 6389b1631144e41371ea1d81e9ac5da4f1bcc0df..87279d62122a7dea40544b0b30e0576a23431471 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -649,6 +649,12 @@ public class ServerGamePacketListenerImpl

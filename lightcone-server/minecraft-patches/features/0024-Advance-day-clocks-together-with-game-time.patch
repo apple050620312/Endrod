@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
-index 5c619c102149f1f7c4d63005459f8953409bc5e9..4574ae031d4d1f61a7afe358d39809438179cdf2 100644
+index 4cd7f1b43ffb802631db5028f1d6f458bec24adf..7e686a16858c3fae46d5d5534083bc34b667b5e2 100644
 --- a/io/papermc/paper/threadedregions/RegionizedServer.java
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -241,7 +241,11 @@ public final class RegionizedServer {

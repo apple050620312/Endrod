@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
-index 9ddbb2d72e11c6abbbdb866f3010f276efceda41..9ff97aa70ae55fd65759a96ee57653c25ad6127b 100644
+index 9ddbb2d72e11c6abbbdb866f3010f276efceda41..bbf90a42db35fa51c37d156e07f67e1c3ec685f0 100644
 --- a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
 +++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
 @@ -54,7 +54,7 @@ abstract class PaperPermissionManager implements PermissionManager {

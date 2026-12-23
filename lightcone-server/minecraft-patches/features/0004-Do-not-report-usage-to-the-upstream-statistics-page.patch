@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 沿用的程式會以上游的名義回報統計，會讓對方的數字失真。外掛自己的統計設定不受影響。
 
 diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
-index 762822ce2ccf98952dc92be4824c48fe6bc1bacb..a8f40e33020c93679c86e91833d8c0a0f1f881eb 100644
+index 762822ce2ccf98952dc92be4824c48fe6bc1bacb..11cea98df2b941274e21d855d2846bebd3e058c3 100644
 --- a/net/minecraft/server/dedicated/DedicatedServer.java
 +++ b/net/minecraft/server/dedicated/DedicatedServer.java
 @@ -249,7 +249,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface

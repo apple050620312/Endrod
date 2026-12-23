@@ -20,7 +20,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index cc4855feeb321100cdf37965ed6c856c2059d005..2b63fa68ffc219505b8a52d8f1ea873f32c393c3 100644
+index 5b67dc7a4cf1d8042fa2d348ccd03e2d267b404c..4b7ec86ba5d51530991ca9c072189f49ca973db8 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -213,6 +213,7 @@ import org.slf4j.Logger;
@@ -32,7 +32,7 @@ index cc4855feeb321100cdf37965ed6c856c2059d005..2b63fa68ffc219505b8a52d8f1ea873f
      private static final int NEUTRAL_MOB_DEATH_NOTIFICATION_RADII_Y = 10;
      private static final int FLY_STAT_RECORDING_SPEED = 25;
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index b1b58d8ade316a423c408f85568a4305afa93358..1674c2e722786eb683b9d53d5301f15bd05b2481 100644
+index cb30b7ec47557cdf58b94240214cbb7ff5297072..74f2db4ea95ad17eda0a6a6f312e4b2e55d20eb8 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -2423,6 +2423,15 @@ public class ServerGamePacketListenerImpl
@@ -107,7 +107,7 @@ index b1b58d8ade316a423c408f85568a4305afa93358..1674c2e722786eb683b9d53d5301f15b
              io.papermc.paper.threadedregions.RegionizedWorldData worldData = this.player.level().getCurrentWorldData();
              worldData.removeConnection(this.player);
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
-index a6c2af1374d3072907b5ffb11d31ff27838f72d0..5ce34251652415bd4e157383bfc1531d600e79bf 100644
+index 599e1a225d3a446265950d462fc3e5e22af55660..e607022358e0ddcecd13d462e5a45e1057793de7 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -488,9 +488,17 @@ public abstract class PlayerList {
@@ -160,7 +160,7 @@ index a6c2af1374d3072907b5ffb11d31ff27838f72d0..5ce34251652415bd4e157383bfc1531d
          level.removePlayerImmediately(player, Entity.RemovalReason.UNLOADED_WITH_PLAYER);
          lightcone$attempt(player, "retire the scheduler", player::retireScheduler); // Paper - Folia schedulers // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
 diff --git a/net/minecraft/world/level/storage/PlayerDataStorage.java b/net/minecraft/world/level/storage/PlayerDataStorage.java
-index 142a34eb046c87f16b73023c83218d8752922fbe..08682384954021fa58bb33b4413b0ce487766121 100644
+index 142a34eb046c87f16b73023c83218d8752922fbe..e4e7869d558c54f34d2d602b288eb023adf784c2 100644
 --- a/net/minecraft/world/level/storage/PlayerDataStorage.java
 +++ b/net/minecraft/world/level/storage/PlayerDataStorage.java
 @@ -31,7 +31,14 @@ public class PlayerDataStorage {

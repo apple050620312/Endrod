@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
-index e9935d5015a1d82d241efc6ef0e628ac0095e990..27ede640ab4555042a484e1831f3f25956d328f7 100644
+index 2763a0d908638870d56db5f4c0020c3c876683c5..ec21600fe72526d0b58d00a88c376f86cb8baa28 100644
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
 @@ -1537,7 +1537,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP

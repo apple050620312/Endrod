@@ -20,7 +20,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 6b4111d646ceef591320da2446f8cff73b39f009..feff10da6113cf4f1f6d231893701a47770de0d1 100644
+index 35263f5019985d6c6c6e4a36ebea12aef134ef38..cb44a388b3f6b6ffee16235d57bc8d69756b234b 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -154,6 +154,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -32,7 +32,7 @@ index 6b4111d646ceef591320da2446f8cff73b39f009..feff10da6113cf4f1f6d231893701a47
              LOGGER.info("Scheduler halted");
          } else {
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
-index 377d9c84de0be3f3da19c14c2cb39a3de103a7fc..47758679d2f8b402e4726b5283da44ee3a0184eb 100644
+index abec3c0c6f5a0d71d8bc00438ad43a7cafc370f6..5b0af31dcce2e8a9338b1b02b12b367507bf20ac 100644
 --- a/io/papermc/paper/threadedregions/RegionizedServer.java
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -236,6 +236,7 @@ public final class RegionizedServer {
@@ -52,7 +52,7 @@ index 377d9c84de0be3f3da19c14c2cb39a3de103a7fc..47758679d2f8b402e4726b5283da44ee
          // commands
          ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 2068ec48fbcc0d4454dffe2bc3d819468ccbaafd..a1d77c1c7fe8a6c823f2db32f84bb927bbad69f3 100644
+index d4fdd53f76a52a11038ef9bd68372f75db7cc661..7cdbd0231bd692674e4b9ac4445c9f64ff75afbb 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -2768,9 +2768,8 @@ public class ServerGamePacketListenerImpl
@@ -67,7 +67,7 @@ index 2068ec48fbcc0d4454dffe2bc3d819468ccbaafd..a1d77c1c7fe8a6c823f2db32f84bb927
              this.send(new ClientboundSystemChatPacket(Component.translatable("chat.cannotSend").withStyle(ChatFormatting.RED), false));
          } else {
 diff --git a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
-index eae5096f5ce28aa4bbe1cde689cb6de93fe53038..bf55f90772dd1a9de93f1dec34f6e4874a31a51a 100644
+index eae5096f5ce28aa4bbe1cde689cb6de93fe53038..58159b286769f8bef1c2a8414a7d672633431dff 100644
 --- a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
 @@ -347,7 +347,7 @@ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener,
@@ -94,7 +94,7 @@ index eae5096f5ce28aa4bbe1cde689cb6de93fe53038..bf55f90772dd1a9de93f1dec34f6e487
                  this.disconnect(io.papermc.paper.adventure.PaperAdventure.asVanilla(event.kickMessage())); // Paper - Adventure
              }
 diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
-index 9fad06eda81b4c2c1889a9cfa7a6948e7ee01862..3b0193864d1211ad7c70cac4f590cd151f7edee5 100644
+index 9fad06eda81b4c2c1889a9cfa7a6948e7ee01862..905c358c6b7e83c6b38e4b5173d687cac5d92be5 100644
 --- a/net/minecraft/server/network/config/PrepareSpawnTask.java
 +++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
 @@ -226,7 +226,7 @@ public class PrepareSpawnTask implements ConfigurationTask {

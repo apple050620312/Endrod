@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index 910fc395f61eb05acaed9424c3250fc81d7ea71e..54bf44ca7f8ca0b53381b8a6eb0ed2d6b1efcb7d 100644
+index b90aa2a5a6c1527d4f5341553dffc4f0265c128b..764687a82356e72a1296d1deec040cb639b1e3c4 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -72,6 +72,16 @@ public final class RegionizedWorldData {
@@ -53,7 +53,7 @@ index 910fc395f61eb05acaed9424c3250fc81d7ea71e..54bf44ca7f8ca0b53381b8a6eb0ed2d6
              lightcone.region.RiderRegions.separate(regionToData, chunkToRegionShift, from.allEntities); // LightCone - 互相乘坐的實體一定在同一個區域
              for (final Entity entity : from.allEntities) {
 diff --git a/net/minecraft/world/ticks/LevelChunkTicks.java b/net/minecraft/world/ticks/LevelChunkTicks.java
-index ddb55f5b7088c84607a457e3e1d6041e2cebf6e3..ff53700177f8b0e0a8f7e4cfb3ef77d728975467 100644
+index ddb55f5b7088c84607a457e3e1d6041e2cebf6e3..d4ae3cadea823e53e2426ff27189320b727c1206 100644
 --- a/net/minecraft/world/ticks/LevelChunkTicks.java
 +++ b/net/minecraft/world/ticks/LevelChunkTicks.java
 @@ -46,6 +46,7 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT

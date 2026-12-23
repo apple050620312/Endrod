@@ -12,7 +12,7 @@ pause-when-empty-seconds 原本沒有作用。現在由全域 tick 決定是否�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
-index 13c87d1caf209f5f0d455ecd2be00cc38d060097..377d9c84de0be3f3da19c14c2cb39a3de103a7fc 100644
+index dc9de5d8bd260b76afc26e95ce050c019e2f670e..abec3c0c6f5a0d71d8bc00438ad43a7cafc370f6 100644
 --- a/io/papermc/paper/threadedregions/RegionizedServer.java
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -232,6 +232,20 @@ public final class RegionizedServer {
@@ -37,7 +37,7 @@ index 13c87d1caf209f5f0d455ecd2be00cc38d060097..377d9c84de0be3f3da19c14c2cb39a3d
          // expire invalid click command callbacks
          io.papermc.paper.adventure.providers.ClickCallbackProviderImpl.ADVENTURE_CLICK_MANAGER.handleQueue((int)this.tickCount); // Paper // Folia - region threading - moved to global tick
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index ed1b54fc65e49e2d811ed9ce9814d4d1272a8aec..d182b32a8abcf17c091345620f6a8d60157b1ff3 100644
+index 8a212fad9b8c4d278e49ca1e0db22f4bd3a1f605..f2587a3420571fe82179e9a6a340d107932b92f9 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1639,7 +1639,12 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa

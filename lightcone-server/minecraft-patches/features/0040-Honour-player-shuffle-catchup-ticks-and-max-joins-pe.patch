@@ -18,7 +18,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
-index 47758679d2f8b402e4726b5283da44ee3a0184eb..8a0a9deb7e3f6cbdaf5870f47b771d4260c53833 100644
+index 5b0af31dcce2e8a9338b1b02b12b367507bf20ac..22a2126a91471880052f605a17780f3eb700bda2 100644
 --- a/io/papermc/paper/threadedregions/RegionizedServer.java
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -322,7 +322,9 @@ public final class RegionizedServer {
@@ -32,7 +32,7 @@ index 47758679d2f8b402e4726b5283da44ee3a0184eb..8a0a9deb7e3f6cbdaf5870f47b771d42
          for (final Connection conn : connections) {
              if (!conn.becomeActive()) {
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index 3628b99f6a8ff0604f935bba65ba1ea83ac7c0a4..09dd39799aa00a639787f4776181c09c763026bf 100644
+index 19c2258f903019c0c2db6d75f345b03a3a5c9c44..25baab0c2953bd2337416a4e98f77a418605afc0 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -551,6 +551,7 @@ public final class RegionizedWorldData {
@@ -44,7 +44,7 @@ index 3628b99f6a8ff0604f935bba65ba1ea83ac7c0a4..09dd39799aa00a639787f4776181c09c
          for (final Connection conn : connections) {
              if (!conn.isConnected()) {
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index 5d8b9d8c600c4ad51b3bf3a92d6c10210c93cb62..be514d83c13c3f69f5fa305037cc986b94d3bd33 100644
+index 7fb94e43e45db245e9e98e4dc95481899af6cb0f..7195ff28908ee5a7ef4a603428380ab1fe3a64dd 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -470,7 +470,7 @@ public final class TickRegionScheduler {
@@ -57,7 +57,7 @@ index 5d8b9d8c600c4ad51b3bf3a92d6c10210c93cb62..be514d83c13c3f69f5fa305037cc986b
              if (!this.tryMarkTicking()) {
                  if (!this.cancelled.get()) {
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
-index 82377dd63ef8705fdeefd2d83c6bb43def09d17b..0360bdb63f783b0037de991ef4d0733a56ae4a39 100644
+index eb18f075c2cc79ccf82b489d594087953d7fa6b2..f37000dc17e922fb5ec2f0cbb3c88a20faabe871 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -142,6 +142,10 @@ public abstract class PlayerList {
@@ -105,7 +105,7 @@ index 82377dd63ef8705fdeefd2d83c6bb43def09d17b..0360bdb63f783b0037de991ef4d0733a
  
              player.connection.send(new net.minecraft.network.protocol.common.ClientboundDisconnectPacket(shutdownMessage), net.minecraft.network.PacketSendListener.thenRun(() -> {
 diff --git a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
-index 3c7e003f56d31e1f502258029aa4dd31a41125d9..d733fcb3720aa284f3216f7c1d848a44d6db5bf6 100644
+index 3b3c0fa40693370d8391642acd96fea72900a962..a18059e85c7e809a5bcbd0ef73acadf138ca47cb 100644
 --- a/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
 +++ b/net/minecraft/world/entity/projectile/throwableitemprojectile/ThrownEnderpearl.java
 @@ -338,6 +338,14 @@ public class ThrownEnderpearl extends ThrowableItemProjectile {

@@ -14,7 +14,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java b/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
-index 3afdecc8ce6fdcfc1d13a1d210c842d0e40f09c4..44d4f214396c5f2ae0c36940729592c1318bed3b 100644
+index 3afdecc8ce6fdcfc1d13a1d210c842d0e40f09c4..7855e3633a236c846e21a92cf3765506744197b4 100644
 --- a/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
 +++ b/src/main/java/org/bukkit/craftbukkit/util/CraftMagicNumbers.java
 @@ -300,9 +300,6 @@ public final class CraftMagicNumbers implements UnsafeValues {

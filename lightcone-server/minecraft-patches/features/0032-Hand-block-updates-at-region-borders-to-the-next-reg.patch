@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index 958f45361900e08cafbaa40fc83c5547a35f05ce..3628b99f6a8ff0604f935bba65ba1ea83ac7c0a4 100644
+index 14bf9d08db6794c3af19a0a40ab6c53ba8b03788..19c2258f903019c0c2db6d75f345b03a3a5c9c44 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -437,6 +437,7 @@ public final class RegionizedWorldData {
@@ -28,7 +28,7 @@ index 958f45361900e08cafbaa40fc83c5547a35f05ce..3628b99f6a8ff0604f935bba65ba1ea8
      public final PathTypeCache pathTypesByPosCache = new PathTypeCache();
      public final List<LevelChunk> temporaryChunkTickList = new java.util.ArrayList<>();
 diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
-index b2d679fe1f6b6ee6ccdb84fff72ead37fa2e4480..df8dd3f02558ebfd3803a7c58fa4126cca265169 100644
+index 2b3dffac06d62978f88e63179b3f162f91f99eeb..dfc61783166007d4b4db15b193e79e16e6e26ab2 100644
 --- a/net/minecraft/world/level/Level.java
 +++ b/net/minecraft/world/level/Level.java
 @@ -2155,7 +2155,21 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
@@ -55,7 +55,7 @@ index b2d679fe1f6b6ee6ccdb84fff72ead37fa2e4480..df8dd3f02558ebfd3803a7c58fa4126c
                  if (state.is(Blocks.COMPARATOR)) {
                      this.neighborChanged(state, relativePos, changedBlock, null, false);
 diff --git a/net/minecraft/world/level/block/DetectorRailBlock.java b/net/minecraft/world/level/block/DetectorRailBlock.java
-index 5c0c90cf9184c71564a0213445401f27ff919af5..665fd2aaf4d79fa18c6f27b30e6614f53ca02946 100644
+index 5c0c90cf9184c71564a0213445401f27ff919af5..18a7bfd90224350e4b536b425fd462567075d1d4 100644
 --- a/net/minecraft/world/level/block/DetectorRailBlock.java
 +++ b/net/minecraft/world/level/block/DetectorRailBlock.java
 @@ -126,8 +126,9 @@ public class DetectorRailBlock extends BaseRailBlock {
@@ -70,7 +70,7 @@ index 5c0c90cf9184c71564a0213445401f27ff919af5..665fd2aaf4d79fa18c6f27b30e6614f5
      }
  
 diff --git a/net/minecraft/world/level/block/PoweredRailBlock.java b/net/minecraft/world/level/block/PoweredRailBlock.java
-index 61057af9e60b1d3ef926c01c90b03dfcf765a0e1..e372ee58594bffd7adb0ea22febc9fb225051f47 100644
+index 61057af9e60b1d3ef926c01c90b03dfcf765a0e1..13c81a390ac372cf4793a5ea3ed63555edd0fc58 100644
 --- a/net/minecraft/world/level/block/PoweredRailBlock.java
 +++ b/net/minecraft/world/level/block/PoweredRailBlock.java
 @@ -95,7 +95,8 @@ public class PoweredRailBlock extends BaseRailBlock {
@@ -105,7 +105,7 @@ index 61057af9e60b1d3ef926c01c90b03dfcf765a0e1..e372ee58594bffd7adb0ea22febc9fb2
              // Paper start - Call BlockRedstoneEvent
              if (!org.bukkit.craftbukkit.event.CraftEventFactory.callBinaryRedstoneChange(level, pos, shouldPower)) {
 diff --git a/net/minecraft/world/level/block/RedstoneWireBlock.java b/net/minecraft/world/level/block/RedstoneWireBlock.java
-index 92a174eb11521a68a1d2d65f6786ea4eea7438e5..ff67a69a6a9bc9474b26a558bb55d3a87e4d216f 100644
+index 92a174eb11521a68a1d2d65f6786ea4eea7438e5..6026279e1df6222ac1aeccf723d0aa6f98219567 100644
 --- a/net/minecraft/world/level/block/RedstoneWireBlock.java
 +++ b/net/minecraft/world/level/block/RedstoneWireBlock.java
 @@ -208,9 +208,24 @@ public class RedstoneWireBlock extends Block {
@@ -137,7 +137,7 @@ index 92a174eb11521a68a1d2d65f6786ea4eea7438e5..ff67a69a6a9bc9474b26a558bb55d3a8
                  BlockState blockStateDown = level.getBlockState(blockPos);
                  if (blockStateDown.is(this)) {
 diff --git a/net/minecraft/world/level/block/TripWireBlock.java b/net/minecraft/world/level/block/TripWireBlock.java
-index c900efadb938e6d19d1d5c03b73adac82081c347..9ec391c53b4d9abb2f92b742acc422b293c98be6 100644
+index c900efadb938e6d19d1d5c03b73adac82081c347..8f5a32e665c402fea4645a6d98bf83dec4ae7de0 100644
 --- a/net/minecraft/world/level/block/TripWireBlock.java
 +++ b/net/minecraft/world/level/block/TripWireBlock.java
 @@ -118,9 +118,22 @@ public class TripWireBlock extends Block {
@@ -166,7 +166,7 @@ index c900efadb938e6d19d1d5c03b73adac82081c347..9ec391c53b4d9abb2f92b742acc422b2
                  if (block.is(this.hook)) {
                      if (block.getValue(TripWireHookBlock.FACING) == direction.getOpposite()) {
 diff --git a/net/minecraft/world/level/block/TripWireHookBlock.java b/net/minecraft/world/level/block/TripWireHookBlock.java
-index 4448724198e08a528f1e5a5c45136dc331c36384..05d2d1f135166e6ff162d0346f7b3ead6e04ea51 100644
+index 4448724198e08a528f1e5a5c45136dc331c36384..d8f9c10b2476d8439f06fdead8dac29cac2e39d5 100644
 --- a/net/minecraft/world/level/block/TripWireHookBlock.java
 +++ b/net/minecraft/world/level/block/TripWireHookBlock.java
 @@ -121,7 +121,20 @@ public class TripWireHookBlock extends Block {
@@ -192,7 +192,7 @@ index 4448724198e08a528f1e5a5c45136dc331c36384..05d2d1f135166e6ff162d0346f7b3ead
                  if (wireState.is(Blocks.TRIPWIRE_HOOK)) {
                      if (wireState.getValue(FACING) == direction.getOpposite()) {
 diff --git a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
-index 16a0a789b930ec4fb92a03bc8f25e98053f0773a..e64aecd2aad6ae7177a1714f9f72ab00f427bd73 100644
+index 16a0a789b930ec4fb92a03bc8f25e98053f0773a..ce3602e60910e902b8e305e105993643f8ef1bab 100644
 --- a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
 +++ b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
 @@ -149,7 +149,7 @@ public class CollectingNeighborUpdater implements NeighborUpdater {

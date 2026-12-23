@@ -14,7 +14,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
-index 865b42f71a460ae2dfbcf2776abbbcbe6893edf3..0d1300d91a97e178ca2c253762daf440491edfd7 100644
+index a404aac555cfdbce9ee26a5cf08a9083c28d2994..b0917276ac697643fad7834eccf3674d270ccee7 100644
 --- a/io/papermc/paper/threadedregions/TickRegions.java
 +++ b/io/papermc/paper/threadedregions/TickRegions.java
 @@ -282,6 +282,8 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
@@ -43,7 +43,7 @@ index 865b42f71a460ae2dfbcf2776abbbcbe6893edf3..0d1300d91a97e178ca2c253762daf440
              if (this.hasPackets.getOpaque()) {
                  data.hasPackets.setOpaque(true);
 diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
-index 866d9c8c1f3d021f582198fedf5d4a582c1206cc..d4b9835b86f15c51dd83b4255117223ceda83a9e 100644
+index 44d2c7c2904ab45f3f672aa1ef5b4d659610519d..a695ba4d3594caca43ec9aeae08714b8d0d018da 100644
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
 @@ -593,6 +593,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
@@ -55,7 +55,7 @@ index 866d9c8c1f3d021f582198fedf5d4a582c1206cc..d4b9835b86f15c51dd83b4255117223c
          int tickSpeed = this.level.getGameRules().get(GameRules.RANDOM_TICK_SPEED);
          List<MobCategory> spawningCategories;
 diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
-index 57d133238daddc8b78d62a4491eaf1fd42c87dd3..8cd884968caaa317a391660c8e5a6ca408ada89b 100644
+index 013ee8193db296db31956f128cf06bba60cde535..0c312a9fa2d56f007582d063320be7fcc6307fe0 100644
 --- a/net/minecraft/world/entity/Mob.java
 +++ b/net/minecraft/world/entity/Mob.java
 @@ -815,14 +815,33 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
@@ -97,7 +97,7 @@ index 57d133238daddc8b78d62a4491eaf1fd42c87dd3..8cd884968caaa317a391660c8e5a6ca4
                  // Despawn if hard/soft limit is exceeded
                  if (!isPersistent && despawnRangePair.hard().shouldDespawn(shape, dxSqr, dySqr, dzSqr, dy) && this.removeWhenFarAway(distanceSquared)) {
 diff --git a/net/minecraft/world/level/EntityGetter.java b/net/minecraft/world/level/EntityGetter.java
-index f3f26db1c7fe6879dedeee470f25a226b32299ef..c2c36be5ddc52fbe6fb93a2ba0b9631095e7e3c2 100644
+index f3f26db1c7fe6879dedeee470f25a226b32299ef..c7b0009012303bbb51a255de942a5cc29af6887e 100644
 --- a/net/minecraft/world/level/EntityGetter.java
 +++ b/net/minecraft/world/level/EntityGetter.java
 @@ -183,6 +183,12 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
@@ -127,7 +127,7 @@ index f3f26db1c7fe6879dedeee470f25a226b32299ef..c2c36be5ddc52fbe6fb93a2ba0b96310
      }
  
 diff --git a/net/minecraft/world/level/NaturalSpawner.java b/net/minecraft/world/level/NaturalSpawner.java
-index c9217d494c7cafd455c2bb75de1c31f4067be05b..4d9133600ef73a695e6c9e6460a4d5a3f86a61f2 100644
+index c9217d494c7cafd455c2bb75de1c31f4067be05b..c5e394660e5d9c954b3e83f03052a64484b55e9b 100644
 --- a/net/minecraft/world/level/NaturalSpawner.java
 +++ b/net/minecraft/world/level/NaturalSpawner.java
 @@ -617,6 +617,7 @@ public final class NaturalSpawner {

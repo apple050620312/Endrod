@@ -17,7 +17,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index a1ad2a444c692dd3f774bd978939cdfd24d7b1ed..4d3ea795b8779a6a198633112935d6d101c42607 100644
+index 64dd2ecfe6674e19aec239013516268ba412591c..f82a7e2c38714f5deab6cc60444aa6ea7a5ec167 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -962,7 +962,16 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -76,7 +76,7 @@ index a1ad2a444c692dd3f774bd978939cdfd24d7b1ed..4d3ea795b8779a6a198633112935d6d1
          Scoreboard scoreboard = this.level().getScoreboard();
          PlayerTeam ownTeam = this.getBukkitEntity().getScoreboard().getHandle().getPlayersTeam(target.getScoreboardName()); // CraftBukkit
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
-index 45541be3fb087101eb7e99cf3924b70f6c25a8f3..82377dd63ef8705fdeefd2d83c6bb43def09d17b 100644
+index 2fb0c9e0f5b8516f69ef9fd5bc8255dd0993574b..eb18f075c2cc79ccf82b489d594087953d7fa6b2 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -534,6 +534,7 @@ public abstract class PlayerList {
@@ -88,7 +88,7 @@ index 45541be3fb087101eb7e99cf3924b70f6c25a8f3..82377dd63ef8705fdeefd2d83c6bb43d
          this.save(player);
          if (player.isPassenger()) {
 diff --git a/net/minecraft/world/damagesource/CombatTracker.java b/net/minecraft/world/damagesource/CombatTracker.java
-index 75c4e1966008826060047eead980b7b0f6e09ae4..af6e3cd7a833d965a59a7aa86110122a6d949a7f 100644
+index 75c4e1966008826060047eead980b7b0f6e09ae4..577b24bb1662b299909c29f289b617a5e705dcef 100644
 --- a/net/minecraft/world/damagesource/CombatTracker.java
 +++ b/net/minecraft/world/damagesource/CombatTracker.java
 @@ -100,7 +100,7 @@ public class CombatTracker {
@@ -101,7 +101,7 @@ index 75c4e1966008826060047eead980b7b0f6e09ae4..af6e3cd7a833d965a59a7aa86110122a
  
      public Component getDeathMessage() {
 diff --git a/net/minecraft/world/damagesource/DamageSource.java b/net/minecraft/world/damagesource/DamageSource.java
-index 0fabf774bfeadafc9bce7196666412d80055643b..18710c54b6f574994c80cc2cb3c05f8ba0d77d2c 100644
+index 0fabf774bfeadafc9bce7196666412d80055643b..988e4b0aa1eedcb9734d55279b8386613acf6f83 100644
 --- a/net/minecraft/world/damagesource/DamageSource.java
 +++ b/net/minecraft/world/damagesource/DamageSource.java
 @@ -170,12 +170,14 @@ public class DamageSource {
@@ -121,7 +121,7 @@ index 0fabf774bfeadafc9bce7196666412d80055643b..18710c54b6f574994c80cc2cb3c05f8b
              return !held.isEmpty() && held.has(DataComponents.CUSTOM_NAME)
                  ? Component.translatable(deathMsg + ".item", victim.getDisplayName(), name, held.getDisplayName())
 diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
-index 63390cb82b61bc288e5a0ba6ab47d946ae3122c6..1396f2a18c4b78bc2e7898ea9067b1277633b04d 100644
+index 63390cb82b61bc288e5a0ba6ab47d946ae3122c6..8e69f00220191f01fdcd37487f698df13b5e3647 100644
 --- a/net/minecraft/world/entity/LivingEntity.java
 +++ b/net/minecraft/world/entity/LivingEntity.java
 @@ -1752,6 +1752,13 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
@@ -162,7 +162,7 @@ index 63390cb82b61bc288e5a0ba6ab47d946ae3122c6..1396f2a18c4b78bc2e7898ea9067b127
              return this.lastHurtByMob != null && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.lastHurtByMob.getEntity(this.level(), LivingEntity.class)) ? this.lastHurtByMob.getEntity(this.level(), LivingEntity.class) : null; // Folia - region threading
          }
 diff --git a/net/minecraft/world/entity/projectile/arrow/ThrownTrident.java b/net/minecraft/world/entity/projectile/arrow/ThrownTrident.java
-index 12c8f495763127ca0928da4681945532c88d0278..d7e1b733581447c91741e170128fbd376168834b 100644
+index 5f6b671b668982af9d1bae80a9543ac1740c46b2..4a41632f8741acc7d6f71e167cc1c76204053142 100644
 --- a/net/minecraft/world/entity/projectile/arrow/ThrownTrident.java
 +++ b/net/minecraft/world/entity/projectile/arrow/ThrownTrident.java
 @@ -73,21 +73,24 @@ public class ThrownTrident extends AbstractArrow {

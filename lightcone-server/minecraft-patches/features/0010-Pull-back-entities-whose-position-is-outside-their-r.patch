@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index d8cd48a60be6c90aedd3de3ee5c3561e8c696e49..91b90c367ca07920f186de28279290a5ab583b05 100644
+index cc4a621d05508d619baa9c061490f7957886c423..b1a3883362984fe01d4aadcd994cf493262bac72 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -93,6 +93,7 @@ public final class RegionizedWorldData {
@@ -55,7 +55,7 @@ index d8cd48a60be6c90aedd3de3ee5c3561e8c696e49..91b90c367ca07920f186de28279290a5
      private boolean isHandlingTick;
  
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index f1b703eb2dfdbd0a192a2e68ff479f9799e7f075..8e2e05fc8a5d413c7342d3e6392438ef60815fbb 100644
+index f1b703eb2dfdbd0a192a2e68ff479f9799e7f075..e2929f4f9418aa189091b67e5826b7958f60e83e 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1675,6 +1675,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -67,7 +67,7 @@ index f1b703eb2dfdbd0a192a2e68ff479f9799e7f075..8e2e05fc8a5d413c7342d3e6392438ef
              return scheduledEnd - System.nanoTime() > targetBuffer;
          };
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index aeebbdeb8530b572871eb211d06e262b0dc901e1..0331a045c2e9760d04042d70c687a160f1f7d9e2 100644
+index aeebbdeb8530b572871eb211d06e262b0dc901e1..85cc91b0a3425a243d597364263a57f15bee5fef 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4520,6 +4520,12 @@ public abstract class Entity

@@ -19,7 +19,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
-index c0d37a7b4439219205ded74a0a56b31bce7c9353..3ad0d9d40c9623f91b46b15c932feb5c4c684a6a 100644
+index 93bc13f6369228cc6538a20839d2d1e00f0f30be..da5d5145b06939e11feefef171c5751fc6fadc85 100644
 --- a/net/minecraft/network/Connection.java
 +++ b/net/minecraft/network/Connection.java
 @@ -1024,8 +1024,9 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
@@ -35,7 +35,7 @@ index c0d37a7b4439219205ded74a0a56b31bce7c9353..3ad0d9d40c9623f91b46b15c932feb5c
                      // LightCone end - 離線處理失敗時伺服器繼續執行，同一個名稱也能重新登入
                  }
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 1da559acdd16b8961a5a526c15aa5164cd5d61d5..b1b58d8ade316a423c408f85568a4305afa93358 100644
+index 60c4084f3be82d6309a54454ef3816487c8bb6ff..cb30b7ec47557cdf58b94240214cbb7ff5297072 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -2433,7 +2433,14 @@ public class ServerGamePacketListenerImpl
@@ -88,7 +88,7 @@ index 1da559acdd16b8961a5a526c15aa5164cd5d61d5..b1b58d8ade316a423c408f85568a4305
          this.send(ClientboundStartConfigurationPacket.INSTANCE);
          this.connection.setupOutboundProtocol(ConfigurationProtocols.CLIENTBOUND);
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
-index 6f997c80d1174d4f44a025972f59ced36b091caf..a6c2af1374d3072907b5ffb11d31ff27838f72d0 100644
+index 9017d02a9420bec77149b2ec9d4a6bb178b53962..599e1a225d3a446265950d462fc3e5e22af55660 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -506,7 +506,7 @@ public abstract class PlayerList {

@@ -25,7 +25,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index feff10da6113cf4f1f6d231893701a47770de0d1..4fca0edf7e70d6d8ec801b89b1713ae8ec71faf7 100644
+index cb44a388b3f6b6ffee16235d57bc8d69756b234b..86fb8b87c5710045128e2a1c2e42400df2661c1a 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -150,6 +150,16 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -78,7 +78,7 @@ index feff10da6113cf4f1f6d231893701a47770de0d1..4fca0edf7e70d6d8ec801b89b1713ae8
  
          MinecraftServer.getServer().stopPart2(); // stop part 2: close other resources (io thread, etc)
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index 09dd39799aa00a639787f4776181c09c763026bf..619232803d69f916f4294700c565ec20376171fb 100644
+index 25baab0c2953bd2337416a4e98f77a418605afc0..d19500236d420e8a0696516fc32a371cfcd7f709 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -504,6 +504,7 @@ public final class RegionizedWorldData {
@@ -90,7 +90,7 @@ index 09dd39799aa00a639787f4776181c09c763026bf..619232803d69f916f4294700c565ec20
              ServerGamePacketListenerImpl.DISCONNECT_TICKET, player.connection.disconnectPos,
              ChunkHolderManager.MAX_TICKET_LEVEL,
 diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
-index 95c50f0242e76f1c688cefac26e92a0b68b38d3d..c0d37a7b4439219205ded74a0a56b31bce7c9353 100644
+index 29fb554630b3b3795d087a3b2e2c0aeb041111ab..93bc13f6369228cc6538a20839d2d1e00f0f30be 100644
 --- a/net/minecraft/network/Connection.java
 +++ b/net/minecraft/network/Connection.java
 @@ -1021,7 +1021,13 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
@@ -123,7 +123,7 @@ index 95c50f0242e76f1c688cefac26e92a0b68b38d3d..c0d37a7b4439219205ded74a0a56b31b
                      net.minecraft.server.MinecraftServer.getServer().getPlayerList().removeConnection(
                              commonPacketListener.getOwner().name(),
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 5b357f3d415ae42ef14d48c21dd6f91dbb27d126..137ada41fc52d242a832fe3b87321d488d40c85a 100644
+index 6ecf616947a35b3dba908c59b444462d257fbd06..ebad89e2f79b6f4ccefe8928c02287bd28f5f72f 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1146,8 +1146,10 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -138,7 +138,7 @@ index 5b357f3d415ae42ef14d48c21dd6f91dbb27d126..137ada41fc52d242a832fe3b87321d48
          try {
              this.storageSource.close();
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
-index 864e1d18eb0e6394e61dd6e4ce28940ef82bcb61..6f997c80d1174d4f44a025972f59ced36b091caf 100644
+index 09b66abf9a2380cd55c163c6e045f7f95215e5b7..9017d02a9420bec77149b2ec9d4a6bb178b53962 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -493,15 +493,30 @@ public abstract class PlayerList {

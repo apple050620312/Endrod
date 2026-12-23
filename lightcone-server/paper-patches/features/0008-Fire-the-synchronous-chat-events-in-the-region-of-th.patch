@@ -15,7 +15,7 @@ PlayerChatEvent 與 ChatEvent 原本不會觸發，只監聽舊事件的聊天�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
-index 8295af85c3b393a7c18de630d1c3427302a22d3a..0b8307fa41d8c787f5e41121c653a4dd4911817d 100644
+index 8295af85c3b393a7c18de630d1c3427302a22d3a..fd537b6fef55b0bc9c47f20c1f68386e31e24187 100644
 --- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 +++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 @@ -83,16 +83,16 @@ public final class ChatProcessor {

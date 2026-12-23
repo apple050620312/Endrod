@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index 91b90c367ca07920f186de28279290a5ab583b05..3ba6562de2c668c6b62cd01477c99c9fe4bf01c2 100644
+index b1a3883362984fe01d4aadcd994cf493262bac72..bbcc0017668f56b798909832e136af7962822e6a 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -362,6 +362,7 @@ public final class RegionizedWorldData {
@@ -25,7 +25,7 @@ index 91b90c367ca07920f186de28279290a5ab583b05..3ba6562de2c668c6b62cd01477c99c9f
      // block ticking
      private final ObjectLinkedOpenHashSet<BlockEventData> blockEvents = new ObjectLinkedOpenHashSet<>();
 diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
-index 2cd70b595e828db9b03ec038dba76007c938b98e..2c2a3f016f4c78eb1d9ccf8fb547ff27b9217ca5 100644
+index 2cd70b595e828db9b03ec038dba76007c938b98e..e51338c50433ec23f91e67c3775355692bcd2e26 100644
 --- a/net/minecraft/network/Connection.java
 +++ b/net/minecraft/network/Connection.java
 @@ -443,7 +443,70 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
@@ -100,7 +100,7 @@ index 2cd70b595e828db9b03ec038dba76007c938b98e..2c2a3f016f4c78eb1d9ccf8fb547ff27
          final boolean connected = this.isConnected();
          if (!connected && !this.preparing) {
 diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
-index 8555ddeeb70de584c0a818ce4d2a8038166061b5..e9935d5015a1d82d241efc6ef0e628ac0095e990 100644
+index 94399ef72f6866c21cb2aef96dba7da1fcaca8a8..2763a0d908638870d56db5f4c0020c3c876683c5 100644
 --- a/net/minecraft/server/level/ChunkMap.java
 +++ b/net/minecraft/server/level/ChunkMap.java
 @@ -1108,23 +1108,30 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
@@ -250,7 +250,7 @@ index 8555ddeeb70de584c0a818ce4d2a8038166061b5..e9935d5015a1d82d241efc6ef0e628ac
  
          @Override
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index feb1a72f3d2765dacb354f34723ababec458a27e..b282b0c9b42c682ca5138872db0a6b7637b5f644 100644
+index feb1a72f3d2765dacb354f34723ababec458a27e..047ded86ae6615bdab2e93a2250c867087c13a84 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -235,6 +235,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

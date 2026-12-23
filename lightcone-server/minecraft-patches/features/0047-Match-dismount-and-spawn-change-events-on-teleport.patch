@@ -14,7 +14,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 87aa5b7fef838fb8ed45af1a561c329c8415601d..d72ce51bdd9ea49b4f9786442afe8fcff0db5bca 100644
+index 12a8840857cec67dc44c7fcbd43a8434183128aa..dcdd7e4bb5c9203d654691f48ba5210b5a82ec4c 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1898,7 +1898,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -27,7 +27,7 @@ index 87aa5b7fef838fb8ed45af1a561c329c8415601d..d72ce51bdd9ea49b4f9786442afe8fcf
          this.placeInAsync(origin, destination, TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAGS_PLAYER_RESPAWN, tree, complete);
          return true;
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index d570a5b8e1d83128ce5acf65fe3b2d4909de8ad5..9b08ee825fd81fe34e37b7b3eb1d3f55a9320da2 100644
+index 16095c861b2cefe25e701a75d304c045a2937f21..22f9112de1f2b34a727236fad5319459845a26a7 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4748,7 +4748,7 @@ public abstract class Entity

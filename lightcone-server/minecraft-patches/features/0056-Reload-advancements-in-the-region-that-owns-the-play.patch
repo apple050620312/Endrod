@@ -19,7 +19,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
-index df4f74ccedd50fe50c857128d1cf73b92a64cda1..fc02ad9a867873f5d3c76ffae272bbd0b0a5a172 100644
+index df4f74ccedd50fe50c857128d1cf73b92a64cda1..c1f0933c58b320b29bb15131b32cf3022a288347 100644
 --- a/net/minecraft/server/PlayerAdvancements.java
 +++ b/net/minecraft/server/PlayerAdvancements.java
 @@ -82,7 +82,14 @@ public class PlayerAdvancements {
@@ -51,7 +51,7 @@ index df4f74ccedd50fe50c857128d1cf73b92a64cda1..fc02ad9a867873f5d3c76ffae272bbd0
  
      private void registerListeners(final ServerAdvancementManager manager) {
 diff --git a/net/minecraft/server/ServerAdvancementManager.java b/net/minecraft/server/ServerAdvancementManager.java
-index b9c4ae19fc4c7a5921eaea2ace0aa432371a4478..f91978baecf3a6a32c3a10c873e100f74edb0c6e 100644
+index b9c4ae19fc4c7a5921eaea2ace0aa432371a4478..c05009962ae875de894192b468dcd9d70f9c69aa 100644
 --- a/net/minecraft/server/ServerAdvancementManager.java
 +++ b/net/minecraft/server/ServerAdvancementManager.java
 @@ -18,8 +18,10 @@ import org.slf4j.Logger;
@@ -85,7 +85,7 @@ index b9c4ae19fc4c7a5921eaea2ace0aa432371a4478..f91978baecf3a6a32c3a10c873e100f7
          return this.advancements.values();
      }
 diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
-index 0360bdb63f783b0037de991ef4d0733a56ae4a39..864e1d18eb0e6394e61dd6e4ce28940ef82bcb61 100644
+index f37000dc17e922fb5ec2f0cbb3c88a20faabe871..09b66abf9a2380cd55c163c6e045f7f95215e5b7 100644
 --- a/net/minecraft/server/players/PlayerList.java
 +++ b/net/minecraft/server/players/PlayerList.java
 @@ -295,6 +295,11 @@ public abstract class PlayerList {

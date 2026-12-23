@@ -11,7 +11,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
-index 0d1300d91a97e178ca2c253762daf440491edfd7..11154828585f95874d08a419e301742faddb871f 100644
+index b0917276ac697643fad7834eccf3674d270ccee7..cc60b85a2b5147def28c592a147f85765fcee752 100644
 --- a/io/papermc/paper/threadedregions/TickRegions.java
 +++ b/io/papermc/paper/threadedregions/TickRegions.java
 @@ -278,7 +278,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic

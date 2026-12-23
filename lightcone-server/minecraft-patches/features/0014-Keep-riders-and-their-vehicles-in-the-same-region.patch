@@ -20,7 +20,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
-index ff6d0b83db376e7cfe0d2a5e61270b76a4c73c49..0430c7b54a5c6819d88c078725c458bc491cf8e5 100644
+index ff6d0b83db376e7cfe0d2a5e61270b76a4c73c49..f8198a96f4187c3ae4f0c3a0f6e90742043c2b3a 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
 @@ -422,6 +422,14 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
@@ -39,7 +39,7 @@ index ff6d0b83db376e7cfe0d2a5e61270b76a4c73c49..0430c7b54a5c6819d88c078725c458bc
              return false;
          }
 diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
-index 3ba6562de2c668c6b62cd01477c99c9fe4bf01c2..d476079ae1438d91443c5cd100ee6b28b79424a6 100644
+index bbcc0017668f56b798909832e136af7962822e6a..bd07b3f102bbacc14e7e13d5ec4bc6e6d4b96c43 100644
 --- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
 +++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
 @@ -180,6 +180,7 @@ public final class RegionizedWorldData {
@@ -51,7 +51,7 @@ index 3ba6562de2c668c6b62cd01477c99c9fe4bf01c2..d476079ae1438d91443c5cd100ee6b28
                  final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, entity, "實體"); // LightCone - 找不到歸屬時不可以拋例外
                  into.allEntities.add(entity);
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 0331a045c2e9760d04042d70c687a160f1f7d9e2..3fdba1790ae89a7644c42608c17bfb0117535a6d 100644
+index 85cc91b0a3425a243d597364263a57f15bee5fef..99c672518232fbf603a8bb30d695934ba893e575 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -3428,6 +3428,8 @@ public abstract class Entity

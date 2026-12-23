@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 41e1cd003438edc75d05c2e3aab230be47f478db..ed1b54fc65e49e2d811ed9ce9814d4d1272a8aec 100644
+index 05f5336c6577cefc2fc07dacc04edecd4976c72d..8a212fad9b8c4d278e49ca1e0db22f4bd3a1f605 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -889,12 +889,12 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa

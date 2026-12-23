@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/entity/Leashable.java b/net/minecraft/world/entity/Leashable.java
-index cb3c3e0ebdb35f8c1aa4933cb7cb0921430ed04c..c86a2879b2944f6e80a8ea1a7c64b4fbbc1a4365 100644
+index e71440d229536ad33980c56bbd9f1e6094693562..d5f922997ec83f6d67a46d9487b1a5eaad039916 100644
 --- a/net/minecraft/world/entity/Leashable.java
 +++ b/net/minecraft/world/entity/Leashable.java
 @@ -98,6 +98,12 @@ public interface Leashable {
@@ -58,7 +58,7 @@ index cb3c3e0ebdb35f8c1aa4933cb7cb0921430ed04c..c86a2879b2944f6e80a8ea1a7c64b4fb
          dropLeash((Entity & Leashable)this, true, true);
      }
 diff --git a/net/minecraft/world/entity/animal/bee/Bee.java b/net/minecraft/world/entity/animal/bee/Bee.java
-index bea9673f36c4f1d43794b72c54060c4464074533..d28621cb550c8cbfea7183de9021034afdbdb4c2 100644
+index bea9673f36c4f1d43794b72c54060c4464074533..126d8b38e8695741d936e8f4343bc2966e41fa0b 100644
 --- a/net/minecraft/world/entity/animal/bee/Bee.java
 +++ b/net/minecraft/world/entity/animal/bee/Bee.java
 @@ -813,11 +813,7 @@ public class Bee extends Animal implements NeutralMob {

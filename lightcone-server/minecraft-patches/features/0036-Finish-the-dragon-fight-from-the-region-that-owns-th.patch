@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/entity/raid/Raid.java b/net/minecraft/world/entity/raid/Raid.java
-index 32e20979b9343efa6b5903c7b6baf351205654a0..a5c3cd9bb984bee57338752f318a6c32f861a547 100644
+index 32e20979b9343efa6b5903c7b6baf351205654a0..4fa9ef73aadbed3105765d70aab17382aa1aa9a4 100644
 --- a/net/minecraft/world/entity/raid/Raid.java
 +++ b/net/minecraft/world/entity/raid/Raid.java
 @@ -136,7 +136,7 @@ public class Raid {
@@ -25,7 +25,7 @@ index 32e20979b9343efa6b5903c7b6baf351205654a0..a5c3cd9bb984bee57338752f318a6c32
      // Folia end - make raids thread-safe
  
 diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
-index 8df017f7464ea672d6a977c5952d99c4f0cd69b5..04d6b09e3a2f142642aaff43346d1c82ba453093 100644
+index 3ba1336584b7fb455462615406deec4da3985577..eb5ce87777a5a4e151015ac691bdb97d92b8efa9 100644
 --- a/net/minecraft/world/entity/raid/Raids.java
 +++ b/net/minecraft/world/entity/raid/Raids.java
 @@ -118,7 +118,7 @@ public class Raids extends SavedData {
@@ -38,7 +38,7 @@ index 8df017f7464ea672d6a977c5952d99c4f0cd69b5..04d6b09e3a2f142642aaff43346d1c82
          }
  
 diff --git a/net/minecraft/world/level/dimension/end/EnderDragonFight.java b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
-index 56648e26cdb0f5ba13db9bf5dc75d70bc911b1e7..a27ab30fbe4d28994c06bc3eac81f0f64f774d1b 100644
+index 56648e26cdb0f5ba13db9bf5dc75d70bc911b1e7..baf81668994ba37e2ba693156892daf2448429c8 100644
 --- a/net/minecraft/world/level/dimension/end/EnderDragonFight.java
 +++ b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
 @@ -425,6 +425,13 @@ public class EnderDragonFight extends SavedData {

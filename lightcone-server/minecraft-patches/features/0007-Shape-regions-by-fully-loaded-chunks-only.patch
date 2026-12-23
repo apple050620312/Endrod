@@ -14,7 +14,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/paper/util/BaseChunkSystemHooks.java b/ca/spottedleaf/moonrise/paper/util/BaseChunkSystemHooks.java
-index 52dcbcf64c3a510d4a4524b7d0ee226d9a73511d..e1a906b85b9198ec109733800073caae77aa3d96 100644
+index 52dcbcf64c3a510d4a4524b7d0ee226d9a73511d..686c424b836e208ef4b61b815e3029a32d7aa62b 100644
 --- a/ca/spottedleaf/moonrise/paper/util/BaseChunkSystemHooks.java
 +++ b/ca/spottedleaf/moonrise/paper/util/BaseChunkSystemHooks.java
 @@ -76,14 +76,14 @@ public abstract class BaseChunkSystemHooks implements ca.spottedleaf.moonrise.co
@@ -35,7 +35,7 @@ index 52dcbcf64c3a510d4a4524b7d0ee226d9a73511d..e1a906b85b9198ec109733800073caae
      }
  
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
-index 8dc428c5508ef6ebea772638db1a607fc914c7eb..345fffd233a27bb1fdd4ec05c4ade72333456018 100644
+index 8dc428c5508ef6ebea772638db1a607fc914c7eb..4d74e58a20cc2f9cf14b9af7c604cce3e1d21e94 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/player/RegionizedPlayerChunkLoader.java
 @@ -413,6 +413,7 @@ public final class RegionizedPlayerChunkLoader {
@@ -65,7 +65,7 @@ index 8dc428c5508ef6ebea772638db1a607fc914c7eb..345fffd233a27bb1fdd4ec05c4ade723
          }
  
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java b/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
-index 4e13aee3cd89204e1e8eb2b4bd276fec0dff5f26..a526c96643ec4e3d4841a3fd52f33f525f5e89dd 100644
+index 4e13aee3cd89204e1e8eb2b4bd276fec0dff5f26..ced4b49ea58be3abb9723077a64a7330e2958eaa 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
 @@ -38,6 +38,23 @@ public final class ChunkUnloadQueue {
@@ -93,7 +93,7 @@ index 4e13aee3cd89204e1e8eb2b4bd276fec0dff5f26..a526c96643ec4e3d4841a3fd52f33f52
              final ConcurrentChainedLong2ReferenceHashTable.TableEntry<UnloadSection> entry = iterator.next();
              final long key = entry.getKey();
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 68a9fda32c09c067c0bdb3436be5a33852392d46..699940065d8c98005eaa7bf492d6db3079431d94 100644
+index 68a9fda32c09c067c0bdb3436be5a33852392d46..23e2c1f139a8be2bad7675f1f24a392f7d24ec7d 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -88,6 +88,7 @@ public final class ChunkHolderManager {
@@ -475,7 +475,7 @@ index 68a9fda32c09c067c0bdb3436be5a33852392d46..699940065d8c98005eaa7bf492d6db30
  
              if (!changedFullStatus.isEmpty()) {
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
-index 0fa2babf1d726285f7dfa7e5750cc5762fbd0fb4..5b366e2e6de517fcfb05f21bf421e11d2825268a 100644
+index 0fa2babf1d726285f7dfa7e5750cc5762fbd0fb4..75b65e7e506b44d623beac85f772d98a02d6f7c2 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 @@ -672,6 +672,122 @@ public final class NewChunkHolder {
@@ -619,7 +619,7 @@ index 0fa2babf1d726285f7dfa7e5750cc5762fbd0fb4..5b366e2e6de517fcfb05f21bf421e11d
              }
              this.asyncCompleteUnloadTask(MoonriseRegionFileIO.RegionFileType.POI_DATA, poiWrite[0]);
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 68751f44518a9451e1bf87a441926ce61d8c04dd..74e5cc2a7ce91d01544ce284f59779d2f560b1b0 100644
+index 68751f44518a9451e1bf87a441926ce61d8c04dd..217ad75b3407671302877cbf957331c96c68de6a 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -202,6 +202,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -631,7 +631,7 @@ index 68751f44518a9451e1bf87a441926ce61d8c04dd..74e5cc2a7ce91d01544ce284f59779d2
                  this.saveRegionChunks(regions.get(i), (i + 1) == len);
              }
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
-index 21552d86f7254e557b2d65f470246da32e48a348..dd09fad84328d5c583e16325a645b65ab602ddda 100644
+index 3d2158dd1f7a1eb7e43ed0e9306ce219dd3219c0..d4e3004c2bf10631e2a75b43c2930a60c07e66a3 100644
 --- a/io/papermc/paper/threadedregions/RegionizedServer.java
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -356,6 +356,8 @@ public final class RegionizedServer {
@@ -644,7 +644,7 @@ index 21552d86f7254e557b2d65f470246da32e48a348..dd09fad84328d5c583e16325a645b65a
          this.tickWorldBorder(world);
  
 diff --git a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
-index 4d4e446b0ac402ca3adf5312546f33b8ffe6c786..55b58f276853fabfdd08ffd5d23bcb8580e08903 100644
+index 9468abc7727bbcc126a33b9f91eea5892c5aae3f..9fcd9c225a65c79b89f183e614189e926525b85b 100644
 --- a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
 +++ b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
 @@ -130,6 +130,12 @@ public final class RegionizedTaskQueue {
@@ -674,7 +674,7 @@ index 4d4e446b0ac402ca3adf5312546f33b8ffe6c786..55b58f276853fabfdd08ffd5d23bcb85
                  this.addTicket(coord, referenceCountData.id);
                  this.processTicketUpdates(coord);
 diff --git a/io/papermc/paper/threadedregions/ThreadedRegionizer.java b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
-index 6b142ca35fbb5d15c1b7df72f61c9b3c8d559a5a..3d13f4f3a824b22039b7adda1c80289dec4fd8d5 100644
+index 6b142ca35fbb5d15c1b7df72f61c9b3c8d559a5a..1462c1b6582b3dddb3356e9c7dd57a480ac6c4a4 100644
 --- a/io/papermc/paper/threadedregions/ThreadedRegionizer.java
 +++ b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
 @@ -43,6 +43,10 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
@@ -1036,7 +1036,7 @@ index 6b142ca35fbb5d15c1b7df72f61c9b3c8d559a5a..3d13f4f3a824b22039b7adda1c80289d
  
          /**
 diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
-index e49c1df38f67f913c59652191ca4ad7f30b69371..865b42f71a460ae2dfbcf2776abbbcbe6893edf3 100644
+index 65690255641198bc2a66557867603c3b728872f9..a404aac555cfdbce9ee26a5cf08a9083c28d2994 100644
 --- a/io/papermc/paper/threadedregions/TickRegions.java
 +++ b/io/papermc/paper/threadedregions/TickRegions.java
 @@ -64,7 +64,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
@@ -1065,7 +1065,7 @@ index e49c1df38f67f913c59652191ca4ad7f30b69371..865b42f71a460ae2dfbcf2776abbbcbe
              final TickRegionData data = into.getData();
              final long currentTickTo = data.getCurrentTick();
 diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
-index d13ece2abf20975dd7b35656900ea842ea57f264..49d6cd04eede0fed3aaf13e05ecbf900c30d8fc9 100644
+index 08820a1121d82833670fc8064a1b440c7f20e89e..d2d77ceec0841d21145659116dca0378f875fe92 100644
 --- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
 @@ -200,6 +200,12 @@ public final class FoliaRegionScheduler implements RegionScheduler {
@@ -1095,7 +1095,7 @@ index d13ece2abf20975dd7b35656900ea842ea57f264..49d6cd04eede0fed3aaf13e05ecbf900
                  TicketType.REGION_SCHEDULER_API_HOLD, chunkX, chunkZ, ChunkHolderManager.MAX_TICKET_LEVEL, null
              );
 diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
-index 4f52b4d4f1d64599435bb0c252764275e640b83e..3452d42f8bebbc9c6113f27eddbab1a860577f9c 100644
+index 4f52b4d4f1d64599435bb0c252764275e640b83e..830b78fbd4929586c5b445c347bb6d20e0e29988 100644
 --- a/net/minecraft/server/level/ServerChunkCache.java
 +++ b/net/minecraft/server/level/ServerChunkCache.java
 @@ -97,6 +97,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
@@ -1107,7 +1107,7 @@ index 4f52b4d4f1d64599435bb0c252764275e640b83e..3452d42f8bebbc9c6113f27eddbab1a8
      }
  
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 0c3993cabba01bc84333d250b221f55aaf36832a..a652018bf38070955bcb7f6bdd5b951c287c9253 100644
+index 0c3993cabba01bc84333d250b221f55aaf36832a..7297bc782ee2a40d035daf20751da404fe731466 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -711,7 +711,13 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -1126,7 +1126,7 @@ index 0c3993cabba01bc84333d250b221f55aaf36832a..a652018bf38070955bcb7f6bdd5b951c
                  (1.0 / 6.0),
                  Math.max(1, 8 / (1 << io.papermc.paper.threadedregions.TickRegions.getRegionChunkShift())),
 diff --git a/net/minecraft/server/level/Ticket.java b/net/minecraft/server/level/Ticket.java
-index b075d7f68a263422cfa1f35b1f896038d3c712dd..c02dfdb1e456510113be342efee1ae38c80cb338 100644
+index b075d7f68a263422cfa1f35b1f896038d3c712dd..40bb0422b837e31c1416ff67fb7f7beb170b756e 100644
 --- a/net/minecraft/server/level/Ticket.java
 +++ b/net/minecraft/server/level/Ticket.java
 @@ -19,6 +19,7 @@ public class Ticket<T> implements Comparable<Ticket>, ca.spottedleaf.moonrise.pa
@@ -1138,7 +1138,7 @@ index b075d7f68a263422cfa1f35b1f896038d3c712dd..c02dfdb1e456510113be342efee1ae38
      private T identifier; // Paper - rewrite chunk system
  
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index ba0bc5e5b28e42ac78f185441f438b6cd5389bca..1c293737f17042b028a549c90c7f666d5864f173 100644
+index 833d9c4d5b7afcd38a08acce05d76cead0d88bf9..6389b1631144e41371ea1d81e9ac5da4f1bcc0df 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -1638,6 +1638,12 @@ public class ServerGamePacketListenerImpl
@@ -1155,7 +1155,7 @@ index ba0bc5e5b28e42ac78f185441f438b6cd5389bca..1c293737f17042b028a549c90c7f666d
                      if (this.player.level().paperConfig().chunks.preventMovingIntoUnloadedChunks && (this.player.getX() != targetX || this.player.getZ() != targetZ) && !level.areChunksLoadedForMove(this.player.getBoundingBox().expandTowards(new Vec3(targetX, targetY, targetZ).subtract(this.player.position())))) {
                          // Paper start - Add fail move event
 diff --git a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
-index f40a1d56d7c5e47d20bce5fe7ea0e29a1afeadec..01faa5a32f2c11eac3df961e511bddd4a851b1e0 100644
+index f40a1d56d7c5e47d20bce5fe7ea0e29a1afeadec..a7e0ffcc57a5fe0a4676c6f297a6eea10a390583 100644
 --- a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
 +++ b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
 @@ -490,7 +490,7 @@ public record SerializableChunkData(

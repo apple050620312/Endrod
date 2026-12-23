@@ -12,7 +12,7 @@ getTPS()、getTickTimes() 與 getAverageTickTime() 在區域執行緒上回傳�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/command/PaperCommands.java b/src/main/java/io/papermc/paper/command/PaperCommands.java
-index 50c2df8c69ced6091f60f562684d4e718327a75d..c1d120b880f8b13b30653f13739b8b2575495be3 100644
+index 4432256a470ba46f53dc68d959035f432ef5152a..66daeaa89f3cbf82672a919c708f488a1c02874f 100644
 --- a/src/main/java/io/papermc/paper/command/PaperCommands.java
 +++ b/src/main/java/io/papermc/paper/command/PaperCommands.java
 @@ -34,7 +34,7 @@ public final class PaperCommands {
@@ -25,7 +25,7 @@ index 50c2df8c69ced6091f60f562684d4e718327a75d..c1d120b880f8b13b30653f13739b8b25
          registerInternalCommand(PaperPluginsCommand.create(), "bukkit", PaperPluginsCommand.DESCRIPTION, List.of("pl"), Set.of());
      }
 diff --git a/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java b/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
-index 1d2322169a548d823e256db378752e83f4c87039..5e2a3c2d4775afec58f7f2fb0ef7f19aa8a8d402 100644
+index 1d2322169a548d823e256db378752e83f4c87039..574e82e37c511c0507ead3f4c855275093bdd3c8 100644
 --- a/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
 +++ b/src/main/java/io/papermc/paper/command/PaperMSPTCommand.java
 @@ -82,7 +82,7 @@ public class PaperMSPTCommand {
@@ -38,7 +38,7 @@ index 1d2322169a548d823e256db378752e83f4c87039..5e2a3c2d4775afec58f7f2fb0ef7f19a
          double minD = reportData == null ? 0.0 : reportData.timePerTickData().segmentAll().least() * 1.0E-6D;
          double maxD = reportData == null ? 0.0 : reportData.timePerTickData().segmentAll().greatest() * 1.0E-6D;
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
-index 61a6daccac934524760dcb657e0ab2aa7669f3be..633cf83a79d6b418a3fb82e2144c7a543b5b3314 100644
+index e9ea3e6a82fcaa340bbe8eea1c6ff8efd6e3e91a..125c177206666da38bed97b224f38d75ba3b4a0e 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
 @@ -2739,6 +2739,12 @@ public final class CraftServer implements Server {

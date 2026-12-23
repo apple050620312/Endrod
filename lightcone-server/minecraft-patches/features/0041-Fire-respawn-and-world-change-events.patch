@@ -17,7 +17,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 4d3ea795b8779a6a198633112935d6d101c42607..2a87f398e5805645c0adecb95f11965dfa832a6c 100644
+index f82a7e2c38714f5deab6cc60444aa6ea7a5ec167..def4f5fb19542bbd2f0dd06ac7db3fed51bfcd9d 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -265,7 +265,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -82,7 +82,7 @@ index 4d3ea795b8779a6a198633112935d6d101c42607..2a87f398e5805645c0adecb95f11965d
      protected void teleportSyncSameRegion(Vec3 pos, Float yaw, Float pitch, Vec3 velocity) {
          if (yaw != null) {
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index c10572e33e008f7961efc8f40445c29dd8c6c03a..c28bc6ecc97e320c074f6a3c7f0f826dc8d9c9f1 100644
+index baa114dccf98939acb16164618ba82e3829f8edb..c2dedad86fde9a98b27fae19a10156b1acfcf2eb 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -333,6 +333,7 @@ public abstract class Entity
@@ -125,7 +125,7 @@ index c10572e33e008f7961efc8f40445c29dd8c6c03a..c28bc6ecc97e320c074f6a3c7f0f826d
              );
          };
 diff --git a/net/minecraft/world/level/block/NetherPortalBlock.java b/net/minecraft/world/level/block/NetherPortalBlock.java
-index 6ace38af2e6972645fde363935fc5469a07ac28c..b0af9d9af7eb4ee9bd15561f60766a509950b66f 100644
+index 6ace38af2e6972645fde363935fc5469a07ac28c..9d63ba8cd231f282c61f9fbc259486422a216fce 100644
 --- a/net/minecraft/world/level/block/NetherPortalBlock.java
 +++ b/net/minecraft/world/level/block/NetherPortalBlock.java
 @@ -280,12 +280,26 @@ public class NetherPortalBlock extends Block implements Portal {

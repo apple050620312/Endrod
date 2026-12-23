@@ -17,7 +17,7 @@ PlayerRespawnEvent 與 PlayerPostRespawnEvent 沒有觸發，外掛也改不了�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 685cf48a177c1224c9f293623e0b2ea447cbff31..cc4855feeb321100cdf37965ed6c856c2059d005 100644
+index 9172f8fb089809298245781a972d40c352c62291..5b67dc7a4cf1d8042fa2d348ccd03e2d267b404c 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1735,6 +1735,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

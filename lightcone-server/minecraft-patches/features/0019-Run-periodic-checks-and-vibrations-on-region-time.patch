@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/entity/animal/allay/AllayAi.java b/net/minecraft/world/entity/animal/allay/AllayAi.java
-index 76e33f716b858707484952187b72ecda7ba4e469..d8df6194dbd513d8e964e8e5523ec26a3d353a69 100644
+index 76e33f716b858707484952187b72ecda7ba4e469..65949b5f5d4b39990099e640e71d1129768db5a6 100644
 --- a/net/minecraft/world/entity/animal/allay/AllayAi.java
 +++ b/net/minecraft/world/entity/animal/allay/AllayAi.java
 @@ -173,7 +173,7 @@ public class AllayAi {
@@ -26,7 +26,7 @@ index 76e33f716b858707484952187b72ecda7ba4e469..d8df6194dbd513d8e964e8e5523ec26a
                  level.playSound(null, thrower, SoundEvents.ALLAY_THROW, SoundSource.NEUTRAL, 1.0F, pitch);
              }
 diff --git a/net/minecraft/world/entity/animal/nautilus/AbstractNautilus.java b/net/minecraft/world/entity/animal/nautilus/AbstractNautilus.java
-index 790befcf8eb25df797386c9dd9d262c17fcc0d15..b9436a8024d072f66f5bb8759b38cb13e0793f0b 100644
+index 790befcf8eb25df797386c9dd9d262c17fcc0d15..f2243ad4f546095b0ebea424ca0b9c612dc7b437 100644
 --- a/net/minecraft/world/entity/animal/nautilus/AbstractNautilus.java
 +++ b/net/minecraft/world/entity/animal/nautilus/AbstractNautilus.java
 @@ -265,7 +265,7 @@ public abstract class AbstractNautilus extends TamableAnimal implements PlayerRi
@@ -39,7 +39,7 @@ index 790befcf8eb25df797386c9dd9d262c17fcc0d15..b9436a8024d072f66f5bb8759b38cb13
                  player.addEffect(new MobEffectInstance(MobEffects.BREATH_OF_THE_NAUTILUS, 60, 0, true, true, true), org.bukkit.event.entity.EntityPotionEffectEvent.Cause.NAUTILUS); // Paper - Add cause
              }
 diff --git a/net/minecraft/world/level/block/entity/PotentSulfurBlockEntity.java b/net/minecraft/world/level/block/entity/PotentSulfurBlockEntity.java
-index 36ff08b80293249e6687404995cebef893cdd95c..0277f9f146f0d22c05621a2dc734c81a3b7de248 100644
+index 36ff08b80293249e6687404995cebef893cdd95c..d0f32f1335cef12e1149fcc8257d077077fbb469 100644
 --- a/net/minecraft/world/level/block/entity/PotentSulfurBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/PotentSulfurBlockEntity.java
 @@ -48,7 +48,7 @@ public class PotentSulfurBlockEntity extends BlockEntity {
@@ -61,7 +61,7 @@ index 36ff08b80293249e6687404995cebef893cdd95c..0277f9f146f0d22c05621a2dc734c81a
              if (sourceBlock != null) {
                  if (entity.waitingCountdown <= 0) {
 diff --git a/net/minecraft/world/level/block/entity/trialspawner/TrialSpawnerStateData.java b/net/minecraft/world/level/block/entity/trialspawner/TrialSpawnerStateData.java
-index ef82eb01cd6d86f55d0edf7aeafa95fe959c7ada..bc7c1d6a1f6f575cd00306dd24b696382da0d898 100644
+index ef82eb01cd6d86f55d0edf7aeafa95fe959c7ada..1eeebed7ecdebb0e2ee4cf86d3aa7f615dea3841 100644
 --- a/net/minecraft/world/level/block/entity/trialspawner/TrialSpawnerStateData.java
 +++ b/net/minecraft/world/level/block/entity/trialspawner/TrialSpawnerStateData.java
 @@ -119,7 +119,7 @@ public class TrialSpawnerStateData {
@@ -92,7 +92,7 @@ index ef82eb01cd6d86f55d0edf7aeafa95fe959c7ada..bc7c1d6a1f6f575cd00306dd24b69638
  
      public boolean isCooldownFinished(final ServerLevel serverLevel) {
 diff --git a/net/minecraft/world/level/block/entity/vault/VaultBlockEntity.java b/net/minecraft/world/level/block/entity/vault/VaultBlockEntity.java
-index 3bdc716b8685271ce17174756f15dd8d63036452..166e53fcc7cf740b6a6a52ea6336b2c13757364e 100644
+index 3bdc716b8685271ce17174756f15dd8d63036452..afc2054360ea716010471a6d6fa2d4ba4aa2ebe8 100644
 --- a/net/minecraft/world/level/block/entity/vault/VaultBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/vault/VaultBlockEntity.java
 @@ -236,7 +236,7 @@ public class VaultBlockEntity extends BlockEntity {
@@ -105,7 +105,7 @@ index 3bdc716b8685271ce17174756f15dd8d63036452..166e53fcc7cf740b6a6a52ea6336b2c1
              }
  
 diff --git a/net/minecraft/world/level/gameevent/vibrations/VibrationSelector.java b/net/minecraft/world/level/gameevent/vibrations/VibrationSelector.java
-index 532d5e26c45836b665679f2cf2a8c629f19d6b85..adafb1ad5c16db0c372434e7a5178d4f8108fa1e 100644
+index 532d5e26c45836b665679f2cf2a8c629f19d6b85..d953a36ee169c5aa3a5129c241ffd244c33aa81d 100644
 --- a/net/minecraft/world/level/gameevent/vibrations/VibrationSelector.java
 +++ b/net/minecraft/world/level/gameevent/vibrations/VibrationSelector.java
 @@ -49,10 +49,16 @@ public class VibrationSelector {
@@ -127,7 +127,7 @@ index 532d5e26c45836b665679f2cf2a8c629f19d6b85..adafb1ad5c16db0c372434e7a5178d4f
          this.currentVibrationData = Optional.empty();
      }
 diff --git a/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java b/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
-index 7364d6ae99772912bf353f7a004dd26f00fa80ae..df42f352fee636940af8259a081709e9240e305c 100644
+index 7364d6ae99772912bf353f7a004dd26f00fa80ae..33d6f1536dcc81494510b8ee5e96a536392ededa 100644
 --- a/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
 +++ b/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
 @@ -260,7 +260,7 @@ public interface VibrationSystem {

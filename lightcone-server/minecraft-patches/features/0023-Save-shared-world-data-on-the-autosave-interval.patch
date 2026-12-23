@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
-index 0fd1604bd75161ecc4ddf84dffa0d345d4122e39..5c619c102149f1f7c4d63005459f8953409bc5e9 100644
+index 63e2c1ea767bcf8d7fd7e638e2da41f9660362dc..4cd7f1b43ffb802631db5028f1d6f458bec24adf 100644
 --- a/io/papermc/paper/threadedregions/RegionizedServer.java
 +++ b/io/papermc/paper/threadedregions/RegionizedServer.java
 @@ -38,7 +38,6 @@ public final class RegionizedServer {
@@ -55,7 +55,7 @@ index 0fd1604bd75161ecc4ddf84dffa0d345d4122e39..5c619c102149f1f7c4d63005459f8953
  }
 \ No newline at end of file
 diff --git a/net/minecraft/server/ServerScoreboard.java b/net/minecraft/server/ServerScoreboard.java
-index 3c1d3c873e857a16ed33dcd77ab937017256776c..292f18c665f46adc702317705a4ebc2723036429 100644
+index 3c1d3c873e857a16ed33dcd77ab937017256776c..93508c26a2767b9757c296cd81117abca055ef8d 100644
 --- a/net/minecraft/server/ServerScoreboard.java
 +++ b/net/minecraft/server/ServerScoreboard.java
 @@ -217,6 +217,13 @@ public class ServerScoreboard extends Scoreboard {
@@ -73,7 +73,7 @@ index 3c1d3c873e857a16ed33dcd77ab937017256776c..292f18c665f46adc702317705a4ebc27
          if (this.dirty) {
              this.dirty = false;
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 78b21d1fc09fd241e735d05c20a78fa32e4b1098..bb893936c7ebe5d11d494e82845d067161036216 100644
+index 06725a78df55629b60254abe5deb9604dbfb9860..863c74185f04e4bce7506b12e6a37db657db229d 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -1613,6 +1613,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -93,7 +93,7 @@ index 78b21d1fc09fd241e735d05c20a78fa32e4b1098..bb893936c7ebe5d11d494e82845d0671
                  progressListener.progressStage(Component.translatable("menu.savingChunks"));
              }
 diff --git a/net/minecraft/world/RandomSequences.java b/net/minecraft/world/RandomSequences.java
-index 1233e44878e878e5b5b8ad3b3b23011c305a895f..2eefa3a9af88085b188300b4292c583ad777cf33 100644
+index 1233e44878e878e5b5b8ad3b3b23011c305a895f..caad9b1e8dbefae797a2fe1b8581735fc0045c48 100644
 --- a/net/minecraft/world/RandomSequences.java
 +++ b/net/minecraft/world/RandomSequences.java
 @@ -20,7 +20,7 @@ public class RandomSequences extends SavedData {
@@ -106,7 +106,7 @@ index 1233e44878e878e5b5b8ad3b3b23011c305a895f..2eefa3a9af88085b188300b4292c583a
              .apply(i, RandomSequences::new)
      );
 diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
-index 8adacae6942da486e6858abfb02f933891ab64b4..8df017f7464ea672d6a977c5952d99c4f0cd69b5 100644
+index 8adacae6942da486e6858abfb02f933891ab64b4..3ba1336584b7fb455462615406deec4da3985577 100644
 --- a/net/minecraft/world/entity/raid/Raids.java
 +++ b/net/minecraft/world/entity/raid/Raids.java
 @@ -178,6 +178,25 @@ public class Raids extends SavedData {
@@ -136,7 +136,7 @@ index 8adacae6942da486e6858abfb02f933891ab64b4..8df017f7464ea672d6a977c5952d99c4
          return this.nextAvailableID.incrementAndGet(); // Folia - make raids thread-safe
      }
 diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
-index 296627f8256a05858c285f175c4c2847388dfec9..8d37a0fb997318daaae4060e804cd1025e510943 100644
+index 296627f8256a05858c285f175c4c2847388dfec9..a7a7d131a064ccc6b979269ef2c8fbc3eb6ddd64 100644
 --- a/net/minecraft/world/level/storage/SavedDataStorage.java
 +++ b/net/minecraft/world/level/storage/SavedDataStorage.java
 @@ -44,7 +44,7 @@ public class SavedDataStorage implements AutoCloseable {

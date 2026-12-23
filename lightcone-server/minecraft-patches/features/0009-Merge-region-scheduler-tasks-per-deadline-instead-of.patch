@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
-index 49d6cd04eede0fed3aaf13e05ecbf900c30d8fc9..60daf14b12e5811394544188cfe967b959289769 100644
+index d2d77ceec0841d21145659116dca0378f875fe92..aef2f916fd2d28551f9926232bd67406e79622a9 100644
 --- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
 @@ -149,25 +149,9 @@ public final class FoliaRegionScheduler implements RegionScheduler {
