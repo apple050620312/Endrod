@@ -344,26 +344,43 @@ The effect of each item has to be confirmed with a heap dump. An item without a 
 
 ## 11. Differences from Paper
 
-These differences cannot be removed completely and have to be written in the user documentation:
+### 11.1 Differences that come with several cores
+
+Several regions really run at the same time, so these differences cannot be removed:
 
 - Events in different regions have no global order.
 - Regions may run at different TPS, so redstone signals or timing across regions look faster or slower on each side.
 - The sequence of random numbers is different. A fixed seed does not give the same result as Paper step by step.
-- Until a queued plugin accesses another region for the first time, that region keeps moving on. It only stops after that.
-- When two plugins call the server API while each holds a lock of its own and waits for the other's lock, their code interleaves, and a cross-region API call may throw an exception. Paper has a single main thread, so this cannot happen there.
+
+### 11.2 What plugins need to watch out for
+
+Paper has a single main thread, and some plugins are written with that in mind:
+
 - Events run on different threads, so plugins cannot use `ThreadLocal` as a global variable.
 - Plugins that work directly with internal classes of the server may be incompatible.
-- When a plugin listens to teleport events, entities that are not controlled by a player keep moving while waiting for the destination.
-- When entering the End, the `PortalCreateEvent` of the End platform is fired after the teleport event. If the teleport is cancelled, it is not fired and the platform is not rebuilt.
-- Vehicles and passengers go through portals together. When the teleport event of a passenger is fired, the passenger is still sitting on the vehicle.
-- When a plugin requests a respawn inside the death event, the player only respawns after the death has been handled.
-- When `PlayerRespawnEvent` is fired, one charge has already been taken from the respawn anchor. It is given back if the anchor is not used in the end.
-- A chunk that failed to load is not saved until it can be read again. Anything built in it during that time is gone once the chunk unloads. Players are warned when they place or break blocks there, and the coordinates are listed when the server stops.
-- When a player's data file temporarily cannot be read, or both the current and the previous copy are damaged, the login is refused.
+- Until a queued plugin accesses another region for the first time, that region keeps moving on. It only stops after that.
+- When two plugins call the server API while each holds a lock of its own and waits for the other's lock, their code interleaves, and a cross-region API call may throw an exception. Paper has a single main thread, so this cannot happen there.
+
+### 11.3 Details of teleports, respawns and event order
+
+A teleport to another region has to wait until the destination is ready, and every region has its own ticks. Some steps therefore happen in a different order, or a different number of times, than on Paper:
+
 - After a plugin teleports a player to another region inside an event, the original action stops there, even if the event was not cancelled: no damage is taken, the block being broken stays, and the item being picked up stays on the ground.
 - When a plugin teleports a player to another region inside the dismount event and also cancels that event, the teleport wins: the player arrives at the destination and is no longer on the vehicle.
 - When a plugin teleports a player to another region inside the inventory close event, the items on the cursor and in the crafting grid go back to the inventory. Items that do not fit are dropped where the player was, not at the destination.
 - When a plugin teleports a player to another region inside the inventory open event, or inside the close event of the previous screen, the new screen does not open even if the event was not cancelled.
+- When a plugin listens to teleport events, entities that are not controlled by a player keep moving while waiting for the destination.
+- Vehicles and passengers go through portals together. When the teleport event of a passenger is fired, the passenger is still sitting on the vehicle.
+- When entering the End, the `PortalCreateEvent` of the End platform is fired after the teleport event. If the teleport is cancelled, it is not fired and the platform is not rebuilt.
+- When a plugin requests a respawn inside the death event, the player only respawns after the death has been handled.
+- When `PlayerRespawnEvent` is fired, one charge has already been taken from the respawn anchor. It is given back if the anchor is not used in the end.
 - Selectors with a range, such as `@a[distance=..10]`, do not find a player who is teleporting and has not arrived yet. The player can be selected after arriving.
 - When the global region falls behind and catches up several ticks at once, `#minecraft:tick` functions run only once although the game time advances by several ticks. Data packs that count with such functions run slower than `schedule`.
 - If a region splits while the client has not confirmed a teleport yet, the server sends the same position packet again.
+
+### 11.4 Deliberate differences
+
+These keep terrain and player data from being lost:
+
+- A chunk that failed to load is not saved until it can be read again. Anything built in it during that time is gone once the chunk unloads. Players are warned when they place or break blocks there, and the coordinates are listed when the server stops.
+- When a player's data file temporarily cannot be read, or both the current and the previous copy are damaged, the login is refused.
