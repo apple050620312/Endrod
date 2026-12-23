@@ -59,6 +59,7 @@
     control.ndjson       runner       收發的每則控制訊息
     correctness.json     verifier     只有 S3、S8
     summary.json         報表工具
+    runner.log           runner       中止的原因；只有 loadgen 提早結束的那一行有固定格式，見 PROTOCOL.md 第 7 節
     gc.log、recording.jfr、server.log、config/   原始資料，格式不在契約內
 ```
 
@@ -78,6 +79,16 @@
 - `t0UnixMs` 是 runner 在啟動伺服器前決定的 Unix 毫秒時間，傳給每個元件，並等於 `run.json` 的 `startedAtUtc`。
 - 所有 `t` 都是相對於 `t0UnixMs` 的整數毫秒。
 - 每個元件啟動時用系統時鐘算一次差值，之後只用單調時鐘（例如 `System.nanoTime()`）往前推，避免系統校時造成跳動。
+
+## 開跑前的檢查
+
+runner 在啟動伺服器前檢查下列項目，任何一項不符合就不執行，並印出原因：
+
+- 情境檔符合 schema 與跨欄位規則 `C01`～`C07`。每個 variant 都要套用後再檢查，訊息會寫出是哪一條規則。
+- 每個 arm 的 `server.properties` 符合要求（監聽位址、線上模式、壓縮、世界類型、視距與模擬距離等）。Paper、Folia、Canvas 與 Endrod 都要設定 `sync-chunk-writes=false`，並在 `paper-global.yml` 把 `spark.enabled` 設為 `false`。
+- region tick 執行緒數與 `tickThreads` 相同。
+
+[SCENARIOS.md](SCENARIOS.md) 第 1 節的其他設定（漏斗、activation range、碰撞、延遲卸載）runner 不檢查，要自己確認每個 arm 相同。
 
 ## 執行測試
 

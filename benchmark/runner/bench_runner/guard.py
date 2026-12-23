@@ -83,6 +83,8 @@ def check_server_config(config_dir: Path, distance: dict) -> int:
         "generate-structures": "false",
         "view-distance": str(distance["viewDistance"]),
         "simulation-distance": str(distance["simulationDistance"]),
+        # 同步寫入會讓硬碟速度蓋過要比較的東西
+        "sync-chunk-writes": "false",
     }
     for key, expected in required.items():
         if values.get(key) != expected:
@@ -100,30 +102,48 @@ def check_server_config(config_dir: Path, distance: dict) -> int:
     return int(port_text)
 
 
+def _global_setting(config_dir: Path, section: str, key: str) -> str | None:
+    """讀 paper-global.yml 裡 section 的直屬欄位；檔案或欄位不存在時回傳 None。"""
+    path = Path(config_dir) / "config" / "paper-global.yml"
+    if not path.is_file():
+        return None
+    found, inside, child_indent = None, False, None
+    for line in _read(path).splitlines():
+        text = re.sub(r"(^|\s)#.*", "", line).rstrip()
+        if not text.strip():
+            continue
+        indent = len(text) - len(text.lstrip())
+        if indent == 0:
+            inside, child_indent = text == f"{section}:", None
+            continue
+        if not inside:
+            continue
+        child_indent = indent if child_indent is None else child_indent
+        name, separator, value = text.strip().partition(":")
+        if indent == child_indent and separator and name == key:
+            found = value.strip()
+    return found
+
+
 def check_tick_threads(config_dir: Path, server_kind: str, tick_threads: int | None) -> None:
     """region 伺服器的 tick 執行緒數必須明確設定，而且和 run.json 記的一致。"""
     if server_kind == "paper":
         return
-    path = Path(config_dir) / "config" / "paper-global.yml"
-    found = None
-    if path.is_file():
-        section_indent = None
-        for line in _read(path).splitlines():
-            stripped = line.strip()
-            if not stripped or stripped.startswith("#"):
-                continue
-            indent = len(line) - len(line.lstrip())
-            if section_indent is not None and indent <= section_indent:
-                section_indent = None
-            if stripped.startswith("threaded-regions:"):
-                section_indent = indent
-            elif section_indent is not None and (match := re.match(r"threads:\s*(-?\d+)", stripped)):
-                found = int(match[1])
+    found = _global_setting(config_dir, "threaded-regions", "threads")
     if found is None:
         if server_kind == "folia":
             raise SetupError("config/paper-global.yml 必須明確設定 threaded-regions.threads")
-    elif found != tick_threads:
+    elif found != str(tick_threads):
         raise SetupError(f"threaded-regions.threads 是 {found}，但 tickThreads 寫 {tick_threads}")
+
+
+def check_spark(config_dir: Path) -> None:
+    """內建的 spark 會在背景取樣，各伺服器支援的程度又不同，所以每個 arm 都要關閉。"""
+    found = _global_setting(config_dir, "spark", "enabled")
+    if found != "false":
+        raise SetupError(
+            f"config/paper-global.yml 的 spark.enabled 必須是 false，目前是 {found or '（未設定）'}"
+        )
 
 
 def check_jvm_args(args: list[str]) -> None:

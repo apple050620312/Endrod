@@ -3,7 +3,9 @@
 import copy
 import json
 import re
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -141,6 +143,55 @@ class RunTest(unittest.TestCase):
                 doc = copy.deepcopy(run)
                 change(doc)
                 self.assertTrue(any(e.startswith(code) for e in checks.run_rules(doc)))
+
+    def test_unfinished_dialogue_is_only_accepted_when_the_loadgen_died(self):
+        died = "[80000] harness_error：loadgen 提早結束，結束代碼 3\n"
+        messages = {False: "control.ndjson loadgen：結束時仍有指令沒有回覆", True: "control.ndjson loadgen：結束時停在 JOINED"}
+
+        def abort(run, reasons=("harness_error",), status="invalid"):
+            run["validity"].update(status=status, reasons=list(reasons))
+            run["steps"][0].update(status="aborted", postcheck=[])
+
+        def errors(change=abort, log=died, component="loadgen", idle=False):
+            with tempfile.TemporaryDirectory() as temp:
+                target = Path(temp) / "run"
+                shutil.copytree(EXAMPLES / "run-dir", target)
+                run = checks.load_json(target / "run.json")
+                change(run)
+                (target / "run.json").write_text(json.dumps(run), encoding="utf-8")
+                if log is not None:
+                    (target / "runner.log").write_text(log, encoding="utf-8")
+                kept, silent = [], False
+                for line in checks.load_ndjson(target / "control.ndjson"):
+                    if line["ch"] == component:
+                        if silent:
+                            continue
+                        # 從 measure 起就沒有任何回覆；idle 是連 measure 都還沒送出
+                        silent = line["msg"].get("cmd") == "measure"
+                        if silent and idle:
+                            continue
+                    kept.append(json.dumps(line) + "\n")
+                (target / "control.ndjson").write_text("".join(kept), encoding="utf-8", newline="\n")
+                return checks.run_dir_errors(target)
+
+        self.assertEqual(errors(), [])
+        self.assertEqual(errors(idle=True), [])
+        self.assertEqual(errors(lambda run: abort(run, ("harness_error", "background_cpu"))), [])
+        refused = {
+            "沒有 runner.log": {"log": None},
+            "是別的錯誤": {"log": "[80000] harness_error：系統取樣失敗：x\n"},
+            "只是 loadgen 自己印的字": {"log": "loadgen stderr: " + died},
+            "原因沒有列出來": {"change": lambda run: abort(run, ("background_cpu",))},
+            "標成 valid": {"change": lambda run: None},
+            "標成 failed": {"change": lambda run: abort(run, ("harness_error", "server_crash"), "failed")},
+            "沒有標成中止": {"change": lambda run: run["validity"].update(status="invalid", reasons=["harness_error"])},
+        }
+        for name, options in refused.items():
+            for idle, message in messages.items():
+                with self.subTest(name, idle=idle):
+                    self.assertIn(message, errors(**options, idle=idle))
+        with self.subTest("別的元件沒回覆"):
+            self.assertIn("control.ndjson metrics：結束時仍有指令沒有回覆", errors(component="metrics"))
 
     def test_mspt_fields_must_match_the_samples(self):
         row = {"msptSamples": [30, 10, 40, 20], "seconds": 0.2, "msptP50": 20, "msptP95": 40, "msptMax": 40, "util": 0.5}

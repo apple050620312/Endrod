@@ -191,6 +191,9 @@ def comparison_rules(cmp: dict) -> list[str]:
 # ---------------------------------------------------------------- 控制協定
 
 
+UNFINISHED = "：結束時"
+
+
 def transcript_rules(lines: list[dict]) -> list[str]:
     """依 protocol/state-machine.json 逐行重播 control.ndjson。"""
     machine = load_json(ROOT / "protocol" / "state-machine.json")["components"]
@@ -254,9 +257,9 @@ def transcript_rules(lines: list[dict]) -> list[str]:
             fail(f"不應出現 {event}")
     for name, cur in live.items():
         if cur["pending"]:
-            errors.append(f"{name}：結束時仍有指令沒有回覆")
+            errors.append(f"{name}{UNFINISHED}仍有指令沒有回覆")
         elif cur["state"] not in (*machine[name]["ended"], "FAILED"):
-            errors.append(f"{name}：結束時停在 {cur['state']}")
+            errors.append(f"{name}{UNFINISHED}停在 {cur['state']}")
     return errors
 
 
@@ -285,6 +288,21 @@ def mspt_fields_error(row: dict) -> str | None:
         if (row[key] is None) != (value is None) or (value is not None and abs(row[key] - value) > 1e-6):
             return f"{key} 是 {row[key]}，由 msptSamples 算出的是 {value}"
     return None
+
+
+LOADGEN_DIED = re.compile(r"^\[\d+\] harness_error：loadgen 提早結束，結束代碼 -?\d+\r?$", re.MULTILINE)
+
+
+def loadgen_died(run_dir: Path, run: dict) -> bool:
+    """loadgen 自己先結束，而且 run 已經因此中止並標成 invalid。這時它的對話不可能收尾。"""
+    validity, log = run["validity"], run_dir / "runner.log"
+    return (
+        validity["status"] == "invalid"
+        and "harness_error" in validity["reasons"]
+        and any(s["status"] != "measured" for s in run["steps"])
+        and log.is_file()
+        and LOADGEN_DIED.search(log.read_text(encoding="utf-8", errors="replace")) is not None
+    )
 
 
 def run_dir_errors(run_dir: Path) -> list[str]:
@@ -354,5 +372,9 @@ def run_dir_errors(run_dir: Path) -> list[str]:
             if name == "regions" and row["regionId"] != "server" and int(re.match(r"w(\d+)", row["regionId"])[1]) >= len(run["server"]["worlds"]):
                 errors.append(f"C35 {where}: 世界編號超出 server.worlds")
     if "control" in lines:
-        errors += [f"control.ndjson {e}" for e in transcript_rules(lines["control"])]
+        found = transcript_rules(lines["control"])
+        unfinished = f"loadgen{UNFINISHED}"
+        if any(e.startswith(unfinished) for e in found) and loadgen_died(run_dir, run):
+            found = [e for e in found if not e.startswith(unfinished)]
+        errors += [f"control.ndjson {e}" for e in found]
     return errors

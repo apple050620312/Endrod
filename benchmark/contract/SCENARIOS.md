@@ -43,6 +43,8 @@
 | --- | --- |
 | `online-mode`／監聽位址 | `false`／只綁 `127.0.0.1` |
 | `network-compression-threshold` | `-1` |
+| `sync-chunk-writes` | `false`。同步寫入會讓硬碟速度影響結果，停服也可能超過時限 |
+| 內建的 spark：`paper-global.yml` 的 `spark.enabled` | `false`。它會在背景取樣，各伺服器的支援程度也不同 |
 | 漏斗搬運間隔／每次數量 | 8 tick／1 個 |
 | 漏斗移動事件 | 開啟 |
 | `entity-activation-range` 的 animals、monsters、villagers | 32 |
@@ -50,6 +52,8 @@
 | `max-entity-collisions` | 8 |
 | 玩家區塊延遲卸載 | 10 秒 |
 | 擠壓傷害上限 | `maxEntityCramming`；S1b、S8 為 0 |
+
+`paper-global.yml` 沒有設定 `spark.enabled` 時，視為沒有關閉。runner 在啟動前檢查 `sync-chunk-writes` 與 `spark.enabled`，不符合就不執行。
 
 region tick 執行緒數記在 `run.json` 的 `server.tickThreads`，必須明確設定，不使用自動值。
 

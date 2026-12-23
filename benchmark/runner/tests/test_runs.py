@@ -2,6 +2,7 @@
 
 import os
 import threading
+import time
 import unittest
 
 from helpers import (
@@ -240,7 +241,9 @@ class LoadgenFaultTest(RunCase):
 
     def test_crash_during_measurement(self):
         run = self.box.run(loadgen_faults=["crash@loadgen.measure"])
-        self.expect(run, "invalid", ["harness_error"], allow_unfinished=True)
+        # 契約允許這種 run 收不了尾，所以不用 allow_unfinished
+        document = self.expect(run, "invalid", ["harness_error"])
+        self.assertEqual(self.steps(document), ["aborted"])
 
     def test_frozen(self):
         run = self.box.run(loadgen_faults=["freeze@loadgen.path"], loadgen__path=0.5, loadgen__quit=0.3,
@@ -289,6 +292,8 @@ class EnvironmentTest(RunCase):
 
         root, comparison, run_dir, document = self.box.run(canary=canary, arms=2, config_extra={"maxAttempts": 2})
         self.assertEqual(document["validity"]["reasons"], ["canary_drift"])
+        # 量測後才判定的環境原因也要讓執行的人看到
+        self.assertIn("001_A_S2：invalid canary_drift", self.box.messages)
         self.assertEqual(
             [(r["arm"], r["attempt"], r["status"]) for r in comparison["runs"]],
             [("A", 1, "invalid"), ("B", 1, "skipped"), ("A", 2, "invalid"), ("B", 2, "skipped")],
@@ -296,11 +301,31 @@ class EnvironmentTest(RunCase):
         self.assertEqual(contract_checks.comparison_rules(comparison), [])
         self.assertEqual(compare.pairs_completed(comparison), 0)
 
+    def test_interrupt_before_the_first_run_leaves_it_planned(self):
+        self.box.make_worlds()
+        options = self.box.options()
+        options.stop_event.set()
+        root, comparison = compare.run_comparison(self.box.context(self.box.write_config(), options))
+        self.assertEqual([r["status"] for r in comparison["runs"]], ["planned"])
+        self.assertEqual(list((root / "runs").iterdir()), [])
+        self.assertEqual(list(self.box.pids.iterdir()), [])
+
     def test_interrupt_stops_cleanly(self):
         self.box.make_worlds()
         options = self.box.options(scenario__abort=1)
         path = self.box.write_config(server_faults=["hang@scenario.prepare"])
-        threading.Timer(0.6, options.stop_event.set).start()
+
+        def interrupt():
+            # 等 prepare 真的送出再中斷。用固定秒數的話，電腦忙的時候 run 可能還沒開始
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                for log in (self.box.root / "out").glob("*/runs/*/control.ndjson"):
+                    if b'"prepare"' in log.read_bytes():
+                        return options.stop_event.set()
+                time.sleep(0.02)
+            options.stop_event.set()
+
+        threading.Thread(target=interrupt, daemon=True).start()
         root, comparison = compare.run_comparison(self.box.context(path, options))
         document = read_json(root / "runs" / comparison["runs"][0]["runId"] / "run.json")
         self.assertEqual(document["validity"]["reasons"], ["harness_error"])

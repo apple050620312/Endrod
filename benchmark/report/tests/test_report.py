@@ -212,6 +212,21 @@ class Synthetic(unittest.TestCase):
         self.assertEqual(sum(not r["used"] for r in report["runs"]), 1)
         self.assertEqual(len(entry["values"]["B"]), 9)
 
+    def test_run_whose_loadgen_died_never_enters_the_statistics(self):
+        directory = self.make("loadgen-died", effect=0.3, steps=ONE_STEP, invalid={("B", 1): "harness_error"})
+        comparison = json.loads((directory / "comparison.json").read_text(encoding="utf-8"))
+        run_id = next(r["runId"] for r in comparison["runs"] if r["status"] == "invalid")
+        before = self.report(directory)
+        # 中斷前寫出的資料不管多離譜，都不可以影響任何結論
+        path = directory / "runs" / run_id / "players.ndjson"
+        rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+        synth._ndjson(path, [{**row, "ticks": 0} for row in rows[: len(rows) // 2]])
+        after = self.report(directory)
+        for part in ("conclusion", "answers", "tests", "reference", "secondary"):
+            self.assertEqual(after[part], before[part], part)
+        self.assertEqual(after["failures"]["B"]["invalid"], [{"runId": run_id, "reasons": ["harness_error"]}])
+        self.assertFalse(next(r for r in after["runs"] if r["runId"] == run_id)["used"])
+
     def test_extreme_and_missing_data_do_not_crash(self):
         directory = self.make("broken-data", effect=0.3, steps=ONE_STEP)
         runs = sorted((directory / "runs").iterdir())

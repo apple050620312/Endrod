@@ -164,6 +164,7 @@ runner 看最近三個 `sample`，全部成立才算穩定：
 - 伺服器結束會連帶造成斷線與逾時。`server_crash` 一定要列入，不可以只記斷線。
 - 需要中止時：對 `scenario` 送 `abort`、對 `loadgen` 送 `quit`、對 `metrics` 送 `close`，再停止伺服器。伺服器沒有回應時，runner 只能強制結束自己啟動的程序。
 - 沒有量完的 step 在 `run.json` 記為 `aborted`，還沒開始的記為 `skipped`。
+- `loadgen` 沒有送出 `bye` 就結束時，runner 中止 run，記為 `invalid`、原因 `harness_error`，並在 `runner.log` 寫一行 `[<t>] harness_error：loadgen 提早結束，結束代碼 <代碼>`。這一行的格式固定。`--run-dir` 只有在這一行存在、狀態是 `invalid`、原因包含 `harness_error`，而且有 step 沒量完時，才接受 `loadgen` 的對話沒有收尾，包含最後的指令沒有回覆，或停在還沒離開的狀態。其他沒有收尾的對話一律是錯誤。
 - `invalid` 的檔案要保留，並以 `attempt` 加 1 重跑整對，不可以只重跑其中一邊。
 
 `error.code`：

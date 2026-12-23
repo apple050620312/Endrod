@@ -85,6 +85,7 @@ def check_setup(context: Context) -> None:
             params = resolve_scenario(config.scenario, index)["params"]
             guard.check_server_config(arm.config_dir, params["distance"])
         guard.check_tick_threads(arm.config_dir, arm.server_kind, arm.tick_threads)
+        guard.check_spark(arm.config_dir)
     workspace.ensure_outside(
         config.server_dir,
         [
@@ -310,7 +311,7 @@ def run_comparison(context: Context) -> tuple[Path, dict]:
             options.log(f"開始 {entry['runId']}（第 {entry['pairIndex']} 對，第 {entry['attempt']} 次）")
             run = Run(context, spec)
             entry["status"] = run.execute()
-            options.log(f"{entry['runId']}：{entry['status']} {'、'.join(run.session.reasons)}")
+            options.log(f"{entry['runId']}：{entry['status']} {'、'.join(run.reasons)}")
             if entry["status"] == "invalid" and not options.stop_event.is_set():
                 if run.blocked:
                     save()

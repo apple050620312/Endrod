@@ -179,6 +179,7 @@ class Run:
         self.os_writer: NdjsonWriter | None = None
         self.completed = False
         self.blocked = False
+        self.reasons: list[str] = []
 
     # ------------------------------------------------------------ 流程
 
@@ -266,6 +267,7 @@ class Run:
         guard.check_consent(config.server_dir, options.consent_file)
         port = guard.check_server_config(spec.arm.config_dir, self.params["distance"])
         guard.check_tick_threads(spec.arm.config_dir, spec.arm.server_kind, spec.arm.tick_threads)
+        guard.check_spark(spec.arm.config_dir)
         if port_in_use(port):
             raise guard.SetupError(f"127.0.0.1:{port} 已經有程序在使用，不啟動")
         workspace.claim(config.server_dir, options.consent_file)
@@ -439,7 +441,7 @@ class Run:
             drift,
         )
         checks.update(failed_checks)
-        reasons = list(dict.fromkeys(session.reasons + envcheck.failed_reasons(checks)))
+        reasons = self.reasons = list(dict.fromkeys(session.reasons + envcheck.failed_reasons(checks)))
         status = "failed" if set(reasons) & set(FAILED_REASONS) else "invalid" if reasons else "valid"
 
         first, groups = 0, []

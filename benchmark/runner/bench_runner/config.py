@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import contract
+from . import contract, scenario_rules
 from .guard import SetupError, check_jvm_args
 
 LEVELS = ("aa", "smoke", "quick", "full", "sweep")
@@ -109,10 +109,8 @@ def _build(raw: dict, base: Path) -> Config:
     errors = contract.schema_errors("scenario", scenario)
     if errors:
         raise SetupError("情境檔不符合 schema：" + "；".join(errors[:3]))
-    for variant in scenario["variants"]:
-        unknown = set(variant) - set(scenario["params"])
-        if unknown:
-            raise SetupError(f"variants 有 params 沒有的欄位：{sorted(unknown)}")
+    if errors := scenario_rules.errors(scenario):
+        raise SetupError("情境檔不符合跨欄位規則：" + "；".join(errors))
 
     arms = []
     for item in raw["arms"]:

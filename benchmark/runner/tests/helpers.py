@@ -104,9 +104,7 @@ class Sandbox:
         self.port = free_port()
         self.consent("eula=true\n")
         self.properties()
-        (self.root / "config/config/paper-global.yml").write_text(
-            "threaded-regions:\n  threads: 4\n", encoding="utf-8"
-        )
+        self.paper_global()
         for name in ("server.bin", "scenario.bin", "metrics.bin", "loadgen.bin"):
             (self.root / "bin" / name).write_bytes(name.encode())
         self.messages: list[str] = []
@@ -128,10 +126,16 @@ class Sandbox:
             "network-compression-threshold": -1, "level-name": "world",
             "level-type": "minecraft:flat", "generate-structures": "false",
             "view-distance": distance["viewDistance"], "simulation-distance": distance["simulationDistance"],
+            "sync-chunk-writes": "false",
         }
         values.update({k.replace("_", "-"): v for k, v in overrides.items()})
         (self.root / "config/server.properties").write_text(
             "".join(f"{k}={v}\n" for k, v in values.items()), encoding="utf-8"
+        )
+
+    def paper_global(self, threads="4", spark="spark:\n  enabled: false\n"):
+        (self.root / "config/config/paper-global.yml").write_text(
+            f"threaded-regions:\n  threads: {threads}\n{spark}", encoding="utf-8"
         )
 
     def make_worlds(self):

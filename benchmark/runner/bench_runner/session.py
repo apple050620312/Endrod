@@ -205,6 +205,7 @@ class Session:
         if self._gone(self.loadgen):
             self.drain()
             if self.components["loadgen"].state != "EXITED":
+                # 契約靠這一行判斷對話為什麼收不了尾（PROTOCOL.md 第 7 節），不可以改寫
                 self.add_reason("harness_error", f"loadgen 提早結束，結束代碼 {self.loadgen.proc.returncode}")
                 raise RunAbort
 
