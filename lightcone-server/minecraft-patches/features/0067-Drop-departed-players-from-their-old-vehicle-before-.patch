@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:58:03 +0800
+Subject: [PATCH] Drop departed players from their old vehicle before syncing
+ it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+抵達時的核對會清掉玩家身上的載具，載具那一側卻要等到下一個 tick 才移除乘客。這之間載具先同步乘客位置的話，會移動已經在別的區域的玩家，讓載具的區域停止運作。
+
+同步之前先移除已經離開的玩家。只影響還有漏掉檢查的情況；平常離開時就已經移除了。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index d0196a7bcbafe2cbad4abebdd04fe61750cfa339..fa3b34339d19347af41ec665cbc260512a4617e0 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4592,6 +4592,17 @@ public abstract class Entity
+     protected final void lightcone$forgetVehicle() {
+         this.vehicle = null;
+     }
++
++    /** 玩家已經傳走，載具卻還列著他；跟著載具同步的話會動到別的區域的玩家。 */
++    private void lightcone$forgetLeftPlayers() {
++        for (final Entity passenger : this.passengers) {
++            if (passenger.lightcone$leftRegion()) {
++                this.lightcone$forgetPassenger(passenger);
++            } else {
++                passenger.lightcone$forgetLeftPlayers();
++            }
++        }
++    }
+     // LightCone end - 抵達時核對玩家的座標與載具
+ 
+     protected void placeSingleSync(ServerLevel originWorld, ServerLevel destination, EntityTreeNode treeNode, long teleportFlags) {
+@@ -5296,6 +5307,7 @@ public abstract class Entity
+             return;
+         }
+ 
++        this.lightcone$forgetLeftPlayers(); // LightCone - 抵達時核對玩家的座標與載具
+         List<Entity> indirectPassengers = (List<Entity>)this.getIndirectPassengers();
+         indirectPassengers.removeIf(Entity::hasNullCallback); // LightCone - 還沒加入世界的乘客不需要同步，也不可以為了它載入沿途的區塊
+         List<ChunkPos> positions = new java.util.ArrayList<>(indirectPassengers.size() + 1);

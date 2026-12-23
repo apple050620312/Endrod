@@ -1,0 +1,1101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:37:19 +0800
+Subject: [PATCH] Stop acting on a player whose event handler teleported it
+ away
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家跨區傳送時一直是同一個物件，途中的座標已經是目的地。處理函式在事件裡傳送玩家之後，原本的流程還會繼續使用他：把舊座標寫回去，目的地的區域放不下他就會停止，伺服器跟著關閉；或是在原本的執行緒讀取另一個世界，玩家被踢下線。
+
+現在每個 tick 與移動封包裡，會通知外掛的地方之後都先確認玩家仍屬於目前的區域，否則這次動作到此為止。範圍包含移動與跳躍、上下床、乘坐與下車、旁觀鏡頭、三種傳送門、各種傷害、狀態效果、裝備、統計與進度、撿東西、挖方塊和關閉畫面。
+
+物品不會遺失或重複：使用完成時被傳走，消耗與效果留到抵達之後；關閉畫面時被傳走，游標與合成格的物品放回背包，放不下的留在原地。
+
+和單一主執行緒的伺服器不同的地方：
+- 下車事件裡傳走玩家又取消事件時，以傳送為準。
+- 受傷、挖方塊、撿東西的事件裡傳走玩家，又沒有取消時：不扣血、方塊留在原地、東西留在地上。
+
+其他實體傳送時會換成新的物件，寫到舊物件上沒有影響，所以只檢查玩家。這是修正，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 4b7ec86ba5d51530991ca9c072189f49ca973db8..e6bb889fc0129b0f28393f3131b456f2b136f0bb 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -875,7 +875,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+         // CraftBukkit end
+         this.connection.tickClientLoadTimeout();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.gameMode.tick();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.wardenSpawnTracker.tick();
+         if (this.damageCooldownTime > 0) {
+             this.damageCooldownTime--;
+@@ -891,11 +893,13 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             this.containerUpdateDelay = this.level().paperConfig().tickRates.containerUpdate;
+         }
+         // Paper end - Configurable container update tick rate
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.containerMenu != this.inventoryMenu && (this.isImmobile() || !this.containerMenu.stillValid(this))) { // Paper - Prevent opening inventories when frozen
+             this.closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.CANT_USE); // Paper - Inventory close reason
+-            this.containerMenu = this.inventoryMenu;
++            if (!this.lightcone$leftRegion()) this.containerMenu = this.inventoryMenu; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         Entity camera = this.getCamera();
+         if (camera != this) {
+             if (camera.canBeSpectated()) { // Folia - region threading - replace removed check
+@@ -920,13 +924,18 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             }
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         CriteriaTriggers.TICK.trigger(this);
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.levitationStartPos != null) {
+             CriteriaTriggers.LEVITATION.trigger(this, this.levitationStartPos, this.tickCount - this.levitationStartTime);
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.trackStartFallingPosition();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.trackEnteredOrExitedLavaOnVehicle();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.updatePlayerAttributes();
+         this.advancements.flushDirty(this, true);
+         if (this.postEffectsDirty) {
+@@ -971,17 +980,21 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public void doTick() {
+         // LightCone start - 主人與擊殺者在別的區域
+         this.lightcone$inbox.drain(this);
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.valid) this.lightcone$view = lightcone.region.PlayerView.of(this);
+         // LightCone end - 主人與擊殺者在別的區域
+         try {
+             if (this.valid && (!this.isSpectator() || !this.touchingUnloadedChunk())) { // Paper - don't tick dead players that are not in the world currently (pending respawn)
+                 super.tick();
++                if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 if (!this.containerMenu.stillValid(this)) {
+                     this.closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.CANT_USE); // Paper - Inventory close reason
+-                    this.containerMenu = this.inventoryMenu;
++                    if (!this.lightcone$leftRegion()) this.containerMenu = this.inventoryMenu; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 }
+ 
++                if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 this.foodData.tick(this);
++                if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 this.awardStat(Stats.PLAY_TIME);
+                 this.awardStat(Stats.TOTAL_WORLD_TIME);
+                 if (this.isAlive()) {
+@@ -995,6 +1008,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                 if (!this.isSleeping()) {
+                     this.awardStat(Stats.TIME_SINCE_REST);
+                 }
++                if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             // Paper start - Rework map holder tracking - spectators touching unloaded chunks are not ticked, still keep their map holders up to date
+             } else if (this.valid) {
+                 this.tickInventoryMapsWithoutInventoryTick();
+@@ -1221,7 +1235,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+     @Override
+     public void resetFallDistance() {
+-        if (this.getHealth() > 0.0F && this.startingToFallPosition != null) {
++        if (this.getHealth() > 0.0F && this.startingToFallPosition != null && !this.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+             CriteriaTriggers.FALL_FROM_HEIGHT.trigger(this, this.startingToFallPosition);
+         }
+ 
+@@ -1492,6 +1506,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+     @Override
+     public boolean hurtServer(final ServerLevel level, final DamageSource source, final float damage) {
++        if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.isInvulnerableTo(level, source)) {
+             return false;
+         }
+@@ -2292,6 +2307,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (bedResult.left().isPresent()) {
+             return bedResult;
+         }
++        if (this.lightcone$leftRegion()) return Either.left(net.minecraft.world.entity.player.Player.BedSleepingProblem.OTHER_PROBLEM); // LightCone - 處理函式把玩家傳走後就不可以再動他
+         {
+             Either<Player.BedSleepingProblem, Unit> result = super.startSleepInBed(bedBlock, bedBlockState, rule, pos, force).ifRight(unit -> {
+                 // CraftBukkit end
+@@ -2349,6 +2365,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             return;
+         }
+         // CraftBukkit end
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.isSleeping()) {
+             this.level().getChunkSource().sendToTrackingPlayersAndSelf(this, new ClientboundAnimatePacket(this, ClientboundAnimatePacket.WAKE_UP));
+         }
+@@ -2561,6 +2578,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public void closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
+         org.bukkit.craftbukkit.event.CraftEventFactory.handleInventoryCloseEvent(this, reason); // CraftBukkit
+         // Paper end - Inventory close reason
++        // LightCone start - 處理函式把玩家傳走後就不可以再動他
++        // 離開區域時已經先關閉過畫面，游標與合成格的物品也放回背包或丟在原地了；還開著的話由目的地關閉
++        if (this.lightcone$leftRegion()) return;
++        // LightCone end - 處理函式把玩家傳走後就不可以再動他
+         this.connection.send(new ClientboundContainerClosePacket(this.containerMenu.containerId));
+         this.doCloseContainer();
+     }
+@@ -2571,6 +2592,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         // copied from above
+         org.bukkit.craftbukkit.event.CraftEventFactory.handleInventoryCloseEvent(this, reason); // CraftBukkit
+         // Paper end
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // copied from below
+         this.connection.send(new ClientboundContainerClosePacket(this.containerMenu.containerId));
+         this.containerMenu = this.inventoryMenu;
+@@ -2754,6 +2776,46 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+     }
+ 
++    // LightCone start - 使用完成時被傳走，物品仍要消耗
++    /** 途中不能動玩家的物品與效果，等他抵達後，在新的區域做完剩下的部分。 */
++    public void lightcone$finishUsingOnArrival(
++        final org.bukkit.event.player.PlayerItemConsumeEvent event, final org.bukkit.inventory.ItemStack offered, final InteractionHand hand, final ItemStack using
++    ) {
++        final int usedSlot = hand == InteractionHand.MAIN_HAND ? this.getInventory().getSelectedSlot() : Inventory.SLOT_OFFHAND;
++        final boolean held = this.getInventory().getItem(usedSlot) == using;
++        this.queuePacketTask(() -> {
++            if (event.isCancelled()) {
++                final net.minecraft.world.item.component.Consumable consumable = using.get(net.minecraft.core.component.DataComponents.CONSUMABLE);
++                if (consumable != null) {
++                    consumable.cancelUsingItem(this, using);
++                }
++                this.containerMenu.forceHeldSlot(hand);
++                this.getBukkitEntity().updateScaledHealth();
++                return;
++            }
++            int slot = usedSlot;
++            if (held) {
++                // 抵達後可能先處理了玩家換位置或丟棄的封包；找不到同一疊就不給效果
++                for (slot = this.getInventory().getContainerSize() - 1; slot >= 0 && this.getInventory().getItem(slot) != using; slot--);
++                if (slot < 0 || using.isEmpty()) {
++                    return;
++                }
++            }
++            if (this.isDeadOrDying()) {
++                return;
++            }
++            ItemStack result = (offered.equals(event.getItem()) ? using : org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getItem())).finishUsingItem(this.level(), this);
++            if (event.getReplacement() != null) {
++                result = org.bukkit.craftbukkit.inventory.CraftItemStack.asNMSCopy(event.getReplacement());
++            }
++            if (result != using) {
++                this.getInventory().setItem(slot, result);
++            }
++            this.containerMenu.forceHeldSlot(hand);
++        });
++    }
++    // LightCone end - 使用完成時被傳走，物品仍要消耗
++
+     @Override
+     public void lookAt(final EntityAnchorArgument.Anchor anchor, final Vec3 pos) {
+         super.lookAt(anchor, pos);
+@@ -3199,6 +3261,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                 }
+             }
+             // Paper end - Add PlayerStartSpectatingEntityEvent and PlayerStopSpectatingEntity
++            if (this.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
++                this.connection.send(new ClientboundSetCameraPacket(this));
++                this.camera = this;
++                return;
++            }
+             // Folia - region threading - move down
+ 
+             // Folia - region threading - not needed
+@@ -3386,6 +3453,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     @Override
+     protected void updateUsingItem(final ItemStack useItem) {
+         CriteriaTriggers.USING_ITEM.trigger(this, useItem);
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         super.updateUsingItem(useItem);
+     }
+ 
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index f2b4023b14a7032c6de5827157f2d3c75957cd1c..d7d2d3adadb5294c4aee7d914318a0e60c47fc15 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -385,7 +385,9 @@ public class ServerPlayerGameMode {
+                 event.setExpToDrop(block.getExpDrop(updatedBlockState, this.level, pos, itemInHand, true));
+             }
+ 
+-            if (!event.callEvent()) {
++            final boolean allowed = event.callEvent();
++            if (this.player.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他；方塊留在原地
++            if (!allowed) {
+                 if (canAttackBlock) {
+                     return false;
+                 }
+@@ -420,18 +422,19 @@ public class ServerPlayerGameMode {
+             return false;
+         }
+ 
++        final ServerLevel level = this.level; // LightCone - 後面的事件可能把玩家傳到另一個世界，this.level 會跟著改變
+         // CraftBukkit start
+         org.bukkit.block.BlockState bState = bblock.getState();
+-        this.level.getCurrentWorldData().captureDrops = new java.util.ArrayList<>(); // Folia - region threading
++        level.getCurrentWorldData().captureDrops = new java.util.ArrayList<>(); // Folia - region threading
+         // CraftBukkit end
+-        BlockState adjustedState = block.playerWillDestroy(this.level, pos, state, this.player);
+-        boolean changed = this.level.removeBlock(pos, false);
++        BlockState adjustedState = block.playerWillDestroy(level, pos, state, this.player);
++        boolean changed = level.removeBlock(pos, false);
+         if (SharedConstants.DEBUG_BLOCK_BREAK) {
+-            LOGGER.info("server broke {} {} -> {}", pos, adjustedState, this.level.getBlockState(pos));
++            LOGGER.info("server broke {} {} -> {}", pos, adjustedState, level.getBlockState(pos));
+         }
+ 
+         if (changed) {
+-            block.destroy(this.level, pos, adjustedState);
++            block.destroy(level, pos, adjustedState);
+         }
+ 
+         ItemStack destroyedWith = null; // Paper - Trigger bee_nest_destroyed trigger in the correct place
+@@ -441,22 +444,22 @@ public class ServerPlayerGameMode {
+         ItemStack itemStack = this.player.getMainHandItem();
+         destroyedWith = itemStack.copy(); // Paper
+         canDestroy = this.player.hasCorrectToolForDrops(adjustedState); // Paper
+-        itemStack.mineBlock(this.level, adjustedState, pos, this.player);
++        itemStack.mineBlock(level, adjustedState, pos, this.player);
+         if (changed && canDestroy) {
+-            block.playerDestroy(this.level, this.player, pos, adjustedState, blockEntity, destroyedWith, event.isDropItems(), false); // Paper - fix drops not preventing stats/food exhaustion
++            block.playerDestroy(level, this.player, pos, adjustedState, blockEntity, destroyedWith, event.isDropItems(), false); // Paper - fix drops not preventing stats/food exhaustion
+         }
+         } // CraftBukkit
+ 
+         // CraftBukkit start
+-        List<net.minecraft.world.entity.item.ItemEntity> itemsToDrop = this.level.getCurrentWorldData().captureDrops; // Paper - capture all item additions to the world // Folia - region threading
+-        this.level.getCurrentWorldData().captureDrops = null; // Paper - capture all item additions to the world; Remove this earlier so that we can actually drop stuff // Folia - region threading
++        List<net.minecraft.world.entity.item.ItemEntity> itemsToDrop = level.getCurrentWorldData().captureDrops; // Paper - capture all item additions to the world // Folia - region threading
++        level.getCurrentWorldData().captureDrops = null; // Paper - capture all item additions to the world; Remove this earlier so that we can actually drop stuff // Folia - region threading
+         if (event.isDropItems()) {
+             org.bukkit.craftbukkit.event.CraftEventFactory.handleBlockDropItemEvent(bblock, bState, this.player, itemsToDrop); // Paper - capture all item additions to the world
+         }
+ 
+         // Drop event experience
+         if (changed) {
+-            state.getBlock().popExperience(this.level, pos, event.getExpToDrop(), this.player); // Paper
++            state.getBlock().popExperience(level, pos, event.getExpToDrop(), this.player); // Paper
+         }
+         // Paper start - Trigger bee_nest_destroyed trigger in the correct place (check impls of block#playerDestroy)
+         if (destroyedWith != null) {
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 74f2db4ea95ad17eda0a6a6f312e4b2e55d20eb8..d555965d657be2b6e7688db29f2b308f40853a34 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -411,6 +411,12 @@ public class ServerGamePacketListenerImpl
+         this.player.yo = this.player.getY();
+         this.player.zo = this.player.getZ();
+         this.player.doTick();
++        // LightCone start - 處理函式把玩家傳走後就不可以再動他
++        // 途中的座標已經是目的地，蓋回來的話目的地的區域會停止運作
++        if (this.player.isRemoved() || this.player.lightcone$leftRegion()) {
++            return true;
++        }
++        // LightCone end - 處理函式把玩家傳走後就不可以再動他
+         this.player.absSnapTo(this.firstGoodX, this.firstGoodY, this.firstGoodZ, this.player.getYRot(), this.player.getXRot());
+         this.tickCount++;
+         this.knownMovePacketCount = this.receivedMovePacketCount;
+@@ -558,6 +564,7 @@ public class ServerGamePacketListenerImpl
+             this.player.resetLastActionTime();
+             // this.player.setShiftKeyDown(packet.input().shift()); // Paper - move up and only set if event is not cancelled.
+         }
++        if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // Paper start - Add option to make parrots stay
+         if (packet.input().shift() && this.player.level().paperConfig().entities.behavior.parrotsAreUnaffectedByPlayerMovement) {
+             this.player.removeEntitiesOnShoulder();
+@@ -684,6 +691,7 @@ public class ServerGamePacketListenerImpl
+                 }
+ 
+                 vehicle.move(MoverType.PLAYER, new Vec3(xDist, yDist, zDist));
++                if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 final boolean didCollide = targetX != vehicle.getX() || targetY != vehicle.getY() || targetZ != vehicle.getZ(); // Paper - needed here as the difference in Y can be reset - also note: this is only a guess at whether collisions took place, floating point errors can make this true when it shouldn't be...
+                 double oyDist = yDist;
+                 xDist = targetX - vehicle.getX();
+@@ -752,6 +760,7 @@ public class ServerGamePacketListenerImpl
+                     Location oldTo = to.clone();
+                     PlayerMoveEvent event = new PlayerMoveEvent(player, from, to);
+                     this.cserver.getPluginManager().callEvent(event);
++                    if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+                     // If the event is cancelled we move the player back to their old location.
+                     if (event.isCancelled()) {
+@@ -780,6 +789,7 @@ public class ServerGamePacketListenerImpl
+                 this.handlePlayerKnownMovement(clientDeltaMovement);
+                 vehicle.setOnGroundWithMovement(packet.onGround(), clientDeltaMovement);
+                 vehicle.doCheckFallDamage(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z, packet.onGround());
++                if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 this.player.checkMovementStatistics(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z);
+                 this.clientVehicleIsFloating = oyDist >= -0.03125
+                     && !vehicleRestsOnSomething
+@@ -1702,6 +1712,7 @@ public class ServerGamePacketListenerImpl
+                     com.destroystokyo.paper.event.player.PlayerJumpEvent event = new com.destroystokyo.paper.event.player.PlayerJumpEvent(player, from, to);
+ 
+                     if (event.callEvent()) {
++                        if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                         this.player.jumpFromGround();
+                     } else {
+                         from = event.getFrom();
+@@ -1711,6 +1722,7 @@ public class ServerGamePacketListenerImpl
+                     // Paper end - Add PlayerJumpEvent
+                 }
+ 
++                if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 boolean playerStandsOnSomething = this.player.verticalCollisionBelow;
+                 if (isOnGround && !playerStandsOnSomething) {
+                     this.forceSendPlayerSupportBlocks();
+@@ -1751,6 +1763,7 @@ public class ServerGamePacketListenerImpl
+                     } // Paper - Add fail move event
+                 }
+ 
++                if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 // Paper start - Add fail move event
+                 // Paper start - optimise out extra getCubes
+                 boolean allowMovement = this.player.noPhysics || this.player.isSleeping() || !movedWrongly;
+@@ -1770,6 +1783,7 @@ public class ServerGamePacketListenerImpl
+                         allowMovement = true;
+                     }
+                 }
++                if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 if (allowMovement) {
+                     // Paper end - Add fail move event
+                     // CraftBukkit start - fire PlayerMoveEvent
+@@ -1802,6 +1816,7 @@ public class ServerGamePacketListenerImpl
+                         Location oldTo = to.clone();
+                         PlayerMoveEvent event = new PlayerMoveEvent(player, from, to);
+                         this.cserver.getPluginManager().callEvent(event);
++                        if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+                         // If the event is cancelled we move the player back to their old location.
+                         if (event.isCancelled()) {
+@@ -1840,9 +1855,11 @@ public class ServerGamePacketListenerImpl
+                     Vec3 clientDeltaMovement = new Vec3(this.player.getX() - startX, this.player.getY() - startY, this.player.getZ() - startZ);
+                     this.player.setOnGroundWithMovement(isOnGround, horizontalCollision, clientDeltaMovement);
+                     this.player.doCheckFallDamage(clientDeltaMovement.x, clientDeltaMovement.y, clientDeltaMovement.z, isOnGround);
++                    if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     this.handlePlayerKnownMovement(clientDeltaMovement);
+                     if (movedUpwards) {
+                         this.player.resetFallDistance();
++                        if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     }
+ 
+                     if (isOnGround
+@@ -2037,7 +2054,7 @@ public class ServerGamePacketListenerImpl
+     public void internalTeleport(PositionMoveRotation destination, Set<Relative> relatives) {
+         org.spigotmc.AsyncCatcher.catchOp("teleport"); // Paper
+         // Paper start - Prevent teleporting dead entities
+-        if (this.player.isRemoved()) {
++        if (this.player.isRemoved() || this.player.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+             LOGGER.info("Attempt to teleport removed player {} restricted", this.player.getScoreboardName());
+             if (this.server.isDebugging()) io.papermc.paper.util.TraceUtil.dumpTraceForThread("Attempt to teleport removed player");
+             return;
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 34a706224daca0a03d78d5d4fb17a0d69721086e..a4b117673fe8cfa7f3480e4164fe871508a619e6 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -983,6 +983,7 @@ public abstract class Entity
+         if (this.isPassenger() && this.getVehicle().isRemoved()) {
+             this.stopRiding();
+         }
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+         if (this.boardingCooldown > 0) {
+             this.boardingCooldown--;
+@@ -997,7 +998,9 @@ public abstract class Entity
+         this.isInPowderSnow = false;
+         this.wasEyeInWater = this.isEyeInFluid(FluidTags.WATER);
+         this.updateFluidInteraction();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.updateSwimming();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.level() instanceof ServerLevel serverLevel) {
+             if (this.remainingFireTicks > 0) {
+                 if (this.fireImmune()) {
+@@ -1008,6 +1011,7 @@ public abstract class Entity
+                     }
+ 
+                     this.setRemainingFireTicks(this.remainingFireTicks - 1);
++                    if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 }
+             }
+         } else {
+@@ -1023,6 +1027,7 @@ public abstract class Entity
+         }
+ 
+         this.checkBelowWorld();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (!this.level().isClientSide()) {
+             this.setSharedFlagOnFire(this.remainingFireTicks > 0);
+         }
+@@ -1311,6 +1316,7 @@ public abstract class Entity
+                         .clip(new ClipContext(this.position(), checkTo, ClipContext.Block.FALLDAMAGE_RESETTING, ClipContext.Fluid.WATER, this));
+                     if (hitResult.getType() != HitResult.Type.MISS) {
+                         this.resetFallDistance();
++                        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     }
+                 }
+ 
+@@ -1377,6 +1383,7 @@ public abstract class Entity
+                     Entity.MovementEmission emission = this.getMovementEmission();
+                     if (emission.emitsAnything() && !this.isPassenger()) {
+                         this.applyMovementEmissionAndPlaySound(emission, movement, effectPos, effectState);
++                        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     }
+                 }
+ 
+@@ -1483,6 +1490,7 @@ public abstract class Entity
+             boolean producedSideEffects = this.vibrationAndSoundEffectsFromBlock(
+                 effectPos, effectState, emission.emitsSounds(), onlyEffectStateEmittions, clippedMovement
+             );
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (!onlyEffectStateEmittions) {
+                 producedSideEffects |= this.vibrationAndSoundEffectsFromBlock(supportingPos, supportingState, false, emission.emitsEvents(), clippedMovement);
+             }
+@@ -1556,6 +1564,7 @@ public abstract class Entity
+                 BlockPos effectPos = this.getOnPosLegacy();
+                 BlockState effectState = this.level().getBlockState(effectPos);
+                 effectState.getBlock().stepOn(this.level(), effectPos, effectState, this);
++                if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             }
+ 
+             boolean wasOnFire = this.isOnFire();
+@@ -1563,6 +1572,7 @@ public abstract class Entity
+             int previousRemainingFireTicks = this.getRemainingFireTicks();
+             this.checkInsideBlocks(movements, this.insideEffectCollector);
+             this.insideEffectCollector.applyAndClear(this);
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (this.isInRain()) {
+                 this.clearFire();
+             }
+@@ -1979,7 +1989,7 @@ public abstract class Entity
+             to,
+             deflatedBoundingBoxAtTarget,
+             (blockIntersection, iteration) -> {
+-                if (!this.isAlive()) {
++                if (!this.isAlive() || this.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     return false;
+                 }
+ 
+@@ -2011,7 +2021,9 @@ public abstract class Entity
+                                 boolean isPrecise = movedFar || deflatedBoundingBoxAtTarget.intersects(blockIntersection);
+                                 effectCollector.advanceStep(iteration, blockIntersection); // Paper - track position inside effect was triggered on
+                                 state.entityInside(this.level(), blockIntersection, this, effectCollector, isPrecise);
++                                if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                                 this.onInsideBlock(state);
++                                if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                             } catch (Throwable t) {
+                                 CrashReport report = CrashReport.forThrowable(t, "Colliding entity with block");
+                                 CrashReportCategory category = report.addCategory("Block being collided with");
+@@ -2221,9 +2233,10 @@ public abstract class Entity
+             if (this.fallDistance > 0.0) {
+                 // Paper start - Add EntityLandEvent
+                 double distance = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityLandEvent(this.level(), pos, this, this.fallDistance);
+-                if (distance > 0) {
++                if (distance > 0 && !this.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 onState.getBlock().fallOn(this.level(), onState, pos, this, distance);
+                 // Paper end - Add EntityLandEvent
++                if (!this.lightcone$leftRegion()) // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 this.level()
+                     .gameEvent(
+                         GameEvent.HIT_GROUND,
+@@ -2319,6 +2332,7 @@ public abstract class Entity
+         boolean inLava = this.fluidInteraction.isInFluid(FluidTags.LAVA);
+         if (inWater) {
+             this.resetFallDistance();
++            if (this.lightcone$leftRegion()) return inAnyFluid; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (!this.wasTouchingWater && !this.firstTick) {
+                 this.doWaterSplashEffect();
+             }
+@@ -3455,6 +3469,7 @@ public abstract class Entity
+     public void rideTick() {
+         this.setDeltaMovement(Vec3.ZERO);
+         this.tick();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.isPassenger()) {
+             this.getVehicle().positionRider(this);
+         }
+@@ -3492,6 +3507,16 @@ public abstract class Entity
+         return attachments.getClamped(EntityAttachment.PASSENGER, passengerIndex, vehicle.yRot);
+     }
+ 
++    // LightCone start - 處理函式把玩家傳走後就不可以再動他
++    /**
++     * 玩家是不是已經離開目前的區域。跨區傳送時玩家一直是同一個物件，離開之後再寫入座標，目的地的區域就不能放下他；
++     * 其他實體傳送時會換成新的物件，寫到舊物件上沒有影響，所以固定回傳 {@code false}。
++     */
++    public final boolean lightcone$leftRegion() {
++        return this instanceof ServerPlayer player && player.connection != null && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this);
++    }
++    // LightCone end - 處理函式把玩家傳走後就不可以再動他
++
+     public final boolean startRiding(final Entity entity) {
+         return this.startRiding(entity, false, true);
+     }
+@@ -3544,10 +3569,12 @@ public abstract class Entity
+                 return false;
+             }
+             // CraftBukkit end
++            if (this.lightcone$leftRegion() || entityToRide.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             } // Folia - region threading - suppress entire event logic during worldgen
+             if (this.isPassenger()) {
+                 this.stopRiding();
+             }
++            if (this.lightcone$leftRegion() || entityToRide.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+             this.setPose(Pose.STANDING);
+             this.vehicle = entityToRide;
+@@ -3591,7 +3618,14 @@ public abstract class Entity
+         if (this.vehicle != null) {
+             Entity oldVehicle = this.vehicle;
+             this.vehicle = null;
+-            if (!oldVehicle.removePassenger(this, suppressCancellation)) this.vehicle = oldVehicle; // CraftBukkit // Paper - Force entity dismount during teleportation
++            if (!oldVehicle.removePassenger(this, suppressCancellation) && !this.lightcone$leftRegion()) this.vehicle = oldVehicle; // CraftBukkit // Paper - Force entity dismount during teleportation
++            // LightCone start - 處理函式把玩家傳走後就不可以再動他
++            // 傳送已經生效，收不回來，所以事件被取消也不接回載具，否則載具會把他拉回來
++            if (this.lightcone$leftRegion()) {
++                oldVehicle.lightcone$forgetPassenger(this);
++                return;
++            }
++            // LightCone end - 處理函式把玩家傳走後就不可以再動他
+             Entity.RemovalReason removalReason = this.getRemovalReason();
+             if (removalReason == null || removalReason.shouldDestroy()) {
+                 if (!this.hasNullCallback()) this.level().gameEvent(this, GameEvent.ENTITY_DISMOUNT, oldVehicle.position); // Folia - region threading - do not fire game events for entities not added
+@@ -4531,6 +4565,12 @@ public abstract class Entity
+     }
+     // LightCone end - 實體正在加入或移出區塊時，等這次操作做完再傳送
+ 
++    // LightCone start - 抵達時核對玩家的座標與載具
++    public final void lightcone$forgetPassenger(final Entity passenger) {
++        this.passengers = this.passengers.stream().filter(other -> other != passenger).collect(ImmutableList.toImmutableList());
++    }
++    // LightCone end - 抵達時核對玩家的座標與載具
++
+     protected void placeSingleSync(ServerLevel originWorld, ServerLevel destination, EntityTreeNode treeNode, long teleportFlags) {
+         destination.addDuringTeleport(this);
+     }
+diff --git a/net/minecraft/world/entity/ExperienceOrb.java b/net/minecraft/world/entity/ExperienceOrb.java
+index 556d954fe9538e3059beb3aab6f177613d968161..e759eaa6be1cf4da2c3412224425d48eeda15a38 100644
+--- a/net/minecraft/world/entity/ExperienceOrb.java
++++ b/net/minecraft/world/entity/ExperienceOrb.java
+@@ -368,7 +368,9 @@ public class ExperienceOrb extends Entity {
+     public void playerTouch(final Player player) {
+         if (player instanceof ServerPlayer serverPlayer) {
+             if (player.takeXpDelay == 0 && new com.destroystokyo.paper.event.player.PlayerPickupExperienceEvent(serverPlayer.getBukkitEntity(), (org.bukkit.entity.ExperienceOrb) this.getBukkitEntity()).callEvent()) { // Paper - PlayerPickupExperienceEvent
++                if (player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 player.takeXpDelay = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerXpCooldownEvent(player, 2, org.bukkit.event.player.PlayerExpCooldownChangeEvent.ChangeReason.PICKUP_ORB).getNewCooldown(); // CraftBukkit - entity.takeXpDelay = 2;
++                if (player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 player.take(this, 1);
+                 int remaining = this.repairPlayerItems(serverPlayer, this.getValue());
+                 if (remaining > 0) {
+diff --git a/net/minecraft/world/entity/InsideBlockEffectApplier.java b/net/minecraft/world/entity/InsideBlockEffectApplier.java
+index c2f124383be06ae777c1ee7f0820c959c8359f87..5439bf8ff6d12dff75ce5ca77d56391cd735ad4f 100644
+--- a/net/minecraft/world/entity/InsideBlockEffectApplier.java
++++ b/net/minecraft/world/entity/InsideBlockEffectApplier.java
+@@ -54,7 +54,7 @@ public interface InsideBlockEffectApplier {
+             this.flushStep();
+ 
+             for (Consumer<Entity> effect : this.finalEffects) {
+-                if (!entity.isAlive()) {
++                if (!entity.isAlive() || entity.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     break;
+                 }
+ 
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 8e69f00220191f01fdcd37487f698df13b5e3647..d3c23a9f9d614b65e95b13f08f3d2230ed0f7aad 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -408,10 +408,15 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     protected void checkFallDamage(final double ya, final boolean onGround, final BlockState onState, final BlockPos pos) {
+         if (!this.isInWater()) {
+             this.updateFluidInteraction();
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         }
+ 
+         if (this.level() instanceof ServerLevel level && onGround && this.fallDistance > 0.0) {
+             this.onChangedBlock(level, pos);
++            if (this.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
++                this.resetFallDistance();
++                return;
++            }
+             double power = Math.max(0, Mth.floor(this.calculateFallPower(this.fallDistance)));
+             if (power > 0.0 && !onState.isAir()) {
+                 double x = this.getX();
+@@ -470,8 +475,10 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         if (this.level() instanceof ServerLevel serverLevel) {
+             EnchantmentHelper.tickEffects(serverLevel, this);
+         }
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+         super.baseTick();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("livingEntityBaseTick");
+         if (this.isAlive() && this.level() instanceof ServerLevel level) {
+@@ -488,6 +495,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 }
+             }
+ 
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (this.isEyeInFluid(FluidTags.WATER)
+                 && !level.getBlockState(BlockPos.containing(this.getX(), this.getEyeY(), this.getZ())).is(Blocks.BUBBLE_COLUMN)) {
+                 boolean canDrownInWater = !this.canBreatheUnderwater()
+@@ -495,6 +503,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                     && (!isPlayer || !((Player)this).getAbilities().invulnerable);
+                 if (canDrownInWater) {
+                     this.setAirSupply(this.decreaseAirSupply(this.getAirSupply()));
++                    if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     if (this.shouldTakeDrowningDamage()) {
+                         this.setAirSupply(0);
+                         level.broadcastEntityEvent(this, EntityEvent.DROWN_PARTICLES);
+@@ -511,10 +520,12 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 this.setAirSupply(this.increaseAirSupply(this.getAirSupply()));
+             }
+ 
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             BlockPos pos = this.blockPosition();
+             if (!Objects.equal(this.lastPos, pos)) {
+                 this.lastPos = pos;
+                 this.onChangedBlock(level, pos);
++                if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             }
+         }
+ 
+@@ -549,6 +560,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             }
+         }
+ 
++        if (!this.lightcone$leftRegion()) // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.tickEffects();
+         this.yHeadRotO = this.yHeadRot;
+         this.yBodyRotO = this.yBodyRot;
+@@ -970,7 +982,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+ 
+             this.tickingEffects = true; // CraftBukkit
+             try {
+-                while (iterator.hasNext()) {
++                while (iterator.hasNext() && !this.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     Holder<MobEffect> mobEffect = iterator.next();
+                     MobEffectInstance effect = this.activeEffects.get(mobEffect);
+                     if (!effect.tickServer(serverLevel, this, () -> this.onEffectUpdated(effect, true, null))) {
+@@ -991,7 +1003,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             // CraftBukkit start
+             this.tickingEffects = false;
+             Runnable task;
+-            while ((task = this.deferredEffectUpdates.poll()) != null) {
++            while (!this.lightcone$leftRegion() && (task = this.deferredEffectUpdates.poll()) != null) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 task.run();
+             }
+             // CraftBukkit end
+@@ -1480,6 +1492,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         }
+ 
+         this.noActionTime = 0;
++        if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (damage < 0.0F) {
+             damage = 0.0F;
+         }
+@@ -1515,6 +1528,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             // Paper start - only call damage event when actuallyHurt will be called - move call logic down
+             event = this.handleEntityDamage(source, damage, this.lastHurt); // Paper - fix invulnerability reduction in EntityDamageEvent - pass lastDamage reduction
+             damage = this.computeAmountFromEntityDamageEvent(event);
++            if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             // Paper end - only call damage event when actuallyHurt will be called - move call logic down
+ 
+             // CraftBukkit start
+@@ -1529,6 +1543,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             // Paper start - only call damage event when actuallyHurt will be called - move call logic down
+             event = this.handleEntityDamage(source, damage, 0); // Paper - fix invulnerability reduction in EntityDamageEvent - pass lastDamage reduction (none in this branch)
+             damage = this.computeAmountFromEntityDamageEvent(event);
++            if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             // Paper end - only call damage event when actuallyHurt will be called - move call logic down
+             // CraftBukkit start
+             if (!this.actuallyHurt(level, source, (float)event.getFinalDamage(), event)) {
+@@ -1563,6 +1578,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             }
+         }
+ 
++        if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.isDeadOrDying()) {
+             if (!this.checkTotemDeathProtection(source)) {
+                 this.silentDeath = !tookFullDamage; // Paper - moved into CraftEventFactory event caller for configurable death event
+@@ -1575,6 +1591,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             this.playSecondaryHurtSound(source);
+         }
+ 
++        if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         boolean success = !blocked; // CraftBukkit - Ensure to return false if damage is blocked
+         if (success) {
+             this.lastDamageSource = source;
+@@ -1582,6 +1599,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+ 
+             for (MobEffectInstance effect : this.getActiveEffects()) {
+                 effect.onMobHurt(level, this, source, damage);
++                if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             }
+         }
+ 
+@@ -1835,6 +1853,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             }
+ 
+             this.setHealth(1.0F);
++            if (this.lightcone$leftRegion()) return true; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             protection.applyEffects(protectionItem, this);
+             this.level().broadcastEntityEvent(this, EntityEvent.PROTECTED_FROM_DEATH);
+         }
+@@ -2592,6 +2611,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                         ((net.minecraft.world.entity.player.Player)this).awardStat(Stats.DAMAGE_TAKEN, Math.round(dmg * 10.0F));
+                     }
+                 }
++                if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 // CraftBukkit end
+                 this.getCombatTracker().recordDamage(source, dmg);
+                 this.setHealth(this.getHealth() - dmg);
+@@ -3256,6 +3276,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             double lastSpeed = lastMovement.horizontalDistance();
+             this.setDeltaMovement(this.updateFallFlyingMovement(lastMovement));
+             this.move(MoverType.SELF, this.getDeltaMovement());
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (!this.level().isClientSide()) {
+                 double newSpeed = this.getDeltaMovement().horizontalDistance();
+                 this.handleFallFlyingCollisions(lastSpeed, newSpeed);
+@@ -3438,6 +3459,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     @Override
+     public void tick() {
+         super.tick();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.updatingUsingItem();
+         this.updateSwimAmount();
+         if (!this.level().isClientSide()) {
+@@ -3465,6 +3487,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 }
+             }
+ 
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             this.detectEquipmentUpdates();
+             if (this.tickCount % 20 == 0) {
+                 this.getCombatTracker().recheckStatus();
+@@ -3475,6 +3498,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             }
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (!this.isRemoved()) {
+             this.aiStep();
+         }
+@@ -3665,7 +3689,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                             instance.addTransientModifier(modifier);
+                         }
+                     });
+-                    if (this.level() instanceof ServerLevel serverLevel) {
++                    if (!this.lightcone$leftRegion() && this.level() instanceof ServerLevel serverLevel) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                         EnchantmentHelper.runLocationChangedEffects(serverLevel, current, this, slot);
+                     }
+                 }
+@@ -3808,26 +3832,31 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+ 
+         profiler.pop();
+         profiler.push("travel");
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.isFallFlying()) {
+             this.updateFallFlying();
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         AABB beforeTravelBox = this.getBoundingBox();
+         Vec3 input = new Vec3(this.xxa, this.yya, this.zza);
+         if (this.hasEffect(MobEffects.SLOW_FALLING) || this.hasEffect(MobEffects.LEVITATION)) {
+             this.resetFallDistance();
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.getControllingPassenger() instanceof Player controller && this.isAlive()) {
+             this.travelRidden(controller, input);
+         } else if (this.canSimulateMovement() && this.isEffectiveAi()) {
+             this.travel(input);
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (!this.level().isClientSide() || this.isLocalInstanceAuthoritative()) {
+             this.applyEffectsFromBlocks();
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (this.level().isClientSide()) {
+             this.calculateEntityAnimation(this.omnidirectionalAirMover());
+         }
+@@ -3848,14 +3877,17 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             profiler.pop();
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         profiler.push("push");
+         if (this.autoSpinAttackTicks > 0) {
+             this.autoSpinAttackTicks--;
+             this.checkAutoSpinAttack(beforeTravelBox, this.getBoundingBox());
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.pushEntities();
+         profiler.pop();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // Paper start - Add EntityMoveEvent
+         if (((ServerLevel) this.level()).getCurrentWorldData().hasEntityMoveEvent && !(this instanceof Player)) { // Folia - region threading
+             if (this.xo != this.getX() || this.yo != this.getY() || this.zo != this.getZ() || this.yRotO != this.getYRot() || this.xRotO != this.getXRot()) {
+@@ -3904,6 +3936,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                     List<EquipmentSlot> slotsWithGliders = EquipmentSlot.VALUES.stream().filter(slot -> canGlideUsing(this.getItemBySlot(slot), slot)).toList();
+                     EquipmentSlot slotToDamage = Util.getRandom(slotsWithGliders, this.random);
+                     this.getItemBySlot(slotToDamage).hurtAndBreak(1, this, slotToDamage);
++                    if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 }
+ 
+                 this.gameEvent(GameEvent.ELYTRA_GLIDE);
+@@ -3959,6 +3992,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+ 
+                     if (count > maxCramming - 1) {
+                         this.hurtServer(serverLevel, this.damageSources().cramming(), 6.0F);
++                        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     }
+                 }
+             }
+@@ -3966,7 +4000,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             // Paper start - Cap entity collisions
+             this.numCollisions = Math.max(0, this.numCollisions - this.level().paperConfig().collisions.maxEntityCollisions);
+             for (Entity entity : pushableEntities) {
+-                if (this.numCollisions >= this.level().paperConfig().collisions.maxEntityCollisions) {
++                if (this.lightcone$leftRegion() || this.numCollisions >= this.level().paperConfig().collisions.maxEntityCollisions) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     break;
+                 }
+ 
+@@ -4000,6 +4034,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                         continue;
+                     }
+                     // Paper end - entity attempt spin attack event / hidden entities - skip hidden entities
++                    if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     this.doAutoAttackOnTouch(livingEntity);
+                     this.autoSpinAttackTicks = 0;
+                     this.setDeltaMovement(this.getDeltaMovement().scale(-0.2));
+@@ -4032,6 +4067,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     public void stopRiding(final boolean suppressCancellation) { // Paper - Force entity dismount during teleportation
+         Entity oldVehicle = this.getVehicle();
+         super.stopRiding(suppressCancellation); // Paper - Force entity dismount during teleportation
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (oldVehicle != null && oldVehicle != this.getVehicle() && !this.level().isClientSide() && oldVehicle.valid) { // Paper - don't process on world gen
+             this.dismountVehicle(oldVehicle);
+         }
+@@ -4248,7 +4284,9 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     }
+ 
+     protected void updateUsingItem(final ItemStack useItem) {
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         useItem.onUseTick(this.level(), this, this.getUseItemRemainingTicks());
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // Paper start - lag compensate eating
+         // we add 1 to the expected time to avoid lag compensating when we should not
+         final boolean shouldLagCompensate = this.useItem.has(DataComponents.FOOD) && this.eatStartTime != -1 && (System.nanoTime() - this.eatStartTime) > ((1L + this.totalEatTimeTicks) * 50L * (1000L * 1000L));
+@@ -4374,7 +4412,14 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                         org.bukkit.inventory.ItemStack craftItem = CraftItemStack.asBukkitCopy(this.useItem);
+                         org.bukkit.inventory.EquipmentSlot handSlot = org.bukkit.craftbukkit.CraftEquipmentSlot.getHand(hand);
+                         event = new org.bukkit.event.player.PlayerItemConsumeEvent((org.bukkit.entity.Player)this.getBukkitEntity(), craftItem, handSlot); // Paper
++                        final ItemStack using = this.useItem; // LightCone - 使用完成時被傳走，物品仍要消耗；傳送會清掉使用中的物品
+                         this.level().getCraftServer().getPluginManager().callEvent(event);
++                        // LightCone start - 使用完成時被傳走，物品仍要消耗
++                        if (this.lightcone$leftRegion()) {
++                            serverPlayer.lightcone$finishUsingOnArrival(event, craftItem, hand, using);
++                            return;
++                        }
++                        // LightCone end - 使用完成時被傳走，物品仍要消耗
+ 
+                         if (event.isCancelled()) {
+                             net.minecraft.world.item.component.Consumable consumable = this.useItem.get(DataComponents.CONSUMABLE);
+diff --git a/net/minecraft/world/entity/item/ItemEntity.java b/net/minecraft/world/entity/item/ItemEntity.java
+index 6a366a083e312d8149eef87b22f4aa2a960ea3de..3449403ec5781082abc854b10c2798bc8b72ddb3 100644
+--- a/net/minecraft/world/entity/item/ItemEntity.java
++++ b/net/minecraft/world/entity/item/ItemEntity.java
+@@ -448,6 +448,7 @@ public class ItemEntity extends Entity implements TraceableEntity {
+             if (this.pickupDelay <= 0) {
+                 org.bukkit.event.player.PlayerAttemptPickupItemEvent attemptEvent = new org.bukkit.event.player.PlayerAttemptPickupItemEvent((org.bukkit.entity.Player) player.getBukkitEntity(), (org.bukkit.entity.Item) this.getBukkitEntity(), remaining);
+                 this.level().getCraftServer().getPluginManager().callEvent(attemptEvent);
++                if (player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+                 flyAtPlayer = attemptEvent.getFlyAtPlayer();
+                 if (attemptEvent.isCancelled()) {
+@@ -465,6 +466,12 @@ public class ItemEntity extends Entity implements TraceableEntity {
+                 org.bukkit.event.player.PlayerPickupItemEvent playerEvent = new org.bukkit.event.player.PlayerPickupItemEvent((org.bukkit.entity.Player) player.getBukkitEntity(), (org.bukkit.entity.Item) this.getBukkitEntity(), remaining);
+                 playerEvent.setCancelled(!playerEvent.getPlayer().getCanPickupItems());
+                 this.level().getCraftServer().getPluginManager().callEvent(playerEvent);
++                // LightCone start - 處理函式把玩家傳走後就不可以再動他
++                if (player.lightcone$leftRegion()) {
++                    itemStack.setCount(orgCount); // 沒撿到，留在原地
++                    return;
++                }
++                // LightCone end - 處理函式把玩家傳走後就不可以再動他
+                 flyAtPlayer = playerEvent.getFlyAtPlayer(); // Paper
+                 if (playerEvent.isCancelled()) {
+                     itemStack.setCount(orgCount); // SPIGOT-5294 - restore count
+@@ -480,7 +487,7 @@ public class ItemEntity extends Entity implements TraceableEntity {
+                 org.bukkit.event.entity.EntityPickupItemEvent entityEvent = new org.bukkit.event.entity.EntityPickupItemEvent(player.getBukkitEntity(), (org.bukkit.entity.Item) this.getBukkitEntity(), remaining);
+                 entityEvent.setCancelled(!entityEvent.getEntity().getCanPickupItems());
+                 this.level().getCraftServer().getPluginManager().callEvent(entityEvent);
+-                if (entityEvent.isCancelled()) {
++                if (entityEvent.isCancelled() || player.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     itemStack.setCount(orgCount); // SPIGOT-5294 - restore count
+                     return;
+                 }
+diff --git a/net/minecraft/world/entity/player/Player.java b/net/minecraft/world/entity/player/Player.java
+index 325ab14130d838be8bd96f272b689162feb3af28..404baa5b8d4f85944601c5e80ac21ce1fb31c4fe 100644
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -264,6 +264,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+                 if (!new io.papermc.paper.event.player.PlayerDeepSleepEvent((org.bukkit.entity.Player) getBukkitEntity()).callEvent()) {
+                     this.sleepCounter = Integer.MIN_VALUE;
+                 }
++                if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             }
+             // Paper end - Add PlayerDeepSleepEvent
+             if (this.sleepCounter > 100) {
+@@ -282,8 +283,10 @@ public abstract class Player extends Avatar implements ContainerUser {
+             }
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.updateIsUnderwater();
+         super.tick();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         int maxPositionOffset = 29999999;
+         double nx = Mth.clamp(this.getX(), -2.9999999E7, 2.9999999E7);
+         double nz = Mth.clamp(this.getZ(), -2.9999999E7, 2.9999999E7);
+@@ -307,6 +310,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+         }
+ 
+         this.cooldowns.tick();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.updatePlayerPose();
+     }
+ 
+@@ -472,6 +476,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+         if (!this.level().isClientSide() && this.wantsToStopRiding() && this.isPassenger()) {
+             this.stopRiding();
+             // CraftBukkit start - SPIGOT-7316: no longer passenger, dismount and return
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (!this.isPassenger()) {
+                 this.setShiftKeyDown(false);
+                 return;
+@@ -490,12 +495,15 @@ public abstract class Player extends Avatar implements ContainerUser {
+         }
+ 
+         this.tickRegeneration();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.inventory.tick();
+         if (this.abilities.flying && !this.isPassenger()) {
+             this.resetFallDistance();
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         super.aiStep();
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.checkInventoryMaps(); // Paper - Rework map holder tracking - inventory and equipment have been ticked, maps that were not ticked have left the inventory
+         this.yHeadRot = this.getYRot();
+         this.setSpeed((float)this.getAttributeValue(Attributes.MOVEMENT_SPEED));
+@@ -516,11 +524,13 @@ public abstract class Player extends Avatar implements ContainerUser {
+                 } else if (!entity.isRemoved()) {
+                     this.touch(entity);
+                 }
++                if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             }
+ 
+             if (!orbs.isEmpty()) {
+                 this.touch(Util.getRandom(orbs, this.random));
+             }
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         }
+ 
+         this.handleShoulderEntities();
+@@ -1729,6 +1739,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+             this.totalExperience = 0;
+         }
+ 
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         if (amount > 0 && this.experienceLevel % 5 == 0 && this.lastLevelUpTime < this.tickCount - 100.0F) {
+             float vol = this.experienceLevel > 30 ? 1.0F : this.experienceLevel / 30.0F;
+             Player.sendSoundEffect(this, this.getX(), this.getY(), this.getZ(), SoundEvents.PLAYER_LEVELUP, this.getSoundSource(), vol * 0.75F, 1.0F); // Paper - send while respecting visibility
+diff --git a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
+index 29a8ea77b87b98fccec7580e5335f4cf0b44206a..d39a567e99d9edfb2388475013b9b0368d7ad016 100644
+--- a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
++++ b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
+@@ -734,7 +734,7 @@ public abstract class AbstractArrow extends Projectile {
+                 net.minecraft.world.entity.item.ItemEntity item = new net.minecraft.world.entity.item.ItemEntity(this.level(), this.getX(), this.getY(), this.getZ(), pickupItem);
+                 org.bukkit.event.player.PlayerPickupArrowEvent event = new org.bukkit.event.player.PlayerPickupArrowEvent((org.bukkit.entity.Player) player.getBukkitEntity(), (org.bukkit.entity.Item) item.getBukkitEntity(), (org.bukkit.entity.AbstractArrow) this.getBukkitEntity());
+                 // event.setCancelled(!player.canPickUpLoot()); TODO
+-                if (!event.callEvent()) {
++                if (!event.callEvent() || player.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+                     return;
+                 }
+                 pickupItem = item.getItem();
+diff --git a/net/minecraft/world/inventory/AbstractContainerMenu.java b/net/minecraft/world/inventory/AbstractContainerMenu.java
+index bb584da75d693254a9843fc1c856bacfcdd7d149..debb3d2ff5602a538cdcd7fefd8ab1c9afcf4723 100644
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -72,6 +72,7 @@ public abstract class AbstractContainerMenu {
+     public abstract org.bukkit.inventory.InventoryView getBukkitView();
+ 
+     public void transferTo(AbstractContainerMenu other, org.bukkit.craftbukkit.entity.CraftHumanEntity player) {
++        if (player.getHandle().lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         org.bukkit.inventory.InventoryView source = this.getBukkitView(), destination = other.getBukkitView();
+         ((org.bukkit.craftbukkit.inventory.CraftInventory) source.getTopInventory()).getInventory().onClose(player);
+         ((org.bukkit.craftbukkit.inventory.CraftInventory) source.getBottomInventory()).getInventory().onClose(player);
+diff --git a/net/minecraft/world/level/block/EndGatewayBlock.java b/net/minecraft/world/level/block/EndGatewayBlock.java
+index b14e8ba3ea41951b28ab82c2a0030186baff9549..2567413751bcd38665156be0909ba3da2a645306 100644
+--- a/net/minecraft/world/level/block/EndGatewayBlock.java
++++ b/net/minecraft/world/level/block/EndGatewayBlock.java
+@@ -95,6 +95,7 @@ public class EndGatewayBlock extends BaseEntityBlock implements Portal {
+             org.bukkit.event.entity.EntityPortalEnterEvent event = new org.bukkit.event.entity.EntityPortalEnterEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level), org.bukkit.PortalType.END_GATEWAY); // Paper - add portal type
+             if (!event.callEvent()) return;
+             // Paper end - call EntityPortalEnterEvent
++            if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             entity.setAsInsidePortal(this, pos);
+             TheEndGatewayBlockEntity.triggerCooldown(level, pos, state, endGatewayBlockEntity);
+         }
+diff --git a/net/minecraft/world/level/block/EndPortalBlock.java b/net/minecraft/world/level/block/EndPortalBlock.java
+index 226c66dc17f98d480ec68010f1c5709c03ca9b29..46979b82bbe699fac88f2cbfc0c7c2270925a83b 100644
+--- a/net/minecraft/world/level/block/EndPortalBlock.java
++++ b/net/minecraft/world/level/block/EndPortalBlock.java
+@@ -65,6 +65,7 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+             org.bukkit.event.entity.EntityPortalEnterEvent event = new org.bukkit.event.entity.EntityPortalEnterEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level), org.bukkit.PortalType.ENDER); // Paper - add portal type
+             if (!event.callEvent()) return; // Paper - make cancellable
+             // CraftBukkit end
++            if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (!level.isClientSide() && level.dimension() == Level.END && entity instanceof ServerPlayer player && !player.seenCredits) { // LightCone - 恢復終界片尾
+                 if (level.paperConfig().misc.disableEndCredits) {player.seenCredits = true; return;} // Paper - Option to disable end credits
+                 player.showEndCredits();
+diff --git a/net/minecraft/world/level/block/NetherPortalBlock.java b/net/minecraft/world/level/block/NetherPortalBlock.java
+index 9d63ba8cd231f282c61f9fbc259486422a216fce..53e84fbe9ddf82c847a161c51cb0446bed401707 100644
+--- a/net/minecraft/world/level/block/NetherPortalBlock.java
++++ b/net/minecraft/world/level/block/NetherPortalBlock.java
+@@ -121,6 +121,7 @@ public class NetherPortalBlock extends Block implements Portal {
+             level.getCraftServer().getPluginManager().callEvent(event);
+             if (event.isCancelled()) return; // Paper - make cancellable
+             // CraftBukkit end
++            if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             entity.setAsInsidePortal(this, pos);
+         }
+     }
+diff --git a/net/minecraft/world/level/block/WitherRoseBlock.java b/net/minecraft/world/level/block/WitherRoseBlock.java
+index d662c99d5688c13e91739203a4eabf79425bb584..13b0c601902c79b5a766d8b956e54e184cb78d3a 100644
+--- a/net/minecraft/world/level/block/WitherRoseBlock.java
++++ b/net/minecraft/world/level/block/WitherRoseBlock.java
+@@ -63,6 +63,7 @@ public class WitherRoseBlock extends FlowerBlock {
+     ) {
+         if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
+         if (level instanceof ServerLevel serverLevel
++            && !entity.lightcone$leftRegion() // LightCone - 處理函式把玩家傳走後就不可以再動他
+             && level.getDifficulty() != Difficulty.PEACEFUL
+             && entity instanceof LivingEntity livingEntity
+             && !livingEntity.isInvulnerableTo(serverLevel, level.damageSources().wither())) {

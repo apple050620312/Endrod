@@ -342,5 +342,9 @@ These differences cannot be removed completely and have to be written in the use
 - Vehicles and passengers go through portals together. When the teleport event of a passenger is fired, the passenger is still sitting on the vehicle.
 - When a plugin requests a respawn inside the death event, the player only respawns after the death has been handled.
 - When `PlayerRespawnEvent` is fired, one charge has already been taken from the respawn anchor. It is given back if the anchor is not used in the end.
+- After a plugin teleports a player to another region inside an event, the original action stops there, even if the event was not cancelled: no damage is taken, the block being broken stays, and the item being picked up stays on the ground.
+- When a plugin teleports a player to another region inside the dismount event and also cancels that event, the teleport wins: the player arrives at the destination and is no longer on the vehicle.
+- When a plugin teleports a player to another region inside the inventory close event, the items on the cursor and in the crafting grid go back to the inventory. Items that do not fit are dropped where the player was, not at the destination.
+- When a plugin teleports a player to another region inside the inventory open event, or inside the close event of the previous screen, the new screen does not open even if the event was not cancelled.
 
 Of these, "another handler runs in between" and "an exception is thrown" can lose items or data. The plugin compatibility layer will only be merged once both are solved.

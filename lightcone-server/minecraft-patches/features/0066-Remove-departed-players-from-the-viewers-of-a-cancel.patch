@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:58:02 +0800
+Subject: [PATCH] Remove departed players from the viewers of a cancelled menu
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+打開畫面時，觸發事件之前就先把玩家加進觀看名單，事件取消時再移除。處理函式取消事件並把玩家傳走時，移除那一步會被跳過，箱子一直留著他；之後箱子被拆或區塊卸載，會關閉他在別的區域開著的畫面。
+
+玩家離開後，只把他從還在原區域的那個畫面移除，他自己目前的畫面與背包都不動。客戶端要求關閉畫面時，事件之後也先確認玩家還在，才處理游標上的物品。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index d555965d657be2b6e7688db29f2b308f40853a34..32f1649fecbcd264ac8c8ff741998786b0a3c4c2 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -3287,6 +3287,7 @@ public class ServerGamePacketListenerImpl
+ 
+         if (this.player.isImmobile()) return; // CraftBukkit
+         CraftEventFactory.handleInventoryCloseEvent(this.player, reason); // CraftBukkit // Paper
++        if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.player.doCloseContainer();
+     }
+ 
+diff --git a/net/minecraft/world/inventory/AbstractContainerMenu.java b/net/minecraft/world/inventory/AbstractContainerMenu.java
+index debb3d2ff5602a538cdcd7fefd8ab1c9afcf4723..872718d5bb32fcc4555335002906b6a4b296ca5e 100644
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -72,7 +72,15 @@ public abstract class AbstractContainerMenu {
+     public abstract org.bukkit.inventory.InventoryView getBukkitView();
+ 
+     public void transferTo(AbstractContainerMenu other, org.bukkit.craftbukkit.entity.CraftHumanEntity player) {
+-        if (player.getHandle().lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++        // LightCone start - 處理函式把玩家傳走後就不可以再動他
++        if (player.getHandle().lightcone$leftRegion()) {
++            // 取消打開的畫面還在這個區域，要把他從觀看名單移除；他自己的畫面與背包已經不能動
++            if (player.getHandle().containerMenu != this) {
++                ((org.bukkit.craftbukkit.inventory.CraftInventory) this.getBukkitView().getTopInventory()).getInventory().onClose(player);
++            }
++            return;
++        }
++        // LightCone end - 處理函式把玩家傳走後就不可以再動他
+         org.bukkit.inventory.InventoryView source = this.getBukkitView(), destination = other.getBukkitView();
+         ((org.bukkit.craftbukkit.inventory.CraftInventory) source.getTopInventory()).getInventory().onClose(player);
+         ((org.bukkit.craftbukkit.inventory.CraftInventory) source.getBottomInventory()).getInventory().onClose(player);

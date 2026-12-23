@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:58:03 +0800
+Subject: [PATCH] Treat opening a menu as cancelled when the player left
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+處理函式在打開畫面的事件，或上一個畫面的關閉事件裡傳走玩家卻沒有取消時，舊區域會把箱子的畫面掛到已經離開的玩家身上，並修改他所在的別的區域，讓區域停止運作。
+
+這兩種情況都當成取消，由各個入口原本的取消流程還原開啟人數與觀看名單。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftHumanEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftHumanEntity.java
+index 7b4b7811cb3732683d542b860b8165d6d66a0753..056de5774e21a25838d66e4beab3a9f03515c57a 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftHumanEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftHumanEntity.java
+@@ -371,7 +371,7 @@ public class CraftHumanEntity extends CraftLivingEntity implements HumanEntity {
+             CraftHumanEntity.openCustomInventory(inventory, player, container);
+         }
+ 
+-        if (this.getHandle().containerMenu == formerContainer) {
++        if (this.getHandle().lightcone$leftRegion() || this.getHandle().containerMenu == formerContainer) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+             return null;
+         }
+         this.getHandle().containerMenu.checkReachable = false;
+diff --git a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+index faf1dd73f21aaa63a412da4001ae68756bea8b32..fef4f0cfce88c514b208d74fa03afb5170106392 100644
+--- a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
++++ b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+@@ -1410,6 +1410,7 @@ public class CraftEventFactory {
+         container.startOpen(); // delegate start open logic to before InventoryOpenEvent is fired
+         if (player.containerMenu != player.inventoryMenu) { // fire INVENTORY_CLOSE if one already open
+             player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.containerMenu.containerId), InventoryCloseEvent.Reason.OPEN_NEW); // Paper - Inventory close reason
++            if (player.lightcone$leftRegion()) return com.mojang.datafixers.util.Pair.of(null, null); // LightCone - 處理函式把玩家傳走後就不可以再動他
+         }
+ 
+         CraftServer server = player.level().getCraftServer();
+@@ -1420,7 +1421,7 @@ public class CraftEventFactory {
+         event.setCancelled(cancelled);
+         server.getPluginManager().callEvent(event);
+ 
+-        if (event.isCancelled()) {
++        if (event.isCancelled() || player.lightcone$leftRegion()) { // LightCone - 處理函式把玩家傳走後就不可以再動他
+             container.transferTo(player.containerMenu, craftPlayer);
+             return com.mojang.datafixers.util.Pair.of(null, null); // Paper - Add titleOverride to InventoryOpenEvent
+         }

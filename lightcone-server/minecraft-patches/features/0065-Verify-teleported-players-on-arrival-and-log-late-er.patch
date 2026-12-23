@@ -1,0 +1,185 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:37:19 +0800
+Subject: [PATCH] Verify teleported players on arrival and log late errors
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+事件之後漏掉檢查的地方，原本會讓目的地的區域停止運作，或把玩家踢下線。加上兩道保險，讓漏掉的後果只剩一行警告：
+
+- 離開時記下玩家的座標，放進目的地之前核對。座標或載具被改掉就改回來並記錄，停服時完成的傳送也一樣。
+- 玩家離開後，原本的 tick 或封包流程才丟出的例外只記錄，不停止區域也不斷線。玩家還在原區域時維持原本的處理。
+
+兩種警告合計五秒最多一次，並附上略過的次數。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/network/PacketProcessor.java b/net/minecraft/network/PacketProcessor.java
+index 10fa576838c726d026df078eef6c693d14c2cbda..a8dcdbbb0fefd6ad2140e78da0ebcda8f61b8ebc 100644
+--- a/net/minecraft/network/PacketProcessor.java
++++ b/net/minecraft/network/PacketProcessor.java
+@@ -110,6 +110,12 @@ public class PacketProcessor implements AutoCloseable {
+                         throw PacketUtils.makeReportedException(e, this.packet, this.listener);
+                     }
+ 
++                    // LightCone start - 還有漏掉的地方時，不可以停止區域或踢掉玩家
++                    if (this.listener instanceof net.minecraft.server.network.ServerGamePacketListenerImpl game && game.player.lightcone$leftRegion()) {
++                        game.player.lightcone$reportLeft(this.packet.type().toString(), e);
++                        return;
++                    }
++                    // LightCone end - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+                     this.listener.onPacketError(this.packet, e);
+                 }
+             } else {
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 863c74185f04e4bce7506b12e6a37db657db229d..b851a03af9769302b0671309afb9196346a6877c 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -759,6 +759,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             }
+         }
+ 
++        for (final PendingTeleport pendingTeleport : ret) pendingTeleport.rootVehicle().lightcone$checkPlayers(); // LightCone - 抵達時核對玩家的座標與載具
+         return ret;
+     }
+     // Folia end - region threading
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index e6bb889fc0129b0f28393f3131b456f2b136f0bb..e20373e14cf0077b5981ba6dd1df1cbe327e6670 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1088,6 +1088,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             // Folia - region threading - move to main tick loop where we can detect duplicates
+             // CraftBukkit end
+         } catch (Throwable t) {
++            if (this.lightcone$leftRegion() && !(t instanceof VirtualMachineError)) { this.lightcone$reportLeft("tick", t); return; } // LightCone - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+             CrashReport report = CrashReport.forThrowable(t, "Ticking player");
+             CrashReportCategory category = report.addCategory("Player being ticked");
+             this.fillCrashReportCategory(category);
+@@ -2776,6 +2777,50 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+     }
+ 
++    // LightCone start - 還有漏掉的地方時，不可以停止區域或踢掉玩家
++    private static final java.util.concurrent.atomic.AtomicLong lightcone$nextReport = new java.util.concurrent.atomic.AtomicLong(System.nanoTime());
++    private static final java.util.concurrent.atomic.AtomicInteger lightcone$skippedReports = new java.util.concurrent.atomic.AtomicInteger();
++
++    /** 五秒最多一次，回傳中間略過幾次；-1 代表這次不用記錄。 */
++    private static int lightcone$mayReport() {
++        final long now = System.nanoTime();
++        final long next = lightcone$nextReport.get();
++        if (now - next < 0L || !lightcone$nextReport.compareAndSet(next, now + 5_000_000_000L)) {
++            lightcone$skippedReports.incrementAndGet();
++            return -1;
++        }
++        return lightcone$skippedReports.getAndSet(0);
++    }
++
++    /** 玩家已經被傳走，原本的流程卻還在動他而丟出例外。他在目的地是正常的，所以只記錄。 */
++    public void lightcone$reportLeft(final String where, final Throwable thrown) {
++        final int skipped = lightcone$mayReport();
++        if (skipped >= 0) {
++            LOGGER.warn("{} was teleported away by an event handler, but the old region kept using the player during {}; ignoring the error ({} similar reports skipped)", this.getPlainTextName(), where, skipped, thrown);
++        }
++    }
++
++    /** 途中的座標與載具應該和離開時一樣；被改掉就改回來，否則目的地的區域會停止運作。 */
++    public void lightcone$checkArrival(final Vec3 expected) {
++        final Vec3 found = this.position();
++        final Entity ridden = this.getVehicle();
++        if (ridden == null && found.equals(expected)) {
++            return;
++        }
++        this.setPos(expected);
++        this.setOldPosAndRot();
++        if (ridden != null) {
++            this.lightcone$forgetVehicle();
++            // 載具屬於別的區域，由它自己移除乘客
++            ridden.getBukkitEntity().taskScheduler.schedule((Entity vehicle) -> vehicle.lightcone$forgetPassenger(this), null, 1L);
++        }
++        final int skipped = lightcone$mayReport();
++        if (skipped >= 0) {
++            LOGGER.warn("{} was changed while being teleported: expected {}, found {}, vehicle {}; restored ({} similar reports skipped)", this.getPlainTextName(), expected, found, ridden == null ? "none" : ridden.getType(), skipped);
++        }
++    }
++    // LightCone end - 還有漏掉的地方時，不可以停止區域或踢掉玩家
++
+     // LightCone start - 使用完成時被傳走，物品仍要消耗
+     /** 途中不能動玩家的物品與效果，等他抵達後，在新的區域做完剩下的部分。 */
+     public void lightcone$finishUsingOnArrival(
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index a4b117673fe8cfa7f3480e4164fe871508a619e6..d0196a7bcbafe2cbad4abebdd04fe61750cfa339 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4367,6 +4367,7 @@ public abstract class Entity
+         public Entity root;
+         @Nullable
+         public EntityTreeNode[] passengers;
++        private Vec3 lightcone$expected; // LightCone - 抵達時核對玩家的座標與載具
+ 
+         public EntityTreeNode(EntityTreeNode parent, Entity root) {
+             this.parent = parent;
+@@ -4379,6 +4380,24 @@ public abstract class Entity
+             this.passengers = passengers;
+         }
+ 
++        // LightCone start - 抵達時核對玩家的座標與載具
++        /** 離開時記下每個玩家的座標。其他實體傳送時會換成新的物件，不會被舊的流程改到。 */
++        void lightcone$rememberPlayers() {
++            for (final EntityTreeNode node : this.getFullTree()) {
++                node.lightcone$expected = node.root instanceof ServerPlayer ? node.root.position() : null;
++            }
++        }
++
++        /** 放進世界之前呼叫。 */
++        public void lightcone$checkPlayers() {
++            for (final EntityTreeNode node : this.getFullTree()) {
++                if (node.lightcone$expected != null && node.root instanceof ServerPlayer player) {
++                    player.lightcone$checkArrival(node.lightcone$expected);
++                }
++            }
++        }
++        // LightCone end - 抵達時核對玩家的座標與載具
++
+         public List<EntityTreeNode> getFullTree() {
+             List<EntityTreeNode> ret = new java.util.ArrayList<>();
+             ret.add(this);
+@@ -4569,6 +4588,10 @@ public abstract class Entity
+     public final void lightcone$forgetPassenger(final Entity passenger) {
+         this.passengers = this.passengers.stream().filter(other -> other != passenger).collect(ImmutableList.toImmutableList());
+     }
++
++    protected final void lightcone$forgetVehicle() {
++        this.vehicle = null;
++    }
+     // LightCone end - 抵達時核對玩家的座標與載具
+ 
+     protected void placeSingleSync(ServerLevel originWorld, ServerLevel destination, EntityTreeNode treeNode, long teleportFlags) {
+@@ -4591,6 +4614,7 @@ public abstract class Entity
+             ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.MAX_TICKET_LEVEL,
+             teleportHoldId
+         );
++        passengerTree.lightcone$rememberPlayers(); // LightCone - 抵達時核對玩家的座標與載具
+         final ServerLevel.PendingTeleport pendingTeleport = new ServerLevel.PendingTeleport(passengerTree, pos);
+         destination.pushPendingTeleport(pendingTeleport);
+ 
+@@ -4609,6 +4633,7 @@ public abstract class Entity
+                         ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.MAX_TICKET_LEVEL,
+                         teleportHoldId
+                     );
++                    passengerTree.lightcone$checkPlayers(); // LightCone - 抵達時核對玩家的座標與載具
+                     List<EntityTreeNode> fullTree = passengerTree.getFullTree();
+                     for (EntityTreeNode node : fullTree) {
+                         node.root.placeSingleSync(originWorld, destination, node, teleportFlags);
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index dfc61783166007d4b4db15b193e79e16e6e26ab2..c9b0a006a4add698d91db0c0a21ee798dad1653d 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1573,6 +1573,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         try {
+             tick.accept(entity);
+         } catch (Throwable t) {
++            if (entity instanceof net.minecraft.server.level.ServerPlayer left && left.lightcone$leftRegion() && !(t instanceof VirtualMachineError)) { left.lightcone$reportLeft("entity tick", t); this.moonrise$midTickTasks(); return; } // LightCone - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+             if (lightcone.region.NotOwnedException.keep(entity, t)) { this.moonrise$midTickTasks(); return; } // LightCone - 擁有權例外不可以刪除實體
+             // Paper start - Prevent block entity and entity crashes
+             final String msg = String.format("Entity threw exception at %s:%s,%s,%s", io.papermc.paper.util.MCUtil.getLevelName(entity.level()), entity.getX(), entity.getY(), entity.getZ());
