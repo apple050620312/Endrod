@@ -34,7 +34,7 @@ The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.e
 - Vanilla commands that Folia disables and data pack functions do not work yet, for example `scoreboard`, `team`, `data`, `function` and `schedule`.
 - The gameplay effects of teams (friendly fire, collision, glow colour) and command blocks do nothing.
 - Plugins cannot use the scoreboard API, and cannot create or unload worlds while the server is running.
-- It has not been verified on Linux, and there are no official performance numbers yet.
+- Functional tests run on Linux, but there have been no runs lasting several days, and there are no official performance numbers yet.
 
 The first four come from Folia and will be restored one by one.
 

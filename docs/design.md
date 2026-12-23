@@ -109,7 +109,7 @@ The buffer has to satisfy two things at once:
 
 The gap is based on the furthest that anything can have an effect within one tick, not on the current speed of objects: an object at rest can also be pushed within the same tick. Two regions whose areas of influence do not overlap can run at the same time, and their tick counts do not have to be synchronised. Mechanics without a distance limit cannot be covered by a gap. They are always handled at the border (section 5).
 
-The fully loaded area is usually already larger than the ticking area, so the extra buffer outside it is smaller than Folia's 8 chunks. The buffer is calculated from the view distance and the simulation distance, and can also be set in the configuration. The first version uses a conservative value and will shrink it after measuring (not yet verified). A setting that works out to less than 5 chunks is raised automatically: collision checks treat other regions within 4 chunks as walls, and movement looks 1 chunk further.
+The fully loaded area is usually already larger than the ticking area, so the extra buffer outside it is smaller than Folia's 8 chunks. The buffer is calculated from the view distance and the simulation distance, and can also be set in the configuration. The first version uses a conservative value. The table below shows what happens when it shrinks. A setting that works out to less than 5 chunks is raised automatically: collision checks treat other regions within 4 chunks as walls, and movement looks 1 chunk further.
 
 With view distance V, section side s, creation radius c and merge radius m (both in sections), the shortest distance at which two players standing still belong to two regions is about `2(V+2) + 1 + (2c+m)·s` chunks. At view distance 7:
 
@@ -119,7 +119,9 @@ With view distance V, section side s, creation radius c and merge radius m (both
 | Fully loaded chunks only, s=2, c=4, m=1 | 36–37 chunks |
 | Fully loaded chunks only, s=2, c=1, m=1 | 24–25 chunks |
 
-The second row is the current default. On a server we measured 36–37 chunks, and 91–98 with this feature turned off. The third row comes from a simulation of the regionizer and has not been verified on a server. Because of grid alignment, the distance at which regions are guaranteed not to merge is `s−1` larger. Shrinking s further to 1 would only save 1–2 chunks but need 3.6 times as many sections, which is not worth it.
+The second row is the current default. On a server we measured 36–37 chunks, and 91–98 with this feature turned off. We measured the third row on a server as well: regions merge within 24–25 chunks and separate again at 27–28 chunks. Mechanics, raids, item conservation, and arrows and ender pearls crossing the border all gave the same results as the current default. The cost is more frequent merging and splitting: in the same scenarios there were about 50% to 60% more merges and almost twice as many splits, and the slowest merge went from 25 ms to 43 ms. The default therefore stays as it is until we have measured how real players are spread out.
+
+Because of grid alignment, the distance at which regions are guaranteed not to merge is `s−1` larger. Shrinking s further to 1 would only save 1–2 chunks but need 3.6 times as many sections, which is not worth it.
 
 The fully loaded areas of two regions never overlap. All chunks and entities a player can see are in that player's own region, so nothing has to be displayed across regions.
 

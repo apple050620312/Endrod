@@ -30,9 +30,12 @@ The design is in [design.md](design.md). This document describes the phases, whe
 | --- | --- |
 | Handoff of fast entities across regions | 1B |
 | Synchronous teleports, scoreboards, creating and unloading worlds at runtime | 1C |
-| Parallel pathfinding and targeting | 1D |
+| Faster mob AI (pushing, sensing, targeting, pathfinding, line of sight): remove repeated work first, then run in parallel | 1D |
+| Faster handling of the other items that most often fill a tick, such as hoppers, random ticks, natural spawning and dropped items | Measure their share on Linux first |
 | Assigning threads by load | 1A |
-| Shrinking the buffer | 1B passes the long-running tests |
+| Shrinking the buffer | 1B passes the long-running tests. Shown to work on a server; the default stays as it is for now ([design 4.5](design.md#45-buffer-and-grid)) |
+
+**Current performance priority**: when a server slows down, the usual cause is a large number of mobs in one place, and splitting the world into regions does not help there. Mob AI therefore comes first, and the other items follow in the order of their measured share. The results have to be exactly the same as upstream, only computed faster. We do not use approaches that change behaviour, such as checking less often or applying results later.
 
 ### Phase 3: relaxing limits and long-term verification
 
