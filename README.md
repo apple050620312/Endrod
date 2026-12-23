@@ -6,7 +6,7 @@ A multi-core Minecraft server platform. The goal is to spread the load of a sing
 
 It is based on [Folia](https://github.com/PaperMC/Folia) 26.3. All changes are kept as patches.
 
-> **Where the ideas come from:** most of the core ideas, including the light cone in the name, come from **廢土貓大 (LogoCat)**, the author of Endrod. This is an unofficial, independent reimplementation based on their public videos and posts. See [Credits](#credits).
+> **Where the ideas come from:** most of the core ideas, including the light cone in the name, come from **廢土貓大 (LogoCat)**, the author of Endrod. This is an unofficial, independent reimplementation based on their public videos and posts. See [Credits](#credits), and [how LightCone compares with Endrod](docs/comparison.md) today.
 
 LightCone is still in development. **Do not use it in production, and do not test it with save files you care about.**
 

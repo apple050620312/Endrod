@@ -1,0 +1,69 @@
+# How LightCone compares with Endrod
+
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](comparison.zh-TW.md)
+
+Most of the ideas behind LightCone come from Endrod by 廢土貓大 (LogoCat). This page puts the two side by side: what is the same, what is different, and what is still missing.
+
+Last updated: 2026-12-24.
+
+## How to read this page
+
+- **The Endrod column** contains only what LogoCat has said or shown in public. The numbers in parentheses refer to the [list of sources in the credits](credits.md#material-they-published). As far as we know, the source code of Endrod is not public. We have never run it and cannot verify it. The current version may differ from what has been published.
+- **The LightCone column** describes what is in this repository today. Work that is finished but not in the repository yet is marked "not merged yet".
+- The two have never been compared on the same machine with the same scenario. **Do not use this page to decide which one is faster.**
+
+## Status
+
+| Item | Endrod | LightCone |
+| --- | --- | --- |
+| In use | Runs the production servers of 廢土 (6) | In development; no production server uses it |
+| Base | Folia, own build; 26.2 at the time of the video (2, 4) | Folia 26.3 |
+| Scale | Still split into several server processes (4, 7) | The goal is one server process that keeps many cores busy, without splitting players across servers |
+| Source code | Not public | Public, GPL-3.0 |
+
+## Light cones and regions
+
+| Item | Endrod | LightCone |
+| --- | --- | --- |
+| How large a region is | Looks at the fastest object in a chunk. It only expands when that object moves more than 16 blocks per tick, and never past the edge of the loaded area (4) | Fully loaded chunks plus a fixed buffer of 8 chunks. Speed is ignored |
+| When regions join | When the loaded areas of two players overlap. The goal is one spacetime per player (4) | At view distance 7, when two players are within about 36 chunks. Folia, the base, needs about 91 |
+| Variable size | Still being simulated at the time of the video (4) | Not done; planned as an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
+| Very fast objects | Uses the highest speed to work out where the object will be in the next tick (4) | Hands the object over to the other region when it reaches the border, and loads the chunks it needs on the way |
+
+Speed is ignored because an object at rest can be pushed within the same tick, and its current speed does not show that. The cost is that regions are larger than the ones LogoCat describes. See [section 4 of the design](design.md#4-splitting-the-world-into-regions).
+
+## Parallel work inside one region
+
+| Item | Endrod | LightCone |
+| --- | --- | --- |
+| Work spread over several cores | Collision, target search and pathfinding of mobs (2, 5) | Only entity tracking, which finds out which players can see which entities. Target search and pathfinding are not merged yet |
+| Order of results | Collected at the end so that contraptions stay reproducible (5). Differences within 50 ms are tolerated by default (2) | Other threads only read. The region thread applies the results in vanilla order, so the outcome is the same as without parallel work |
+
+## Plugins
+
+| Item | Endrod | LightCone |
+| --- | --- | --- |
+| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | **Cannot be loaded by the version in this repository.** The compatibility layer is not merged yet |
+| How plugins are kept apart | Plugins are taken apart at startup. What can run in parallel does, and the rest is queued (4) | Everything is queued: only one plugin runs at a time, and other regions pause before a plugin touches them |
+| Do plugins get faster? | The goal is to let plugins use several cores as well (4) | No. Queueing only aims for the same results as Paper. Running plugins in parallel is an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
+
+LightCone queues plugins because, in our tests, static analysis could not prove that any of 849 event handlers is safe to run in parallel. The analysis used by LogoCat is not public, so this does not mean that Endrod has the same limit.
+
+## Other topics
+
+| Item | Endrod and other projects by LogoCat | LightCone |
+| --- | --- | --- |
+| Assigning CPUs by load | Yes, by calling the operating system directly (6) | Not done |
+| Parsing containers only when they are read | Yes, LazyContainerAgent (1, 7) | Tried and not adopted: it used less CPU time, but containers that nobody touches took more memory |
+| Less memory for advancements and recipes | Yes, BetterRecipeMemory (3, 7) | In development, not merged yet |
+| A chunk that failed to load does not overwrite good data | Yes, ChunkGuardAgent (7) | Yes, and entities, data shared by the whole world and player data are covered too |
+| Data shared between servers | Yes, such as payments between servers (4) | No. The goal is a single server process, which does not need it |
+| Player-weighted TPS and similar metrics | Yes, with published charts of the production servers (6) | The same metrics are defined, but there are no official performance numbers yet |
+
+## The three most important next steps
+
+1. Merge the plugin compatibility layer so that ordinary Paper plugins can be loaded.
+2. Run a proper performance comparison with Paper, Folia and Canvas on the same machine.
+3. Experiment with light cones of variable size.
+
+If something here is wrong, please open an issue and we will correct it.
