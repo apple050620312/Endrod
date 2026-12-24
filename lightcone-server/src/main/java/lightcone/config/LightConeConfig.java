@@ -80,8 +80,9 @@ public final class LightConeConfig {
      * @param lazyRandomTickIndex 第一次有隨機更新的方塊時才建立索引
      * @param skipUnreadRanges 不登記沒有讀取者的玩家範圍
      * @param trackOfflinePlayers 記錄離線後仍留在記憶體裡的玩家
+     * @param lazyContainers 第一次有人用到箱子、木桶、界伏盒時才解析裡面的物品
      */
-    public record Memory(boolean sharedAdvancements, boolean compactSections, boolean lazyRandomTickIndex, boolean skipUnreadRanges, boolean trackOfflinePlayers) {}
+    public record Memory(boolean sharedAdvancements, boolean compactSections, boolean lazyRandomTickIndex, boolean skipUnreadRanges, boolean trackOfflinePlayers, boolean lazyContainers) {}
 
     private static volatile LightConeConfig instance = new LightConeConfig(new YamlConfiguration());
 
@@ -128,7 +129,8 @@ public final class LightConeConfig {
             bool(yaml, "memory.compact-sections", true, "區塊裡只有少數幾種方塊的 section 不建立用不到的對照表，沒有內容的共用一份。關閉時與 Folia 相同。"),
             bool(yaml, "memory.lazy-random-tick-index", true, "section 裡第一次有會隨機更新的方塊時才建立索引。關閉時與 Folia 相同，載入時就建立。"),
             bool(yaml, "memory.skip-unread-ranges", true, "不登記伺服器沒有讀取的三種玩家範圍。只有直接讀取核心內部類別的外掛可能需要關閉；關閉時與 Folia 相同。"),
-            bool(yaml, "memory.track-offline-players", true, "記錄離線後仍留在記憶體裡的玩家，用 /lightcone offline 查看，可以找出沒有釋放玩家的外掛。只記名稱與時間，不會延長玩家物件留在記憶體的時間。")
+            bool(yaml, "memory.track-offline-players", true, "記錄離線後仍留在記憶體裡的玩家，用 /lightcone offline 查看，可以找出沒有釋放玩家的外掛。只記名稱與時間，不會延長玩家物件留在記憶體的時間。"),
+            bool(yaml, "memory.lazy-containers", true, "區塊載入時，箱子、木桶與界伏盒的物品先壓縮保留，第一次有人用到才解析，存檔內容不變。關閉時與 Folia 相同，載入時就解析。")
         );
     }
 

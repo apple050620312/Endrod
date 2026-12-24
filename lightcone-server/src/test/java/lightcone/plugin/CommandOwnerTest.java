@@ -68,6 +68,7 @@ class CommandOwnerTest {
         final PluginDescriptionFile queued = meta("queued", false);
         assertTrue(PluginTiers.admit(queued));
 
+        PaperCommands.INSTANCE.setValid(); // 同一個 JVM 裡的其他測試建立註冊表之後，會把它標成不可用
         final Field dispatcher = field(PaperCommands.class, "dispatcher");
         this.previous = dispatcher.get(PaperCommands.INSTANCE);
         dispatcher.set(PaperCommands.INSTANCE, new CommandDispatcher<>(new ApiMirrorRootNode() {

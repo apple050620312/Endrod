@@ -16,7 +16,7 @@ LightCone 還在開發階段，**不要用在正式環境，也不要拿重要�
 - `/lightcone` 顯示全伺服器 TPS 與每位玩家實際得到的 TPS。
 - 預設用四分之三的處理器執行區域。
 - 區域比 Folia 小：只有完整載入的區塊才影響區域大小。視距 7 時，兩名玩家相距超過約 25 個區塊就能各自執行，關閉這項功能時約要 91 個。
-- 進度、配方與區塊資料占用的記憶體比 Folia 少。200 名玩家在線的測試中，完整回收之後仍在使用的記憶體從 498 MB 降到 313 MB。`/lightcone offline` 會列出離線後仍留在記憶體裡的玩家。
+- 進度、配方與區塊資料占用的記憶體比 Folia 少。200 名玩家在線的測試中，完整回收之後仍在使用的記憶體從 498 MB 降到 313 MB。箱子、木桶與界伏盒的物品等到有人用到才解析，6,144 個裝滿附魔裝備、書與界伏盒的容器從 630 MB 降到 125 MB。`/lightcone offline` 會列出離線後仍留在記憶體裡的玩家。
 - 同一個區域內，平行找出哪些玩家看得到哪些實體。事件順序與送出的封包不變。
 - 投射物、落下的方塊等移動很快的實體可以跨過區域邊界。Folia 會讓它們停在邊界。
 - 區域合併與分割不會打亂機關的執行順序與計時，[190 項原版機制測試](compat/mechanics/README.zh-TW.md)全部通過。
@@ -32,7 +32,7 @@ LightCone 還在開發階段，**不要用在正式環境，也不要拿重要�
 - 舊版客戶端可以透過 ViaVersion、ViaBackwards 與 ViaRewind 連線。用協定轉換程式模擬 1.8、1.12.2、1.16.5、1.20.1 與 1.21.4 的客戶端，登入、挖掘與放置方塊、使用箱子、打鬥、傳送與死亡重生的結果都和 Paper 相同；還沒有用真正的舊版遊戲測過。
 - 地形、實體、世界共用資料或玩家資料讀取失敗時，不會用空白內容蓋掉硬碟上的檔案。檔案損壞到必須改寫時，會先備份整個檔案。玩家資料讀不出來時會拒絕登入，不會讓他以新玩家的身分進來。
 
-設定檔是 `config/lightcone.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`regions.buffer-sections` 調整區域之間的緩衝，`memory` 底下的五項可以逐一關閉省記憶體的做法。`plugins.allow-unsupported` 關閉後，只載入標示支援的外掛；`plugins.queued` 可以強制指定的外掛排隊。`worlds.runtime-changes` 關閉後，和 Folia 一樣不能在執行中建立或卸載世界。
+設定檔是 `config/lightcone.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`regions.buffer-sections` 調整區域之間的緩衝，`memory` 底下的六項可以逐一關閉省記憶體的做法。`plugins.allow-unsupported` 關閉後，只載入標示支援的外掛；`plugins.queued` 可以強制指定的外掛排隊。`worlds.runtime-changes` 關閉後，和 Folia 一樣不能在執行中建立或卸載世界。
 
 ## 目前的限制
 

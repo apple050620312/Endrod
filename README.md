@@ -16,7 +16,7 @@ LightCone is still in development. **Do not use it in production, and do not tes
 - `/lightcone` shows the TPS of the whole server and the TPS each player actually gets.
 - Regions run on three quarters of the available processors by default.
 - Regions are smaller than in Folia: only fully loaded chunks affect the size of a region. At view distance 7, two players run separately when they are more than about 25 chunks apart. With this feature turned off, it takes about 91.
-- Advancements, recipes and chunk data take less memory than in Folia. In a test with 200 players online, the memory still in use after a full garbage collection dropped from 498 MB to 313 MB. `/lightcone offline` lists players who left but are still held in memory.
+- Advancements, recipes and chunk data take less memory than in Folia. In a test with 200 players online, the memory still in use after a full garbage collection dropped from 498 MB to 313 MB. The items in chests, barrels and shulker boxes are decoded only when something uses them, which cut 6,144 containers full of enchanted gear, books and shulker boxes from 630 MB to 125 MB. `/lightcone offline` lists players who left but are still held in memory.
 - Inside one region, several threads work out which players can see which entities. The order of events and the packets sent stay the same.
 - Fast-moving entities such as projectiles and falling blocks can cross region borders. Folia stops them at the border.
 - Merging and splitting regions does not disturb the order or timing of contraptions. All [190 vanilla mechanics tests](compat/mechanics/README.md) pass.
@@ -32,7 +32,7 @@ LightCone is still in development. **Do not use it in production, and do not tes
 - Older clients can join through ViaVersion, ViaBackwards and ViaRewind. We simulated 1.8, 1.12.2, 1.16.5, 1.20.1 and 1.21.4 clients with a protocol translator: logging in, breaking and placing blocks, using chests, fighting, teleporting and respawning gave the same results as on Paper. Real older game clients have not been tested yet.
 - When terrain, entities, data shared by the whole world or player data cannot be read, the file on disk is not overwritten with empty content. If a file is damaged so badly that it has to be rewritten, the whole file is backed up first. A player whose data cannot be read is refused instead of joining as a new player.
 
-The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. `regions.buffer-sections` sets the buffer between regions, and the five settings under `memory` turn off the memory savings one by one. With `plugins.allow-unsupported` turned off, only plugins that declare support are loaded. `plugins.queued` forces the listed plugins to queue. With `worlds.runtime-changes` turned off, worlds cannot be created or unloaded at runtime, as on Folia.
+The configuration file is `config/lightcone.yml`. `regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. `regions.buffer-sections` sets the buffer between regions, and the six settings under `memory` turn off the memory savings one by one. With `plugins.allow-unsupported` turned off, only plugins that declare support are loaded. `plugins.queued` forces the listed plugins to queue. With `worlds.runtime-changes` turned off, worlds cannot be created or unloaded at runtime, as on Folia.
 
 ## Current limits
 

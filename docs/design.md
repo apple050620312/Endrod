@@ -353,9 +353,12 @@ Exclusive access costs more: all other regions stop. The price is the time until
 2. Sections with only a few kinds of blocks do not create the lookup tables they never use, and storage without content is shared. The list of blocks with random updates is created when the first one is added.
 3. Three ranges in the index of nearby players are not read by anything, so they are no longer registered.
 4. Player objects that are not released after logout are recorded with weak references. `/lightcone offline` lists them, which helps to find plugins that do not let go of players.
-5. The 5-minute and 15-minute TPS of each region is stored as a summary with a fixed number of slots. For this, Folia keeps a record of every tick for 15 minutes, about 1.5 MB per region. This becomes the main burden as the number of regions grows.
+5. When a chunk loads, the items in chests, barrels and shulker boxes are kept in a compressed form and decoded when something uses them for the first time. If nobody touched them, saving writes back exactly what was read. The compressed form is decoded and compared once right away, and its length and checksum are verified before use and before saving. If they do not match, the contents on disk are used instead. If those cannot be read either, the chunk is no longer saved, so an empty chest is never written.
+6. The 5-minute and 15-minute TPS of each region is stored as a summary with a fixed number of slots. For this, Folia keeps a record of every tick for 15 minutes, about 1.5 MB per region. This becomes the main burden as the number of regions grows.
 
-The first four can be turned off separately under `memory`, and then work the way Folia does. With 200 players online, the memory still in use after a full garbage collection dropped from 498 MB to 313 MB, and the advancement data of each player from about 870 KB to about 51 KB.
+All but the last one can be turned off separately under `memory`, and then work the way Folia does. With 200 players online, the memory still in use after a full garbage collection dropped from 498 MB to 313 MB, and the advancement data of each player from about 870 KB to about 51 KB.
+
+Containers were tested separately with 6,144 chests, barrels and shulker boxes. Ordinary storage dropped from 39 MB to 25 MB, and containers full of enchanted gear, books and shulker boxes from 630 MB to 125 MB. For containers that nobody touches, loading and unloading take 61 to 77% less CPU time on the region threads. When every container has been opened, they take about 6% more. Entries that cannot be read, such as items that no longer exist, stay in the file until someone opens the container, while Folia drops them the next time the chunk is saved.
 
 The effect of each item has to be confirmed with a heap dump. An item without a clear difference is not adopted.
 

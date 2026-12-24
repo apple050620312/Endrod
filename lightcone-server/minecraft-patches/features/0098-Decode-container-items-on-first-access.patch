@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 08:25:16 +0800
+Subject: [PATCH] Decode container items on first access
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區塊載入時，箱子、木桶與界伏盒的物品先壓縮成位元組保留，第一次有人讀寫才解析；
+沒有解析過就存檔時還原成一般的 NBT，走原本的寫檔流程。容器持有的清單會自己
+先解析再回答，所以沒有路徑能讀到還沒解析的內容。
+
+保留的內容附有長度與檢查碼，取用和存檔前都會核對；對不上時改用硬碟上的內容，
+都讀不出來就停止儲存那個區塊，不會存成空箱子。
+
+以 memory.lazy-containers 控制，關閉時和 Folia 一樣在載入時解析。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/block/entity/BarrelBlockEntity.java b/net/minecraft/world/level/block/entity/BarrelBlockEntity.java
+index 5ddfc7c9df08e9abedcb0fbaa0f614a804ee4059..8619bc7af4034d829a199a9f804d20143b5b12fa 100644
+--- a/net/minecraft/world/level/block/entity/BarrelBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BarrelBlockEntity.java
+@@ -102,6 +102,7 @@ public class BarrelBlockEntity extends RandomizableContainerBlockEntity {
+     protected void saveAdditional(final ValueOutput output) {
+         super.saveAdditional(output);
+         if (!this.trySaveLootTable(output)) {
++            if (!lightcone.container.LazyItems.save(output, this.items)) // LightCone - 延後解析容器內容
+             ContainerHelper.saveAllItems(output, this.items);
+         }
+     }
+@@ -111,6 +112,7 @@ public class BarrelBlockEntity extends RandomizableContainerBlockEntity {
+         super.loadAdditional(input);
+         this.items = NonNullList.withSize(this.getContainerSize(), ItemStack.EMPTY);
+         if (!this.tryLoadLootTable(input)) {
++            final NonNullList<ItemStack> lazy = lightcone.container.LazyItems.load(this, input, this.items.size()); if (lazy != null) this.items = lazy; else // LightCone - 延後解析容器內容
+             ContainerHelper.loadAllItems(input, this.items);
+         }
+     }
+diff --git a/net/minecraft/world/level/block/entity/ChestBlockEntity.java b/net/minecraft/world/level/block/entity/ChestBlockEntity.java
+index fcf53c938d985c14c775a84e48ed29291fc410b9..408d617040e91d366baef31492c105acc6ef154d 100644
+--- a/net/minecraft/world/level/block/entity/ChestBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/ChestBlockEntity.java
+@@ -126,6 +126,7 @@ public class ChestBlockEntity extends RandomizableContainerBlockEntity implement
+         super.loadAdditional(input);
+         this.items = NonNullList.withSize(this.getContainerSize(), ItemStack.EMPTY);
+         if (!this.tryLoadLootTable(input)) {
++            final NonNullList<ItemStack> lazy = lightcone.container.LazyItems.load(this, input, this.items.size()); if (lazy != null) this.items = lazy; else // LightCone - 延後解析容器內容
+             ContainerHelper.loadAllItems(input, this.items);
+         }
+     }
+@@ -134,6 +135,7 @@ public class ChestBlockEntity extends RandomizableContainerBlockEntity implement
+     protected void saveAdditional(final ValueOutput output) {
+         super.saveAdditional(output);
+         if (!this.trySaveLootTable(output)) {
++            if (!lightcone.container.LazyItems.save(output, this.items)) // LightCone - 延後解析容器內容
+             ContainerHelper.saveAllItems(output, this.items);
+         }
+     }
+diff --git a/net/minecraft/world/level/block/entity/ShulkerBoxBlockEntity.java b/net/minecraft/world/level/block/entity/ShulkerBoxBlockEntity.java
+index 2f24fe4c8edd786bf20c2fe58382af38b93e0496..f36a029e8fa26b7019c9d219d3be6c0d30cd36c0 100644
+--- a/net/minecraft/world/level/block/entity/ShulkerBoxBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/ShulkerBoxBlockEntity.java
+@@ -251,6 +251,7 @@ public class ShulkerBoxBlockEntity extends RandomizableContainerBlockEntity impl
+     protected void saveAdditional(final ValueOutput output) {
+         super.saveAdditional(output);
+         if (!this.trySaveLootTable(output)) {
++            if (!lightcone.container.LazyItems.save(output, this.itemStacks)) // LightCone - 延後解析容器內容
+             ContainerHelper.saveAllItems(output, this.itemStacks, false);
+         }
+     }
+@@ -258,6 +259,7 @@ public class ShulkerBoxBlockEntity extends RandomizableContainerBlockEntity impl
+     public void loadFromTag(final ValueInput input) {
+         this.itemStacks = NonNullList.withSize(this.getContainerSize(), ItemStack.EMPTY);
+         if (!this.tryLoadLootTable(input)) {
++            final NonNullList<ItemStack> lazy = lightcone.container.LazyItems.load(this, input, this.itemStacks.size()); if (lazy != null) this.itemStacks = lazy; else // LightCone - 延後解析容器內容
+             ContainerHelper.loadAllItems(input, this.itemStacks);
+         }
+     }
+diff --git a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+index a7e0ffcc57a5fe0a4676c6f297a6eea10a390583..f549d97f1a5365a8b258743e5bf7b27c1c807e53 100644
+--- a/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
++++ b/net/minecraft/world/level/chunk/storage/SerializableChunkData.java
+@@ -470,12 +470,14 @@ public record SerializableChunkData(
+ 
+         List<CompoundTag> blockEntities = new ArrayList<>(chunk.getBlockEntitiesPos().size());
+ 
++        lightcone.container.LazyItems.beginChunkSave(); try { // LightCone - 延後解析容器內容
+         for (BlockPos blockPos : chunk.getBlockEntitiesPos()) {
+             CompoundTag blockEntityTag = chunk.getBlockEntityNbtForSaving(blockPos, level.registryAccess());
+             if (blockEntityTag != null) {
+                 blockEntities.add(blockEntityTag);
+             }
+         }
++        } finally { lightcone.container.LazyItems.endChunkIo(); } // LightCone - 延後解析容器內容
+ 
+         List<CompoundTag> entities = new ArrayList<>();
+         if (chunk.getPersistedStatus().getChunkType() == ChunkType.PROTOCHUNK) {
+@@ -635,6 +637,7 @@ public record SerializableChunkData(
+                     }
+                 }
+ 
++                lightcone.container.LazyItems.beginChunkLoad(); try { // LightCone - 延後解析容器內容
+                 for (CompoundTag entityTag : blockEntities) {
+                     boolean keepPacked = entityTag.getBooleanOr("keepPacked", false);
+                     if (keepPacked) {
+@@ -647,6 +650,7 @@ public record SerializableChunkData(
+                         }
+                     }
+                 }
++                } finally { lightcone.container.LazyItems.endChunkIo(); } // LightCone - 延後解析容器內容
+             };
+     }
+ 

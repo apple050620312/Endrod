@@ -54,7 +54,7 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 | Item | Endrod and other projects by LogoCat | LightCone |
 | --- | --- | --- |
 | Assigning CPUs by load | Yes, by calling the operating system directly (6) | Not done |
-| Parsing containers only when they are read | Yes, LazyContainerAgent (1, 7) | Tried and not adopted: it used less CPU time, but containers that nobody touches took more memory |
+| Parsing containers only when they are read | Yes, LazyContainerAgent (1, 7) | Yes. The items in chests, barrels and shulker boxes are kept compressed and decoded on first use |
 | Less memory for advancements and recipes | Yes, BetterRecipeMemory (3, 7) | Yes. Triggers are shared by all players, and a player's own progress is only created when it is needed. Together with the other memory savings, 200 players online take 185 MB less |
 | A chunk that failed to load does not overwrite good data | Yes, ChunkGuardAgent (7) | Yes, and entities, data shared by the whole world and player data are covered too |
 | Data shared between servers | Yes, such as payments between servers (4) | No. The goal is a single server process, which does not need it |

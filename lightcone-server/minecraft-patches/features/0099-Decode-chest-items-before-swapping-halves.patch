@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:01:28 +0800
+Subject: [PATCH] Decode chest items before swapping halves
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+舊世界升級時會把左右箱子的內容對調。延後解析的內容記著原本的位置，損壞時要靠它從硬碟找回，所以先解析再對調；有一邊讀不出來時，兩邊都留在原位。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/block/entity/ChestBlockEntity.java b/net/minecraft/world/level/block/entity/ChestBlockEntity.java
+index 408d617040e91d366baef31492c105acc6ef154d..79b1133b4b821a6fbf3bf081c90cffbd41b06669 100644
+--- a/net/minecraft/world/level/block/entity/ChestBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/ChestBlockEntity.java
+@@ -217,8 +217,12 @@ public class ChestBlockEntity extends RandomizableContainerBlockEntity implement
+     }
+ 
+     public static void swapContents(final ChestBlockEntity one, final ChestBlockEntity two) {
+-        NonNullList<ItemStack> items = one.getItems();
+-        one.setItems(two.getItems());
++        // LightCone start - 延後解析容器內容
++        NonNullList<ItemStack> items = lightcone.container.LazyItems.detach(one.getItems());
++        NonNullList<ItemStack> otherItems = lightcone.container.LazyItems.detach(two.getItems());
++        if (items == null || otherItems == null) return; // 有一邊讀不出來，兩邊都留在原位
++        one.setItems(otherItems);
++        // LightCone end - 延後解析容器內容
+         two.setItems(items);
+     }
+ 
