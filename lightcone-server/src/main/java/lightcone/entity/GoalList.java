@@ -23,6 +23,8 @@ public final class GoalList extends AbstractSet<WrappedGoal> {
     private WrappedGoal[] goals = EMPTY;
     /** 裡面有排隊外掛的行為。絕大多數生物沒有，不必每個 tick 都走訪一次。 */
     private boolean fromPlugins;
+    /** 裡面有外掛類別的行為，不論等級。 */
+    private boolean foreign;
 
     /** 這一項還在不在清單裡。{@link #contains} 把包著同一個行為的兩項視為相同，拿掉之後又放回時分不出來。 */
     public static boolean holds(final Set<WrappedGoal> goals, final WrappedGoal goal) {
@@ -51,6 +53,23 @@ public final class GoalList extends AbstractSet<WrappedGoal> {
         return null;
     }
 
+    /**
+     * @param runningOnly 只看正在執行、而且每個 tick 都要更新的行為
+     * @return 第一個試過存取別的區域的行為屬於哪個標示支援的外掛；沒有時是 {@code null}
+     */
+    public static @Nullable String borrower(final Set<WrappedGoal> goals, final boolean runningOnly) {
+        if (goals instanceof final GoalList list && !list.foreign) {
+            return null;
+        }
+        for (final WrappedGoal goal : goals) {
+            final String plugin = goal.lightcone$borrower();
+            if (plugin != null && (!runningOnly || goal.isRunning() && goal.requiresUpdateEveryTick())) {
+                return plugin;
+            }
+        }
+        return null;
+    }
+
     private static int indexOf(final WrappedGoal[] goals, final WrappedGoal goal) {
         for (int i = 0; i < goals.length; ++i) {
             if (goals[i] == goal) {
@@ -66,8 +85,10 @@ public final class GoalList extends AbstractSet<WrappedGoal> {
         System.arraycopy(this.goals, index + 1, after, index, after.length - index);
         this.goals = after;
         this.fromPlugins = false;
+        this.foreign = false;
         for (final WrappedGoal goal : after) {
             this.fromPlugins |= goal.lightcone$plugin() != null;
+            this.foreign |= goal.lightcone$isForeign();
         }
     }
 
@@ -80,6 +101,7 @@ public final class GoalList extends AbstractSet<WrappedGoal> {
         after[after.length - 1] = goal;
         this.goals = after;
         this.fromPlugins |= goal.lightcone$plugin() != null;
+        this.foreign |= goal.lightcone$isForeign();
         return true;
     }
 
@@ -87,6 +109,7 @@ public final class GoalList extends AbstractSet<WrappedGoal> {
     public void clear() {
         this.goals = EMPTY;
         this.fromPlugins = false;
+        this.foreign = false;
     }
 
     @Override

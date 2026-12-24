@@ -56,12 +56,19 @@ public final class PluginContext {
     StackTraceElement[] gaveUpAt;
     /** 取得權杖時的 {@link PluginGate#overtakes}。 */
     int overtakes;
+    /** 正在執行哪一種外掛行為，見 {@link NativeAccess#enterGoal}；沒有時是 null。 */
+    NativeAccess.GoalKind goal;
+    /** 這次執行區域的期間，已經有生物在行為開始前等不到權杖。 */
+    boolean missedGoals;
     /** 這個工作單位內標記為執行中的其他區域，依取得順序。 */
     final List<ThreadedRegion<TickRegionData, TickRegionSectionData>> borrowed = new ArrayList<>();
     /** 這個工作單位內，每個世界最近一次取得的區域。 */
     final Map<ServerLevel, ThreadedRegion<TickRegionData, TickRegionSectionData>> latest = new Reference2ObjectOpenHashMap<>();
     /** 為了在沒有區域的位置建立區域而加的工作參照。 */
     final List<Reference> references = new ArrayList<>();
+
+    /** 不是 null 時正在整個卸下區塊，實體離開的通知先留在這裡，見 {@link ChunkSteps#beginUnload}。 */
+    List<Runnable> leaving;
 
     /** 這個操作留到安全點的事件，見 {@link TrackingEvents}。 */
     final ArrayDeque<TrackingEvents.Untracked> untracked = new ArrayDeque<>();

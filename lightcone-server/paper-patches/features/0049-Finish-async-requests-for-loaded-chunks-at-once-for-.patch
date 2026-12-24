@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:15:14 +0800
+Subject: [PATCH] Finish async requests for loaded chunks at once for queued
+ plugins
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+單一主執行緒的伺服器對已經載入的區塊會當場完成 getChunkAtAsync 與 getChunksAtAsync，外掛可能接著就等結果。先前排給區塊所屬的區域執行，那裡又要等這個外掛做完，兩邊就一直互等。
+
+只影響排隊執行的外掛；標示支援區域執行緒的外掛和 Folia 相同，仍然在區塊所屬的區域執行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 28ba37181ffcb23f4c7e88ffa87be3beec89b0b3..cf8821d9857886a1c22212c0f1015a55d6ace6bb 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -2131,9 +2131,28 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+     }
+     // Spigot end
+     // Paper start
++    // LightCone start - 排隊執行的外掛
++    /** 單一主執行緒的伺服器對已經載入的區塊會當場完成，外掛可能接著就等結果；排給所屬的區域執行的話，那裡又要等這個外掛做完。 */
++    private static void lightcone$finishNow(final Runnable callback) {
++        try {
++            callback.run();
++        } catch (final Throwable thr) {
++            lightcone.world.WorldUnloadedException.rethrow(thr);
++            net.minecraft.server.MinecraftServer.LOGGER.error("Failed to process chunk callback", thr);
++        }
++    }
++    // LightCone end - 排隊執行的外掛
++
+     @Override
+     public void getChunkAtAsync(int x, int z, boolean gen, boolean urgent, @NotNull Consumer<? super Chunk> cb) {
+         warnUnsafeChunk("getting a faraway chunk async", x, z); // Paper
++        // LightCone start - 排隊執行的外掛
++        final net.minecraft.world.level.chunk.LevelChunk loaded = lightcone.plugin.PluginContext.inPluginCode() ? this.world.getChunkSource().getChunkAtIfLoadedImmediately(x, z) : null;
++        if (loaded != null) {
++            lightcone$finishNow(() -> cb.accept(new CraftChunk(loaded)));
++            return;
++        }
++        // LightCone end - 排隊執行的外掛
+         final Consumer<Chunk> callback = lightcone.plugin.PluginCalls.callback(cb::accept); // LightCone - 排隊執行的外掛
+         ca.spottedleaf.moonrise.common.PlatformHooks.get().scheduleChunkLoad(
+             this.getHandle(), x, z, gen, ChunkStatus.FULL, true,
+@@ -2149,6 +2168,18 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+     public void getChunksAtAsync(int minX, int minZ, int maxX, int maxZ, boolean urgent, Runnable cb) {
+         warnUnsafeChunk("getting a faraway chunk async", minX, minZ); // Paper
+         warnUnsafeChunk("getting a faraway chunk async", maxX, maxZ); // Paper
++        // LightCone start - 排隊執行的外掛
++        boolean loaded = lightcone.plugin.PluginContext.inPluginCode();
++        for (int z = minZ; loaded && z <= maxZ; ++z) {
++            for (int x = minX; loaded && x <= maxX; ++x) {
++                loaded = this.world.getChunkSource().getChunkAtIfLoadedImmediately(x, z) != null;
++            }
++        }
++        if (loaded) {
++            lightcone$finishNow(cb);
++            return;
++        }
++        // LightCone end - 排隊執行的外掛
+         final Consumer<List<ChunkAccess>> callback = lightcone.plugin.PluginCalls.callback(ignored -> cb.run()); // LightCone - 排隊執行的外掛
+         this.getHandle().loadChunks(
+             minX, minZ, maxX, maxZ,

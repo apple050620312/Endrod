@@ -63,7 +63,10 @@ public final class ActionHold {
         }
     }
 
-    /** 可能觸發的事件太多、列不完時使用：有任何排隊的外掛就取得。不可以用在每個 tick 都會執行的地方。 */
+    /**
+     * 可能觸發的事件太多、列不完時使用：有任何排隊的外掛就取得。每個 tick 都會執行的地方，要先用成本低的條件確認這次真的
+     * 可能執行到外掛，例如熔爐與釀造台只在有外掛登記帶條件的配方時使用。
+     */
     public static final Events ANY = new Events(null);
 
     private ActionHold() {}
@@ -98,6 +101,26 @@ public final class ActionHold {
     /** 和 {@link #beforeAction(Events)} 相同，用在已經知道是哪個排隊的外掛時。 */
     public static boolean beforeAction(final String plugin) {
         return Thread.currentThread() instanceof final TickThread thread && canAcquire(thread.lightcone$plugins) && acquire(thread.lightcone$plugins, plugin, null, false);
+    }
+
+    /**
+     * 和 {@link #beforeAction(Events)} 相同，但做完這一步就用 {@link #afterStep} 歸還，不留到工作單位結束。給同一個工作單位裡
+     * 可能連續做很多次、每次各自完整的步驟使用：一直留著的話，別的區域要等全部做完才能執行外掛。
+     *
+     * @return 這次才取得，做完要呼叫 {@link #afterStep}。這個工作單位原本就持有時是 false：前面的操作還要靠它，不可以歸還
+     */
+    static boolean beforeStep(final Events events) {
+        if (!wanted() || PluginCalls.GATE.hasToken()) {
+            return false;
+        }
+        final boolean kept = PluginCalls.GATE.isKept();
+        acquire(events, false);
+        return !kept && PluginCalls.GATE.hasToken();
+    }
+
+    /** 這一步裡存取過別的區域時不會歸還，仍留到工作單位結束。 */
+    static void afterStep() {
+        PluginCalls.GATE.releaseToken();
     }
 
     /**

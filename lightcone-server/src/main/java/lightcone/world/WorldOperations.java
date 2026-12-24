@@ -252,6 +252,8 @@ public final class WorldOperations {
                     if (enter(world, region)) {
                         world.transits.finishForShutdown(world);
                         chunks.close(true, true, false, false, false);
+                    } else if (!region.getOwnedSections().isEmpty()) {
+                        LOGGER.error("無法取得世界 {} 的區域 {}，裡面最後的改動沒有存檔", world.getWorld().getName(), region);
                     }
                 });
             }

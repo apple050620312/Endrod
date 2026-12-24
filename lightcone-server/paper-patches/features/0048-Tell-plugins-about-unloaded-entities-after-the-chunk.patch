@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:09:19 +0800
+Subject: [PATCH] Tell plugins about unloaded entities after the chunks are
+ gone
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+卸下區塊時，實體排程器會替還沒執行的工作通知外掛「實體已經離開」。這時區塊已經設成未載入，通知排隊的外掛要等權杖，而持有權杖的外掛可能正在等同一個區塊，兩邊就一直互等。改成記下來，整批卸完、鎖都放開之後才依序通知；仍然在同一個 tick、同一條執行緒上。
+
+工作沒有給通知函式時也不再等外掛，先前等到了也沒有事情要做。
+
+沒有啟用外掛協調器時，和 Folia 一樣當場通知。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+index e64c05f25b7b675c7cd784d6ddbb7d7d36627ab2..eb38708e5fdd37a66ed053479be4093583b0ffb2 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+@@ -126,7 +126,10 @@ public final class EntityScheduler {
+             this.tickCount = RETIRED_TICK_COUNT;
+             this.registerTo(null);
+         }
++        if (!lightcone.plugin.ChunkSteps.notifyLater(this::lightcone$notifyRetired)) this.lightcone$notifyRetired(); // LightCone - 等外掛時狀態不可以被改掉
++    }
+ 
++    private void lightcone$notifyRetired() { // LightCone - 等外掛時狀態不可以被改掉
+         final Entity thisEntity = this.entity.getHandleRaw();
+ 
+         // correctly handle and order retiring while running executeTick
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+index 3e2743b9261f6284b0e14555ef4488de418853d7..60caed078d28a790ede4f2ebc0ae50303c24adb9 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+@@ -165,7 +165,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+ 
+             final boolean retired = entity.isRemoved() || lightcone.plugin.NativeAccess.beforeTask(this.plugin) && FoliaEntityScheduler.this.entity.getHandleRaw().isRemoved(); // LightCone - 等待期間可能已經移除；換世界時不算
+ 
+-            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.plugin); // LightCone - 排隊執行的外掛
++            final lightcone.plugin.PluginCalls.Scope queued = retired && this.retired == null ? lightcone.plugin.PluginCalls.held() : lightcone.plugin.PluginCalls.enter(this.plugin); // LightCone - 排隊執行的外掛；不必通知時不等
+             try {
+                 if (!retired) {
+                     this.run.accept(this);

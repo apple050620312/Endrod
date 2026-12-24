@@ -54,6 +54,15 @@ public final class AsyncReads {
         Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
     /** 目前執行緒正在執行可以放行的非同步工作。 */
     private static final ThreadLocal<Boolean> QUEUED_TASK = new ThreadLocal<>();
+    /** 確認過一次之後，同一條執行緒接下來這麼多次讀寫不再走訪堆疊。 */
+    static final int TRUSTED_CALLS = 64;
+    /**
+     * 目前執行緒剛確認過由排隊的外掛呼叫，還可以直接放行幾次。走訪一次堆疊約 1 微秒，外掛在背景掃描大量方塊時會慢上好幾倍。
+     *
+     * <p>執行緒池的執行緒中途可能換成別的工作，所以只用在方塊與世界的讀寫，多放行幾次也不會改到別的東西。取得實體之後什麼都能做，
+     * 所以取得實體、以及判斷要不要拒絕操作時，仍然每次都走訪堆疊。
+     */
+    private static final ThreadLocal<int[]> TRUSTED = ThreadLocal.withInitial(() -> new int[1]);
 
     private AsyncReads() {}
 
@@ -80,9 +89,28 @@ public final class AsyncReads {
             && LightConeConfig.get().plugins.asyncAccess();
     }
 
-    /** 確定只會讀取的地方，在檢查擁有權之前呼叫。掃描大量方塊時每次都走訪堆疊太慢。 */
-    public static boolean isQueuedTask() {
-        return mayApply() && QUEUED_TASK.get() != null;
+    /** {@link #CHECKS} 列出的方法在檢查擁有權之前呼叫，已經確認過就不必檢查。回答 {@code false} 時照樣檢查，由 {@link #isAllowed} 確認。 */
+    public static boolean isConfirmed() {
+        return mayApply() && isTrusted();
+    }
+
+    private static boolean isTrusted() {
+        if (QUEUED_TASK.get() != null) {
+            return true;
+        }
+        final int[] left = TRUSTED.get();
+        if (left[0] == 0) {
+            return false;
+        }
+        --left[0];
+        return true;
+    }
+
+    private static boolean trust(final boolean queued) {
+        if (queued) {
+            TRUSTED.get()[0] = TRUSTED_CALLS;
+        }
+        return queued;
     }
 
     /** 目前的呼叫是由排隊的外掛在自己的執行緒上發出。 */
@@ -113,7 +141,7 @@ public final class AsyncReads {
             while (frames.hasNext() && CHECKERS.contains(check.getClassName())) {
                 check = frames.next();
             }
-            return isListed(check.getClassName(), check.getMethodName()) && (QUEUED_TASK.get() != null || isQueuedCaller(frames));
+            return isListed(check.getClassName(), check.getMethodName()) && (QUEUED_TASK.get() != null || trust(isQueuedCaller(frames)));
         });
     }
 

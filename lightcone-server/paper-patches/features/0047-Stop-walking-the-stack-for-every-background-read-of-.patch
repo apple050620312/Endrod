@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:03:29 +0800
+Subject: [PATCH] Stop walking the stack for every background read of a queued
+ plugin
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊的外掛在自己的執行緒上讀寫方塊與實體時，每次都走訪呼叫堆疊確認呼叫者，每次約 1 微秒；用排程器排的非同步工作
+早就不必。確認過一次之後，同一條執行緒接下來的 64 次讀寫直接放行。
+
+執行緒池中途換成別的工作時，最多多放行這幾次沒有區域要求的讀寫。判斷要不要拒絕操作時仍然每次確認。
+沿用 plugins.async-access，關閉時沒有任何放行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index e6eac93da629c722e1cdab94b9d2cb195a0693c6..28ba37181ffcb23f4c7e88ffa87be3beec89b0b3 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -388,7 +388,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+ 
+     @Override
+     public Chunk getChunkAt(int x, int z) {
+-        ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.getHandle(), x, z, "Async chunk retrieval"); // Folia - region threading
++        if (!lightcone.plugin.AsyncReads.isConfirmed()) ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.getHandle(), x, z, "Async chunk retrieval"); // Folia - region threading // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+         warnUnsafeChunk("getting a faraway chunk", x, z); // Paper
+         net.minecraft.world.level.chunk.LevelChunk chunk = (net.minecraft.world.level.chunk.LevelChunk) this.world.getChunk(x, z, ChunkStatus.FULL, true);
+         return new CraftChunk(chunk);
+@@ -989,7 +989,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+ 
+     @Override
+     public int getHighestBlockYAt(int x, int z, org.bukkit.HeightMap heightMap) {
+-        ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.world, x >> 4, z >> 4, "Cannot retrieve chunk asynchronously"); // Folia - region threading
++        if (!lightcone.plugin.AsyncReads.isConfirmed()) ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.world, x >> 4, z >> 4, "Cannot retrieve chunk asynchronously"); // Folia - region threading // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+         warnUnsafeChunk("getting a faraway chunk", x >> 4, z >> 4); // Paper
+         // Transient load for this tick
+         return this.world.getChunk(x >> 4, z >> 4).getHeight(CraftHeightMap.toNMS(heightMap), x, z);
+@@ -1005,7 +1005,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+     @Override
+     public void setBiome(int x, int y, int z, Holder<net.minecraft.world.level.biome.Biome> biome) {
+         BlockPos pos = new BlockPos(x, 0, z);
+-        ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.world, pos, "Cannot retrieve chunk asynchronously"); // Folia - region threading
++        if (!lightcone.plugin.AsyncReads.isConfirmed()) ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.world, pos, "Cannot retrieve chunk asynchronously"); // Folia - region threading // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+         if (this.world.hasChunkAt(pos)) {
+             net.minecraft.world.level.chunk.LevelChunk chunk = this.world.getChunkAt(pos);
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftBlock.java b/src/main/java/org/bukkit/craftbukkit/block/CraftBlock.java
+index a7c8a5428f5a99cc5b43703c08da47e213161c34..b7f2882713acd95a63119fb8f0fc91605a9ad91a 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftBlock.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftBlock.java
+@@ -82,7 +82,7 @@ public class CraftBlock implements Block {
+ 
+     public net.minecraft.world.level.block.state.BlockState getBlockState() {
+         // Folia start - region threading
+-        if (this.level instanceof ServerLevel serverWorld && !lightcone.plugin.AsyncReads.isQueuedTask()) { // LightCone - 排隊執行的外掛可以在自己的執行緒上讀取
++        if (this.level instanceof ServerLevel serverWorld && !lightcone.plugin.AsyncReads.isConfirmed()) { // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(serverWorld, this.position, "Cannot read world asynchronously");
+         }
+         // Folia end - region threading
+@@ -330,7 +330,7 @@ public class CraftBlock implements Block {
+     @Override
+     public Biome getBiome() {
+         // Folia start - region threading
+-        if (this.level instanceof ServerLevel serverWorld) {
++        if (this.level instanceof ServerLevel serverWorld && !lightcone.plugin.AsyncReads.isConfirmed()) { // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(serverWorld, this.position, "Cannot read world asynchronously");
+         }
+         // Folia end - region threading
+@@ -340,7 +340,7 @@ public class CraftBlock implements Block {
+     @Override
+     public Biome getComputedBiome() {
+         // Folia start - region threading
+-        if (this.level instanceof ServerLevel serverWorld) {
++        if (this.level instanceof ServerLevel serverWorld && !lightcone.plugin.AsyncReads.isConfirmed()) { // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(serverWorld, this.position, "Cannot read world asynchronously");
+         }
+         // Folia end - region threading
+@@ -350,7 +350,7 @@ public class CraftBlock implements Block {
+     @Override
+     public void setBiome(Biome bio) {
+         // Folia start - region threading
+-        if (this.level instanceof ServerLevel serverWorld) {
++        if (this.level instanceof ServerLevel serverWorld && !lightcone.plugin.AsyncReads.isConfirmed()) { // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(serverWorld, this.position, "Cannot read world asynchronously");
+         }
+         // Folia end - region threading

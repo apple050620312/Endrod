@@ -4,6 +4,7 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import lightcone.config.LightConeConfig;
 import io.papermc.paper.event.inventory.PlayerBundleItemSelectEvent;
 import io.papermc.paper.event.player.PlayerLecternPageChangeEvent;
+import io.papermc.paper.plugin.configuration.PluginMeta;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.HashMap;
 import java.util.Map;
@@ -486,8 +487,20 @@ public final class SharedInventories {
             : holderOf(container) == holder;
     }
 
+    /**
+     * 標示支援的外掛在別的區域替玩家開畫面，而且沒有借用他的區域。Folia 不檢查區域，照樣會開；這時他本來就不在這裡，
+     * 和開到一半被處理函式傳走不同。必須在觸發事件之前呼叫。
+     */
+    public static boolean opensFromElsewhere(final ServerPlayer player) {
+        return !PluginContext.inPluginCode() && player.lightcone$leftRegion() && !NativeAccess.departedNow(PluginContext.current(), player.lightcone$departure);
+    }
+
     /** 每個 tick 與每次操作畫面之前，由觀看者的區域呼叫。外掛可以重新打開同一個畫面，所以記號只用一次；沒關成功才留著。 */
     public static void closeDetached(final ServerPlayer viewer) {
+        final PluginMeta owner = viewer.containerMenu.lightcone$pluginOwner();
+        if (PluginTiers.isQueued(owner) && ActionHold.beforeAction(owner.getName()) && viewer.lightcone$leftRegion()) {
+            return; // 排隊的外掛的畫面在關到一半時會等待，這段期間打開的新畫面會被當成舊的關掉，所以先等完再讀取
+        }
         final AbstractContainerMenu menu = viewer.containerMenu;
         if (menu.lightcone$unfinished != null) {
             viewer.closeContainer(InventoryCloseEvent.Reason.UNKNOWN); // 事件已經觸發過，只會做完剩下的部分

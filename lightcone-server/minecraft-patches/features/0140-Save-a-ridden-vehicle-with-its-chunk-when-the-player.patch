@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 15:38:35 +0800
+Subject: [PATCH] Save a ridden vehicle with its chunk when the player data
+ skips it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+加入事件裡換騎外掛的載具、之後登入失敗，又在處理離線之前停服時，玩家存檔寫的是原本的載具，區塊存檔又跳過
+有玩家騎著的實體，外掛的載具兩邊都沒有存。改成這種情況由區塊存檔。不改 shouldBeSaved，卸載區塊時也會用到它。
+
+不能關：只在載具還沒還原時成立，其他時候的判斷和原本相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+index d3d074259951ff0c5a2e3ab218fc62d26d6b1816..e008c37002c88225bdba7b7d1c564b09f9496fa3 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+@@ -161,7 +161,7 @@ public final class ChunkEntitySlices {
+         final List<Entity> collectedEntities = new ArrayList<>(len);
+         for (int i = 0; i < len; ++i) {
+             final Entity entity = rawData[i];
+-            if (entity.shouldBeSaved()) {
++            if (entity.shouldBeSaved() || lightcone.world.SavedCompanions.isLeftToChunk(entity)) { // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
+                 collectedEntities.add(entity);
+             }
+         }

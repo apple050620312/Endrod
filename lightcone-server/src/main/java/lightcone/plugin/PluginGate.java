@@ -2,8 +2,11 @@ package lightcone.plugin;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.AbstractQueuedSynchronizer;
@@ -70,6 +73,8 @@ public final class PluginGate<R> {
         }
     }
 
+    private static final int NOT_DECLARED = -1;
+
     /** 一條執行緒。除了標明的欄位，其他執行緒只能在持有 mutex 時存取。 */
     private static final class Slot<R> {
         final Thread thread = Thread.currentThread();
@@ -85,6 +90,8 @@ public final class PluginGate<R> {
         long waitStart;
         /** 等權杖的上限，超過就放棄；0 代表一直等。 */
         long tokenLimit;
+        /** 上次超過上限時的 {@link PluginGate#releases}。之後還是同一個值，代表權杖仍在同一次持有裡。 */
+        long missedAt = -1L;
         /** 不在排隊的外掛裡時，這個工作單位還可以等別人停住多久，用完就放棄；0 代表一直等。 */
         long limit;
         /** 停服後才使用：上次取得權利、歸還或離開等待的時間，以及之後是否讓人等到逾時。 */
@@ -110,6 +117,9 @@ public final class PluginGate<R> {
         Call call;
         final Call unit = new Call(null, false, null, 0);
         long callStart;
+        /** 這次獨占期間已經確認可以存取的區域。{@link #declaredAt} 和 {@link #overtakes} 不同就作廢。 */
+        final Set<R> declared = Collections.newSetFromMap(new IdentityHashMap<>());
+        int declaredAt = NOT_DECLARED;
 
         @Override
         public String toString() {
@@ -196,6 +206,8 @@ public final class PluginGate<R> {
     private final ArrayDeque<Loan<R>> loans = new ArrayDeque<>();
     private final List<Thread> wakeups = new ArrayList<>();
     private volatile Slot<R> token;
+    /** 權杖釋放過幾次。 */
+    private long releases;
     /** 不是 null 時一定等於 token。 */
     private volatile Slot<R> exclusive;
     /** 有人要求或持有獨占、權利還沒歸還，或停服後有人卡死。為 false 時 checkOwned 不必做任何事。 */
@@ -208,7 +220,7 @@ public final class PluginGate<R> {
     private final Notice stuckFollow = new Notice();
     private final Notice carriedLock = new Notice();
     private final Notice longBorrow = new Notice();
-    private boolean closed;
+    private volatile boolean closed;
     /** 最近從叫醒到真正醒來平均要多久。 */
     private long wakeNanos;
     private long closedAt;
@@ -331,11 +343,15 @@ public final class PluginGate<R> {
             endUnit(me);
             me.blame = entry;
             settle();
+            if (stillMissed(me, limitNanos)) {
+                return false;
+            }
             boolean waited = !tokenFree();
             if (waited) {
                 me.tokenLimit = limitNanos;
                 await(me, State.CLAIMING, false);
                 me.tokenLimit = 0L;
+                rememberMiss(me);
             } else {
                 token = me;
                 progress(me);
@@ -370,7 +386,8 @@ public final class PluginGate<R> {
      * 和 {@link #keepToken(String)} 相同，但等權杖不超過 {@code limitNanos}，之後到工作單位結束為止，等別人停住的時間
      * 合計也不超過它。給不歸協調器管的外掛程式碼使用：別人可能正在等它做完某件事，協調器看不到這種關係，一直等下去就會卡死。
      *
-     * <p>等不到權杖時沒有取得就回來，等不到別人停住時 {@link #touchForeign} 丟出例外。別人已經取得獨占，或等待期間
+     * <p>等不到權杖時沒有取得就回來，在持有的人放手之前也不再等：他可能在等這條執行緒做完很多件事，每一件都等到上限的話
+     * 會停很久。等不到別人停住時 {@link #touchForeign} 丟出例外。別人已經取得獨占，或等待期間
      * 目前的區域被存取過時沒有上限：前者往下走會和它同時存取同一個區域，後者要有權利才能繼續處理被移走的對象。
      */
     public boolean keepToken(String plugin, long limitNanos) {
@@ -385,12 +402,16 @@ public final class PluginGate<R> {
         GateStats entry = entry(plugin);
         mutex.lock();
         try {
+            if (stillMissed(me, limitNanos)) {
+                return overtakenBeforeEnter(me);
+            }
             if (me.call == null) {
                 me.limit = limitNanos;
             }
             me.tokenLimit = limitNanos;
             boolean waited = token != me && acquire(me, entry, false);
             me.tokenLimit = 0L;
+            rememberMiss(me);
             if (mustFollow(me)) {
                 followMoved(me, entry);
             }
@@ -438,6 +459,33 @@ public final class PluginGate<R> {
         } finally {
             unlock();
         }
+    }
+
+    /** 這個工作單位已經保留了權利。因為自己卡在鎖上而暫時轉給別人時也算。 */
+    public boolean isKept() {
+        return slots.get().used;
+    }
+
+    /**
+     * 提早歸還 {@link #keepToken} 保留的權杖，不等到工作單位結束。只能由取得它的人在那一段操作做完之後呼叫；取得之前
+     * {@link #isKept} 就成立的話，更前面的操作還要靠它，不可以歸還。
+     *
+     * <p>用過獨占時維持原樣，核心剩下的步驟可能還會碰到別的區域。沒有持有，或還在外掛程式碼內時什麼都不做。
+     */
+    public void releaseToken() {
+        Slot<R> me = slots.get();
+        if (token != me || me.call != null || !me.used || me.abroad || exclusive == me) {
+            return;
+        }
+        mutex.lock();
+        try {
+            me.used = false;
+            leavePlugin(me);
+            settle();
+        } finally {
+            unlock();
+        }
+        checkOwned();
     }
 
     /** 目前執行緒持有權杖期間，因為自己卡在鎖上而讓別人前進過幾次。只用來比較前後是否相同。 */
@@ -637,6 +685,7 @@ public final class PluginGate<R> {
             me.used = false;
             me.abroad = false;
             exclusive = null;
+            forgetDeclared(me);
             entry.advances.increment();
             if (owner != null) {
                 token = owner;
@@ -675,6 +724,7 @@ public final class PluginGate<R> {
     private void borrow(Slot<R> me, boolean probe) {
         long start = threads.nanoTime();
         exclusive = null;
+        forgetDeclared(me);
         await(me, State.BORROWING, probe);
         me.blame.borrows.increment();
         me.blame.borrowWaitNanos.add(threads.nanoTime() - start);
@@ -738,6 +788,9 @@ public final class PluginGate<R> {
         if (me.call == null && !me.used) {
             throw new IllegalStateException("只有外掛程式碼可以要求存取其他區域");
         }
+        if (isDeclared(me, target)) {
+            return overtakenBeforeTouch(me);
+        }
         mutex.lock();
         try {
             if (me.state == State.YIELDED) {
@@ -778,12 +831,39 @@ public final class PluginGate<R> {
                 me.reportedLong = false;
             }
             me.abroad = true;
+            declare(me, target);
             // 沒有等待就成功時也算有進展，否則停服時別人仍當它卡死而不等它
             progress(me);
             settle();
             return overtakenBeforeTouch(me);
         } finally {
             unlock();
+        }
+    }
+
+    /**
+     * 這次獨占期間已經確認過 {@code target}，答案不會變，不必再查一次。其他人都停住，所以能改變答案的只有兩種情況：自己失去
+     * 獨占（由自己清掉，被轉走時 {@code overtakes} 會增加），或自己卡在鎖上讓別人前進（同樣會增加）。
+     */
+    private boolean isDeclared(Slot<R> me, R target) {
+        return exclusive == me && me.declaredAt == me.overtakes && !closed && (target == null || me.declared.contains(target));
+    }
+
+    /** 持有 mutex、剛確認可以存取時呼叫。 */
+    private void declare(Slot<R> me, R target) {
+        if (me.declaredAt != me.overtakes) {
+            me.declared.clear();
+            me.declaredAt = me.overtakes;
+        }
+        if (target != null) {
+            me.declared.add(target);
+        }
+    }
+
+    private static void forgetDeclared(Slot<?> me) {
+        if (me.declaredAt != NOT_DECLARED) {
+            me.declared.clear();
+            me.declaredAt = NOT_DECLARED;
         }
     }
 
@@ -841,6 +921,9 @@ public final class PluginGate<R> {
         if (exclusive != me) {
             return false;
         }
+        if (isDeclared(me, target)) {
+            return true;
+        }
         mutex.lock();
         try {
             // 宣告時已經確認沒有借出者在別的區域，持有獨占的期間也不會再有
@@ -848,6 +931,9 @@ public final class PluginGate<R> {
                 return false;
             }
             markTouched(target);
+            if (me.declaredAt == me.overtakes) {
+                declare(me, target); // 只在宣告過之後才記，沒有宣告的人不能靠這裡跳過檢查
+            }
             return true;
         } finally {
             unlock();
@@ -932,6 +1018,7 @@ public final class PluginGate<R> {
     private void endUnit(Slot<R> me) {
         progress(me);
         me.limit = 0L;
+        forgetDeclared(me);
         me.used = false;
         me.abroad = false;
         me.touched = false;
@@ -960,6 +1047,17 @@ public final class PluginGate<R> {
         }
         exclusive = null;
         token = null;
+        releases++;
+    }
+
+    /** 有上限的等待已經失敗過一次，而且權杖還在同一次持有裡。 */
+    private boolean stillMissed(Slot<R> me, long limitNanos) {
+        return limitNanos != 0L && me.missedAt == releases && me.state == State.RUNNING && token != null && token != me;
+    }
+
+    /** 等待結束後呼叫；拿到了，或停服時放棄的也一樣，不影響下一次持有。 */
+    private void rememberMiss(Slot<R> me) {
+        me.missedAt = token == me ? -1L : releases;
     }
 
     /** 權杖的持有者卡在我的鎖上：先轉過來，做完再還。 */

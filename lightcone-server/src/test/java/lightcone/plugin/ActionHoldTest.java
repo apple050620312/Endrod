@@ -136,6 +136,57 @@ class ActionHoldTest {
         });
     }
 
+    /** 一個工作單位連續做很多步時，每一步做完就歸還，別的區域不必等全部做完。 */
+    @Test
+    void stepReturnsTheTokenWhenItIsDone() throws Exception {
+        final CountDownLatch held = new CountDownLatch(1);
+        final CountDownLatch passed = new CountDownLatch(1);
+        final FutureTask<Void> mine = start(() -> {
+            RegionAccess.beginRegion(null, "甲");
+            assertTrue(ActionHold.beforeStep(ActionHold.ANY), "這次才取得");
+            assertFalse(ActionHold.beforeStep(ActionHold.ANY), "裡面的步驟沿用，不可以由它歸還");
+            assertTrue(PluginCalls.GATE.hasToken());
+            held.countDown();
+            TimeUnit.MILLISECONDS.sleep(100L); // 讓對方真的開始等
+            assertEquals(1L, passed.getCount(), "這一步還沒做完");
+            ActionHold.afterStep();
+            assertFalse(PluginCalls.GATE.hasToken());
+            assertTrue(passed.await(10L, TimeUnit.SECONDS), "工作單位還沒結束，別的區域就可以執行外掛");
+            RegionAccess.endRegion();
+        });
+        final FutureTask<Void> other = start(() -> {
+            assertTrue(held.await(10L, TimeUnit.SECONDS));
+            RegionAccess.beginRegion(null, "乙");
+            PluginCalls.GATE.enter("別的外掛");
+            passed.countDown();
+            PluginCalls.GATE.exit();
+            RegionAccess.endRegion();
+        });
+        mine.get(20L, TimeUnit.SECONDS);
+        other.get(20L, TimeUnit.SECONDS);
+    }
+
+    /** 操作已經留著權杖，途中做的步驟不可以把它還掉。 */
+    @Test
+    void stepInsideAnActionKeepsItsToken() throws Exception {
+        start(() -> {
+            RegionAccess.beginRegion(null, "甲");
+            ActionHold.beforeAction(ActionHold.ANY);
+            assertFalse(ActionHold.beforeStep(ActionHold.ANY));
+            assertTrue(PluginCalls.GATE.hasToken());
+            RegionAccess.safepoint();
+            assertFalse(PluginCalls.GATE.hasToken());
+            assertFalse(ActionHold.beforeStep(ActionHold.events(new HandlerList())), "沒有人監聽");
+            assertFalse(PluginCalls.GATE.hasToken());
+            PluginCalls.GATE.enter("外掛");
+            assertFalse(ActionHold.beforeStep(ActionHold.ANY), "外掛裡面本來就持有");
+            PluginCalls.GATE.exit();
+            RegionAccess.endRegion();
+        }).get(10L, TimeUnit.SECONDS);
+        active(false);
+        start(() -> assertFalse(ActionHold.beforeStep(ActionHold.ANY))).get(10L, TimeUnit.SECONDS);
+    }
+
     /** 操作結束時還有別的外掛在等：觸發的函式要在歸還權杖之前執行，中間不可以插進別人。 */
     @Test
     void runsDeferredFunctionsBeforeReleasingTheToken() throws Exception {

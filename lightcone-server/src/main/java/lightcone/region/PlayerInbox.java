@@ -2,8 +2,8 @@ package lightcone.region;
 
 import com.mojang.logging.LogUtils;
 import java.util.ArrayDeque;
-import java.util.Queue;
 import java.util.function.Consumer;
+import lightcone.world.WorldUnloadedException;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
 
@@ -18,7 +18,7 @@ public final class PlayerInbox {
     /** 登出時最多處理幾輪。處理的過程可能又放入新的，不可以因此沒完沒了，擋住登出與停服。 */
     private static final int MAX_ROUNDS = 64;
 
-    private Queue<Consumer<ServerPlayer>> queue = new ArrayDeque<>();
+    private ArrayDeque<Consumer<ServerPlayer>> queue = new ArrayDeque<>();
     private volatile boolean waiting;
     private boolean closed;
 
@@ -32,30 +32,43 @@ public final class PlayerInbox {
         return true;
     }
 
-    /** 由擁有玩家的執行緒呼叫。 */
+    /**
+     * 由擁有玩家的執行緒呼叫。
+     *
+     * @throws WorldUnloadedException 等待外掛時玩家被移走，原本的世界也卸載了。還沒做完的留給玩家之後的 tick
+     */
     public void drain(final ServerPlayer player) {
         if (!this.waiting) {
             return;
         }
-        final Queue<Consumer<ServerPlayer>> actions;
+        final ArrayDeque<Consumer<ServerPlayer>> actions;
         synchronized (this) {
             actions = this.queue;
             this.queue = new ArrayDeque<>();
             this.waiting = false;
         }
-        for (final Consumer<ServerPlayer> action : actions) {
+        for (Consumer<ServerPlayer> action; (action = actions.peek()) != null; actions.remove()) {
             try {
                 action.accept(player);
+            } catch (final WorldUnloadedException ex) {
+                this.putBack(actions); // 動作在改變狀態之前等待，這一個還沒有開始做
+                throw ex;
             } catch (final Exception ex) {
                 LOGGER.error("處理其他區域交給玩家的結果時發生錯誤", ex);
             }
         }
     }
 
-    /** 登出、存檔之前呼叫。 */
+    private synchronized void putBack(final ArrayDeque<Consumer<ServerPlayer>> actions) {
+        actions.addAll(this.queue);
+        this.queue = actions;
+        this.waiting = true;
+    }
+
+    /** 登出、存檔之前呼叫。之後沒有機會再做，所以原本的世界卸載了也要做完。 */
     public void close(final ServerPlayer player) {
         for (int round = 1; ; ++round) {
-            this.drain(player);
+            this.drainForClose(player);
             synchronized (this) {
                 if (this.queue.isEmpty()) {
                     this.closed = true;
@@ -67,6 +80,14 @@ public final class PlayerInbox {
                 }
             }
         }
-        this.drain(player);
+        this.drainForClose(player);
+    }
+
+    private void drainForClose(final ServerPlayer player) {
+        try {
+            this.drain(player);
+        } catch (final WorldUnloadedException ex) {
+            // 等待已經結束，下一輪接著做
+        }
     }
 }

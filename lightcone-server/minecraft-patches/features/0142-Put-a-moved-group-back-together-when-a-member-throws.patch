@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 15:38:37 +0800
+Subject: [PATCH] Put a moved group back together when a member throws
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+同區傳送改用 DirectMoves.moveEach，例外等整組接回來之後才丟出。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 006707c1c6ad9990ae97a5d0f63619b841fb5833..8a7ad7f5370392ae30154e34bdb5786e6c0df4a7 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4967,10 +4967,13 @@ public abstract class Entity
+                 passengerTree.clearTracker();
+             }
+ 
+-            for (EntityTreeNode entity : passengerTree.getFullTree()) {
+-                lightcone.plugin.RegionAccess.follow(entity.root); // LightCone - 外掛直接把實體移到別的區域 - 前一個成員可能已經換到新的區域
+-                entity.root.teleportSyncSameRegion(pos, yaw, pitch, velocity, teleportFlags); // LightCone - 傳送時保留速度
+-            }
++            // LightCone start - 外掛直接把實體移到別的區域 - 其中一個丟出例外時，仍要接回已經拆開的整組
++            final Throwable lightcone$failed = lightcone.plugin.DirectMoves.moveEach(passengerTree, pos, member -> {
++                lightcone.plugin.RegionAccess.follow(member); // 前一個成員可能已經換到新的區域
++                member.teleportSyncSameRegion(pos, yaw, pitch, velocity, teleportFlags); // 傳送時保留速度
++            });
++            try {
++            // LightCone end - 外掛直接把實體移到別的區域
+ 
+             if (hasPassengers) {
+                 lightcone.plugin.DirectMoves.dropMissing(passengerTree); // LightCone - 外掛直接把實體移到別的區域
+@@ -4984,6 +4987,7 @@ public abstract class Entity
+                 // the tracker clear/add logic is only used in the same region, as the other logic
+                 // performs add/remove from world logic which will also perform add/remove tracker logic
+             }
++            } finally { lightcone.plugin.DirectMoves.rethrow(lightcone$failed); } // LightCone - 外掛直接把實體移到別的區域 - 其中一個丟出例外時，仍要接回已經拆開的整組
+ 
+             if (teleportComplete != null) {
+                 teleportComplete.accept(this);

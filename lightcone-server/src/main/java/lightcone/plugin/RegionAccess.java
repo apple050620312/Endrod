@@ -57,6 +57,7 @@ public final class RegionAccess {
         PluginCalls.GATE.beginRegion(region == null ? handle : region);
         context.home = region;
         context.inUnit = true;
+        context.missedGoals = false;
         return true;
     }
 

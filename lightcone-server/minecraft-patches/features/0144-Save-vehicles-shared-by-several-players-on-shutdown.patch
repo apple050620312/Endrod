@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 15:56:43 +0800
+Subject: [PATCH] Save vehicles shared by several players on shutdown
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+傳送中的實體都放回世界之後、存檔之前，先決定每個載具由哪一位玩家或區塊存檔。原本兩邊都會跳過，載具與內容消失。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 9ec340fafdce35c841983f10b13d887ee0a71e0c..74363eca77d4d87e9778345c3b0373e52e31f0ab 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -216,6 +216,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         }
+         LOGGER.info("Finished pending teleports");
+         for (final ServerPlayer player : MinecraftServer.getServer().getPlayerList().getPlayers()) player.enderPearls.takeAll(); // LightCone - 珍珠只存在玩家的存檔
++        attempt("settle the vehicles of players", () -> lightcone.world.ShutdownRiding.settle(List.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers()))); // LightCone - 停服時多人共乘的載具與坐在玩家身上的實體也要存檔
+ 
+         LOGGER.info("Saving all worlds");
+         for (final ServerLevel world : worlds) { // LightCone - 執行中建立與卸載世界

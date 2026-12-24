@@ -1,0 +1,188 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:19:14 +0800
+Subject: [PATCH] Get the plugin token before chunk steps that notify plugins
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區塊開始與停止完整載入時會通知外掛。先前做到一半才等權杖：持有權杖的外掛這時同步取得同一個區塊，會等這一步做完，兩個區域就一直互等，直到看門狗停止伺服器。沒有卡住的時候，外掛也可能拿到正在卸載、實體已經被拿掉的區塊。
+
+- ChunkHolderManager.processPendingFullUpdate：即將開始或停止完整載入的區塊，取出之前先取得權杖，做完就歸還。
+- NewChunkHolder：看過之後才被別的執行緒提高狀態，或做完一次變更後又要再變時，放回佇列，取得權杖之後再做。
+- EntityLookup.addEntity：區塊還不能存取時，加入實體不會通知外掛，所以不等。載入的最後一步就是這樣，先前在途中多等而互等。
+- ChunkHolderManager 整個卸下區塊時，外掛要收的「實體已經離開」通知留到整批做完、鎖都放開之後才執行。
+
+只為真的會發生的事件等待：大部分的區塊沒有實體，外掛在自己的區域停下來等別的區域載入很多區塊時，每個區塊各等一次會停很久。沒有外掛監聽這些事件時和先前相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+index f5334219c7a17fa0f0f62f3ea3d5c82ab977448b..fba85cca3a7025b20357dec76a054f05d6d6ca52 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+@@ -425,6 +425,15 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+         com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent.getHandlerList(),
+         org.bukkit.event.inventory.InventoryCloseEvent.getHandlerList()
+     );
++
++    /**
++     * 區塊還不能存取時，加入實體不會通知外掛，開始完整載入時才會。載入的最後一步就是這樣，不可以在途中等外掛：外掛這時同步取得
++     * 同一個區塊的話，會等這一步做完，兩邊就一直互等。
++     */
++    private boolean lightcone$startsTracking(final Entity entity, final int chunkX, final int chunkZ) {
++        final ChunkEntitySlices slices = this.getChunk(chunkX, chunkZ);
++        return entity.isAlwaysTicking() || slices != null && Visibility.fromFullChunkStatus(slices.status).isAccessible();
++    }
+     // LightCone end - 加入世界之前先取得外掛權杖；通知外掛時同一個區塊的其他實體不能移除，等待期間會被別的外掛重複拿走
+ 
+     protected boolean addEntity(final Entity entity, final boolean fromDisk, final boolean event) {
+@@ -435,7 +444,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+         this.checkThread(sectionX, sectionZ, "Cannot add entity off-main thread");
+ 
+         // LightCone start - 加入世界之前先取得外掛權杖；通知外掛時同一個區塊的其他實體不能移除，等待期間會被別的外掛重複拿走
+-        if (lightcone.plugin.ActionHold.beforeAction(TRACK_EVENTS) && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.world, sectionX, sectionZ)) {
++        if (this.lightcone$startsTracking(entity, sectionX, sectionZ) && lightcone.plugin.ActionHold.beforeAction(TRACK_EVENTS) && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.world, sectionX, sectionZ)) {
+             // 位置已經屬於別的區域，交給那個區域加入，實體不會遺失
+             lightcone.region.BoundaryUpdates.defer(this.world, pos, 0, () -> this.addEntity(entity, fromDisk, event));
+             return true;
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index e7a94b9d3e0f08d87724650ce2db542c0f6ee0d7..d7ee869335ee81585ce573a24093f96007b6c007 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -1517,6 +1517,7 @@ public final class ChunkHolderManager {
+             // stage 2: invoke expensive unload logic, designed to run without locks thanks to stage 1
+             final List<NewChunkHolder> stage3 = new ArrayList<>(stage2.size());
+ 
++            lightcone.plugin.ChunkSteps.beginUnload(); // LightCone - 等外掛時狀態不可以被改掉
+             final Boolean before = this.blockTicketUpdates();
+             try {
+                 for (int i = 0, len = stage2.size(); i < len; ++i) {
+@@ -1553,6 +1554,7 @@ public final class ChunkHolderManager {
+             }
+ 
+             processedCount += stage1.size();
++            lightcone.plugin.ChunkSteps.endUnload(); // LightCone - 等外掛時狀態不可以被改掉
+             if (owned) { lightcone.command.Functions.runDeferred(); lightcone.plugin.RegionAccess.safepoint(); } // LightCone - 每個 section 做完就放開權杖
+ 
+             if (processedCount >= toUnloadCount) {
+@@ -1632,6 +1634,7 @@ public final class ChunkHolderManager {
+             return processed;
+         }
+ 
++        lightcone.plugin.ChunkSteps.beginUnload(); // LightCone - 等外掛時狀態不可以被改掉
+         final Boolean before = this.blockTicketUpdates();
+         try {
+             for (final NewChunkHolder.UnloadState state : detached) {
+@@ -1661,6 +1664,7 @@ public final class ChunkHolderManager {
+             this.ticketLockArea.unlock(ticketLock);
+         }
+ 
++        lightcone.plugin.ChunkSteps.endUnload(); // LightCone - 等外掛時狀態不可以被改掉
+         return processed;
+     }
+ 
+@@ -1959,6 +1963,13 @@ public final class ChunkHolderManager {
+ 
+     // Folia - region threading
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /** 只由 {@link #processPendingFullUpdate} 處理途中呼叫，下一輪馬上重新處理。 */
++    void lightcone$handleAgain(final NewChunkHolder holder) {
++        this.getCurrentRegionData().pendingFullLoadUpdate.addFirst(holder);
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     // only call on tick thread
+     private boolean processPendingFullUpdate() {
+         // Folia start - region threading
+@@ -1979,7 +1990,15 @@ public final class ChunkHolderManager {
+         final List<NewChunkHolder> changedFullStatus = new ArrayList<>();
+ 
+         NewChunkHolder holder;
+-        while ((holder = pendingFullLoadUpdate.poll()) != null) {
++        while ((holder = pendingFullLoadUpdate.peek()) != null) { // LightCone - 等外掛時狀態不可以被改掉
++            // LightCone start - 等外掛時狀態不可以被改掉
++            // 還沒取出就先取得權杖：做到一半才等的話，外掛這時同步取得同一個區塊會一直等下去。等待期間別人可能已經做完
++            final boolean held = holder.isRegisteredInRegion() && holder.lightcone$beforeStatusChange();
++            try {
++            if ((holder = pendingFullLoadUpdate.poll()) == null) {
++                break;
++            }
++            // LightCone end - 等外掛時狀態不可以被改掉
+             // LightCone start - 已移出切區的區塊沒有狀態變更要處理，也不保證仍屬於目前區域
+             if (!holder.isRegisteredInRegion()) {
+                 continue;
+@@ -1991,6 +2010,7 @@ public final class ChunkHolderManager {
+                 this.addChangedStatuses(changedFullStatus); // Folia - region threading
+                 changedFullStatus.clear();
+             }
++            } finally { if (held) lightcone.plugin.ChunkSteps.done(); } // LightCone - 等外掛時狀態不可以被改掉
+         }
+ 
+         return ret;
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+index 9ad1f0335218dbb16a3e5a3e1cfd0a430f04a463..ce85d8f361b2923fca51a304efe3a304031c22cd 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+@@ -1340,6 +1340,33 @@ public final class NewChunkHolder {
+         this.currentFullChunkStatus = to;
+     }
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
++    /** 這次處理之前，已經看過要不要替開始或停止完整載入取得權杖。 */
++    private boolean lightcone$prepared;
++
++    /**
++     * {@link #handleFullStatusChange} 會通知外掛時先取得權杖。讀取 pending 不必持有排程鎖，理由見那個方法。
++     *
++     * @return 處理完要呼叫 {@link lightcone.plugin.ChunkSteps#done}
++     */
++    boolean lightcone$beforeStatusChange() {
++        if (this.processingFullStatus) {
++            return false;
++        }
++        final FullChunkStatus pending = this.pendingFullChunkStatus;
++        final boolean changes = lightcone$changesFull(this.currentFullChunkStatus, pending);
++        final boolean held = changes && lightcone.plugin.ChunkSteps.beforeStatusChange(
++            this.world, (LevelChunk)this.currentChunk, pending.isOrAfter(FullChunkStatus.FULL), this.entityChunk != null && !this.entityChunk.isEmpty()
++        );
++        this.lightcone$prepared = changes; // 等待期間別人可能已經處理過，會清掉這個標記，所以最後才設定
++        return held;
++    }
++
++    private static boolean lightcone$changesFull(final FullChunkStatus from, final FullChunkStatus to) {
++        return from.isOrAfter(FullChunkStatus.FULL) != to.isOrAfter(FullChunkStatus.FULL);
++    }
++    // LightCone end - 等外掛時狀態不可以被改掉
++
+     // only to be called on the main thread, no locks need to be held
+     public boolean handleFullStatusChange(final List<NewChunkHolder> changedFullStatus) {
+         TickThread.ensureTickThread(this.world, this.chunkX, this.chunkZ, "Cannot update full status thread off-main");
+@@ -1374,6 +1401,14 @@ public final class NewChunkHolder {
+                     return ret;
+                 }
+ 
++                // LightCone start - 等外掛時狀態不可以被改掉
++                // 看過之後才被別的執行緒提高，等待期間換成另一個區塊，或降級途中又被要求載入：放回去，先取得權杖再做
++                if (!this.lightcone$prepared && lightcone$changesFull(current, pending)) {
++                    this.scheduler.chunkHolderManager.lightcone$handleAgain(this);
++                    return ret;
++                }
++                // LightCone end - 等外掛時狀態不可以被改掉
++
+                 ret = true;
+ 
+                 // note: because the chunk system delays any ticket downgrade to the chunk holder manager tick, we
+@@ -1441,9 +1476,11 @@ public final class NewChunkHolder {
+                         this.updateCurrentState(FullChunkStatus.INACCESSIBLE);
+                     }
+                 }
++                this.lightcone$prepared = false; // LightCone - 等外掛時狀態不可以被改掉 - 取得權杖時只看了這一次變更會通知誰
+             }
+         } finally {
+             this.processingFullStatus = false;
++            this.lightcone$prepared = false; // LightCone - 等外掛時狀態不可以被改掉
+         }
+     }
+ 

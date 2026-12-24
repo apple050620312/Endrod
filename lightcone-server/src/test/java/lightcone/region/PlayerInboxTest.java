@@ -2,14 +2,17 @@ package lightcone.region;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Field;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
+import lightcone.world.WorldUnloadedException;
 import net.minecraft.server.level.ServerPlayer;
 import org.junit.jupiter.api.Test;
 
@@ -74,6 +77,46 @@ class PlayerInboxTest {
         inbox.offer(player -> done.incrementAndGet());
         inbox.drain(null);
         assertEquals(1, done.get());
+    }
+
+    private static WorldUnloadedException unloaded() throws ReflectiveOperationException {
+        final Field field = WorldUnloadedException.class.getDeclaredField("INSTANCE");
+        field.setAccessible(true);
+        return (WorldUnloadedException)field.get(null);
+    }
+
+    /** 第一個動作等待外掛時，玩家被移到別的世界，原本的世界也卸載了。 */
+    private static PlayerInbox interrupted(final List<String> done) throws ReflectiveOperationException {
+        final PlayerInbox inbox = new PlayerInbox();
+        final WorldUnloadedException thrown = unloaded();
+        final AtomicInteger tries = new AtomicInteger();
+        inbox.offer(player -> {
+            inbox.offer(ignored -> done.add("c"));
+            if (tries.getAndIncrement() == 0) {
+                throw thrown;
+            }
+            done.add("a");
+        });
+        inbox.offer(player -> done.add("b"));
+        return inbox;
+    }
+
+    @Test
+    void 世界卸載時沒做完的留到玩家之後的tick() throws ReflectiveOperationException {
+        final List<String> done = new ArrayList<>();
+        final PlayerInbox inbox = interrupted(done);
+        assertThrows(WorldUnloadedException.class, () -> inbox.drain(null));
+        assertEquals(List.of(), done, "這個 tick 要直接結束");
+        inbox.drain(null);
+        inbox.drain(null);
+        assertEquals(List.of("a", "b", "c", "c"), done);
+    }
+
+    @Test
+    void 登出時世界卸載了也要做完() throws ReflectiveOperationException {
+        final List<String> done = new ArrayList<>();
+        interrupted(done).close(null);
+        assertEquals(List.of("a", "b", "c", "c"), done);
     }
 
     @Test

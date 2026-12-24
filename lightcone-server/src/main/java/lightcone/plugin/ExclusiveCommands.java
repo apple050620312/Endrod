@@ -51,7 +51,7 @@ public final class ExclusiveCommands {
     /**
      * 執行指令之前呼叫。目標全在目前區域時直接執行，否則停住其他區域；現在不能停住時整個延後，這時還沒動到任何狀態。
      *
-     * @param typed 由玩家或主控台直接輸入；這時沒有做到一半的操作，可以等待
+     * @param typed 前面沒有做到一半的操作，可以等待，見 {@link PluginCalls#markTyped}
      * @param again 重新執行整個指令
      */
     public static Turn turn(final CommandContext<?> command, final CommandSourceStack source, final boolean typed, final Runnable again) {

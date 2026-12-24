@@ -391,6 +391,103 @@ class PluginGateTest {
         assertFree();
     }
 
+    /** 只替一個步驟取得的權杖做完就歸還，同一個工作單位後面的步驟不擋住別人。 */
+    @Test
+    void keptTokenCanBeReleasedBeforeTheUnitEnds() throws Exception {
+        AtomicBoolean entered = new AtomicBoolean();
+        gate.beginRegion("甲");
+        assertFalse(gate.isKept());
+        gate.keepToken("載入");
+        assertTrue(gate.isKept());
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            gate.enter("外掛");
+            entered.set(true);
+            gate.exit();
+            gate.endRegion();
+        });
+        untilState("乙", "QUEUED");
+        gate.enter("外掛");
+        gate.keepToken("巢狀");
+        gate.releaseToken(); // 還在外掛裡，不可以歸還
+        assertTrue(gate.hasToken());
+        gate.exit();
+        assertTrue(gate.isKept());
+        assertFalse(entered.get());
+        gate.releaseToken();
+        assertFalse(gate.isKept());
+        other.join(); // 甲的工作單位還沒結束
+        assertTrue(entered.get());
+        assertFree();
+        gate.releaseToken(); // 沒有持有時什麼都不做
+        gate.endRegion();
+        assertFree();
+    }
+
+    /** 這一步裡取得過獨占，核心剩下的操作還要靠它，所以留到工作單位結束。 */
+    @Test
+    void releasingKeepsAnExclusiveRightUntilTheUnitEnds() throws Exception {
+        gate.beginRegion("甲");
+        gate.keepToken("載入");
+        gate.enter("外掛");
+        gate.touchForeign("丙");
+        gate.exit();
+        gate.releaseToken();
+        assertTrue(gate.isExclusive());
+        assertTrue(gate.mayAccess("丙"));
+        gate.safepoint();
+        assertFree();
+        gate.endRegion();
+    }
+
+    /** 權利是從卡在鎖上的甲暫時轉來的：乙歸還這一步時要還給甲，不可以交給別人。 */
+    @Test
+    void releasingAnOvertakenRightGivesItBackToTheOwner() throws Exception {
+        ReentrantLock lock = new ReentrantLock();
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch entered = new CountDownLatch(1);
+        AtomicBoolean released = new AtomicBoolean();
+        AtomicBoolean third = new AtomicBoolean();
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            lock.lock();
+            locked.countDown();
+            entered.await();
+            gate.keepToken("載入");
+            assertTrue(gate.hasToken(), "甲卡在乙的鎖上，先讓乙做完");
+            released.set(true);
+            gate.releaseToken();
+            assertFalse(gate.hasToken());
+            lock.unlock();
+            gate.endRegion();
+        });
+        locked.await();
+        gate.beginRegion("甲");
+        gate.enter("甲外掛");
+        entered.countDown();
+        untilState("乙", "QUEUED");
+        Task last = start("丙", () -> {
+            gate.beginRegion("丙");
+            gate.enter("丙外掛");
+            third.set(true);
+            gate.exit();
+            gate.endRegion();
+        });
+        untilState("丙", "QUEUED");
+        lock.lock();
+        lock.unlock();
+        gate.checkOwned();
+        assertTrue(released.get());
+        assertTrue(gate.hasToken(), "權利還給甲");
+        assertFalse(third.get(), "排在後面的不可以先執行");
+        gate.exit();
+        gate.endRegion();
+        other.join();
+        last.join();
+        assertTrue(third.get());
+        assertFree();
+    }
+
     @Test
     void waitingToKeepTheTokenIsLikeWaitingForAnEvent() throws Exception {
         for (boolean touched : new boolean[] {false, true}) {
@@ -1667,6 +1764,47 @@ class PluginGateTest {
         assertFree();
     }
 
+    /** 乙帶著鎖停在工作單位之間，甲已經宣告過它的區域；甲要那把鎖而放行乙之後，先前的宣告就不算數。 */
+    @Test
+    void aDeclaredRegionThatWentOnMustBeDeclaredAgain() throws Exception {
+        ReentrantLock wanted = new ReentrantLock();
+        CountDownLatch ready = new CountDownLatch(1);
+        AtomicBoolean go = new AtomicBoolean();
+        AtomicBoolean finished = new AtomicBoolean();
+        Task second = start("乙", () -> {
+            gate.beginRegion("乙");
+            wanted.lock();
+            ready.countDown();
+            while (!go.get()) {
+                gate.safepoint();
+            }
+            wanted.unlock();
+            gate.checkOwned();
+            finished.set(true);
+            gate.safepoint();
+            gate.endRegion();
+        });
+        gate.beginRegion("甲");
+        ready.await();
+        gate.enter("甲外掛");
+        gate.touchForeign("乙");
+        assertTrue(gate.mayAccess("乙"));
+        assertFalse(gate.touchForeign("乙"));
+        go.set(true);
+        wanted.lock();
+        wanted.unlock();
+        untilState("乙", "HELD");
+        assertFalse(finished.get());
+        assertFalse(gate.mayAccess("乙"));
+        assertTrue(gate.touchForeign("乙"));
+        assertTrue(finished.get());
+        assertTrue(gate.mayAccess("乙"));
+        gate.exit();
+        gate.endRegion();
+        second.join();
+        assertFree();
+    }
+
     /** 乙因為甲要它手上的鎖而放行，之後又卡在丙的鎖上。丙要先執行外掛程式碼才會放手，所以只能拒絕甲，但不可以卡死。 */
     @Test
     void aReleasedRegionStuckOnAnotherLockIsRefused() throws Exception {
@@ -2603,6 +2741,83 @@ class PluginGateTest {
         gate.exit();
         gate.endRegion();
         holder.join();
+        assertFree();
+    }
+
+    /** 拿著權杖的人可能在等這個區域做完很多件事：等不到一次之後，在他放手之前都不再等。 */
+    @Test
+    void aMissedLimitIsNotWaitedForAgainUntilTheHolderLetsGo() throws Exception {
+        List<CountDownLatch> held = List.of(new CountDownLatch(1), new CountDownLatch(1));
+        List<CountDownLatch> release = List.of(new CountDownLatch(1), new CountDownLatch(1));
+        Task holder = start("乙", () -> {
+            for (int i = 0; i < 2; i++) {
+                gate.enter("排隊");
+                held.get(i).countDown();
+                release.get(i).await();
+                gate.exit();
+            }
+        });
+        gate.beginRegion("甲");
+        held.get(0).await();
+        assertTrue(gate.keepToken("原生", SHORT));
+        for (int i = 0; i < 1_000; i++) {
+            assertFalse(gate.keepToken("原生", SHORT), "還在同一次持有裡");
+            assertFalse(gate.holdToken("原生", SHORT), "還在同一次持有裡");
+            assertFalse(gate.hasToken());
+        }
+        release.get(0).countDown();
+        held.get(1).await();
+        assertTrue(gate.holdToken("原生", SHORT), "已經換成下一次持有");
+        assertFalse(gate.keepToken("原生", SHORT));
+        release.get(1).countDown();
+        holder.join();
+        assertFalse(gate.keepToken("原生", SHORT));
+        assertTrue(gate.hasToken(), "放手之後就拿得到");
+        gate.endRegion();
+        assertFree();
+    }
+
+    /** 權利是暫時轉來的時候，做完就要等歸還，不可以因為先前等不到而直接往下走。 */
+    @Test
+    void aMissedLimitDoesNotSkipWaitingForALentRight() throws Exception {
+        ReentrantLock lock = new ReentrantLock();
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Task holder = start("丙", () -> {
+            gate.enter("排隊");
+            held.countDown();
+            release.await();
+            gate.exit();
+        });
+        gate.beginRegion("甲");
+        held.await();
+        assertTrue(gate.keepToken("原生", SHORT));
+        release.countDown();
+        holder.join();
+        gate.keepToken("原生", SHORT);
+        assertTrue(gate.hasToken());
+        CountDownLatch locked = new CountDownLatch(1);
+        AtomicBoolean finished = new AtomicBoolean();
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            lock.lock();
+            locked.countDown();
+            gate.enter("乙外掛"); // 甲卡在這把鎖上，權利先轉過來
+            lock.unlock();
+            Thread.sleep(3 * SHORT / 1_000_000);
+            finished.set(true);
+            gate.exit();
+            gate.endRegion();
+        });
+        locked.await();
+        untilState("乙", "QUEUED");
+        lock.lock();
+        lock.unlock();
+        gate.keepToken("原生", SHORT);
+        assertTrue(finished.get(), "權利還在別人手上就往下走了");
+        assertTrue(gate.hasToken());
+        other.join();
+        gate.endRegion();
         assertFree();
     }
 

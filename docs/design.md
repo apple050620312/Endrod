@@ -112,7 +112,7 @@ Mechanics that need a larger area are handled separately:
 
 - Collision checks only treat chunks that really belong to another region as walls. Folia treats a position as a wall if anything within 4 chunks is not its own, even when there is no other region nearby.
 - Raids, and teleports within one region, ask for an owned area no larger than the buffer. Teleports by commands, plugins, pets and ender pearls all use the same area, and complete immediately in the same cases as with a buffer of 8 chunks.
-- When the dragon dies in another region, the 8 chunks around the altar are loaded first. The gateway is only created once the region owns all of them.
+- When the dragon dies in another region, the kill is recorded first and the 8 chunks around the altar are loaded. The gateway is only created once the region owns all of them. If the server stops before that, the rest is done the next time a player comes near the altar.
 - The area that a structure block or a jigsaw block works on can be larger than the current region. The whole area is then loaded first, and the block runs once everything has merged into one region. This takes a few more ticks, and the blocks it places are the same as in vanilla. With `regions.wait-for-chunks` turned off, it runs right away as on Folia and fails when it reaches another region.
 - When a plugin marked as supporting Folia searches for nearby entities, the search goes ahead even if the area reaches another region. Entities there are left out, and the log names the plugin. A plugin that spawns something only when it finds nothing nearby may therefore spawn more than it should. A search centered in another region is still refused. With the default settings, the loaded chunks of two regions are normally at least 96 blocks apart, so shorter searches are not affected; the gap can be smaller for a moment while both sides are loading chunks. Folia's regions are larger, so such a search rarely crosses a border there; when it does, Folia throws an exception. With `plugins.partial-searches` turned off, it is handled the way Folia does.
 
@@ -496,6 +496,8 @@ In principle, every change that differs from Folia has a switch, listed in [Conf
 | A player who is leaving is not handed to another region; if a plugin teleports them during the quit event, the remaining steps are done at the new position | The player stays in the online list after leaving, or the item on their cursor disappears |
 | Advancements, default permissions, boss bar viewers and plugin inventories can be accessed at the same time | Several regions modify the same data at the same time |
 | Queued plugins get the token before changing the world, and blocks and entities are checked again after waiting | A plugin interrupts an action halfway through, or overwrites a block that was just changed |
+| Steps of loading and unloading a chunk that notify plugins get the token before they start and return it as soon as they are done; notices to plugins that an entity has left are sent once the whole batch is unloaded | When a plugin asks for the same chunk at that moment, two regions wait for each other and the server hangs |
+| When a queued plugin uses `getChunkAtAsync` for a chunk that is already loaded, the request finishes at once, as on Paper | If the plugin then waits for the result, two regions wait for each other and the server hangs |
 | When a plugin searches an area as large as a whole world, the existing regions are walked instead | The server runs out of memory |
 | When the server itself searches an area for entities, the part outside the current region is skipped | It reads entities that another region is modifying, or two regions write to the same cache at the same time |
 | Finding out which structure a position belongs to does not require owning the chunk where the structure starts | After a world is reopened from disk, the server may stop when players come near a structure |
@@ -504,6 +506,7 @@ In principle, every change that differs from Folia has a switch, listed in [Conf
 | A mob's goals and potion effects can be added and removed while they are being walked | When another plugin gets its turn halfway through, the mob is deleted or stays stuck in one behaviour |
 | When a region-aware plugin waits for a lock during an event and the token is handed over for a moment, the server waits for it to come back before going on | An entity that is being moved disappears from the world |
 | While a player logs in, the save keeps the vehicle they were riding and their flying ender pearls until these are back in the world | If the login fails halfway, the vehicle, the items in it and the pearls are lost for good |
+| Before the save on shutdown, it is decided who keeps a vehicle shared by several players and the mobs that sit on a player; the result is the same as on Paper | The vehicle, the mob and the items inside disappear |
 
 The parts that belong to queueing plugins can be turned off together with `plugins.allow-unsupported`. Ordinary Paper plugins then cannot be loaded, which is the same as Folia.
 

@@ -148,7 +148,7 @@ public final class MainTasks {
         return owner != null && TICKABLES.add(new Submitted(tickable, owner.getName(), false));
     }
 
-    /** 全域 tick 每次呼叫一次，只能在工作單位之間。例外不攔截，和原本相同。 */
+    /** 全域 tick 每次呼叫一次，只能在工作單位之間。其中一個丟出 {@link Exception} 時只記錄，後面的照常執行。 */
     public static void tickTickables() {
         for (final Submitted tickable : TICKABLES) {
             RegionAccess.safepoint();

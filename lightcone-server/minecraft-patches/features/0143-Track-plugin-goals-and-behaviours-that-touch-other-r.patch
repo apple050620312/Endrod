@@ -1,0 +1,148 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 15:36:29 +0800
+Subject: [PATCH] Track plugin goals and behaviours that touch other regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+標示支援區域執行緒的外掛，生物行為在途中存取別的區域時不會等權杖，別人拿著就丟出例外。排程工作與指令在開始之前會先取得，行為沒有。
+
+現在每個包裝過的外掛行為記著自己是哪一種類別，執行期間登記在執行緒上；真的存取過別的區域時只記下那一種，之後有這種行為的生物在 tick 開始之前先取得。自訂行為記的是外掛自己的類別，不是包裝類別。Brain 記下行為與感測器屬於哪些標示支援的外掛，只有外掛的 Brain 行為試過才取得。
+
+核心自己的行為只多比較一個欄位。屬於 plugins.borrow-regions，關閉時不記也不取得。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/ai/Brain.java b/net/minecraft/world/entity/ai/Brain.java
+index 33e64f1df5b67712936cea054b9a5409529d6e0e..57282f168645055d70969efa677031247b9cbc2e 100644
+--- a/net/minecraft/world/entity/ai/Brain.java
++++ b/net/minecraft/world/entity/ai/Brain.java
+@@ -84,6 +84,7 @@ public class Brain<E extends LivingEntity> {
+             newSensor.randomlyDelayStart(randomSource);
+             this.sensors.put(sensorType, newSensor);
+             if (this.lightcone$owner == null) this.lightcone$owner = lightcone.plugin.PluginCallbacks.subclassOwner(newSensor); // LightCone - 排隊執行的外掛
++            this.lightcone$natives = lightcone.plugin.NativeAccess.withNativeOwner(this.lightcone$natives, newSensor); // LightCone - 外掛存取別的區域
+ 
+             for (MemoryModuleType<?> type : newSensor.requires()) {
+                 this.registerMemory(type);
+@@ -408,6 +409,7 @@ public class Brain<E extends LivingEntity> {
+             BehaviorControl<? super E> behavior = (BehaviorControl<? super E>)pair.getSecond();
+ 
+             if (this.lightcone$owner == null) this.lightcone$owner = lightcone.plugin.PluginCallbacks.subclassOwner(behavior); // LightCone - 排隊執行的外掛
++            this.lightcone$natives = lightcone.plugin.NativeAccess.withNativeOwner(this.lightcone$natives, behavior); // LightCone - 外掛存取別的區域
+             for (MemoryModuleType<?> requiredMemory : behavior.getRequiredMemories()) {
+                 this.registerMemory(requiredMemory);
+             }
+@@ -432,6 +434,11 @@ public class Brain<E extends LivingEntity> {
+ 
+     private io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$owner; // LightCone - 排隊執行的外掛
+     public io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$plugin() { return this.lightcone$owner; } // LightCone - 排隊執行的外掛
++    // LightCone start - 外掛存取別的區域
++    /** 行為或感測器屬於哪些標示支援的外掛；絕大多數生物是 null */
++    private @Nullable Set<String> lightcone$natives;
++    public @Nullable Set<String> lightcone$natives() { return this.lightcone$natives; }
++    // LightCone end - 外掛存取別的區域
+ 
+     public void tick(final ServerLevel level, final E body) {
+         // LightCone start - 行為或感測器是排隊外掛的類別
+diff --git a/net/minecraft/world/entity/ai/goal/WrappedGoal.java b/net/minecraft/world/entity/ai/goal/WrappedGoal.java
+index 0be9a158a6ec6b0eee094432c4961da16f2cedd4..03f8024383f7b09a40c85eaad57d99fc7d6eb3bd 100644
+--- a/net/minecraft/world/entity/ai/goal/WrappedGoal.java
++++ b/net/minecraft/world/entity/ai/goal/WrappedGoal.java
+@@ -12,6 +12,7 @@ public class WrappedGoal extends Goal {
+         this.priority = priority;
+         this.goal = goal;
+         this.lightcone$owner = lightcone.plugin.PluginCallbacks.subclassOwner(goal); // LightCone - 排隊執行的外掛
++        this.lightcone$kind = lightcone.plugin.NativeAccess.goalKind(goal instanceof final com.destroystokyo.paper.entity.ai.PaperCustomGoal<?> custom ? custom.getHandle() : goal); // LightCone - 外掛存取別的區域
+     }
+ 
+     // LightCone start - 排隊執行的外掛
+@@ -31,22 +32,47 @@ public class WrappedGoal extends Goal {
+     }
+     // LightCone end - 排隊執行的外掛
+ 
++    // LightCone start - 外掛存取別的區域
++    /** 外掛的哪一種行為；核心自己的行為是 null */
++    private final lightcone.plugin.NativeAccess.@Nullable GoalKind lightcone$kind;
++
++    private lightcone.plugin.NativeAccess.@Nullable GoalKind lightcone$begin() {
++        return this.lightcone$kind == null ? null : lightcone.plugin.NativeAccess.enterGoal(this.lightcone$kind);
++    }
++
++    private void lightcone$leave(final lightcone.plugin.PluginCalls.@Nullable Scope queued, final lightcone.plugin.NativeAccess.@Nullable GoalKind outer) {
++        if (this.lightcone$kind != null) {
++            lightcone.plugin.NativeAccess.exitGoal(outer);
++        }
++        lightcone.plugin.PluginCalls.leaveObject(queued, this.goal);
++    }
++
++    public boolean lightcone$isForeign() {
++        return this.lightcone$kind != null;
++    }
++
++    /** @return 這一種行為試過存取別的區域時，是哪個外掛的；沒有試過是 null */
++    public @Nullable String lightcone$borrower() {
++        return this.lightcone$kind == null ? null : this.lightcone$kind.borrower();
++    }
++    // LightCone end - 外掛存取別的區域
++
+     public boolean canBeReplacedBy(final WrappedGoal goal) {
+         return this.isInterruptable() && goal.getPriority() < this.getPriority();
+     }
+ 
+     @Override
+     public boolean canUse() {
+-        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
++        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); final lightcone.plugin.NativeAccess.GoalKind outer = this.lightcone$begin(); try { // LightCone - 排隊執行的外掛
+         return this.goal.canUse();
+-        } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
++        } finally { this.lightcone$leave(queued, outer); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+     public boolean canContinueToUse() {
+-        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
++        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); final lightcone.plugin.NativeAccess.GoalKind outer = this.lightcone$begin(); try { // LightCone - 排隊執行的外掛
+         return this.goal.canContinueToUse();
+-        } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
++        } finally { this.lightcone$leave(queued, outer); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+@@ -58,9 +84,9 @@ public class WrappedGoal extends Goal {
+     public void start() {
+         if (!this.isRunning) {
+             this.isRunning = true;
+-            final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
++            final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); final lightcone.plugin.NativeAccess.GoalKind outer = this.lightcone$begin(); try { // LightCone - 排隊執行的外掛
+             this.goal.start();
+-            } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
++            } finally { this.lightcone$leave(queued, outer); } // LightCone - 排隊執行的外掛
+         }
+     }
+ 
+@@ -68,9 +94,9 @@ public class WrappedGoal extends Goal {
+     public void stop() {
+         if (this.isRunning) {
+             this.isRunning = false;
+-            final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
++            final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); final lightcone.plugin.NativeAccess.GoalKind outer = this.lightcone$begin(); try { // LightCone - 排隊執行的外掛
+             this.goal.stop();
+-            } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
++            } finally { this.lightcone$leave(queued, outer); } // LightCone - 排隊執行的外掛
+         }
+     }
+ 
+@@ -86,9 +112,9 @@ public class WrappedGoal extends Goal {
+ 
+     @Override
+     public void tick() {
+-        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
++        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); final lightcone.plugin.NativeAccess.GoalKind outer = this.lightcone$begin(); try { // LightCone - 排隊執行的外掛
+         this.goal.tick();
+-        } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
++        } finally { this.lightcone$leave(queued, outer); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override

@@ -409,7 +409,10 @@ public final class PluginCalls {
         return null;
     }
 
-    /** 緊接著要執行玩家或主控台直接輸入的指令。從 API 執行的指令不可以標記，呼叫的外掛可能拿著鎖。 */
+    /**
+     * 緊接著要執行的指令前面沒有做到一半的操作，可以等待：玩家、主控台與遠端主控台直接輸入的，以及 {@link ExclusiveCommands}
+     * 延到操作結束後才執行的。從 API 執行的指令不可以標記，呼叫的外掛可能拿著鎖。
+     */
     public static void markTyped() {
         if (PluginTiers.isActive() && TickThread.isTickThread()) {
             PluginContext.current().typed = true;

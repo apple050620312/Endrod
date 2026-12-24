@@ -90,8 +90,10 @@ public final class WideActions {
                     again = true;
                 } else if (!loaded.contains(span) && this.loads < MAX_LOADS) {
                     wider = span;
-                } else {
+                } else if (loaded.contains(span)) {
                     LOGGER.error("{} {} 的動作範圍一直沒有合併成同一個區域，已放棄", this.world.dimension().identifier(), this.at);
+                } else {
+                    LOGGER.error("{} {} 的動作範圍在等待期間一直變大，載入 {} 次仍然不夠，已放棄", this.world.dimension().identifier(), this.at, this.loads);
                 }
             } catch (final Exception ex) {
                 if (this.failed == null) {

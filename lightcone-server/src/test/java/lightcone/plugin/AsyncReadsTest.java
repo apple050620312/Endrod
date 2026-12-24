@@ -42,6 +42,14 @@ class AsyncReadsTest {
         }
     }
 
+    /** 取得實體的方法檢查擁有權時問的。 */
+    public static final class EntersEntity implements Callable<Boolean> {
+        @Override
+        public Boolean call() {
+            return AsyncReads.isAllowed("Accessing entity state off owning region's thread");
+        }
+    }
+
     public static final class SetsHealth implements Callable<Boolean> {
         @Override
         public Boolean call() {
@@ -212,6 +220,47 @@ class AsyncReadsTest {
     void methodReferenceRunByAnotherThreadBelongsToThePlugin() throws Exception {
         assertTrue(onOwnThread(new PluginLoader("AsyncQueued").<Supplier<Callable<Boolean>>>load(PassesMethodReference.class).get()));
         assertFalse(onOwnThread(new PluginLoader("AsyncNative").<Supplier<Callable<Boolean>>>load(PassesMethodReference.class).get()));
+    }
+
+    /** 確認過之後的幾次不再走訪堆疊，用完要重新確認。執行緒池換成別的外掛的工作時，最多多放行這幾次。 */
+    @Test
+    void confirmedThreadIsCheckedAgainAfterAWhile() throws Exception {
+        final Callable<Boolean> queued = new PluginLoader("AsyncQueued").load(GetsHandle.class);
+        final Callable<Boolean> supported = new PluginLoader("AsyncNative").load(GetsHandle.class);
+        assertTrue(onOwnThread(() -> {
+            assertFalse(AsyncReads.isConfirmed());
+            assertTrue(queued.call());
+            assertFalse(supported.call()); // 每次都看是哪個方法要求檢查的入口，不受影響
+            for (int left = AsyncReads.TRUSTED_CALLS; left > 0; --left) {
+                assertTrue(AsyncReads.isConfirmed());
+            }
+            assertFalse(AsyncReads.isConfirmed());
+            return queued.call() && AsyncReads.isConfirmed();
+        }));
+    }
+
+    /** 取得實體之後什麼都能做，所以每次都確認呼叫者：執行緒剛執行過排隊的外掛，也不可以放行接著執行的其他外掛。 */
+    @Test
+    void confirmedThreadStillChecksWhoGetsTheEntity() throws Exception {
+        final Callable<Boolean> queued = new PluginLoader("AsyncQueued").load(EntersEntity.class);
+        final Callable<Boolean> blocks = new PluginLoader("AsyncQueued").load(GetsHandle.class);
+        final Callable<Boolean> supported = new PluginLoader("AsyncNative").load(EntersEntity.class);
+        assertTrue(onOwnThread(() -> {
+            assertTrue(blocks.call());
+            assertFalse(supported.call());
+            assertTrue(queued.call());
+            assertFalse(supported.call());
+            return AsyncReads.isConfirmed(); // 方塊與世界的讀寫仍然只確認一次
+        }));
+    }
+
+    /** 拒絕操作時每次都確認呼叫者，同一條執行緒上伺服器自己的工作不可以被當成外掛的。 */
+    @Test
+    void confirmedThreadDoesNotRefuseWorkOfTheServer() throws Exception {
+        final Callable<Boolean> queued = new PluginLoader("AsyncQueued").load(GetsHandle.class);
+        assertTrue(onOwnThread(() -> queued.call() && new Kicks().call()));
+        assertFalse(onOwnThread(() -> queued.call() && AsyncReads.isQueuedCaller()));
+        assertFalse(onRegionThread(() -> queued.call() || AsyncReads.isConfirmed()));
     }
 
     @Test

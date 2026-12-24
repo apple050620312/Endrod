@@ -43,7 +43,7 @@ Speed is ignored because an object at rest can be pushed within the same tick, a
 
 | Item | Endrod | LightCone |
 | --- | --- | --- |
-| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | Can be loaded. We compared the basic actions of 502 public plugins: Paper could enable 481 of them in our test environment, of which 437 gave the same results as Paper and 44 differed. Of those that differed, 1 has a confirmed problem. Most of their features have not been tested |
+| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | Can be loaded. We compared the basic actions of 502 public plugins: Paper could enable 481 of them in our test environment, of which 437 gave the same results as Paper and 44 differed. Of those that differed, 1 had a confirmed problem, which is fixed now. Most of their features have not been tested |
 | How plugins are kept apart | All plugins are expanded and analysed at the first start. What can run in parallel does, and the rest is queued (4, 8) | Plugins that do not declare Folia support are queued: only one of them runs at a time, and other regions pause before it touches them. Plugins that declare support run directly |
 | Do plugins get faster? | The goal is to let plugins use several cores as well (4) | No. Queueing only aims for the same results as Paper. Running plugins in parallel is an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
 

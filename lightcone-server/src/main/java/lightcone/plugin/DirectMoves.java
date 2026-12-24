@@ -8,10 +8,12 @@ import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.NewChunkHolder;
 import io.papermc.paper.threadedregions.ThreadedRegionizer.ThreadedRegion;
 import io.papermc.paper.threadedregions.TickRegions.TickRegionData;
 import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import lightcone.event.TravelEvents;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
@@ -184,6 +186,43 @@ public final class DirectMoves {
     public static boolean keepsEntities(final Entity entity, final ServerLevel destination, final long flags) {
         return (flags & Entity.TELEPORT_FLAG_SYNC) != 0L && entity.level() == destination
             && (!(entity instanceof ServerPlayer) || entity.isVehicle()) && RegionAccess.mayClaim();
+    }
+
+    /**
+     * 逐一移動已經拆開的整組。其中一個丟出例外時，牠與牠的乘客留在原處，其他的照常移動，不會一半留在原處又沒有接回來。
+     *
+     * @return 第一個例外；接回來之後交給 {@link #rethrow}。沒有失敗時是 {@code null}
+     */
+    public static Throwable moveEach(final Entity.EntityTreeNode tree, final Vec3 to, final Consumer<Entity> move) {
+        Throwable failed = null;
+        final ArrayDeque<Entity.EntityTreeNode> queue = new ArrayDeque<>();
+        queue.add(tree);
+        for (Entity.EntityTreeNode node; (node = queue.poll()) != null; ) {
+            try {
+                move.accept(node.root);
+            } catch (final Throwable thrown) {
+                if (failed == null) {
+                    failed = thrown;
+                } else if (failed != thrown) {
+                    failed.addSuppressed(thrown);
+                }
+                if (!node.root.position().equals(to)) {
+                    continue;
+                }
+            }
+            if (node.passengers != null) {
+                queue.addAll(List.of(node.passengers));
+            }
+        }
+        return failed;
+    }
+
+    /** 照原樣丟出，呼叫者看到的例外和沒有接回來時相同。 */
+    @SuppressWarnings("unchecked")
+    public static <T extends Throwable> void rethrow(final Throwable failed) throws T {
+        if (failed != null) {
+            throw (T)failed;
+        }
     }
 
     /**

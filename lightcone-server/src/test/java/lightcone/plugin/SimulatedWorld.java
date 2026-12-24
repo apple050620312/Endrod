@@ -91,6 +91,10 @@ final class SimulatedWorld {
     private final Region[] regions;
     private final boolean[] ready;
     private final boolean[] loaded;
+    /** 載入的最後一步做到一半。 */
+    private final boolean[] finishing;
+    /** 因為在玩家附近而多加了一張票券。 */
+    private final boolean[] viewed;
     private final ArrayDeque<int[]> loading = new ArrayDeque<>();
     private final LinkedHashSet<Region> live = new LinkedHashSet<>();
     private int nextRegion;
@@ -112,11 +116,13 @@ final class SimulatedWorld {
     private final Map<Integer, Long> balance = new HashMap<>();
     private final Map<Integer, Integer> hopperLog = new HashMap<>();
     private int delivered;
+    private int arrivals;
     private int held;
     private int buried;
 
     // 核對用，外掛看不到
     private final AtomicLong fired = new AtomicLong();
+    private final AtomicLong finished = new AtomicLong();
     private final AtomicLong destroyed = new AtomicLong();
     private final AtomicLong buriedTruth = new AtomicLong();
     private final AtomicLong overwritten = new AtomicLong();
@@ -153,6 +159,8 @@ final class SimulatedWorld {
         regions = new Region[size];
         ready = new boolean[size];
         loaded = new boolean[size];
+        finishing = new boolean[size];
+        viewed = new boolean[size];
         chest = new Stack[size][SLOTS];
         bin = new Stack[size][SLOTS];
         for (int s = 0; s < size; s++) {
@@ -566,17 +574,65 @@ final class SimulatedWorld {
                 break;
             }
         }
-        if (s >= 0 && !ready[s]) {
+        if (s >= 0 && !ready[s] && !me.halfway.contains(s)) {
             threads.lock();
             if (!me.tickets.contains(s)) {
                 me.tickets.add(s);
                 addTicket(s);
             }
-            threads.await(() -> loaded[s]);
-            ready[s] = true;
+            threads.await(() -> ready[s] || loaded[s] && !finishing[s]);
             threads.unlock();
+            finishLoad(s, true);
         }
         return moved[0];
+    }
+
+    /**
+     * 載入的最後一步：由執行那個區域的執行緒做，或由正在等的外掛自己做，途中會通知外掛。做到一半時別人要同一個地方只能等
+     * 它做完，所以不可以途中才等權杖。一個工作單位可能連續做很多個，每做完一個就歸還。
+     *
+     * @param requested 外掛自己要求的。途中的處理函式不碰別的東西，否則分不出先前讀到的狀態是誰改的
+     */
+    private void finishLoad(int s, boolean requested) {
+        SimThread me = current();
+        boolean acquired = me.depth == 0 && !gate.hasToken() && !Boolean.getBoolean("lightcone.simulation.lateLoadToken");
+        if (acquired) {
+            me.atEvent = true;
+            gated(() -> gate.keepToken("載入"));
+            me.atEvent = false;
+            entries.incrementAndGet();
+        }
+        threads.lock();
+        int load = generation[s];
+        boolean mine = owns(regions[s]) && loaded[s] && !ready[s] && !finishing[s];
+        finishing[s] |= mine;
+        threads.unlock();
+        if (mine) {
+            me.halfway.add(s);
+            threads.step();
+            finished.incrementAndGet();
+            event(() -> {
+                try {
+                    if (!requested) {
+                        remote(6);
+                    }
+                } finally {
+                    int seen = arrivals;
+                    threads.step();
+                    arrivals = seen + 1;
+                }
+            });
+            check(s, "載入的事件之後");
+            threads.step();
+            me.halfway.remove(s);
+            threads.lock();
+            finishing[s] = false;
+            ready[s] |= loaded[s] && generation[s] == load;
+            threads.unlock();
+        }
+        if (acquired) {
+            gated(gate::releaseToken);
+        }
     }
 
     private boolean reach(int s) {
@@ -1402,11 +1458,21 @@ final class SimulatedWorld {
 
     private void tick(Region r) {
         threads.lock();
+        List<Integer> arrived = new ArrayList<>();
         for (int s : r.sections) {
-            if (loaded[s] && tickets[s] > 0) {
-                ready[s] = true;
+            if (loaded[s] && tickets[s] > 0 && !ready[s]) {
+                arrived.add(s);
             }
         }
+        threads.unlock();
+        for (int s : arrived) {
+            finishLoad(s, false);
+            if (current().random.nextBoolean()) {
+                between();
+            }
+        }
+        look(r);
+        threads.lock();
         List<Player> here = new ArrayList<>(r.players);
         List<Integer> sections = new ArrayList<>(r.sections);
         threads.unlock();
@@ -1444,6 +1510,26 @@ final class SimulatedWorld {
                 between();
             }
         }
+    }
+
+    /** 玩家附近的地方先要求載入，不等它，好了再由那個區域做最後一步；過一陣子就不需要了。 */
+    private void look(Region r) {
+        Random random = current().random;
+        int offset = random.nextInt(5) - 2;
+        gated(gate::checkOwned);
+        threads.lock();
+        List<Integer> mine = new ArrayList<>(r.sections);
+        int s = mine.get(random.nextInt(mine.size()));
+        if (viewed[s] && ready[s] && random.nextBoolean()) {
+            viewed[s] = false;
+            dropTicket(s);
+        }
+        int next = s + offset;
+        if (next >= 0 && next < size && !viewed[next] && tickets[next] == 0) {
+            viewed[next] = true;
+            addTicket(next);
+        }
+        threads.unlock();
     }
 
     private void worker() {
@@ -1566,6 +1652,9 @@ final class SimulatedWorld {
                 errors.add("玩家" + p.id + " 出現 " + seen[p.id] + " 次");
             }
         }
+        for (int s = 0; s < size; s++) {
+            expected[s] += viewed[s] ? 1 : 0;
+        }
         if (!Arrays.equals(expected, tickets)) {
             errors.add("票券數不符");
         }
@@ -1584,6 +1673,9 @@ final class SimulatedWorld {
         }
         if (delivered != fired.get()) {
             errors.add("通知 " + fired + "／記錄 " + delivered);
+        }
+        if (arrivals != finished.get()) {
+            errors.add("載入 " + finished + "／記錄 " + arrivals);
         }
         if (buried != buriedTruth.get()) {
             errors.add("掉落物 " + buriedTruth + "／記錄 " + buried);
