@@ -17,7 +17,7 @@
 
 The server jar ends up in `lightcone-server/build/libs/`.
 
-Plugins see the version as `26.3.build.<number>-alpha`. Set the number with the `BUILD_NUMBER` environment variable. It is 0 when not set.
+`Bukkit.getBukkitVersion()` returns the Paper version whose API LightCone provides, currently `26.3.build.276-stable`. It does not mean that LightCone itself is a stable release. The version of LightCone is shown at startup, by `/version` and in crash reports. Set its build number with the `BUILD_NUMBER` environment variable. It is `DEV` when not set.
 
 Before you start the server for the first time, you need to read and accept the [Minecraft EULA](https://aka.ms/MinecraftEULA) yourself.
 

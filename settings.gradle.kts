@@ -19,7 +19,7 @@ for (name in listOf("lightcone-api", "lightcone-server")) {
 gradle.lifecycle.beforeProject {
     val mcVersion = providers.gradleProperty("mcVersion").get().trim()
     val channel = providers.gradleProperty("channel").get().trim()
-    // 外掛會解析這個版本字串，格式要和官方版本相同；沒有指定 BUILD_NUMBER 時用 0
+    // LightCone 自己的版本，沒有指定 BUILD_NUMBER 時用 0。外掛從 getBukkitVersion() 看到的是 gradle.properties 的 paperBuild
     val buildNumber = providers.environmentVariable("BUILD_NUMBER").orNull?.trim()?.toInt() ?: 0
     version = "$mcVersion.build.$buildNumber-${channel.lowercase()}"
 }

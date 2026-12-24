@@ -17,7 +17,7 @@
 
 執行檔會放在 `lightcone-server/build/libs/`。
 
-外掛看到的版本是 `26.3.build.<編號>-alpha`，編號用環境變數 `BUILD_NUMBER` 指定，沒有指定時是 0。
+`Bukkit.getBukkitVersion()` 回傳的是 LightCone 提供的 API 等同哪一版 Paper，現在是 `26.3.build.276-stable`，不代表 LightCone 本身是穩定版。LightCone 自己的版本會出現在啟動訊息、`/version` 與當機報告，編號用環境變數 `BUILD_NUMBER` 指定，沒有指定時是 `DEV`。
 
 第一次啟動伺服器前，需要自行閱讀並同意 [Minecraft EULA](https://aka.ms/MinecraftEULA)。
 

@@ -64,6 +64,50 @@
          }
      }
  }
+@@ -178,12 +_,25 @@
+ 
+     @get:Input
+     abstract val apiVersion: Property<String>
++
++    @get:Input
++    abstract val paperRef: Property<String>
++
++    @get:Input
++    @get:Optional
++    abstract val upstreamPaperRef: Property<String>
+ 
+     @TaskAction
+     fun generate() {
++        // 外掛從這個檔案看到 API 等同哪一版 Paper，升級上游後忘記更新就會說錯
++        val upstream = upstreamPaperRef.orNull
++            ?: throw GradleException("Cannot read paperRef of the Folia upstream. Run applyAllPatches first.")
++        if (upstream != paperRef.get()) {
++            throw GradleException("Folia now uses Paper $upstream. Update paperRef, paperBuild and paperChannel in gradle.properties.")
++        }
+         val file = outputFile.get().asFile
+         file.parentFile.mkdirs()
+         val map = mapOf(
+             "version" to projectVersion.get(),
+             "currentApiVersion" to apiVersion.get()
+         )
+@@ -193,8 +_,16 @@
+ 
+ val generateApiVersioningFile = tasks.register<GenerateApiVersioningFile>("generateApiVersioningFile") {
+     outputFile.set(layout.buildDirectory.file("apiVersioning.json"))
+-    projectVersion.set(project.version.toString())
++    val properties = rootProject.providers
++    projectVersion.set(properties.gradleProperty("mcVersion").zip(properties.gradleProperty("paperBuild")) { version, build -> "$version.build.$build" }
++        .zip(properties.gradleProperty("paperChannel")) { version, channel -> "$version-$channel" })
+     apiVersion.set(rootProject.providers.gradleProperty("apiVersion"))
++    paperRef.set(properties.gradleProperty("paperRef"))
++    upstreamPaperRef.set(
++        properties.fileContents(rootProject.layout.projectDirectory.file(".gradle/caches/paperweight/upstreams/folia/gradle.properties")).asText.map { text ->
++            text.lineSequence().map(String::trim).first { it.startsWith("paperRef=") }.substringAfter('=').trim()
++        }
++    )
+ }
+ 
+ tasks.jar {
 @@ -224,7 +_,7 @@
          "https://logging.apache.org/log4j/2.x/javadoc/log4j-api/",
          "https://www.javadocs.dev/org.apache.maven.resolver/maven-resolver-api/1.7.3",
