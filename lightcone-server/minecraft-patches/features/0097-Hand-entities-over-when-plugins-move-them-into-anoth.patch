@@ -1,0 +1,191 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 08:56:00 +0800
+Subject: [PATCH] Hand entities over when plugins move them into another region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊的外掛可以直接呼叫核心的方法改變實體座標。以前這時只更新區塊的實體登記，實體仍留在原本區域的名單裡，之後任何一邊的
+區塊改變狀態都會丟出例外，發生在區塊的 tick 時整個伺服器會停止。
+
+現在改變座標之前先停住兩邊的區域，更新登記時連同名單、排程與時間差一起換到新的區域，物件不變。玩家與有乘客的載具改用同步
+傳送整組搬：先拆開，每個成員各自換到新的區域，再接回來。途中觸發的事件可能移除成員，或讓他改騎別的載具，這些成員不再接回
+原本的載具。外掛在同一個世界內跨區傳送實體時，也改成留著同一批物件，自訂的實體類別才不會被換成一般的生物。
+
+外掛把實體放進從來沒有載入過的區塊時，以前過一兩個 tick 就會隨區塊卸載而移除。現在會留到區塊載入為止，縮小區域時也不會把它
+存檔移除；實體離開後那個區塊才卸載。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+index 6505b97ce2f3a2f669b71656e3bd9d85c42cb67f..045ece1a9844980050f67599e77a1e15166e18d5 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+@@ -759,6 +759,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+         // ensure the old section is owned by this tick thread
+         this.checkThread(sectionX, sectionZ, "Cannot move entity off-main");
+ 
++        if (lightcone.plugin.PluginTiers.isActive()) lightcone.plugin.DirectMoves.changeRegion(this.world, entity, sectionX, sectionZ, newSectionX, newSectionZ); // LightCone - 外掛直接把實體移到別的區域
+         final ChunkEntitySlices old = this.getChunk(sectionX, sectionZ);
+         final ChunkEntitySlices slices = this.getOrCreateChunk(newSectionX, newSectionZ);
+ 
+@@ -1194,6 +1195,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+             }
+             // LightCone end - 移動而開始或停止存取之前先取得外掛權杖；通知外掛時同一個區塊的實體都不能移除
+             final Visibility oldVisibility = getEntityStatus(entity);
++            final boolean crossed = lightcone.plugin.DirectMoves.isCrossing(EntityLookup.this.world, entity); // LightCone - 外掛直接把實體移到別的區域
+             final ChunkEntitySlices newSlices = EntityLookup.this.moveEntity(this.entity);
+             if (newSlices == null) {
+                 // no new section, so didn't change sections
+@@ -1203,6 +1205,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+             final Visibility newVisibility = getEntityStatus(entity);
+ 
+             EntityLookup.this.entityStatusChange(entity, newSlices, oldVisibility, newVisibility, true, false, false);
++            if (crossed) lightcone.plugin.DirectMoves.arrived(entity); // LightCone - 外掛直接把實體移到別的區域
+         }
+ 
+         @Override
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/server/ServerEntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/server/ServerEntityLookup.java
+index aa53138b3670a8337b639472a6ab5ce46702ff76..e88d57eae9cb40a6a95879b03119c5722bd797a5 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/server/ServerEntityLookup.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/server/ServerEntityLookup.java
+@@ -64,6 +64,7 @@ public final class ServerEntityLookup extends EntityLookup {
+     @Override
+     protected void onEmptySlices(final int chunkX, final int chunkZ) {
+         // entity slices unloading is managed by ticket levels in chunk system
++        lightcone.plugin.DirectMoves.onEmpty(this.serverWorld, chunkX, chunkZ); // LightCone - 外掛直接把實體移到別的區域
+     }
+ 
+     @Override
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 70aa6457fe11ce54233dc19c2f4457b773c21f74..e7a94b9d3e0f08d87724650ce2db542c0f6ee0d7 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -1174,6 +1174,7 @@ public final class ChunkHolderManager {
+         NewChunkHolder.GenericDataLoadTaskCallback loadTask = null;
+         final ReentrantAreaLock.Node ticketLock = this.ticketLockArea.lock(chunkX, chunkZ);
+         try {
++            if (!transientChunk || !lightcone.plugin.DirectMoves.keepsUnloaded()) // LightCone - 外掛直接把實體移到別的區域 - 沒有這張票券就不會卸載
+             this.addTicketAtLevel(ChunkTaskScheduler.ENTITY_LOAD, chunkX, chunkZ, MAX_TICKET_LEVEL, entityLoadId);
+             final ReentrantAreaLock.Node schedulingLock = this.taskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
+             try {
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+index de99ce8057b91a6ec846c5b625bfe93601f79f48..9ad1f0335218dbb16a3e5a3e1cfd0a430f04a463 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+@@ -781,6 +781,7 @@ public final class NewChunkHolder {
+             return "serialization";
+         }
+         if (this.entityChunk != null) {
++            if (lightcone.plugin.DirectMoves.keepsRegistered(this.entityChunk)) return "entities"; // LightCone - 外掛直接把實體移到別的區域
+             for (final Entity entity : this.entityChunk.getAllEntities()) {
+                 // 乘客跟著載具一起卸載；載具不在這個區塊時，乘客會被留下來
+                 final Entity root = entity.getRootVehicle();
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index bc2cacdc05105ca443fa150055b3df019cffb393..8bb425f083f3b2872ba7906b8977ce233f740d59 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -717,6 +717,34 @@ public final class RegionizedWorldData {
+     }
+     // LightCone end - 外掛直接存取的欄位
+ 
++    // LightCone start - 外掛直接把實體移到別的區域
++    /** 和區域合併時搬移實體的做法相同。兩個區域都必須已經停住，而且不可以是玩家。 */
++    public void lightcone$moveEntityTo(final RegionizedWorldData into, final Entity entity) {
++        if (!this.allEntities.remove(entity)) {
++            return;
++        }
++        into.allEntities.add(entity);
++        entity.updateTicks(into.regionData.getCurrentTick() - this.regionData.getCurrentTick(), into.redstoneTime - this.redstoneTime);
++        entity.getBukkitEntity().taskScheduler.registerTo(into.entitySchedulerTickList);
++        this.misplacedEntities.remove(entity);
++        if (this.loadedEntities.remove(entity)) {
++            into.loadedEntities.add(entity);
++        }
++        if (this.entityTickList.remove(entity)) {
++            into.lightcone$setTicking(entity, true);
++        }
++        if (entity instanceof final Mob mob && this.navigatingMobs.remove(mob)) {
++            into.navigatingMobs.add(mob);
++        }
++        if (this.trackerEntities.contains(entity)) {
++            this.lightcone$modifyTrackerEntities().remove(entity);
++            into.lightcone$modifyTrackerEntities().add(entity);
++        }
++        this.regionData.getRegionStats().updateFrom(this);
++        into.regionData.getRegionStats().updateFrom(into);
++    }
++    // LightCone end - 外掛直接把實體移到別的區域
++
+     public boolean hasEntityTickingEntity(final Entity entity) {
+         return this.entityTickList.contains(entity);
+     }
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index 1626591f71f51c50839c93cb30809e0b9d528dd6..0cebfcd13de736fc9378abf708cc0e16b11a8957 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -165,7 +165,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+             return this.chunkCount.get();
+         }
+ 
+-        void updateFrom(final RegionizedWorldData data) {
++        public void updateFrom(final RegionizedWorldData data) { // LightCone - 外掛直接把實體移到別的區域
+             this.entityCount.setRelease(data == null ? 0 : data.getEntityCount());
+             this.playerCount.setRelease(data == null ? 0 : data.getPlayerCount());
+             this.chunkCount.setRelease(data == null ? 0 : data.getChunkCount());
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index d2eea983739969a226169fa69817058c7b90c675..43308ed4a666137333abd33d173e3c823ac205c1 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2092,6 +2092,7 @@ public class ServerGamePacketListenerImpl
+         if (Float.isNaN(destination.xRot())) {
+             destination = new PositionMoveRotation(destination.position(), destination.deltaMovement(), destination.yRot(), 0);
+         }
++        if (lightcone.plugin.DirectMoves.teleport(this.player, destination, relatives)) return; // LightCone - 外掛直接把實體移到別的區域
+ 
+         this.justTeleported = true;
+         // CraftBukkit end
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index b00b30315e7214099e528284e10a152a991f6ebd..17f26a12c891077f54651b0274f499483c0b67ad 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4681,6 +4681,7 @@ public abstract class Entity
+                     }
+ 
+                     // restore passenger tree
++                    lightcone.plugin.DirectMoves.dropMissing(passengerTree); // LightCone - 外掛直接把實體移到別的區域
+                     passengerTree.restore();
+                     passengerTree.adjustRiders(true);
+ 
+@@ -4884,7 +4885,8 @@ public abstract class Entity
+ 
+         // check for same region
+         if (destination == this.level()
+-                && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(destination, ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos), lightcone.region.CompactRegions.teleportReach(destination)) // LightCone - 緩衝調小時，目的地已載入的仍要當場完成
++                && (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(destination, ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos), lightcone.region.CompactRegions.teleportReach(destination)) // LightCone - 緩衝調小時，目的地已載入的仍要當場完成
++                    || lightcone.plugin.DirectMoves.keepsEntities(this, destination, teleportFlags)) // LightCone - 外掛直接把實體移到別的區域
+                 && (((teleportFlags & TELEPORT_FLAG_LOAD_CHUNK) == 0L) || destination.areChunksLoadedForMove(this.getBoundingBoxAt(pos.x, pos.y, pos.z)))) {
+             boolean hasPassengers = !this.passengers.isEmpty();
+             EntityTreeNode passengerTree = this.detachPassengers();
+@@ -4898,10 +4900,12 @@ public abstract class Entity
+             }
+ 
+             for (EntityTreeNode entity : passengerTree.getFullTree()) {
++                lightcone.plugin.RegionAccess.follow(entity.root); // LightCone - 外掛直接把實體移到別的區域 - 前一個成員可能已經換到新的區域
+                 entity.root.teleportSyncSameRegion(pos, yaw, pitch, velocity, teleportFlags); // LightCone - 傳送時保留速度
+             }
+ 
+             if (hasPassengers) {
++                lightcone.plugin.DirectMoves.dropMissing(passengerTree); // LightCone - 外掛直接把實體移到別的區域
+                 passengerTree.restore();
+                 // re-add to the tracker once the tree is restored
+                 passengerTree.addTracker();
+@@ -6428,6 +6432,7 @@ public abstract class Entity
+         }
+         // Paper end - Block invalid positions and bounding box
+         boolean posChanged = this.position.x != x || this.position.y != y || this.position.z != z;
++        if (posChanged && lightcone.plugin.DirectMoves.mayCross(this, x, z) && lightcone.plugin.DirectMoves.before(this, x, y, z)) return; // LightCone - 外掛直接把實體移到別的區域
+         if (posChanged) { // Folia - region threading
+             synchronized (this.posLock) { // Paper - detailed watchdog information
+             this.position = new Vec3(x, y, z);

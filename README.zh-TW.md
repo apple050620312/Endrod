@@ -37,6 +37,7 @@ LightCone 還在開發階段，**不要用在正式環境，也不要拿重要�
 ## 目前的限制
 
 - 拿 502 個公開外掛和 Paper 26.3 逐行比對過一組基本動作：登入、下指令、挖掘與放置方塊、使用箱子與漏斗、打鬥、傳送、進入地獄和死亡重生。測試環境的 Paper 能啟用其中 479 個：425 個結果和 Paper 相同，51 個有差異，3 個無法啟用。有差異的都逐一看過：42 個是隨機結果、訊息早晚這類和相容性無關的原因，5 個會踢掉沒有登入或沒有裝模組的假玩家，所以沒有測到，4 個確認有問題。外掛大部分的功能還沒有測過。
+- 另外挑了 14 個會大幅影響玩法的外掛，由四名假玩家分散在四個區域照實際玩法操作：圈地與授權（GriefPrevention、ClaimChunk）、拍賣買賣（auction-house-plugin、AuctionHousePlus）、一格空島（AOneBlock）、決鬥（Duels-Optimised）、自訂方塊與物品（CraftEngine）、任務（Quests）、寵物（SimplePets）、RPG 與怪物（EliteMobs、ValhallaMMO、AuraSkills、CustomDrops、StackMob）。和 Paper 的差異只有隨機結果、先後順序，以及決鬥外掛走自己的 Folia 流程時多出的一行訊息。已知還有三個問題：MythicMobs 對全世界玩家施放的部分技能無效、LevelledMobs 讀不到苦力怕的爆炸範圍、跨區傳送時開著的外掛選單會被關閉。
 - 排隊的外掛越忙，其他區域等待的時間越長，多核心的好處就越少，見[設計第 8.6 節](docs/design.zh-TW.md#86-成本)。
 - 功能測試已經在 Linux 上執行，但還沒有連續數天的測試，也還沒有正式的效能數字。
 - 其他和 Paper 不同的地方，見[設計第 11 節](docs/design.zh-TW.md#11-和-paper-不同的地方)。

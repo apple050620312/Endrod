@@ -6,6 +6,7 @@ import io.papermc.paper.entity.TeleportFlag;
 import java.util.Set;
 import lightcone.event.TravelEvents;
 import lightcone.region.RiderRegions;
+import lightcone.world.WorldUnloadedException;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -50,14 +51,8 @@ public final class PluginTeleports {
         if (!ServerLevel.isInSpawnableBounds(BlockPos.containing(pos))) {
             return false;
         }
-        if (!entity.getBukkitEntity().taskScheduler.schedule((final Entity current) -> {
-            final Deferred last = current.lightcone$deferred;
-            // 不論接下來有沒有傳送成功，外掛都要讀到真正的位置
-            current.lightcone$deferred = null;
-            if (last != null) {
-                current.teleportAsync(last.world, last.pos, last.yaw, last.pitch, null, last.cause, last.flags, null);
-            }
-        }, null, 1L)) {
+        final String plugin = PluginContext.current().plugin;
+        if (!entity.getBukkitEntity().taskScheduler.schedule((final Entity current) -> finish(current, plugin), null, 1L)) {
             return false;
         }
         if (velocity != null) {
@@ -66,6 +61,30 @@ public final class PluginTeleports {
         entity.lightcone$deferred = new Deferred(world, pos, yaw == null ? entity.getYRot() : yaw, pitch == null ? entity.getXRot() : pitch, cause,
             flags & ~Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_NO_EVENT);
         return true;
+    }
+
+    /** 和外掛當下直接傳送一樣，同步放到目的地並留著同一個物件。 */
+    private static void finish(final Entity entity, final String plugin) {
+        final PluginCalls.Scope scope = plugin == null ? null : PluginCalls.begin(plugin, false);
+        try {
+            final Deferred last = entity.lightcone$deferred; // 等權杖的期間，別的外掛可能又傳送了一次
+            // 不論接下來有沒有傳送成功，外掛都要讀到真正的位置
+            entity.lightcone$deferred = null;
+            if (last == null) {
+                return;
+            }
+            if (scope == null) {
+                entity.teleportAsync(last.world, last.pos, last.yaw, last.pitch, null, last.cause, last.flags, null);
+            } else {
+                move(entity, last.world, last.pos, last.yaw, last.pitch, null, last.cause, last.flags & ~Entity.TELEPORT_FLAG_LOAD_CHUNK);
+            }
+        } catch (final WorldUnloadedException thrown) {
+            throw thrown;
+        } catch (final RuntimeException thrown) {
+            LOGGER.error("外掛 {} 的傳送沒有完成，對象留在原本的位置：{}", plugin, entity, thrown); // 丟出去會讓整個區域停止
+        } finally {
+            PluginCalls.exit(scope);
+        }
     }
 
     /** 延後的傳送對外掛來說已經完成，所以要用目的地判斷在哪個世界。 */
@@ -282,14 +301,31 @@ public final class PluginTeleports {
         if (entity.isPassenger()) {
             entity.stopRiding();
         }
+        final Vec3 movement = entity.getDeltaMovement();
+        final Vec3 velocity = new Vec3(
+            relatives.contains(Relative.DELTA_X) ? movement.x : 0.0,
+            relatives.contains(Relative.DELTA_Y) ? movement.y : 0.0,
+            relatives.contains(Relative.DELTA_Z) ? movement.z : 0.0
+        );
+        return move(entity, ((CraftWorld)target.getWorld()).getHandle(), new Vec3(target.getX(), target.getY(), target.getZ()),
+            target.getYaw(), target.getPitch(), velocity, cause, TravelEvents.keepVelocity(relatives));
+    }
+
+    /**
+     * 先載入目的地、停住那裡的區域，再整組移過去。不觸發傳送事件，由呼叫者負責。
+     *
+     * @param yaw 不改變時是 {@code null}，{@code pitch} 與 {@code velocity} 也一樣
+     */
+    static boolean move(
+        final Entity entity, final ServerLevel world, final Vec3 pos, final Float yaw, final Float pitch, final Vec3 velocity,
+        final PlayerTeleportEvent.TeleportCause cause, final long extraFlags
+    ) {
         if (((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$isUpdatingSectionStatus()) {
             return true; // 實體自己正在加入或移出區塊。Paper 這時也留在原處並回傳 true
         }
-        final ServerLevel world = ((CraftWorld)target.getWorld()).getHandle();
         if (world.lightcone$state.isClosed()) {
             return false;
         }
-        final Vec3 pos = new Vec3(target.getX(), target.getY(), target.getZ());
         final AABB box = entity.getBoundingBoxAt(pos.x, pos.y, pos.z);
         // 正在更新實體登記時不能載入區塊
         final boolean blocked = world.moonrise$getChunkTaskScheduler().chunkHolderManager.lightcone$ticketUpdatesBlocked() && !isLoaded(world, box);
@@ -313,17 +349,11 @@ public final class PluginTeleports {
                 return false;
             }
         }
-        final Vec3 movement = entity.getDeltaMovement();
-        final Vec3 velocity = new Vec3(
-            relatives.contains(Relative.DELTA_X) ? movement.x : 0.0,
-            relatives.contains(Relative.DELTA_Y) ? movement.y : 0.0,
-            relatives.contains(Relative.DELTA_Z) ? movement.z : 0.0
-        );
-        final long flags = Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | TravelEvents.keepVelocity(relatives);
+        final long flags = extraFlags | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS;
         if (blocked || !entity.lightcone$canLeaveChunk(true) || !canEnter(world, pos)) {
-            return defer(entity, world, pos, target.getYaw(), target.getPitch(), velocity, cause, flags);
+            return defer(entity, world, pos, yaw, pitch, velocity, cause, flags);
         }
-        return entity.teleportAsync(world, pos, target.getYaw(), target.getPitch(), velocity, cause, flags | Entity.TELEPORT_FLAG_SYNC, null);
+        return entity.teleportAsync(world, pos, yaw, pitch, velocity, cause, flags | Entity.TELEPORT_FLAG_SYNC, null);
     }
 
     /**
