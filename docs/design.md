@@ -295,7 +295,7 @@ The analyser itself also makes mistakes. Independent tests produced 13 examples 
 
 All queued plugins share one reentrant token. Only one thread at a time runs code of these plugins, so the internal state of plugins and the calls between plugins keep their single-threaded assumptions. Because there is only one token, plugins cannot deadlock each other.
 
-These entry points acquire the token: handlers of synchronous events, commands and completions, tasks of the synchronous scheduler, calls to services and public plugin methods across levels, and enabling and disabling plugins. If an event has even one listener from a queued plugin, the token is acquired before the first listener is called and held until the last one finishes.
+These entry points acquire the token: handlers of synchronous events, commands and completions (including their requirements and argument parsing), tasks of the synchronous scheduler, calls to services and public plugin methods across levels, and enabling and disabling plugins. The same goes for code that a plugin hands to the server to be run later, such as custom recipe conditions, chat renderers, and a plugin's own mob behaviours, menus and block entities. If an event has even one listener from a queued plugin, the token is acquired before the first listener is called and held until the last one finishes.
 
 These entry points **must not** acquire the token: tasks of the asynchronous scheduler, events that Paper specifies to be fired on asynchronous threads, and threads that plugins create themselves. On Paper, this code already runs at the same time as the main thread. If it had to queue as well, a plugin that waits for asynchronous work inside a handler would get stuck.
 
@@ -307,6 +307,8 @@ Libraries that a plugin adds to its own class loader with `addURL` while running
 
 For players joining, leaving, respawning and changing worlds, and for most player packets that fire events, the token is acquired before the unit of work starts. No other plugin code can run in between. The list of online players therefore only changes while the token is held, and handlers can read it directly. When there are no queued plugins, none of these checks do anything.
 
+When the token is released, a thread that is already awake takes it first. Only when someone has waited too long is the token given directly to the thread that has waited longest. If that thread is asleep, nobody can use the token until it wakes up. On a busy host, waking a thread can take about 1 ms, so with a fixed limit of 1 ms most of the time would be spent waiting for threads to wake up. The core therefore measures how long recent wake-ups took and, depending on the number of waiting threads, raises the limit from 1 ms to at most 30 ms. With `plugins.adaptive-queue` set to `false`, the limit is always 1 ms.
+
 ### 8.3 Exclusive access
 
 A plugin that wants to access the world outside its current region needs **exclusive access**: all other regions stop until it is returned. Region threads check once between units of work whether anyone is asking for it. When nobody is, this only costs one extra memory read.
@@ -314,8 +316,8 @@ A plugin that wants to access the world outside its current region needs **exclu
 | Mode | When exclusive access is requested | Used for |
 | --- | --- | --- |
 | Normal | Not requested, only the token is taken | All events |
-| In advance | Before any plugin code runs, and before the token is taken | Synchronous scheduler tasks, commands, enabling and disabling plugins |
-| On demand | When it turns out halfway through that another region is needed, while already holding the token | Event handlers that access other regions |
+| In advance | Before any plugin code runs, and before the token is taken | Synchronous scheduler tasks, console commands, enabling and disabling plugins |
+| On demand | When it turns out halfway through that another region is needed, while already holding the token | Event handlers and commands entered by players, when they access other regions |
 
 **What "stopped" means**: not running a region, stopped between units of work, or stopped just before notifying plugins while waiting for the token. A thread that is stuck on a lock also counts as stopped if the owner of that lock is the one requesting exclusive access, or has already stopped. Otherwise both sides would wait for each other. Such a thread wakes up once it gets the lock, so when someone else holds exclusive access, the ownership checks in the core also have to wait until it is returned.
 
@@ -346,7 +348,7 @@ Region data is separate for each world. So when the core gets the region data of
 
 **Mutual waiting**: a plugin may fire an event while holding a lock of its own, while another handler is waiting for the same lock. A thread that waits for the token regularly checks whether the token holder is stuck on a lock that the waiting thread holds. If so, the token and exclusive access are transferred to the waiting thread so that it can finish first, and are then given back. In this case the code of two plugins interleaves. The coordinator cannot prevent that. It can only tell the other side afterwards that the world has changed, so that the core checks again. If this leaves the region that has to be accessed in a half-done state, the API call throws an exception and the name of the plugin is logged. This exception does not occur as long as no plugins wait for each other while holding locks. Waits whose owner cannot be looked up (for example waiting for a `Future` or a `Semaphore`) cannot be resolved automatically. After a timeout, the state of the threads is printed.
 
-The coordinator has 63 unit tests. Three simulation tests also ran 103,500 seeds with random execution orders without a failure. To check that the tests can find mistakes, 102 faults were planted in the coordinator on purpose and 98 were caught. The 4 that were not caught only make a thread wait longer or wake up later.
+The coordinator has 65 unit tests. Three simulation tests also ran 103,500 seeds with random execution orders without a failure. To check that the tests can find mistakes, 102 faults were planted in the coordinator on purpose and 98 were caught. The 4 that were not caught only make a thread wait longer or wake up later.
 
 ### 8.4 Checking again after waiting
 
@@ -371,11 +373,23 @@ In order of importance: the synchronous scheduler, synchronous teleports, scoreb
 
 **Calling the server core directly**: a plugin that bypasses the Bukkit API and calls core methods directly may have no current region, or one that is somewhere else. Methods with a position first switch to the region at that position, methods that look for players search the whole world, and direct operations on a player first acquire that player's region. With `plugins.direct-core-calls` turned off, this is handled the way Folia does.
 
+**Calling the API from a background thread**: Folia throws an exception for any access to an entity from outside the region that owns it. Paper only checks some calls, so many plugins read and change entities from asynchronous tasks or from their own threads. For queued plugins, this works as on Paper:
+
+- They can read and change entities, read blocks, chunks and worlds, and change biomes, the weather, clocks and force-loaded chunks. As on Paper, they may read something that is half changed, and their changes and the server's may overwrite each other.
+- Operations that fire a synchronous event, adding and removing entities, teleports, mounting and dismounting, opening or closing screens and kicking players all throw an exception. The check always comes before the first change, so nothing is left half done.
+- What is allowed depends on which check failed. Only checks known not to need a current region are on the list; everything else is refused.
+- On Paper, changing the attributes of a mob too often in this way stops the server. Here the background thread changes a copy and swaps it in when it is finished, and the region that owns the mob sends the changed attributes to players.
+- Plugins marked as supporting region threading still follow the rules of Folia, except in two cases: asynchronous tasks they schedule through `BukkitScheduler`, and code of theirs that an asynchronous task of a queued plugin calls.
+
+With `plugins.async-access` turned off, all of these calls throw an exception, as on Folia.
+
 ### 8.6 Cost
 
 Let p be the share of the execution time of a single core that queued plugins take. The speed-up is then limited by plugins to 1/p: at most 10 times at 10%, and at most about 3.3 times at 30%. So we have to keep recording how long each plugin holds the token and makes others wait, to show administrators which one to replace or approve.
 
 Exclusive access costs more: all other regions stop. The price is the time until the slowest unit of work finishes, plus the time the plugin takes. Synchronous scheduler tasks run together once per tick, to avoid stopping all regions again and again.
+
+When a queued plugin registers a recipe with a custom condition, every furnace and brewing stand with ingredients in it takes the token on every tick. With 204 furnaces burning all the time, the average MSPT went up in all 6 comparisons, by a factor of 1.09 on average, and the TPS did not change. Brewing stands were not measured.
 
 Measurements show that most of the time goes into taking turns, not into the plugins themselves. With 48 simulated players and an ordinary set of plugins, `PreCreatureSpawnEvent` fires about 200,000 times per second. Plugins spend only 0.8 microseconds on each one, yet it accounts for 90% of all waiting, because vanilla fires it for every position it tries when looking for a place to spawn a mob. With many heavy plugins, synchronous scheduler tasks keep every region stopped for about 60% of the time, and the result is slower than Paper. Neither problem is solved yet.
 
@@ -418,7 +432,10 @@ Paper has a single main thread, and some plugins are written with that in mind:
 
 - For plugins marked as supporting Folia, events run on different threads, so they cannot use `ThreadLocal` as a global variable. Queued plugins are not affected by default.
 - Plugins that work directly with internal classes of the server may be incompatible.
+- Changing blocks from a background thread always throws an exception and leaves the block as it was. On Paper the result varies: `setType(material, false)` succeeds; `setType` and `setBlockData` with physics throw an exception after the block has been changed; and `update()` on a sign or chest returns `true` without storing the contents.
+- Removing a chest minecart that contains items, or dropping the item a player is holding, from a background thread throws an exception and the items stay where they are. Paper throws an exception as well, but the items already taken out are lost.
 - Until a queued plugin accesses another region for the first time, that region keeps moving on. It only stops after that.
+- If a plugin replaces the server's permission check (`PermissibleBase`), that code is not queued and may run on several threads at once. Paper also calls it from background threads.
 - When two plugins call the server API while each holds a lock of its own and waits for the other's lock, their code interleaves, and a cross-region API call may throw an exception. Paper has a single main thread, so this cannot happen there.
 
 ### 11.3 Details of teleports, respawns and event order
@@ -461,6 +478,9 @@ In principle, every change that differs from Folia has a switch. The ones below 
 | When a plugin searches an area as large as a whole world, the existing regions are walked instead | The server runs out of memory |
 | Finding out which structure a position belongs to does not require owning the chunk where the structure starts | After a world is reopened from disk, the server may stop when players come near a structure |
 | When one step of the world tick touches another region, only that step is skipped and logged | The whole server stops |
+| After a plugin moves a mob far away directly, the paths and targets it still remembers but can no longer read are cleared | The mob fails on every tick and stays where it is |
+| A mob's goals and potion effects can be added and removed while they are being walked | When another plugin gets its turn halfway through, the mob is deleted or stays stuck in one behaviour |
+| When a region-aware plugin waits for a lock during an event and the token is handed over for a moment, the server waits for it to come back before going on | An entity that is being moved disappears from the world |
 
 The parts that belong to queueing plugins can be turned off together with `plugins.allow-unsupported`. Ordinary Paper plugins then cannot be loaded, which is the same as Folia.
 

@@ -1,70 +1,59 @@
 package lightcone.plugin;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
+import io.papermc.paper.plugin.configuration.PluginMeta;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
+import lightcone.config.LightConeConfig;
+import net.minecraft.world.entity.Entity;
 import org.bukkit.plugin.Plugin;
 
 /**
- * 排隊的外掛在自己的執行緒上讀取世界。Paper 不檢查這些讀取，外掛也習慣這樣用，所以照樣放行；讀到的內容和在 Paper 上
- * 一樣，可能剛好改到一半。標示支援區域執行緒的外掛仍會收到例外。
+ * 排隊的外掛在自己的執行緒上呼叫 API。Paper 不檢查大部分的讀寫，外掛也習慣這樣用，所以照樣放行；讀到的內容可能剛好改到一半，
+ * 寫入也可能和伺服器互相蓋過，和在 Paper 上一樣。標示支援區域執行緒的外掛仍會收到例外，只有兩種情況一起放行：它用
+ * {@code BukkitScheduler} 排的非同步工作（Folia 連排都不能排），以及排隊外掛的非同步工作呼叫到它的程式碼。
  *
- * <p>只送封包、不改世界的方法也一樣。
+ * <p>是否放行看的是哪個檢查失敗，不是外掛呼叫了哪個方法。確定不需要目前區域的檢查才列進來，沒列出的一律拒絕。加入與移除實體、
+ * 傳送、上下載具、死亡、丟出物品與打開畫面都不放行，而且要在第一個修改之前就拒絕，否則會停在改了一半的狀態。
  *
- * <p>只放行列出來的方法。會交出可修改內容的方法不可以列進來，除非那些內容自己會攔下寫入；唯一的例外是 {@code getHandle}。
+ * <p>修改方塊也不放行：方塊實體的 tick 清單、廣播清單、鄰居更新和排程 tick 屬於各個區域，背景執行緒沒有目前區域。Paper 的結果
+ * 不一定：不帶物理更新的 {@code setType} 會成功；帶物理更新時，寫入方塊之後才丟出例外；告示牌與箱子的 {@code update} 回傳
+ * {@code true}，內容卻沒有寫進去。這裡一律丟出例外，方塊不變。
  *
  * <p>區域執行緒不適用。在那裡存取別的區域時，一定要先取得那個區域。
  */
 public final class AsyncReads {
 
-    private static final StackWalker STACK = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
-    /** 目前執行緒正在執行排隊外掛的非同步工作。 */
-    private static final ThreadLocal<Boolean> QUEUED_TASK = new ThreadLocal<>();
+    /** 取得實體的內部物件時，檢查失敗的說明。之後直接讀寫那個物件都沒有檢查。 */
+    private static final String ENTITY_STATE = "Accessing entity state off owning region's thread";
+    private static final String ENTITY_PACKAGE = "org.bukkit.craftbukkit.entity.";
 
-    private static final Set<String> METHODS = Set.of(
-        // 方塊
-        "getType", "getBlockData", "getData", "getState", "getFluidData", "isEmpty", "isLiquid", "isSolid", "isBuildable", "isBurnable",
-        "isReplaceable", "isPassable", "isCollidable", "getBiome", "getComputedBiome", "getBoundingBox", "getCollisionShape", "getBlockPower",
-        "isBlockPowered", "isBlockIndirectlyPowered", "isBlockFacePowered", "isBlockFaceIndirectlyPowered", "getDrops", "isPreferredTool",
-        "isValidTool", "getBreakSpeed", "getDestroySpeed", "canPlace", "isSuffocating",
-        // 區塊與世界
-        "getChunk", "getChunkAt", "getChunkSnapshot", "getTileEntities", "getEntities", "contains", "getHighestBlockYAt", "getHighestBlockAt",
-        "getNearbyEntities", "getNearbyEntitiesByType", "getNearbyLivingEntities", "getNearbyPlayers", "rayTrace", "rayTraceBlocks",
-        "rayTraceEntities", "hasCollisionsIn", "getForceLoadedChunks", "isChunkForceLoaded",
-        // 實體
-        "equals", "hashCode", "toString", "getUniqueId", "getEntityId", "getName", "name", "teamDisplayName", "customName", "getCustomName",
-        "isCustomNameVisible", "isGlowing", "isInvulnerable", "isSilent", "isInvisible", "isVisibleByDefault", "isVisualFire", "hasGravity",
-        "getFireTicks", "getMaxFireTicks", "getFreezeTicks", "getMaxFreezeTicks", "isFrozen", "getTicksLived", "getPortalCooldown",
-        "getFallDistance", "getHeight", "getWidth", "getFacing", "getPassenger", "getPassengers", "getVehicle", "isInsideVehicle", "getPose",
-        "isSneaking", "getScoreboardTags", "getTrackedBy", "getTrackedPlayers", "isInRain", "isInWaterOrRain", "isInWaterOrBubbleColumn",
-        "isInBubbleColumn", "isInLava", "isUnderWater", "isTicking", "isInWorld", "getEntitySpawnReason", "fromMobSpawner", "getOrigin",
-        "getSpawnCategory", "getPistonMoveReaction", "getSoundCategory",
-        // 交出內部物件，是類別說明裡的例外：之後直接讀寫它都沒有檢查，和 Paper 一樣。外掛在網路執行緒攔封包時常用
-        "getHandle",
-        // 生物
-        "getHealth", "getMaxHealth", "getAbsorptionAmount", "getEyeLocation", "getEyeHeight", "hasPotionEffect", "getPotionEffect",
-        "getActivePotionEffects", "hasAI", "isAware", "isGliding", "isSwimming", "isRiptiding", "isSleeping", "isClimbing", "isJumping",
-        "isBlocking", "isHandRaised", "isLeashed", "getLeashHolder", "getNoDamageTicks", "getMaximumNoDamageTicks", "getLastDamage",
-        "getRemainingAir", "getMaximumAir", "getArrowsInBody", "getArrowCooldown", "getKiller", "getCanPickupItems", "getRemoveWhenFarAway",
-        "isCollidableWith", "getTarget", "hasLineOfSight", "getLineOfSight", "getTargetBlock", "getTargetBlockExact", "getTargetBlockFace",
-        "getTargetEntity", "getLastTwoTargetBlocks", "getBodyYaw", "getForwardsMovement", "getSidewaysMovement", "getUpwardsMovement",
-        "getAttribute", "getEquipment", "getItem", "getItemInHand", "getItemInMainHand", "getItemInOffHand", "getHelmet", "getChestplate",
-        "getLeggings", "getBoots", "getArmorContents", "getCategory", "isAdult", "isBaby", "getAge", "getProfession", "getVillagerType", "getVillagerLevel", "getOwner", "getOwnerUniqueId",
-        "isTamed", "isSitting", "getVariant", "getColor", "getSize", "isAngry", "isPowered",
-        // 玩家
-        "getGameMode", "getPreviousGameMode", "getFoodLevel", "getSaturation", "getExhaustion", "getLevel", "getExp", "getTotalExperience",
-        "calculateTotalExperiencePoints", "getExpToLevel", "getExperiencePointsNeededForNextLevel", "isFlying", "getAllowFlight", "isSprinting",
-        "getFlySpeed", "getWalkSpeed", "getPing", "locale", "getLocale", "getAddress", "getHAProxyAddress", "getVirtualHost", "getProtocolVersion",
-        "displayName", "getDisplayName", "playerListName", "getPlayerListName", "playerListHeader", "playerListFooter", "getPlayerListHeader",
-        "getPlayerListFooter", "getPlayerListOrder", "canSee", "getStatistic", "getRespawnLocation", "getBedSpawnLocation", "getBedLocation",
-        "getCompassTarget", "getPlayerTime", "getPlayerTimeOffset", "isPlayerTimeRelative", "getPlayerWeather", "getClientViewDistance",
-        "getViewDistance", "getSimulationDistance", "getSendViewDistance", "getClientBrandName", "getClientOption", "getResourcePackStatus",
-        "hasResourcePack", "getAttackCooldown", "getCooldown", "hasCooldown", "getCooledAttackStrength", "getSleepTicks", "isDeeplySleeping",
-        "getHealthScale", "isHealthScaled", "getLastDeathLocation", "isConversing", "getListeningPluginChannels", "channels",
-        "isAllowingServerListings", "getAffectsSpawning", "getIdleDuration", "isSleepingIgnored", "getSpectatorTarget", "hasSeenWinScreen",
-        // 只把封包送給玩家，不改世界；讀的是實體編號，或看得到這個實體的玩家
-        "sendBlockDamage", "sendEquipmentChange", "sendPotionEffectChange", "sendPotionEffectChangeRemove", "sendEntityEffect", "playEffect",
-        "playHurtAnimation");
+    /** 可以放行的檢查：類別與方法。只能加入不需要目前區域的方法。 */
+    private static final Map<String, Set<String>> CHECKS = Map.of(
+        "io.papermc.paper.entity.PaperSchoolableFish", Set.of("getHandle"),
+        "org.bukkit.craftbukkit.CraftWorld", Set.of(
+            "getChunkAt", "getHighestBlockYAt", "getForceLoadedChunks", "isChunkForceLoaded", "refreshChunk",
+            // 只寫入單一欄位，或寫入的地方自己有鎖
+            "setBiome", "setChunkForceLoaded", "setClearWeatherDuration", "setWeatherDuration", "setThunderDuration", "setStorm", "setThundering",
+            "setClockPaused", "setClockRate", "setHardcore", "setSpawnLimit", "setTicksPerSpawns",
+            // 修改之前一定先觸發同步事件，會在那裡被拒絕
+            "setGameRule", "setGameRuleValue"),
+        "org.bukkit.craftbukkit.block.CraftBlock", Set.of(
+            "getBlockState", "getBiome", "getComputedBiome", "setBiome", "getBlockPower", "isBlockFaceIndirectlyPowered", "rayTrace", "canPlace"),
+        "org.bukkit.craftbukkit.block.CraftBlockState", Set.of("getDrops"),
+        "lightcone.region.OwnedQueries", Set.of("ensureSearchable", "mustClip", "mustSkip"),
+        "net.minecraft.world.entity.projectile.Projectile", Set.of("getOwnerRaw"));
+
+    /** 檢查本身所在的類別，下一層才是要求檢查的方法。 */
+    private static final Set<String> CHECKERS = Set.of(
+        AsyncReads.class.getName(), "ca.spottedleaf.moonrise.common.util.TickThread", "io.papermc.paper.threadedregions.RegionizedServer");
+
+    /** 外掛可能把方法參照直接交給執行緒池，那時堆疊上只剩下隱藏的類別屬於外掛。 */
+    private static final StackWalker STACK = StackWalker.getInstance(
+        Set.of(StackWalker.Option.RETAIN_CLASS_REFERENCE, StackWalker.Option.SHOW_HIDDEN_FRAMES));
+    /** 目前執行緒正在執行可以放行的非同步工作。 */
+    private static final ThreadLocal<Boolean> QUEUED_TASK = new ThreadLocal<>();
 
     private AsyncReads() {}
 
@@ -81,38 +70,70 @@ public final class AsyncReads {
         }
     }
 
-    /** 確定只會讀取的地方，在檢查擁有權之前呼叫。掃描大量方塊時每次都走訪堆疊太慢。 */
-    public static boolean isQueuedTask() {
-        return PluginTiers.isActive() && !TickThread.isTickThread() && QUEUED_TASK.get() != null;
+    /**
+     * 目前執行緒可能適用這裡的規則。不走訪堆疊，不知道呼叫的是哪個外掛。
+     *
+     * <p>沒有排隊的外掛時，只有標示支援的外掛排的非同步工作適用；產生地形等伺服器自己的執行緒照原本的方式執行。
+     */
+    public static boolean mayApply() {
+        return !TickThread.isTickThread() && (PluginTiers.hasQueued() || PluginTiers.isActive() && QUEUED_TASK.get() != null)
+            && LightConeConfig.get().plugins.asyncAccess();
     }
 
-    /** 擁有權檢查失敗、要丟出例外之前呼叫。放行時看的是外掛直接呼叫的那個方法。 */
-    public static boolean isAllowed() {
-        return PluginTiers.isActive() && !TickThread.isTickThread() && STACK.walk(frames -> {
-            String method = null;
-            for (final Iterator<StackWalker.StackFrame> each = frames.iterator(); each.hasNext(); ) {
-                final StackWalker.StackFrame frame = each.next();
-                final var owner = PluginTiers.ownerOf(frame.getDeclaringClass());
-                if (owner != null) {
-                    return (PluginTiers.isQueued(owner) || QUEUED_TASK.get() != null) && method != null && METHODS.contains(method);
-                }
-                if (isApi(frame.getClassName())) {
-                    method = frame.getMethodName();
-                }
+    /** 確定只會讀取的地方，在檢查擁有權之前呼叫。掃描大量方塊時每次都走訪堆疊太慢。 */
+    public static boolean isQueuedTask() {
+        return mayApply() && QUEUED_TASK.get() != null;
+    }
+
+    /** 目前的呼叫是由排隊的外掛在自己的執行緒上發出。 */
+    public static boolean isQueuedCaller() {
+        return mayApply() && (QUEUED_TASK.get() != null || STACK.walk(frames -> isQueuedCaller(frames.iterator())));
+    }
+
+    private static boolean isQueuedCaller(final Iterator<StackWalker.StackFrame> frames) {
+        while (frames.hasNext()) {
+            final PluginMeta owner = PluginTiers.ownerOf(frames.next().getDeclaringClass());
+            if (owner != null) {
+                return PluginTiers.isQueued(owner);
             }
-            return false;
+        }
+        return false;
+    }
+
+    /** 擁有權檢查失敗、要丟出例外之前呼叫。 */
+    public static boolean isAllowed(final String reason) {
+        return ENTITY_STATE.equals(reason) ? isQueuedCaller() : isAllowed();
+    }
+
+    /** 不知道檢查說明時使用。 */
+    public static boolean isAllowed() {
+        return mayApply() && STACK.walk(stream -> {
+            final Iterator<StackWalker.StackFrame> frames = stream.iterator();
+            StackWalker.StackFrame check = frames.next();
+            while (frames.hasNext() && CHECKERS.contains(check.getClassName())) {
+                check = frames.next();
+            }
+            return isListed(check.getClassName(), check.getMethodName()) && (QUEUED_TASK.get() != null || isQueuedCaller(frames));
         });
     }
 
-    /** 讀取時放行、之後可能拿來修改的物件，在修改之前呼叫。 */
-    public static void beforeWrite() {
-        if (PluginTiers.isActive() && !TickThread.isTickThread() && (QUEUED_TASK.get() != null || PluginTiers.isQueuedCaller())) {
-            throw new IllegalStateException("Cannot modify entity asynchronously");
-        }
+    private static boolean isListed(final String type, final String method) {
+        return type.startsWith(ENTITY_PACKAGE) ? method.equals("getHandle") : CHECKS.getOrDefault(type, Set.of()).contains(method);
     }
 
-    /** 中間可能隔著 Java 或函式庫的串流，那些方法的名稱沒有意義。 */
-    private static boolean isApi(final String type) {
-        return type.startsWith("org.bukkit.") || type.startsWith("io.papermc.paper.") || type.startsWith("com.destroystokyo.paper.");
+    /** 屬於目前區域，或是排隊的外掛在自己的執行緒上存取。不屬於目前區域就當成不存在的地方使用，否則外掛會讀到不存在，甚至因此清掉它。 */
+    public static boolean canSee(final Entity entity) {
+        return TickThread.isTickThreadFor(entity) || isQueuedCaller();
+    }
+
+    /**
+     * Paper 不允許在背景執行、這裡卻做得到的操作。只對排隊的外掛丟出例外，其他呼叫者照舊。
+     *
+     * @throws IllegalStateException 由排隊的外掛在自己的執行緒上呼叫
+     */
+    public static void denyAsync(final String operation) {
+        if (isQueuedCaller()) {
+            throw new IllegalStateException("Asynchronous " + operation + "!");
+        }
     }
 }

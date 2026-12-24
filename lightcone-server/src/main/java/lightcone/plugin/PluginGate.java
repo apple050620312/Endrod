@@ -92,6 +92,8 @@ public final class PluginGate<R> {
         Object cause;
         volatile boolean signal;
         volatile boolean parked;
+        /** 睡著時被叫醒的時間，0 代表沒有。 */
+        long wokenAt;
         /** 持有權杖期間，因為自己卡在鎖上而讓別人前進過幾次；之前讀到的其他區域可能已經改變。 */
         volatile int overtakes;
 
@@ -168,6 +170,8 @@ public final class PluginGate<R> {
 
     /** 跟著被移走的對象取得獨占時，最多讓卡在鎖上的人往前走幾次。 */
     private static final int MAX_FOLLOW_ROUNDS = 8;
+    /** 單次喚醒最多算這麼久，免得一次停頓就讓估計值跳得太高。 */
+    private static final long MAX_WAKE_NANOS = 10_000_000L;
 
     private final GateConfig config;
     private final Consumer<String> reporter;
@@ -193,6 +197,8 @@ public final class PluginGate<R> {
     private final Notice stuckFollow = new Notice();
     private final Notice carriedLock = new Notice();
     private boolean closed;
+    /** 最近從叫醒到真正醒來平均要多久。 */
+    private long wakeNanos;
     private long closedAt;
 
     /** @param reporter 接收診斷文字，由專用的執行緒呼叫，同時最多一次 */
@@ -863,6 +869,16 @@ public final class PluginGate<R> {
     }
 
     /** 給測試核對用。 */
+    long wakeNanos() {
+        mutex.lock();
+        try {
+            return wakeNanos;
+        } finally {
+            mutex.unlock();
+        }
+    }
+
+    /** 給測試核對用。 */
     Thread exclusiveThread() {
         Slot<R> holder = exclusive;
         return holder == null ? null : holder.thread;
@@ -930,6 +946,7 @@ public final class PluginGate<R> {
         keeper = token != null && token.used && exclusive == null ? token : null;
         Slot<R> first = null;
         boolean spinning = false;
+        int waiting = 0;
         for (Slot<R> slot : active) {
             // 由歸還的人直接改回執行中，否則連續的獨占要求會讓它一直醒來又得再等
             boolean go = switch (slot.state) {
@@ -944,6 +961,7 @@ public final class PluginGate<R> {
             } else if (slot.state == State.QUEUED || slot.state == State.CLAIMING && !stop) {
                 // 等在工作單位之前的人空轉時不看權杖，只能靠喚醒
                 spinning |= slot.state == State.QUEUED && !slot.parked;
+                waiting++;
                 if (first == null || slot.waitStart - first.waitStart < 0) {
                     first = slot;
                 }
@@ -954,7 +972,7 @@ public final class PluginGate<R> {
                 signal(token);
             }
         } else if (first != null) {
-            if (threads.nanoTime() - first.waitStart > config.patienceNanos()) {
+            if (threads.nanoTime() - first.waitStart > config.patience(waiting, wakeNanos)) {
                 token = first;
                 first.state = State.RUNNING;
                 signal(first);
@@ -972,8 +990,9 @@ public final class PluginGate<R> {
     }
 
     private void signal(Slot<R> slot) {
-        slot.signal = true;
-        if (slot.parked) {
+        slot.signal = true; // 一定要先改再看 parked，見 pause
+        if (slot.parked && slot.wokenAt == 0) { // 已經叫過就不必再叫
+            slot.wokenAt = threads.nanoTime();
             wakeups.add(slot.thread);
         }
     }
@@ -1172,10 +1191,16 @@ public final class PluginGate<R> {
             }
             me.parked = false;
         }
+        long awakeAt = threads.nanoTime();
         if (blame != null) {
-            blame.blockedNanos.add(threads.nanoTime() - now);
+            blame.blockedNanos.add(awakeAt - now);
         }
         mutex.lock();
+        if (me.wokenAt != 0) {
+            long took = Math.clamp(awakeAt - me.wokenAt, 0L, MAX_WAKE_NANOS);
+            me.wokenAt = 0;
+            wakeNanos += (took - wakeNanos) / 8;
+        }
     }
 
     /** 目前是誰讓 {@code me} 等。 */

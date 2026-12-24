@@ -1,6 +1,7 @@
 package lightcone.region;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
+import lightcone.plugin.AsyncReads;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
@@ -18,7 +19,7 @@ public final class RegionWalls {
     private RegionWalls() {}
 
     public static boolean isWall(final Level level, final int chunkX, final int chunkZ) {
-        return !TickThread.isTickThreadFor(level, chunkX, chunkZ, MARGIN_CHUNKS);
+        return !TickThread.isTickThreadFor(level, chunkX, chunkZ, MARGIN_CHUNKS) && !AsyncReads.isQueuedCaller(); // 外掛在自己的執行緒上問會不會碰撞時，沒有牆
     }
 
     /** 沿著 {@code delta} 移動時會不會碰到牆。碰撞箱會伸到相鄰的區塊，所以多看 1 個區塊。 */

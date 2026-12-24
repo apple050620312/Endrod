@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:07:23 +0800
+Subject: [PATCH] Keep mobs ticking after a plugin moves them away from their
+ goal
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊的外掛把生物傳到遠處時留著同一個物件，牠走到一半的路徑、要去的方塊與記住的音階盒也留著。這些位置在別的區域，
+讀取會丟出例外，牠的 tick 每次都做不完，可能一直停在半空中。
+
+讀不到的路徑點改用路徑本身的高度，要去的方塊與門當成不在了；音階盒先當成還在，飛近之後再確認。悅靈的情況在外掛
+沒有傳送牠時也會發生，因為音階盒可以在 1024 格之外。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/ai/goal/BreakDoorGoal.java b/net/minecraft/world/entity/ai/goal/BreakDoorGoal.java
+index d23830b53727b371740f7a9a44075ebad7681e43..fd8f117b272f574c3c1a3a149088cd396cc84437 100644
+--- a/net/minecraft/world/entity/ai/goal/BreakDoorGoal.java
++++ b/net/minecraft/world/entity/ai/goal/BreakDoorGoal.java
+@@ -45,8 +45,8 @@ public class BreakDoorGoal extends DoorInteractGoal {
+     @Override
+     public boolean canContinueToUse() {
+         return this.breakTime <= this.getDoorBreakTime()
++            && this.doorPos.closerToCenterThan(this.mob.position(), 2.0) // LightCone - 先看距離，傳走之後門在別的區域
+             && !this.isOpen()
+-            && this.doorPos.closerToCenterThan(this.mob.position(), 2.0)
+             && this.isValidDifficulty(this.mob.level().getDifficulty());
+     }
+ 
+diff --git a/net/minecraft/world/entity/ai/goal/DoorInteractGoal.java b/net/minecraft/world/entity/ai/goal/DoorInteractGoal.java
+index 0b383b16145d44e5dc29b8de123546656b4793dd..18225119983c73be6cc0b042c43a10849af64e47 100644
+--- a/net/minecraft/world/entity/ai/goal/DoorInteractGoal.java
++++ b/net/minecraft/world/entity/ai/goal/DoorInteractGoal.java
+@@ -38,7 +38,7 @@ public abstract class DoorInteractGoal extends Goal {
+     }
+ 
+     protected void setOpen(final boolean open) {
+-        if (this.hasDoor) {
++        if (this.hasDoor && lightcone.entity.FarGoals.isReadable(this.mob, this.doorPos)) { // LightCone - 傳走之後門在別的區域
+             BlockState blockState = this.mob.level().getBlockState(this.doorPos);
+             if (blockState.getBlock() instanceof DoorBlock) {
+                 ((DoorBlock)blockState.getBlock()).setOpen(this.mob, this.mob.level(), blockState, this.doorPos, open);
+diff --git a/net/minecraft/world/entity/ai/goal/MoveToBlockGoal.java b/net/minecraft/world/entity/ai/goal/MoveToBlockGoal.java
+index c6e9b155c2341c13d569f28f54f0c1d2d7313676..2ab8b38b88b80b8576bccd5b7488e0a58df9b474 100644
+--- a/net/minecraft/world/entity/ai/goal/MoveToBlockGoal.java
++++ b/net/minecraft/world/entity/ai/goal/MoveToBlockGoal.java
+@@ -58,7 +58,7 @@ public abstract class MoveToBlockGoal extends Goal {
+ 
+     @Override
+     public boolean canContinueToUse() {
+-        return this.tryTicks >= -this.maxStayTicks && this.tryTicks <= 1200 && this.isValidTarget(this.mob.level(), this.blockPos);
++        return this.tryTicks >= -this.maxStayTicks && this.tryTicks <= 1200 && lightcone.entity.FarGoals.isReadable(this.mob, this.blockPos) && this.isValidTarget(this.mob.level(), this.blockPos); // LightCone - 傳走之後目標在別的區域
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/entity/ai/navigation/PathNavigation.java b/net/minecraft/world/entity/ai/navigation/PathNavigation.java
+index 2f6d7601e5e67915be3dfca4765a45ba5f2e034a..7ba139cdff2065c6a85e2fc3b0c7e8f75260357e 100644
+--- a/net/minecraft/world/entity/ai/navigation/PathNavigation.java
++++ b/net/minecraft/world/entity/ai/navigation/PathNavigation.java
+@@ -328,6 +328,7 @@ public abstract class PathNavigation {
+ 
+     protected double getGroundY(final Vec3 target) {
+         BlockPos blockPos = BlockPos.containing(target);
++        if (!lightcone.entity.FarGoals.isReadable(this.mob, blockPos)) return target.y; // LightCone - 傳走之後仍沿著舊的路徑走，太遠時地面的高度不影響移動
+         return this.level.getBlockState(blockPos.below()).isAir() ? target.y : WalkNodeEvaluator.getFloorLevel(this.level, blockPos);
+     }
+ 
+diff --git a/net/minecraft/world/entity/animal/allay/AllayAi.java b/net/minecraft/world/entity/animal/allay/AllayAi.java
+index 65949b5f5d4b39990099e640e71d1129768db5a6..c6c8a64120ffbf8fb87b83fbfdd495c7cc520898 100644
+--- a/net/minecraft/world/entity/animal/allay/AllayAi.java
++++ b/net/minecraft/world/entity/animal/allay/AllayAi.java
+@@ -141,7 +141,7 @@ public class AllayAi {
+         Optional<Integer> likedNoteblockCooldown = brain.getMemory(MemoryModuleType.LIKED_NOTEBLOCK_COOLDOWN_TICKS);
+         Level level = allay.level();
+         return likedNoteblockPos.isCloseEnough(level.dimension(), allay.blockPosition(), 1024)
+-            && level.getBlockState(likedNoteblockPos.pos()).is(Blocks.NOTE_BLOCK)
++            && (!lightcone.entity.FarGoals.isReadable(allay, likedNoteblockPos.pos()) || level.getBlockState(likedNoteblockPos.pos()).is(Blocks.NOTE_BLOCK)) // LightCone - 音階盒在別的區域時先當成還在，飛近之後再確認
+             && likedNoteblockCooldown.isPresent();
+     }
+ 

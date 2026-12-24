@@ -11,11 +11,13 @@ import io.papermc.paper.threadedregions.TickRegionScheduler;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import lightcone.plugin.MobHold;
 import lightcone.plugin.TrackingEvents;
 import lightcone.world.WorldUnloadedException;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.phys.Vec3;
 import org.slf4j.Logger;
@@ -85,6 +87,14 @@ public final class Transit {
         final Vec3 start = root.position();
         if (motion == null || root.isRemoved() || root.isPassenger() || !motion.beforeDeparture(root)) {
             return false;
+        }
+        if (root instanceof final Mob mob && MobHold.lostBeforeGoals(mob, false)) {
+            return false; // 離開之前會停下牠正在做的事，外掛的行為要先排隊
+        }
+        for (final Entity passenger : root.getIndirectPassengers()) {
+            if (passenger instanceof final Mob mob && MobHold.lostBeforeGoals(mob, false)) {
+                return false;
+            }
         }
         if (root.isPassenger() || !root.position().equals(start)) {
             return false; // 出發前觸發的事件把它傳走或讓它坐上載具，這次移動作廢

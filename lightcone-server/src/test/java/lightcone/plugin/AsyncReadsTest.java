@@ -1,6 +1,7 @@
 package lightcone.plugin;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
@@ -9,20 +10,28 @@ import io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader;
 import io.papermc.paper.plugin.provider.classloader.PluginClassLoaderGroup;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.function.Supplier;
+import lightcone.config.LightConeConfig;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
 import org.bukkit.craftbukkit.entity.HandleProbe;
+import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginDescriptionFile;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-/** 外掛取得內部物件時，只有自己的執行緒可以略過擁有權檢查。 */
+/** 排隊的外掛在自己的執行緒上可以略過哪些擁有權檢查。 */
 class AsyncReadsTest {
 
     /** 由外掛的載入器重新載入，堆疊上才是外掛的類別。 */
@@ -33,10 +42,32 @@ class AsyncReadsTest {
         }
     }
 
-    public static final class SetsVelocity implements Callable<Boolean> {
+    public static final class SetsHealth implements Callable<Boolean> {
         @Override
         public Boolean call() {
-            return HandleProbe.setVelocity();
+            return HandleProbe.setHealth();
+        }
+    }
+
+    public static final class Teleports implements Callable<Boolean> {
+        @Override
+        public Boolean call() {
+            return HandleProbe.teleport();
+        }
+    }
+
+    public static final class Kicks implements Callable<Boolean> {
+        @Override
+        public Boolean call() {
+            return HandleProbe.kick();
+        }
+    }
+
+    /** 執行時堆疊上沒有外掛自己的方法，只有方法參照產生的類別。 */
+    public static final class PassesMethodReference implements Supplier<Callable<Boolean>> {
+        @Override
+        public Callable<Boolean> get() {
+            return HandleProbe::getHandle;
         }
     }
 
@@ -49,7 +80,7 @@ class AsyncReadsTest {
         }
     }
 
-    /** 送封包之外還會改實體的揮手狀態。 */
+    /** 送封包之外還會改實體的揮手狀態。Paper 也不檢查。 */
     public static final class SwingsHand implements Callable<Boolean> {
         @Override
         public Boolean call() {
@@ -66,10 +97,10 @@ class AsyncReadsTest {
         }
 
         @SuppressWarnings("unchecked")
-        Callable<Boolean> load(final Class<?> type) throws Exception {
+        <T> T load(final Class<?> type) throws Exception {
             try (InputStream in = AsyncReadsTest.class.getResourceAsStream("AsyncReadsTest$" + type.getSimpleName() + ".class")) {
                 final byte[] code = in.readAllBytes();
-                return (Callable<Boolean>)this.defineClass(type.getName(), code, 0, code.length).getDeclaredConstructor().newInstance();
+                return (T)this.defineClass(type.getName(), code, 0, code.length).getDeclaredConstructor().newInstance();
             }
         }
 
@@ -100,6 +131,8 @@ class AsyncReadsTest {
         public void close() {}
     }
 
+    @TempDir
+    private Path dir;
     private boolean active;
 
     @BeforeAll
@@ -130,6 +163,7 @@ class AsyncReadsTest {
     void stop() throws Exception {
         queued().remove("AsyncQueued");
         field("active").setBoolean(null, this.active);
+        LightConeConfig.load(this.dir.resolve("defaults.yml"));
     }
 
     private static boolean onOwnThread(final Callable<Boolean> call) throws Exception {
@@ -161,10 +195,39 @@ class AsyncReadsTest {
         assertFalse(onOwnThread(new GetsHandle()));
     }
 
-    /** 其他方法內部也用 getHandle，外掛直接呼叫的不是它就不放行。 */
+    /** Paper 不檢查這些寫入。 */
     @Test
-    void methodsThatUseTheHandleAreStillChecked() throws Exception {
-        assertFalse(onOwnThread(new PluginLoader("AsyncQueued").load(SetsVelocity.class)));
+    void queuedPluginWritesToTheEntity() throws Exception {
+        assertTrue(onOwnThread(new PluginLoader("AsyncQueued").load(SetsHealth.class)));
+        assertFalse(onOwnThread(new PluginLoader("AsyncNative").load(SetsHealth.class)));
+    }
+
+    /** 傳送與移除實體等檢查沒有列出來，不可以因為外掛排隊就放行。 */
+    @Test
+    void checksThatAreNotListedStillFail() throws Exception {
+        assertFalse(onOwnThread(new PluginLoader("AsyncQueued").load(Teleports.class)));
+    }
+
+    @Test
+    void methodReferenceRunByAnotherThreadBelongsToThePlugin() throws Exception {
+        assertTrue(onOwnThread(new PluginLoader("AsyncQueued").<Supplier<Callable<Boolean>>>load(PassesMethodReference.class).get()));
+        assertFalse(onOwnThread(new PluginLoader("AsyncNative").<Supplier<Callable<Boolean>>>load(PassesMethodReference.class).get()));
+    }
+
+    @Test
+    void everythingIsRefusedWhenTurnedOff() throws Exception {
+        LightConeConfig.load(Files.writeString(this.dir.resolve("off.yml"), "plugins:\n  async-access: false\n"));
+        assertFalse(onOwnThread(new PluginLoader("AsyncQueued").load(GetsHandle.class)));
+        assertTrue(onOwnThread(new PluginLoader("AsyncQueued").load(Kicks.class)));
+    }
+
+    /** Paper 不允許在背景踢出玩家；標示支援的外掛照 Folia 的規則可以。 */
+    @Test
+    void operationsPaperRefusesAreRefusedForQueuedPlugins() throws Exception {
+        final Callable<Boolean> queued = new PluginLoader("AsyncQueued").load(Kicks.class);
+        assertThrows(ExecutionException.class, () -> onOwnThread(queued));
+        assertTrue(onRegionThread(queued));
+        assertTrue(onOwnThread(new PluginLoader("AsyncNative").load(Kicks.class)));
     }
 
     @Test
@@ -172,6 +235,33 @@ class AsyncReadsTest {
         assertTrue(onOwnThread(new PluginLoader("AsyncQueued").load(SendsPackets.class)));
         assertFalse(onOwnThread(new PluginLoader("AsyncNative").load(SendsPackets.class)));
         assertFalse(onRegionThread(new PluginLoader("AsyncQueued").load(SendsPackets.class)));
-        assertFalse(onOwnThread(new PluginLoader("AsyncQueued").load(SwingsHand.class)));
+        assertTrue(onOwnThread(new PluginLoader("AsyncQueued").load(SwingsHand.class)));
+    }
+
+    /** 只有原版指令時，協調器也是啟用的。產生地形等其他執行緒不可以因此走背景的寫法。 */
+    @Test
+    void onlyScheduledTasksApplyWithoutQueuedPlugins() throws Exception {
+        final Field commandsOnly = field("commandsOnly");
+        final boolean before = commandsOnly.getBoolean(null);
+        commandsOnly.setBoolean(null, true);
+        try {
+            assertFalse(onOwnThread(AsyncReads::mayApply));
+            final Plugin owner = (Plugin)Proxy.newProxyInstance(AsyncReadsTest.class.getClassLoader(), new Class<?>[] {Plugin.class},
+                (proxy, method, arguments) -> method.getName().equals("getName") ? "AsyncNative" : null);
+            final Callable<Boolean> getsHandle = new PluginLoader("AsyncNative").load(GetsHandle.class);
+            // 標示支援的外掛用 BukkitScheduler 排的非同步工作照樣放行
+            assertTrue(onOwnThread(() -> {
+                AsyncReads.enterTask(owner);
+                try {
+                    return AsyncReads.mayApply() && getsHandle.call();
+                } finally {
+                    AsyncReads.exitTask();
+                }
+            }));
+        } finally {
+            commandsOnly.setBoolean(null, before);
+        }
+        assertTrue(onOwnThread(AsyncReads::mayApply));
+        assertFalse(onRegionThread(AsyncReads::mayApply));
     }
 }

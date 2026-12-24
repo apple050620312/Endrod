@@ -2,16 +2,17 @@ package org.bukkit.craftbukkit.entity;
 
 import lightcone.plugin.AsyncReads;
 
-/** 測試用。擁有權檢查失敗時會問 {@link AsyncReads#isAllowed}，那裡只看外掛直接呼叫的方法名稱。 */
+/** 測試用。擁有權檢查失敗時會問 {@link AsyncReads#isAllowed()}，那裡看的是要求檢查的類別與方法。 */
 public final class HandleProbe {
 
     private HandleProbe() {}
 
     public static boolean getHandle() {
-        return AsyncReads.isAllowed();
+        return AsyncReads.isAllowed() && AsyncReads.isAllowed("Accessing entity state off owning region's thread");
     }
 
-    public static boolean setVelocity() {
+    /** 實際的方法也是先取得內部物件再寫入。 */
+    public static boolean setHealth() {
         return getHandle();
     }
 
@@ -45,5 +46,15 @@ public final class HandleProbe {
 
     public static boolean swingMainHand() {
         return getHandle();
+    }
+
+    /** 自己要求檢查的方法，沒有列在可以放行的清單裡。 */
+    public static boolean teleport() {
+        return AsyncReads.isAllowed() || AsyncReads.isAllowed("Cannot teleport entity async");
+    }
+
+    public static boolean kick() {
+        AsyncReads.denyAsync("player kick");
+        return true;
     }
 }

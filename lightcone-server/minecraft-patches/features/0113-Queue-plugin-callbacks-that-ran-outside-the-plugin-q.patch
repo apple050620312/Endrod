@@ -1,0 +1,502 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:05:08 +0800
+Subject: [PATCH] Queue plugin callbacks that ran outside the plugin queue
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+指令的使用條件與參數解析、說明主題、配方的自訂條件、同盟規則、同步聊天的顯示方式與收訊對象、
+簽章訊息的回呼，以及外掛繼承的目標、行為、選單、容器、方塊實體與世界資料，原本不排隊就執行，
+兩個區域可以同時進到同一個外掛。
+
+會尋找配方的熔爐、釀造台、營火與漏斗先取得權杖再讀取物品。addTickable 與區塊快取的
+主執行緒佇列改由全域 tick 執行。標示支援區域執行緒的外掛不受影響。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/com/mojang/brigadier/CommandDispatcher.java b/com/mojang/brigadier/CommandDispatcher.java
+index 610afbed6b15d444a4a4247e96261799da3f379d..1f7964d9d5a3e32ad91d9b25dfafc9a495cdc002 100644
+--- a/com/mojang/brigadier/CommandDispatcher.java
++++ b/com/mojang/brigadier/CommandDispatcher.java
+@@ -305,6 +305,7 @@ public class CommandDispatcher<S> {
+             final StringReader reader = new StringReader(originalReader);
+             boolean stop = false; // Paper - Handle non-recoverable exceptions
+             try {
++                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterNode(child); // LightCone - 排隊執行的外掛
+                 try {
+                     child.parse(reader, context);
+                     // Paper start - Handle non-recoverable exceptions
+@@ -314,6 +315,8 @@ public class CommandDispatcher<S> {
+                     // Paper end - Handle non-recoverable exceptions
+                 } catch (final RuntimeException ex) {
+                     throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherParseException().createWithContext(reader, ex.getMessage());
++                } finally { // LightCone - 排隊執行的外掛
++                    lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+                 }
+                 if (reader.canRead()) {
+                     if (reader.peek() != ARGUMENT_SEPARATOR_CHAR) {
+diff --git a/com/mojang/brigadier/tree/CommandNode.java b/com/mojang/brigadier/tree/CommandNode.java
+index da387d68cf74519da91dc1ee6d49ee44ca3c430b..bd9b43346c21232eb1ef9678f820bf7167683cdc 100644
+--- a/com/mojang/brigadier/tree/CommandNode.java
++++ b/com/mojang/brigadier/tree/CommandNode.java
+@@ -73,7 +73,14 @@ public abstract class CommandNode<S> implements Comparable<CommandNode<S>> {
+     }
+ 
+     public boolean canUse(final S source) {
+-        return requirement.test(source);
++        // LightCone start - 排隊執行的外掛
++        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterNode(this);
++        try {
++            return requirement.test(source);
++        } finally {
++            lightcone.plugin.PluginCalls.exit(queued);
++        }
++        // LightCone end - 排隊執行的外掛
+     }
+ 
+     public void addChild(final CommandNode<S> node) {
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index b0dd86f883ea4c7a41c7bc1874c715eed11826f1..b0a817c04cf0475e6ed29b5b7f2b57611910a098 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -287,6 +287,7 @@ public final class RegionizedServer {
+         // scheduler
+         if (lightcone.plugin.PluginTiers.isActive()) ((org.bukkit.craftbukkit.scheduler.CraftScheduler)Bukkit.getScheduler()).mainThreadHeartbeat(); // LightCone - 恢復同步排程器
+         lightcone.plugin.MainTasks.tick(); // LightCone - 外掛提交的主執行緒工作
++        lightcone.plugin.MainTasks.tickTickables(); // LightCone - 外掛提交的主執行緒工作
+         ((FoliaGlobalRegionScheduler)Bukkit.getGlobalRegionScheduler()).tick();
+         lightcone.plugin.PluginTick.advance(); // LightCone - 外掛看到的 tick
+         lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index c21d125c92fd4fbe875c67fde8ab2641b4b400ae..155d441f037029d82606b0c3980bf649e08c9a08 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -192,7 +192,14 @@ public class Commands {
+         public boolean isRestricted(final CommandNode<CommandSourceStack> node) {
+             if (node.getRequirement() instanceof RestrictedMarker marker) return marker.restricted(); // Paper - restricted api
+             Predicate<CommandSourceStack> requirement = node.getRequirement();
+-            return !requirement.test(this.noPermissionSource);
++            // LightCone start - 排隊執行的外掛
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterNode(node);
++            try {
++                return !requirement.test(this.noPermissionSource);
++            } finally {
++                lightcone.plugin.PluginCalls.exit(queued);
++            }
++            // LightCone end - 排隊執行的外掛
+         }
+     };
+     private final CommandDispatcher<CommandSourceStack> dispatcher = new CommandDispatcher<>();
+diff --git a/net/minecraft/commands/execution/tasks/BuildContexts.java b/net/minecraft/commands/execution/tasks/BuildContexts.java
+index 6d4024d74766fed8c50d68462532394651b84fde..76638c409a2bc5e5b89ad2a642cb8e300f364fe4 100644
+--- a/net/minecraft/commands/execution/tasks/BuildContexts.java
++++ b/net/minecraft/commands/execution/tasks/BuildContexts.java
+@@ -66,6 +66,8 @@ public class BuildContexts<T extends ExecutionCommandSource<T>> {
+                         boolean forkedMode = modifiers.isForked();
+                         List<T> nextSources = new ObjectArrayList<>();
+ 
++                        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterCommand(contextToRun); // LightCone - 排隊執行的外掛
++                        try { // LightCone - 排隊執行的外掛
+                         for (T source : currentSources) {
+                             try {
+                                 Collection<T> newSources = ContextChain.runModifier(contextToRun, source, (c, s, r) -> {}, forkedMode);
+@@ -83,6 +85,8 @@ public class BuildContexts<T extends ExecutionCommandSource<T>> {
+                             }
+                         }
+ 
++                        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++
+                         currentSources = nextSources;
+                     }
+ 
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 4c71de837d8244e5df0a709babe98721ed6a4bb4..5289bd4580c45e9ba126d90bf18813995d4d168d 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -2052,6 +2052,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+     }
+ 
+     public void addTickable(final Runnable tickable) {
++        if (lightcone.plugin.MainTasks.addTickable(tickable)) return; // LightCone - 外掛提交的主執行緒工作
+         this.tickables.add(tickable);
+     }
+ 
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index e2ac130f4a942f518c22e3c5ebb87cc377a785ce..24e57379e05787843aabe1f896e7793899d58ab2 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -891,6 +891,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         // Folia start - region threading
+         @Override
+         public <V> CompletableFuture<V> submit(java.util.function.Supplier<V> task) {
++            if (lightcone.plugin.MainTasks.isAvailable()) { return lightcone.plugin.MainTasks.submit(task); } // LightCone - 外掛提交的主執行緒工作
+             if (true) {
+                 throw new UnsupportedOperationException();
+             }
+@@ -899,6 +900,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+ 
+         @Override
+         public CompletableFuture<Void> submit(Runnable task) {
++            if (lightcone.plugin.MainTasks.isAvailable()) { return lightcone.plugin.MainTasks.submit(() -> { task.run(); return null; }); } // LightCone - 外掛提交的主執行緒工作
+             if (true) {
+                 throw new UnsupportedOperationException();
+             }
+@@ -907,6 +909,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+ 
+         @Override
+         public void schedule(Runnable runnable) {
++            if (lightcone.plugin.MainTasks.isAvailable()) { lightcone.plugin.MainTasks.schedule(runnable); return; } // LightCone - 外掛提交的主執行緒工作
+             if (true) {
+                 throw new UnsupportedOperationException();
+             }
+@@ -915,6 +918,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+ 
+         @Override
+         public void executeBlocking(Runnable runnable) {
++            if (lightcone.plugin.MainTasks.isAvailable()) { lightcone.plugin.MainTasks.executeBlocking(runnable); return; } // LightCone - 外掛提交的主執行緒工作
+             if (true) {
+                 throw new UnsupportedOperationException();
+             }
+@@ -923,6 +927,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+ 
+         @Override
+         public void execute(Runnable runnable) {
++            if (lightcone.plugin.MainTasks.isAvailable()) { lightcone.plugin.MainTasks.execute(runnable); return; } // LightCone - 外掛提交的主執行緒工作
+             if (true) {
+                 throw new UnsupportedOperationException();
+             }
+@@ -931,6 +936,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+ 
+         @Override
+         public void executeIfPossible(Runnable runnable) {
++            if (lightcone.plugin.MainTasks.isAvailable()) { lightcone.plugin.MainTasks.executeIfPossible(runnable); return; } // LightCone - 外掛提交的主執行緒工作
+             if (true) {
+                 throw new UnsupportedOperationException();
+             }
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index b0a280b4d143d3c42b7b8c43c4e38a4a9a1cd375..fad4d1888932386734aa616a9c64d22bac2837bd 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -922,6 +922,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             if (this.lightcone$leftRegion()) return; // 處理函式把玩家傳走後就不可以再動他
+         }
+         // LightCone end - 主人在別的區域
++        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterMenu(this.containerMenu); try { // LightCone - 排隊執行的外掛
++        if (this.lightcone$leftRegion()) return; // LightCone - 排隊執行的外掛
+         // Paper start - Configurable container update tick rate
+         if (--this.containerUpdateDelay <= 0 && lightcone.plugin.SharedInventories.broadcastChanges(this)) { // LightCone - 主人在別的區域
+             // Broadcast equipment and crafting slots when the player is in a container, fixes MC-297508
+@@ -937,6 +939,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             if (!this.lightcone$leftRegion()) this.containerMenu = this.inventoryMenu; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         }
+ 
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+         if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         Entity camera = this.getCamera();
+         if (camera != this) {
+@@ -1058,11 +1061,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             if (this.valid && (!this.isSpectator() || !this.touchingUnloadedChunk())) { // Paper - don't tick dead players that are not in the world currently (pending respawn)
+                 super.tick();
+                 if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterMenu(this.containerMenu); try { // LightCone - 排隊執行的外掛
++                if (this.lightcone$leftRegion()) return; // LightCone - 排隊執行的外掛
+                 if (!this.containerMenu.stillValid(this)) {
+                     this.closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason.CANT_USE); // Paper - Inventory close reason
+                     if (!this.lightcone$leftRegion()) this.containerMenu = this.inventoryMenu; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 }
+ 
++                } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+                 if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 this.foodData.tick(this);
+                 if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+@@ -2351,7 +2357,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     @Override
+     public void take(final Entity entity, final int orgCount) {
+         super.take(entity, orgCount);
++        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterMenu(this.containerMenu); try { // LightCone - 排隊執行的外掛
+         this.containerMenu.broadcastChanges();
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     // CraftBukkit start - moved bed result checks from below into separate method
+@@ -2711,7 +2719,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+     @Override
+     public void doCloseContainer() {
++        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterMenu(this.containerMenu); try { // LightCone - 排隊執行的外掛
+         this.containerMenu.removed(this);
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+         this.inventoryMenu.transferState(this.containerMenu);
+         this.containerMenu = this.inventoryMenu;
+     }
+diff --git a/net/minecraft/world/entity/ai/Brain.java b/net/minecraft/world/entity/ai/Brain.java
+index b0de62cf8b2f600cdc48f6f55adc5531a4215f09..2475c1128e3a6d7290275a1227a0be5e4d67a079 100644
+--- a/net/minecraft/world/entity/ai/Brain.java
++++ b/net/minecraft/world/entity/ai/Brain.java
+@@ -83,6 +83,7 @@ public class Brain<E extends LivingEntity> {
+             Sensor<? super E> newSensor = (Sensor<? super E>)sensorType.create();
+             newSensor.randomlyDelayStart(randomSource);
+             this.sensors.put(sensorType, newSensor);
++            if (this.lightcone$owner == null) this.lightcone$owner = lightcone.plugin.PluginCallbacks.subclassOwner(newSensor); // LightCone - 排隊執行的外掛
+ 
+             for (MemoryModuleType<?> type : newSensor.requires()) {
+                 this.registerMemory(type);
+@@ -406,6 +407,7 @@ public class Brain<E extends LivingEntity> {
+         for (Pair<Integer, ? extends BehaviorControl<? super E>> pair : behaviorPriorityPairs) {
+             BehaviorControl<? super E> behavior = (BehaviorControl<? super E>)pair.getSecond();
+ 
++            if (this.lightcone$owner == null) this.lightcone$owner = lightcone.plugin.PluginCallbacks.subclassOwner(behavior); // LightCone - 排隊執行的外掛
+             for (MemoryModuleType<?> requiredMemory : behavior.getRequiredMemories()) {
+                 this.registerMemory(requiredMemory);
+             }
+@@ -428,7 +430,20 @@ public class Brain<E extends LivingEntity> {
+         return this.activeActivities.contains(activity);
+     }
+ 
++    private io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$owner; // LightCone - 排隊執行的外掛
++
+     public void tick(final ServerLevel level, final E body) {
++        // LightCone start - 行為或感測器是排隊外掛的類別
++        if (this.lightcone$owner != null) {
++            lightcone.tracker.TrackerPass.beforePluginCode();
++            lightcone.plugin.PluginCallbacks.run(this.lightcone$owner, () -> this.lightcone$tick(level, body));
++            return;
++        }
++        this.lightcone$tick(level, body);
++    }
++
++    private void lightcone$tick(final ServerLevel level, final E body) {
++        // LightCone end - 行為或感測器是排隊外掛的類別
+         this.forgetOutdatedMemories();
+         this.tickSensors(level, body);
+         this.startEachNonRunningBehavior(level, body);
+diff --git a/net/minecraft/world/entity/ai/goal/WrappedGoal.java b/net/minecraft/world/entity/ai/goal/WrappedGoal.java
+index 0203405b8abefa82cf9cafd9bc0ab2a3ee866240..9f457597b98b6d00443324b25d52f20ec57d1a7e 100644
+--- a/net/minecraft/world/entity/ai/goal/WrappedGoal.java
++++ b/net/minecraft/world/entity/ai/goal/WrappedGoal.java
+@@ -11,20 +11,37 @@ public class WrappedGoal extends Goal {
+     public WrappedGoal(final int priority, final Goal goal) {
+         this.priority = priority;
+         this.goal = goal;
++        this.lightcone$owner = lightcone.plugin.PluginCallbacks.subclassOwner(goal); // LightCone - 排隊執行的外掛
+     }
+ 
++    // LightCone start - 排隊執行的外掛
++    private final io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$owner;
++
++    private lightcone.plugin.PluginCalls.@Nullable Scope lightcone$enter() {
++        if (this.lightcone$owner == null) {
++            return null;
++        }
++        lightcone.tracker.TrackerPass.beforePluginCode();
++        return lightcone.plugin.PluginCalls.enter(this.lightcone$owner);
++    }
++    // LightCone end - 排隊執行的外掛
++
+     public boolean canBeReplacedBy(final WrappedGoal goal) {
+         return this.isInterruptable() && goal.getPriority() < this.getPriority();
+     }
+ 
+     @Override
+     public boolean canUse() {
++        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+         return this.goal.canUse();
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+     public boolean canContinueToUse() {
++        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+         return this.goal.canContinueToUse();
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+@@ -36,7 +53,9 @@ public class WrappedGoal extends Goal {
+     public void start() {
+         if (!this.isRunning) {
+             this.isRunning = true;
++            final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+             this.goal.start();
++            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+         }
+     }
+ 
+@@ -44,7 +63,9 @@ public class WrappedGoal extends Goal {
+     public void stop() {
+         if (this.isRunning) {
+             this.isRunning = false;
++            final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+             this.goal.stop();
++            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+         }
+     }
+ 
+@@ -60,7 +81,9 @@ public class WrappedGoal extends Goal {
+ 
+     @Override
+     public void tick() {
++        final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+         this.goal.tick();
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/inventory/AbstractContainerMenu.java b/net/minecraft/world/inventory/AbstractContainerMenu.java
+index 39fbcfc7fffe5b38b7670af771b535f127fe0d98..becaee2976fcf40a95e2e0d3c8bb404bcb5b5578 100644
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -89,6 +89,20 @@ public abstract class AbstractContainerMenu {
+         lightcone$notify(destination.getBottomInventory(), player, true);
+     }
+ 
++    // LightCone start - 排隊執行的外掛
++    private io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$pluginOwner;
++    private int lightcone$checkedSlots = -1;
++
++    /** 格子只在建立選單時加入，數量沒變就不重新查。 */
++    public io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$pluginOwner() {
++        if (this.lightcone$checkedSlots != this.slots.size()) {
++            this.lightcone$checkedSlots = this.slots.size();
++            this.lightcone$pluginOwner = lightcone.plugin.PluginCallbacks.menuOwner(this);
++        }
++        return this.lightcone$pluginOwner;
++    }
++    // LightCone end - 排隊執行的外掛
++
+     /** 內容的主人離開了世界，由觀看者的區域關上畫面；在那之前的點擊都沒有作用。 */
+     public volatile org.bukkit.event.inventory.InventoryCloseEvent.@Nullable Reason lightcone$detached;
+     /** 關閉的事件已經觸發，處理函式把玩家傳走了，剩下的由他抵達的區域做完。 */
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 8eb5c90d5958bc649bdf989e817fd589c02c2823..cadb0e7d2eb610c2329b7eabcf995af93b504726 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1609,10 +1609,24 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         for (int tickerIndex = 0; tickerIndex < blockEntityTickers.size(); tickerIndex++) { // Folia - regionised ticking
+             final TickingBlockEntity ticker = blockEntityTickers.get(tickerIndex); // Folia - regionised ticking
+         // Paper end - Fix MC-117075 use removeAll
++            // LightCone start - 排隊執行的外掛
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterObject(ticker);
++            final boolean ticked;
++            try {
+             if (ticker.isRemoved()) {
+                 toRemove.add(ticker); // Paper - Fix MC-117075 use removeAll
++                ticked = false;
+             } else if (tickBlockEntities && this.shouldTickBlocksAt(ticker.getPos())) {
+                 ticker.tick();
++                ticked = true;
++            } else {
++                ticked = false;
++            }
++            } finally {
++                lightcone.plugin.PluginCalls.exit(queued);
++            }
++            if (ticked) {
++            // LightCone end - 排隊執行的外掛
+                 lightcone.command.Functions.runDeferred(); // LightCone - 剛結束的操作觸發的函式
+                 lightcone.plugin.RegionAccess.safepoint(); // LightCone - 排隊執行的外掛
+                 // Paper start - rewrite chunk system
+diff --git a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java b/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
+index 2b174b27c8ffdc8767125904e16278ee2164c3c4..af3244e09eec3cb5fc392b0276072d31833aade6 100644
+--- a/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/AbstractFurnaceBlockEntity.java
+@@ -215,6 +215,15 @@ public abstract class AbstractFurnaceBlockEntity extends BaseContainerBlockEntit
+     ) {
+         boolean changed = false;
+         // LightCone end - 點火、開始與燒完之前先取得外掛權杖；等待過就重做，燃燒時間不重複扣除
++        // LightCone start - 配方的條件可能是外掛的程式碼，尋找之前先取得權杖
++        if (retry && !entity.items.get(0).isEmpty() && (isLit || !entity.items.get(1).isEmpty())
++            && lightcone.plugin.PluginCallbacks.hasRecipeConditions() && lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY)) {
++            if (!entity.isRemoved() && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, pos)) {
++                smelt(level, pos, entity.getBlockState(), entity, wasLit, entity.litTimeRemaining > 0, false);
++            }
++            return;
++        }
++        // LightCone end - 配方的條件可能是外掛的程式碼，尋找之前先取得權杖
+         ItemStack fuel = entity.items.get(1);
+         ItemStack ingredient = entity.items.get(0);
+         boolean hasIngredient = !ingredient.isEmpty();
+diff --git a/net/minecraft/world/level/block/entity/BrewingStandBlockEntity.java b/net/minecraft/world/level/block/entity/BrewingStandBlockEntity.java
+index 62404605eb8ebcef8005bd108972049ee0fdb499..9558651ef978677def9156f17285a37fbf53289d 100644
+--- a/net/minecraft/world/level/block/entity/BrewingStandBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BrewingStandBlockEntity.java
+@@ -180,6 +180,15 @@ public class BrewingStandBlockEntity extends BaseContainerBlockEntity implements
+         final ServerLevel level, final BlockPos pos, final BlockState selfState, final BrewingStandBlockEntity entity, final boolean retry
+     ) {
+         // LightCone end - 加燃料、開始與完成之前先取得外掛權杖；等待過就重做
++        // LightCone start - 配方的條件可能是外掛的程式碼，尋找之前先取得權杖
++        if (retry && lightcone.plugin.PluginCallbacks.hasRecipeConditions() && !entity.getItems().get(3).isEmpty()
++            && lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY)) {
++            if (!entity.isRemoved() && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, pos)) {
++                brew(level, pos, entity.getBlockState(), entity, false);
++            }
++            return;
++        }
++        // LightCone end - 配方的條件可能是外掛的程式碼，尋找之前先取得權杖
+         NonNullList<ItemStack> items = entity.getItems();
+         ItemStack fuel = items.get(4);
+         BrewingFuel brewingFuel = fuel.get(DataComponents.BREWING_FUEL);
+diff --git a/net/minecraft/world/level/block/entity/CampfireBlockEntity.java b/net/minecraft/world/level/block/entity/CampfireBlockEntity.java
+index 2382b5dbd6839722c81d42f194308e47250eb72d..dd4ce1c99b6844aa6eb8bca03a19c17f84ebfaee 100644
+--- a/net/minecraft/world/level/block/entity/CampfireBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/CampfireBlockEntity.java
+@@ -76,7 +76,7 @@ public class CampfireBlockEntity extends BlockEntity implements Clearable {
+             // LightCone start - 煮熟的那一刻才取得外掛權杖；等待過就重新讀取
+             if (!itemStack.isEmpty()
+                 && entity.cookingProgress[slot] + (entity.stopCooking[slot] ? 0 : 1) >= entity.cookingTime[slot]
+-                && lightcone.plugin.ActionHold.beforeAction(COOK_EVENTS)) {
++                && lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.PluginCallbacks.withRecipes(COOK_EVENTS))) {
+                 if (entity.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, pos)) {
+                     return;
+                 }
+diff --git a/net/minecraft/world/level/block/entity/HopperBlockEntity.java b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+index 042652f0edbd3db0e6d609dd59af6450a28ed038..e00c45fc45b20c67647035273ae77b9a79167ddc 100644
+--- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
+@@ -192,7 +192,8 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
+         if (!(container instanceof BaseContainerBlockEntity || container instanceof net.minecraft.world.CompoundContainer || container instanceof Entity)) {
+             return BLOCK_CHANGING_MOVE_EVENTS;
+         }
+-        return level.getCurrentWorldData().skipHopperEvents ? UPDATE_EVENTS : MOVE_EVENTS;
++        final lightcone.plugin.ActionHold.Events events = level.getCurrentWorldData().skipHopperEvents ? UPDATE_EVENTS : MOVE_EVENTS;
++        return container instanceof AbstractFurnaceBlockEntity ? lightcone.plugin.PluginCallbacks.withRecipes(events) : events; // 放進熔爐時會尋找配方
+     }
+ 
+     /** 還沒有產生內容的戰利品容器，第一次讀取就會觸發事件。 */
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 98b51d830ed746daa16c2431a2492a3f046c2f77..38557386d17c1e5a7bac6009d0f8db100319f84b 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -973,7 +973,14 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+                         foliaProfiler.startTimer(timerId); try { // Folia - profiler
+                         BlockState blockState = LevelChunk.this.getBlockState(pos);
+                         if (this.blockEntity.getType().isValid(blockState)) {
+-                            this.ticker.tick(LevelChunk.this.level, this.blockEntity.getBlockPos(), blockState, this.blockEntity);
++                            // LightCone start - 排隊執行的外掛
++                            lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterObject(this.blockEntity);
++                            if (queued == null) queued = lightcone.plugin.PluginCalls.enterObject(this.ticker);
++                            try {
++                            if (queued == null || !this.blockEntity.isRemoved()) // 等待期間可能已經移除
++                            this.ticker.tick(LevelChunk.this.level, this.blockEntity.getBlockPos(), queued == null ? blockState : LevelChunk.this.getBlockState(pos), this.blockEntity);
++                            } finally { lightcone.plugin.PluginCalls.exit(queued); }
++                            // LightCone end - 排隊執行的外掛
+                             this.loggedInvalidBlockState = false;
+                             // Paper start - Remove the Block Entity if it's invalid
+                         } else {
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index 61e060c2e1eaf788b8da14f2748c258b92026cec..ab273f1dcdfba250edd967012edb764e011a8415 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -357,9 +357,11 @@ public class SavedDataStorage implements AutoCloseable {
+     private <T extends SavedData> CompoundTag encodeUnchecked(final SavedDataType<T> type, final SavedData data, final RegistryOps<Tag> ops) {
+         Codec<T> codec = type.codec();
+         CompoundTag tag = new CompoundTag();
++        final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterObject(data); try { // LightCone - 排隊執行的外掛；要在上鎖之前
+         synchronized (data) { // Folia - make map data thread-safe
+         tag.put("data", codec.encodeStart(ops, (T)data).getOrThrow());
+         } // Folia - make map data thread-safe
++        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛；要在上鎖之前
+         NbtUtils.addCurrentDataVersion(tag);
+         return tag;
+     }

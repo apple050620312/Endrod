@@ -1,0 +1,238 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:45:19 +0800
+Subject: [PATCH] Queue a mob once before running its plugin goals
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛的行為會在走訪行為清單的途中等待權杖，這段時間別的外掛可能增減同一份清單，生物會因此被移除，
+或已經拿掉的行為照樣開始，占住移動或視線的旗標再也不放。
+改成整隻生物在 tick 開始之前先取得一次權杖，清單也能承受走訪途中的增減。
+等待過就重新判斷還要不要消失，不沿用等待之前的距離。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 09f2733340a7e6fe9c5506b5b8f45e40be784aee..305635fd6cabb771092a8e871c64f909e99236ea 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -954,6 +954,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                                 try {
+                                     entity.checkDespawn();
+                                 } catch (final Throwable t) {
++                                    lightcone.world.WorldUnloadedException.rethrow(t);
+                                     if (!lightcone.region.NotOwnedException.keep(entity, t)) throw t;
+                                     return;
+                                 }
+@@ -1552,6 +1553,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         try {
+         // Folia end - profiler
+         if (isActive) { // Paper - EAR 2
++        if (entity instanceof final Mob mob && mob.lightcone$lostBeforeTick()) return; // LightCone - 有外掛的行為時，整隻生物先排隊一次
+         lightcone.plugin.PluginEntities.tick(entity, false); // LightCone - 外掛的類別要排隊執行
+         if (entity.pendingMotion != null && lightcone.handoff.Transit.depart(entity)) return; // LightCone - 剩下的移動與 tick 在別的區域完成
+         // Folia start - region threading
+@@ -1609,6 +1611,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             entity.commonTick();
+             // Paper start - EAR 2
+             if (isActive) {
++            if (entity instanceof final Mob mob && mob.lightcone$lostBeforeTick()) return; // LightCone - 有外掛的行為時，整隻生物先排隊一次
+             lightcone.plugin.PluginEntities.tick(entity, true); // LightCone - 外掛的類別要排隊執行
+             // Folia start - region threading
+             if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity)) {
+diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
+index c8ec8f3740b59b8557b50f4e87585a6ebabd60a2..88d93030d47ba4670a7fbbf8f1aac58216eff9cf 100644
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -225,12 +225,17 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+         super.inactiveTick();
+         if (!this.aware) return; // Paper - Do not tick AI for inactive unaware mobs
+         final boolean isThrottled = this.level().paperConfig().entities.behavior.inactiveMobGoalSelectorThrottleRate.enabled() && inactiveTickDisableCounter++ % this.level().paperConfig().entities.behavior.inactiveMobGoalSelectorThrottleRate.intValue() != 0; // Paper - Throttle inactive goal selector ticking
+-        if (this.goalSelector.inactiveTick() && !isThrottled) {
++        // LightCone start - 有外掛的行為時，整隻生物先排隊一次
++        final boolean goals = this.goalSelector.inactiveTick() && !isThrottled;
++        final boolean targets = this.targetSelector.inactiveTick();
++        if ((goals || targets) && lightcone.plugin.MobHold.lostBeforeGoals(this, false)) return;
++        if (goals) {
+             this.goalSelector.tick();
+         }
+-        if (this.targetSelector.inactiveTick()) {
++        if (targets) {
+             this.targetSelector.tick();
+         }
++        // LightCone end - 有外掛的行為時，整隻生物先排隊一次
+     }
+     // Paper end
+ 
+@@ -839,23 +844,35 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+     // LightCone start - 等外掛時狀態不可以被改掉
+     @Override
+     public void checkDespawn() {
+-        this.lightcone$checkDespawn(false);
+-    }
+-
+-    /** 等待過就從頭判斷一次，這段時間外掛可能把牠設成不會消失。 */
+-    private void lightcone$despawn(final boolean chosen) {
+-        if (chosen || !lightcone.plugin.MobHold.waitedBeforeRemoval(this)) {
++        this.lightcone$checkDespawn(false, false);
++    }
++
++    /**
++     * 決定消失之後呼叫。等待過就從頭判斷一次，這段時間外掛可能把牠設成不會消失，或把牠搬走。
++     *
++     * @param drawn 是抽中才決定消失的，重新判斷時不再抽一次
++     * @param waited 已經等待過並重新判斷，直接移除。停服時等不到也會回來，再等一次會一直重來
++     * @return 等待過，已經重新判斷完，原本的判斷不可以再繼續
++     */
++    private boolean lightcone$despawn(final boolean drawn, final boolean waited) {
++        if (waited || !lightcone.plugin.MobHold.waitedBeforeRemoval(this)) {
+             this.discard(EntityRemoveEvent.Cause.DESPAWN); // CraftBukkit - add Bukkit remove cause
+-        } else if (!lightcone.plugin.MobHold.isLost(this)) {
+-            this.lightcone$checkDespawn(true);
++            return false;
++        }
++        if (!lightcone.plugin.MobHold.isLost(this)) {
++            this.lightcone$checkDespawn(drawn, true);
+         }
++        return true;
+     }
+ 
+-    /** @param chosen 等待之前已經抽中，不再抽一次 */
+-    private void lightcone$checkDespawn(final boolean chosen) {
++    /**
++     * @param drawn 等待之前已經抽中，不再抽一次
++     * @param waited 已經等待過，見 {@link #lightcone$despawn}
++     */
++    private void lightcone$checkDespawn(final boolean drawn, final boolean waited) {
+         // LightCone end - 等外掛時狀態不可以被改掉
+         if (this.level().getDifficulty() == Difficulty.PEACEFUL && this.despawnInPeacefulOverride.toBooleanOrElse(!this.getType().isAllowedInPeaceful())) { // Paper - allow changing despawnInPeaceful
+-            this.lightcone$despawn(chosen); // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
++            this.lightcone$despawn(false, waited); // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
+         } else {
+             boolean isPersistent = this.isPersistenceRequired() || this.requiresCustomPersistence();
+             Entity player = this.level().findNearbyPlayer(this, -1.0, EntitySelector.PLAYER_AFFECTS_SPAWNING); // Paper - Affects Spawning API
+@@ -889,15 +906,15 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+                 final double distanceSquared = dxSqr + dzSqr + dySqr;
+                 // Despawn if hard/soft limit is exceeded
+                 if (!isPersistent && despawnRangePair.hard().shouldDespawn(shape, dxSqr, dySqr, dzSqr, dy) && this.removeWhenFarAway(distanceSquared)) {
+-                    this.lightcone$despawn(chosen); // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
++                    if (this.lightcone$despawn(false, waited)) return; // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
+                 }
+ 
+                 if (despawnRangePair.soft().shouldDespawn(shape, dxSqr, dySqr, dzSqr, dy)) {
+                     if (!isPersistent
+                         && this.noActionTime > 600
+-                        && (chosen || this.random.nextInt(800) == 0) // LightCone - 等外掛時狀態不可以被改掉
++                        && (drawn || this.random.nextInt(800) == 0) // LightCone - 等外掛時狀態不可以被改掉
+                         && this.removeWhenFarAway(distanceSquared)) {
+-                        this.lightcone$despawn(chosen); // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
++                        if (this.lightcone$despawn(true, waited)) return; // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
+                     }
+                 } else {
+                     // Paper end - Configurable despawn distances
+@@ -907,6 +924,14 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+         }
+     }
+ 
++    // LightCone start - 有外掛的行為時，整隻生物先排隊一次
++    /** 整個 tick 開始之前呼叫。@return 等待期間牠不在了，或換到別的區域，這個 tick 不可以再處理 */
++    public final boolean lightcone$lostBeforeTick() {
++        final Entity vehicle = this.getVehicle();
++        return lightcone.plugin.MobHold.lostBeforeGoals(this, (this.tickCount + this.getId()) % 2 != 0 && this.tickCount > 1) || this.getVehicle() != vehicle;
++    }
++    // LightCone end - 有外掛的行為時，整隻生物先排隊一次
++
+     @Override
+     protected final void serverAiStep() {
+         this.noActionTime++;
+diff --git a/net/minecraft/world/entity/ai/Brain.java b/net/minecraft/world/entity/ai/Brain.java
+index 2475c1128e3a6d7290275a1227a0be5e4d67a079..6008540415b890107a1b9953d084544cae6fdec5 100644
+--- a/net/minecraft/world/entity/ai/Brain.java
++++ b/net/minecraft/world/entity/ai/Brain.java
+@@ -431,6 +431,7 @@ public class Brain<E extends LivingEntity> {
+     }
+ 
+     private io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$owner; // LightCone - 排隊執行的外掛
++    public io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$plugin() { return this.lightcone$owner; } // LightCone - 排隊執行的外掛
+ 
+     public void tick(final ServerLevel level, final E body) {
+         // LightCone start - 行為或感測器是排隊外掛的類別
+diff --git a/net/minecraft/world/entity/ai/goal/GoalSelector.java b/net/minecraft/world/entity/ai/goal/GoalSelector.java
+index 0439543fbb25ddb974550fe9dbdaa479e330937d..9dd15aabd47e1968aaec835502b3bebdbd1876e2 100644
+--- a/net/minecraft/world/entity/ai/goal/GoalSelector.java
++++ b/net/minecraft/world/entity/ai/goal/GoalSelector.java
+@@ -1,6 +1,5 @@
+ package net.minecraft.world.entity.ai.goal;
+ 
+-import it.unimi.dsi.fastutil.objects.ObjectLinkedOpenHashSet;
+ import java.util.EnumMap;
+ import java.util.EnumSet;
+ import java.util.Map;
+@@ -22,7 +21,7 @@ public class GoalSelector {
+         }
+     };
+     private final Map<Goal.Flag, WrappedGoal> lockedFlags = new EnumMap<>(Goal.Flag.class);
+-    private final Set<WrappedGoal> availableGoals = new ObjectLinkedOpenHashSet<>();
++    private final Set<WrappedGoal> availableGoals = new lightcone.entity.GoalList(); // LightCone - 行為執行途中可能等待外掛權杖，清單會被別的外掛改掉
+     private static final Goal.Flag[] GOAL_FLAG_VALUES = Goal.Flag.values(); // Paper - remove streams from GoalSelector
+     private final ca.spottedleaf.moonrise.common.set.OptimizedSmallEnumSet<net.minecraft.world.entity.ai.goal.Goal.Flag> goalTypes = new ca.spottedleaf.moonrise.common.set.OptimizedSmallEnumSet<>(Goal.Flag.class); // Paper - remove streams from GoalSelector
+     private int curRate; // Paper - EAR 2
+@@ -84,6 +83,7 @@ public class GoalSelector {
+     public void tick() {
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("goalCleanup");
++        final int lightcone$mark = lightcone.plugin.ActionHold.mark(); // LightCone - 行為執行途中可能等待外掛權杖，清單會被別的外掛改掉
+ 
+         for (WrappedGoal goal : this.availableGoals) {
+             if (goal.isRunning() && (goalContainsAnyFlags(goal, this.goalTypes) || !goal.canContinueToUse())) { // Paper - Perf: optimize goal types by removing streams
+@@ -109,6 +109,7 @@ public class GoalSelector {
+                     this.lockedFlags.put(flag, goal);
+                 }
+ 
++                if (lightcone.plugin.ActionHold.waitedSince(lightcone$mark) && !lightcone.entity.GoalList.holds(this.availableGoals, goal)) continue; // LightCone - 行為執行途中可能等待外掛權杖，清單會被別的外掛改掉；移除之後才啟動的話，不會再有人停下它
+                 goal.start();
+             }
+         }
+diff --git a/net/minecraft/world/entity/ai/goal/WrappedGoal.java b/net/minecraft/world/entity/ai/goal/WrappedGoal.java
+index 9f457597b98b6d00443324b25d52f20ec57d1a7e..dbc41f07c7b6a541234f61e498182dba6375a406 100644
+--- a/net/minecraft/world/entity/ai/goal/WrappedGoal.java
++++ b/net/minecraft/world/entity/ai/goal/WrappedGoal.java
+@@ -24,6 +24,11 @@ public class WrappedGoal extends Goal {
+         lightcone.tracker.TrackerPass.beforePluginCode();
+         return lightcone.plugin.PluginCalls.enter(this.lightcone$owner);
+     }
++
++    /** @return 這個行為屬於哪個排隊的外掛；核心自己的行為是 null */
++    public io.papermc.paper.plugin.configuration.@Nullable PluginMeta lightcone$plugin() {
++        return this.goal instanceof final com.destroystokyo.paper.entity.ai.PaperCustomGoal<?> custom ? custom.lightcone$owner() : this.lightcone$owner;
++    }
+     // LightCone end - 排隊執行的外掛
+ 
+     public boolean canBeReplacedBy(final WrappedGoal goal) {
+diff --git a/net/minecraft/world/entity/animal/turtle/Turtle.java b/net/minecraft/world/entity/animal/turtle/Turtle.java
+index 0c26ad427168be9f9870a75dff042e3c1fcdc91d..ceacc8f0f0ff109f927ec1849ba784651f6edf6e 100644
+--- a/net/minecraft/world/entity/animal/turtle/Turtle.java
++++ b/net/minecraft/world/entity/animal/turtle/Turtle.java
+@@ -412,7 +412,7 @@ public class Turtle extends Animal {
+ 
+         @Override
+         public boolean canContinueToUse() {
+-            return !this.turtle.isInWater() && this.tryTicks <= 1200 && this.isValidTarget(this.turtle.level(), this.blockPos);
++            return !this.turtle.isInWater() && this.tryTicks <= 1200 && lightcone.entity.FarGoals.isReadable(this.turtle, this.blockPos) && this.isValidTarget(this.turtle.level(), this.blockPos); // LightCone - 傳走之後目標在別的區域
+         }
+ 
+         @Override
+diff --git a/net/minecraft/world/entity/monster/Strider.java b/net/minecraft/world/entity/monster/Strider.java
+index dcbbdf1aa3bcd18996cd382fd46949722313f45c..87f9a09a2e03114067b649f5091eb0b266f09161 100644
+--- a/net/minecraft/world/entity/monster/Strider.java
++++ b/net/minecraft/world/entity/monster/Strider.java
+@@ -501,7 +501,7 @@ public class Strider extends Animal implements ItemSteerable {
+ 
+         @Override
+         public boolean canContinueToUse() {
+-            return !this.strider.isInLava() && this.isValidTarget(this.strider.level(), this.blockPos);
++            return !this.strider.isInLava() && lightcone.entity.FarGoals.isReadable(this.strider, this.blockPos) && this.isValidTarget(this.strider.level(), this.blockPos); // LightCone - 傳走之後目標在別的區域
+         }
+ 
+         @Override

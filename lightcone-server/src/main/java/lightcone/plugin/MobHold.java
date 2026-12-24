@@ -1,8 +1,11 @@
 package lightcone.plugin;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
+import io.papermc.paper.plugin.configuration.PluginMeta;
+import lightcone.entity.GoalList;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import org.bukkit.event.entity.EntityDismountEvent;
 import org.bukkit.event.entity.EntityPotionEffectEvent;
 import org.bukkit.event.entity.EntityRemoveEvent;
@@ -12,7 +15,7 @@ import org.bukkit.event.vehicle.VehicleExitEvent;
 /**
  * 生物自己的動作開始之前先取得外掛權杖，保留到牠的 tick 結束。
  *
- * <p>藥水效果是一項接一項處理，每一項都可能執行外掛的程式碼。做到一半才等待的話，別的外掛會在中間改掉同一份清單，
+ * <p>行為、藥水效果都是一項接一項處理，每一項都可能執行外掛的程式碼。做到一半才等待的話，別的外掛會在中間改掉同一份清單，
  * 或把牠搬到別的區域，剩下的部分就不能再做了。
  */
 public final class MobHold {
@@ -24,6 +27,26 @@ public final class MobHold {
     );
 
     private MobHold() {}
+
+    /**
+     * 執行行為之前呼叫。
+     *
+     * @param runningOnly 這個 tick 只更新正在執行的行為
+     * @return 等待期間牠不在了，或換到別的區域，這個 tick 不可以再處理
+     */
+    public static boolean lostBeforeGoals(final Mob mob, final boolean runningOnly) {
+        if (!PluginTiers.hasQueued()) {
+            return false;
+        }
+        PluginMeta plugin = mob.getBrain().lightcone$plugin();
+        if (plugin == null) {
+            plugin = GoalList.plugin(mob.getGoalSelector().getAvailableGoals(), runningOnly);
+        }
+        if (plugin == null) {
+            plugin = GoalList.plugin(mob.targetSelector.getAvailableGoals(), runningOnly);
+        }
+        return plugin != null && ActionHold.beforeAction(plugin.getName()) && isLost(mob);
+    }
 
     /** 讀取或改變藥水效果之前呼叫。@return 等待期間牠不在了，或換到別的區域，不可以再改牠的效果 */
     public static boolean lostBeforeEffects(final LivingEntity entity) {

@@ -2,6 +2,7 @@ package lightcone.plugin;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.logging.LogUtils;
 import io.papermc.paper.command.brigadier.bukkit.BukkitCommandNode;
@@ -20,9 +21,10 @@ import lightcone.config.LightConeConfig;
 import lightcone.world.WorldUnloadedException;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import org.bukkit.command.Command;
 import org.bukkit.command.PluginIdentifiableCommand;
+import org.bukkit.command.defaults.HelpCommand;
 import org.bukkit.event.Event;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.RegisteredListener;
@@ -40,9 +42,11 @@ public final class PluginCalls {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final long WARNING_INTERVAL_NANOS = 10_000_000_000L;
+    private static final String HELP = "（說明）";
 
     private static final DiagnosticLog DIAGNOSTICS = new DiagnosticLog(LOGGER);
-    static final PluginGate<Object> GATE = new PluginGate<>(GateConfig.DEFAULT, text -> DIAGNOSTICS.add("外掛排隊等待過久：" + text));
+    static final PluginGate<Object> GATE = new PluginGate<>(
+        LightConeConfig.get().plugins.adaptiveQueue() ? GateConfig.DEFAULT : GateConfig.DEFAULT.withFixedPatience(), text -> DIAGNOSTICS.add("外掛排隊等待過久：" + text));
 
     private static final Map<String, Long> LAST_WARNING = new ConcurrentHashMap<>();
     private static final Map<String, Long> LAST_OVERTAKEN = new ConcurrentHashMap<>();
@@ -113,6 +117,11 @@ public final class PluginCalls {
     public static Scope enterObject(final Object target) {
         return PluginTiers.hasQueued() && PluginTiers.isForeign(target) && !PluginContext.inPluginCode()
             ? enter(PluginTiers.ownerOf(target.getClass())) : null;
+    }
+
+    /** 核心直接呼叫選單，以及選單裡每一格的容器；外掛可以換成自己的子類別。 */
+    public static Scope enterMenu(final AbstractContainerMenu menu) {
+        return PluginTiers.hasQueued() && !PluginContext.inPluginCode() ? enter(menu.lightcone$pluginOwner()) : null;
     }
 
     /** 清單裡有任何物件的類別來自排隊的外掛就排隊，例如地圖繪製器與區塊裝飾器。 */
@@ -240,6 +249,10 @@ public final class PluginCalls {
         final PluginContext context = PluginContext.current();
         context.suspended = scope.suspended;
         if (scope.plugin == null) {
+            // 標示支援的外掛等鎖時，外層或核心保留的權利可能暫時讓給別人。沒有等它歸還就繼續，做到一半的搬移會改到別人正在用的區域
+            if ((context.depth != 0 || context.retained) && context.areaLocks == 0) {
+                GATE.checkOwned();
+            }
             return;
         }
         final long elapsed = System.nanoTime() - scope.start;
@@ -320,6 +333,48 @@ public final class PluginCalls {
         return plugin != null && TickThread.isTickThread() ? begin(plugin, false) : null;
     }
 
+    /** 指令樹上的一個節點。使用條件與參數解析在執行指令之前就會呼叫，補全與傳送指令清單時也會。 */
+    public static Scope enterNode(final CommandNode<?> node) {
+        if (!PluginTiers.hasQueued() || !TickThread.isTickThread()) {
+            return null;
+        }
+        final String plugin = queuedCode(node);
+        return plugin != null ? begin(plugin, false) : null;
+    }
+
+    /** 只有最上層的節點登記了外掛，下層以及加在別人指令底下的節點要看程式碼是誰載入的。 */
+    static String queuedCode(final CommandNode<?> registered) {
+        final String owner = queuedOwner(registered);
+        if (owner != null) {
+            return owner;
+        }
+        final CommandNode<?> node = registered.wrappedCached == null ? registered : registered.wrappedCached;
+        if (node.getRequirement().getClass().getClassLoader() == null) {
+            return combinedOwner(registered);
+        }
+        PluginMeta meta = PluginTiers.ownerOf(node.getRequirement().getClass());
+        if (meta == null && node instanceof ArgumentCommandNode<?, ?> argument) {
+            meta = PluginTiers.ownerOf(argument.getType().getClass());
+        }
+        return PluginTiers.isQueued(meta) ? meta.getName() : null;
+    }
+
+    /** 條件是用 {@code Predicate.or} 等方法組合出來的，屬於 JDK 的類別：改看負責執行的類別，再往上層找。 */
+    private static String combinedOwner(final CommandNode<?> combined) {
+        for (CommandNode<?> node = combined.lightcone$source == null ? combined : combined.lightcone$source; node != null; node = node.lightcone$parent) {
+            final String owner = queuedOwner(node);
+            if (owner != null) {
+                return owner;
+            }
+            final CommandNode<?> declared = node.wrappedCached == null ? node : node.wrappedCached;
+            final PluginMeta meta = declared.getCommand() == null ? null : PluginTiers.ownerOf(declared.getCommand().getClass());
+            if (meta != null) {
+                return PluginTiers.isQueued(meta) ? meta.getName() : null;
+            }
+        }
+        return null;
+    }
+
     /** 緊接著要執行玩家或主控台直接輸入的指令。從 API 執行的指令不可以標記，呼叫的外掛可能拿著鎖。 */
     public static void markTyped() {
         if (PluginTiers.isActive() && TickThread.isTickThread()) {
@@ -337,10 +392,9 @@ public final class PluginCalls {
         return typed;
     }
 
-    /** 玩家或主控台的指令：解析完、執行之前呼叫。直接輸入的先停住其他區域。 */
+    /** 主控台的指令：解析完、執行之前呼叫。主控台不屬於任何區域，直接輸入的先停住其他區域；玩家的指令碰到別的區域時才停。 */
     public static Scope enterTypedCommand(final CommandSourceStack sender, final CommandContext<?> context, final boolean typed) {
-        final String plugin = PluginTiers.hasQueued() && (sender.source instanceof ServerPlayer || sender.source instanceof MinecraftServer)
-            ? queuedOwner(context) : null;
+        final String plugin = PluginTiers.hasQueued() && sender.source instanceof MinecraftServer ? queuedOwner(context) : null;
         return plugin != null && TickThread.isTickThread() ? begin(plugin, typed) : null;
     }
 
@@ -380,6 +434,9 @@ public final class PluginCalls {
     private static String queuedOwner(final Command command) {
         if (!PluginTiers.hasQueued()) {
             return null;
+        }
+        if (command instanceof HelpCommand) {
+            return HELP; // 說明的每個主題都可以是外掛的類別，也會詢問外掛的指令能不能使用
         }
         if (command instanceof PluginIdentifiableCommand identifiable) {
             final Plugin plugin = identifiable.getPlugin();

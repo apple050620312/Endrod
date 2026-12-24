@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:06:37 +0800
+Subject: [PATCH] Return false before refusing mounts that could never happen
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+對不能載人的實體呼叫 addPassenger 時，Paper 在觸發事件之前就回傳 false。背景的拒絕改放在這些只讀取的檢查之後、第一個修改之前。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index f78547838834b14589d4f29754d1ab91d22b48bd..811adbd0e7386dfc69e4083a64af43f0df4fd0db 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -3553,11 +3553,10 @@ public abstract class Entity
+         if (entityToRide == this.vehicle || entityToRide.level != this.level) { // Paper - Ensure entity passenger world matches ridden entity (bad plugins)
+             return false;
+         }
+-        this.lightcone$denyAsyncRide(entityToRide, "entity mount"); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+ 
+         // LightCone start - 互相乘坐的實體一定在同一個區域
+         final boolean apart = !lightcone.region.RiderRegions.canRide(this, entityToRide);
+-        if (apart && !lightcone.plugin.PluginContext.inPluginCode()) return false; // 排隊的外掛觸發完事件後，會把乘客帶到載具旁邊
++        if (apart && !lightcone.plugin.PluginContext.inPluginCode() && !lightcone.plugin.AsyncReads.isQueuedCaller()) return false; // 排隊的外掛觸發完事件後，會把乘客帶到載具旁邊；在背景呼叫時由下面拒絕
+         // LightCone end - 互相乘坐的實體一定在同一個區域
+ 
+         if (!entityToRide.couldAcceptPassenger()) {
+@@ -3575,6 +3574,7 @@ public abstract class Entity
+         }
+ 
+         if (force || this.canRide(entityToRide) && entityToRide.canAddPassenger(this)) {
++            this.lightcone$denyAsyncRide(entityToRide, "entity mount"); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+             final boolean fired = this.valid; // LightCone - 事件可能移動或移除兩者
+             if (this.valid) { // Folia - region threading - suppress entire event logic during worldgen
+             // CraftBukkit start

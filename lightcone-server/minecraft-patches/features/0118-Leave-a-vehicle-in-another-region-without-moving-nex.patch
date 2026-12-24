@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:58:30 +0800
+Subject: [PATCH] Leave a vehicle in another region without moving next to it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+乘坐關係壞掉、載具在別的區域時，如果由乘客的區域先發現，會照一般的流程下來，把乘客移到載具旁邊，區域因此停止。現在只清掉乘客這一邊的關係，載具那一邊由它自己的區域清掉。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 141b8bc88edb90556096caf4031b24523afd63ea..f78547838834b14589d4f29754d1ab91d22b48bd 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -3662,8 +3662,17 @@ public abstract class Entity
+         return this.vehicle != null && !this.vehicle.passengers.contains(this) && lightcone.config.LightConeConfig.get().plugins.asyncAccess();
+     }
+ 
++    /** 載具在別的區域時只清掉自己這一邊，載具那一邊由它的區域清掉。照原本的流程下來會把自己移到載具旁邊。 */
++    protected final void lightcone$leaveStrayVehicle() {
++        if (this.vehicle != null && !this.vehicle.isRemoved() && !this.vehicle.hasNullCallback() && lightcone.config.LightConeConfig.get().plugins.asyncAccess()
++            && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this) && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.vehicle)) {
++            this.vehicle = null;
++        }
++    }
++
+     /** 乘坐關係只剩一邊，或乘客在別的區域時，只解除關係。去傳送別的區域的實體會讓區域停止。 */
+     private void lightcone$repairRiding() {
++        this.lightcone$leaveStrayVehicle();
+         if (this.lightcone$isForgotten()) {
+             this.vehicle = null;
+         }
+@@ -3688,6 +3697,7 @@ public abstract class Entity
+ 
+     public void removeVehicle(boolean suppressCancellation) {
+         // Paper end - Force entity dismount during teleportation
++        this.lightcone$leaveStrayVehicle(); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+         if (this.vehicle != null) {
+             this.lightcone$denyAsyncRide(this.vehicle, "entity dismount"); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+             Entity oldVehicle = this.vehicle;
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 9bd3b5c76829afd084ad6d893efca7a3e20e733c..1de2e70df4b6e3b0c2a3371d6c842c9de79ecf15 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -4131,6 +4131,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+ 
+     @Override
+     public void stopRiding(final boolean suppressCancellation) { // Paper - Force entity dismount during teleportation
++        this.lightcone$leaveStrayVehicle(); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+         Entity oldVehicle = this.getVehicle();
+         super.stopRiding(suppressCancellation); // Paper - Force entity dismount during teleportation
+         if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他

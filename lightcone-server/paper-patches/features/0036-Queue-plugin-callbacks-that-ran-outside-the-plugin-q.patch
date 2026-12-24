@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:05:09 +0800
+Subject: [PATCH] Queue plugin callbacks that ran outside the plugin queue
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+指令的使用條件與參數解析、說明主題、配方的自訂條件、同盟規則、同步聊天的顯示方式與收訊對象、
+簽章訊息的回呼，以及外掛繼承的目標、行為、選單、容器、方塊實體與世界資料，原本不排隊就執行，
+兩個區域可以同時進到同一個外掛。
+
+會尋找配方的熔爐、釀造台、營火與漏斗先取得權杖再讀取物品。addTickable 與區塊快取的
+主執行緒佇列改由全域 tick 執行。標示支援區域執行緒的外掛不受影響。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
+index fd537b6fef55b0bc9c47f20c1f68386e31e24187..b377b3402fd8db5bfe0c3e0722832b4650006d09 100644
+--- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
++++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
+@@ -154,19 +154,45 @@ public final class ChatProcessor {
+             this.queueIfAsyncOrRunImmediately(new Waitable<>() {
+                 @Override
+                 protected Void evaluate() {
++                    // LightCone start - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
++                    final lightcone.plugin.PluginCalls.Scope queued = ChatProcessor.this.enterListeners(ChatEvent.getHandlerList(), AsyncChatEvent.getHandlerList());
++                    try {
++                    // LightCone end - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
+                     final ChatEvent chatEvent = new ChatEvent(player, ae.viewers(), ae.renderer(), ae.message(), ChatProcessor.this.paper$originalMessage/*, ae.usePreviewComponent()*/, signedMessage);
+                     chatEvent.setCancelled(ae.isCancelled()); // propagate cancelled state
+                     ChatProcessor.this.post(chatEvent);
+                     ChatProcessor.this.readModernModifications(chatEvent, renderer);
+                     ChatProcessor.this.complete(chatEvent);
++                    } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
+                     return null;
+                 }
+             });
+         } else {
+             this.readModernModifications(ae, renderer);
+-            this.complete(ae);
++            // LightCone start - 顯示方式與收訊對象是監聽者交出來的，送出時才執行；非同步的聊天和 Paper 一樣留在背景
++            final lightcone.plugin.PluginCalls.Scope queued = this.async ? null : this.enterListeners(AsyncChatEvent.getHandlerList());
++            try {
++                this.complete(ae);
++            } finally {
++                lightcone.plugin.PluginCalls.exit(queued);
++            }
++            // LightCone end - 顯示方式與收訊對象是監聽者交出來的，送出時才執行；非同步的聊天和 Paper 一樣留在背景
++        }
++    }
++
++    // LightCone start - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
++    private lightcone.plugin.PluginCalls.@Nullable Scope enterListeners(final HandlerList... lists) {
++        for (final HandlerList list : lists) {
++            for (final org.bukkit.plugin.RegisteredListener listener : list.getRegisteredListeners()) {
++                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(listener.getPlugin());
++                if (queued != null) {
++                    return queued;
++                }
++            }
+         }
++        return null;
+     }
++    // LightCone end - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
+ 
+     private void readModernModifications(final AbstractChatEvent chatEvent, final ChatRenderer originalRenderer) {
+         this.flags.set(MESSAGE_CHANGED, !chatEvent.message().equals(this.paper$originalMessage));
+diff --git a/src/main/java/io/papermc/paper/command/brigadier/PaperCommands.java b/src/main/java/io/papermc/paper/command/brigadier/PaperCommands.java
+index f37adc5dcad50a3e313c63ebee795161b4fa8b8f..7f8deaf8f4f4193dcce8e547543eebfc8da23f9f 100644
+--- a/src/main/java/io/papermc/paper/command/brigadier/PaperCommands.java
++++ b/src/main/java/io/papermc/paper/command/brigadier/PaperCommands.java
+@@ -156,7 +156,14 @@ public class PaperCommands implements Commands, PaperRegistrar<LifecycleEventOwn
+     @Override
+     public @Unmodifiable Set<String> register(final PluginMeta pluginMeta, final String label, final @Nullable String description, final Collection<String> aliases, final BasicCommand basicCommand) {
+         final LiteralArgumentBuilder<CommandSourceStack> builder = Commands.literal(label)
+-            .requires(stack -> basicCommand.canUse(stack.getSender()))
++            .requires(stack -> { // LightCone start - 排隊執行的外掛；傳送指令清單時節點是複本，查不出是誰的
++                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(pluginMeta);
++                try {
++                    return basicCommand.canUse(stack.getSender());
++                } finally {
++                    lightcone.plugin.PluginCalls.exit(queued);
++                }
++            }) // LightCone end - 排隊執行的外掛；傳送指令清單時節點是複本，查不出是誰的
+             .then(
+                 Commands.argument("args", StringArgumentType.greedyString())
+                     .suggests((context, suggestionsBuilder) -> {
+diff --git a/src/main/java/io/papermc/paper/command/brigadier/argument/SignedMessageResolverImpl.java b/src/main/java/io/papermc/paper/command/brigadier/argument/SignedMessageResolverImpl.java
+index 07a23be2cd7b4592108dee0ae223e71b1d00cec9..d58dcaeaaa423cac7427aa9527858734a4a802f3 100644
+--- a/src/main/java/io/papermc/paper/command/brigadier/argument/SignedMessageResolverImpl.java
++++ b/src/main/java/io/papermc/paper/command/brigadier/argument/SignedMessageResolverImpl.java
+@@ -22,8 +22,9 @@ public record SignedMessageResolverImpl(MessageArgument.Message message) impleme
+         final CompletableFuture<SignedMessage> future = new CompletableFuture<>();
+ 
+         final MessageArgument.Message response = ((CommandContext<CommandSourceStack>) erased).getArgument(argumentName, SignedMessageResolverImpl.class).message;
++        final java.util.function.Consumer<SignedMessage> complete = lightcone.plugin.PluginCalls.callback(future::complete); // LightCone - 排隊執行的外掛
+         MessageArgument.resolveChatMessage(response, erased, argumentName, (message) -> {
+-            future.complete(message.adventureView());
++            complete.accept(message.adventureView()); // LightCone - 排隊執行的外掛
+         });
+         return future;
+     }
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 757759c52678faa1b2d6b9d7b2e9ccd8e8302af1..da8926dcdb6d8f4be7032df80888d7e9826f6f38 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -113,7 +113,21 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+     protected Entity entity;
+     private final EntityType entityType;
+     private EntityDamageEvent lastDamageEvent;
+-    private final Map<Key, Predicate<org.bukkit.entity.Entity>> additionalAlliedRules = new HashMap<>();
++    // LightCone start - 排隊執行的外掛
++    private record AlliedRule(Predicate<org.bukkit.entity.Entity> predicate, io.papermc.paper.plugin.configuration.@Nullable PluginMeta owner) {
++
++        private boolean test(final org.bukkit.entity.Entity entity) {
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.owner);
++            try {
++                return this.predicate.test(entity);
++            } finally {
++                lightcone.plugin.PluginCalls.exit(queued);
++            }
++        }
++    }
++
++    private final Map<Key, AlliedRule> additionalAlliedRules = new HashMap<>();
++    // LightCone end - 排隊執行的外掛
+     private final CraftPersistentDataContainer persistentDataContainer = new CraftPersistentDataContainer(CraftEntity.DATA_TYPE_REGISTRY) {
+         // LightCone start - 排隊執行的外掛
+         @Override
+@@ -1536,14 +1550,14 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+ 
+     @Override
+     public @NotNull Map<Key, Predicate<org.bukkit.entity.Entity>> getAdditionalAlliedRules() {
+-        return Collections.unmodifiableMap(this.additionalAlliedRules);
++        return Collections.unmodifiableMap(com.google.common.collect.Maps.transformValues(this.additionalAlliedRules, AlliedRule::predicate)); // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+     public void addAdditionalAlliedRule(final @NotNull Key key, final @NotNull Predicate<org.bukkit.entity.Entity> predicate) {
+         Preconditions.checkArgument(key != null, "key cannot be null");
+         Preconditions.checkArgument(predicate != null, "predicate cannot be null");
+-        this.additionalAlliedRules.put(key, predicate);
++        this.additionalAlliedRules.put(key, new AlliedRule(predicate, lightcone.plugin.PluginCallbacks.queuedOwner(predicate))); // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/inventory/CraftRecipe.java b/src/main/java/org/bukkit/craftbukkit/inventory/CraftRecipe.java
+index 67bd30df251b42e35b13e9929a20bd4fb06b6436..9e5c1d3da9f160d2923e752a9b363423bd65f6e4 100644
+--- a/src/main/java/org/bukkit/craftbukkit/inventory/CraftRecipe.java
++++ b/src/main/java/org/bukkit/craftbukkit/inventory/CraftRecipe.java
+@@ -54,7 +54,7 @@ public interface CraftRecipe extends Recipe {
+             stack = Ingredient.of(PaperRegistrySets.convertToNms(Registries.ITEM, Conversions.global().lookup(), itemTypeChoice.itemTypes()));
+         } else if (bukkit instanceof final RecipeChoice.PredicateChoice predicateChoice) {
+             stack = Ingredient.ofStacks(Collections.singletonList(CraftItemStack.asNMSCopy(predicateChoice.getItemStack())));
+-            stack.stackPredicate = nmsStack -> predicateChoice.test(CraftItemStack.asBukkitCopy(nmsStack));
++            stack.stackPredicate = lightcone.plugin.PluginCallbacks.recipeCondition(predicateChoice, nmsStack -> predicateChoice.test(CraftItemStack.asBukkitCopy(nmsStack))); // LightCone - 排隊執行的外掛
+         } else if (bukkit instanceof RecipeChoice.MaterialChoice) {
+             stack = Ingredient.of(((RecipeChoice.MaterialChoice) bukkit).getChoices().stream().map(CraftItemType::bukkitToMinecraft));
+         } else if (bukkit instanceof RecipeChoice.ExactChoice) {

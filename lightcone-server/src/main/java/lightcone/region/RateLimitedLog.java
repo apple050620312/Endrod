@@ -8,7 +8,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>邊界上的問題通常每個 tick 都會重複，不限制的話記錄檔會被塞滿。種類必須是固定的文字，不可以含座標之類的變數。
  */
-final class RateLimitedLog {
+public final class RateLimitedLog {
 
     private static final class Entry {
         private long next;
@@ -18,16 +18,16 @@ final class RateLimitedLog {
     private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
     private final long intervalNanos;
 
-    RateLimitedLog(final long interval, final TimeUnit unit) {
+    public RateLimitedLog(final long interval, final TimeUnit unit) {
         this.intervalNanos = unit.toNanos(interval);
     }
 
     /** @return 可以輸出時回傳上次輸出之後略過的次數，否則回傳 -1 */
-    long acquire(final String kind) {
+    public long acquire(final String kind) {
         return this.acquire(kind, System.nanoTime());
     }
 
-    long acquire(final String kind, final long now) {
+    public long acquire(final String kind, final long now) {
         final Entry entry = this.entries.computeIfAbsent(kind, ignored -> {
             final Entry created = new Entry();
             created.next = now;

@@ -66,7 +66,7 @@ public final class PluginReads {
 
     /** 走訪整個世界的清單時，不用略過別的區域的內容：外掛已經停住其他區域，或在自己的執行緒上讀取。 */
     public static boolean seesEveryRegion() {
-        return PluginTiers.isActive() && PluginContext.inPluginCode() || AsyncReads.isQueuedTask();
+        return PluginTiers.isActive() && PluginContext.inPluginCode() || AsyncReads.isQueuedCaller();
     }
 
     /** 讀寫襲擊之前呼叫。襲擊由中心所在的區域執行，中心移動時可能暫時沒有區域。 */

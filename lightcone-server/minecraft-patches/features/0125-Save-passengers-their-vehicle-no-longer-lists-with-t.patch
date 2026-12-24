@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:57:01 +0800
+Subject: [PATCH] Save passengers their vehicle no longer lists with the chunk
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+載具已經不列著的乘客要自己存檔，但區塊存檔會先問 shouldBeSaved，那裡只要是乘客就排除，所以沒有存到。
+兩個地方改用相同的條件。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 811adbd0e7386dfc69e4083a64af43f0df4fd0db..b2dd4a075c72c5063ff6aadc6c904d6d75ea216b 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -6745,7 +6745,7 @@ public abstract class Entity
+     @Override
+     public boolean shouldBeSaved() {
+         return (this.removalReason == null || this.removalReason.shouldSave())
+-            && !this.isPassenger()
++            && (!this.isPassenger() || this.lightcone$isForgotten()) // LightCone - 載具不會替它存檔時要自己存
+             && (!this.isVehicle() || !((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)this).moonrise$hasAnyPlayerPassengers()); // Paper - rewrite chunk system
+     }
+ 

@@ -304,7 +304,7 @@ public final class RegionAccess {
 
     /** 不在 tick 執行緒上也可以讀取區塊裡的方塊實體。放置途中暫存的方塊只屬於那個區域，所以看不到。 */
     public static boolean readsAsync() {
-        return !TickThread.isTickThread() && PluginTiers.hasQueued() && LightConeConfig.get().plugins.directCalls();
+        return !TickThread.isTickThread() && PluginTiers.hasQueued() && (LightConeConfig.get().plugins.directCalls() || LightConeConfig.get().plugins.asyncAccess());
     }
 
     /** 外掛要找玩家，範圍可能超出目前區域：全部玩家都在目前區域時不必停住其他區域。 */

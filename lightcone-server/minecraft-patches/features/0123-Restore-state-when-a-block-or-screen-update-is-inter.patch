@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:45:19 +0800
+Subject: [PATCH] Restore state when a block or screen update is interrupted
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+紅石線計算途中丟出例外時，也要把「紅石線輸出訊號」還原，否則整個區域的紅石線停止輸出。
+外掛在畫面更新的通知裡關閉畫面時，不再走訪已經改變的清單。
+外掛在全域執行緒等待別的世界的區塊時，不再丟出空值例外。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/redstone/RedstoneWireTurbo.java b/io/papermc/paper/redstone/RedstoneWireTurbo.java
+index 4520eabef8eb5e5ae7daf53476cea7f18908db53..4280fedf01d55440cbe1532d500690452943e1d3 100644
+--- a/io/papermc/paper/redstone/RedstoneWireTurbo.java
++++ b/io/papermc/paper/redstone/RedstoneWireTurbo.java
+@@ -838,8 +838,10 @@ public final class RedstoneWireTurbo {
+         // elsewhere in Minecraft into this accelerator.  So sadly, we must
+         // suffer the performance hit of this very expensive call.  If there
+         // is consistency to what this call returns, we may be able to cache it.
+-        final int k = worldIn.getBestNeighborSignal(upd.self);
+-        io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData().shouldSignal = true; // Folia - region threading
++        final int k; // LightCone - 中途丟出例外時也要還原，否則整個區域的紅石線不再輸出訊號
++        try { // LightCone - 中途丟出例外時也要還原，否則整個區域的紅石線不再輸出訊號
++        k = worldIn.getBestNeighborSignal(upd.self); // LightCone - 中途丟出例外時也要還原，否則整個區域的紅石線不再輸出訊號
++        } finally { io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData().shouldSignal = true; } // Folia - region threading // LightCone - 中途丟出例外時也要還原，否則整個區域的紅石線不再輸出訊號
+ 
+         // The variable 'k' holds the maximum redstone power value of any adjacent blocks.
+         // If 'k' has the highest level of all neighbors, then the power level of this
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 24e57379e05787843aabe1f896e7793899d58ab2..41b945bfd71d2b521118e4be475c48f8c27a7195 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -953,6 +953,12 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+ 
+         @Override
+         protected boolean pollTask() {
++            // LightCone start - 外掛在別的區域或全域執行緒等待這個世界的區塊時，由原本的執行緒處理工作
++            final io.papermc.paper.threadedregions.RegionizedWorldData lightcone$data = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
++            if ((lightcone$data == null || lightcone$data.world != ServerChunkCache.this.level) && lightcone.plugin.PluginContext.inPluginCode()) {
++                return ServerChunkCache.this.runDistanceManagerUpdates();
++            }
++            // LightCone end - 外掛在別的區域或全域執行緒等待這個世界的區塊時，由原本的執行緒處理工作
+             // Folia start - region threading
+             if (ServerChunkCache.this.level != io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData().world) {
+                 throw new IllegalStateException("Polling tasks from non-owned region");
+diff --git a/net/minecraft/world/inventory/AbstractContainerMenu.java b/net/minecraft/world/inventory/AbstractContainerMenu.java
+index becaee2976fcf40a95e2e0d3c8bb404bcb5b5578..c37ceee3c3641c5fcf5a6dd6eb88abbac895ea1b 100644
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -358,7 +358,8 @@ public abstract class AbstractContainerMenu {
+     }
+ 
+     private void updateDataSlotListeners(final int id, final int currentValue) {
+-        for (ContainerListener containerListener : this.containerListeners) {
++        for (int lightcone$i = 0; lightcone$i < this.containerListeners.size(); ++lightcone$i) { // LightCone - 等外掛時狀態不可以被改掉
++            final ContainerListener containerListener = this.containerListeners.get(lightcone$i); // LightCone - 等外掛時狀態不可以被改掉
+             containerListener.dataChanged(this, id, currentValue);
+         }
+     }
+@@ -369,7 +370,8 @@ public abstract class AbstractContainerMenu {
+             ItemStack newItem = currentCopy.get();
+             this.lastSlots.set(i, newItem);
+ 
+-            for (ContainerListener containerListener : this.containerListeners) {
++            for (int lightcone$i = 0; lightcone$i < this.containerListeners.size(); ++lightcone$i) { // LightCone - 等外掛時狀態不可以被改掉
++                final ContainerListener containerListener = this.containerListeners.get(lightcone$i); // LightCone - 等外掛時狀態不可以被改掉
+                 containerListener.slotChanged(this, i, localExpected, newItem); // Paper - Add PlayerInventorySlotChangeEvent
+             }
+         }
+diff --git a/net/minecraft/world/level/block/RedstoneWireBlock.java b/net/minecraft/world/level/block/RedstoneWireBlock.java
+index c8940464751ad48214a5527a9574255c8e15e4ae..1f8101c355e0050346ec90ec84e0532be2980057 100644
+--- a/net/minecraft/world/level/block/RedstoneWireBlock.java
++++ b/net/minecraft/world/level/block/RedstoneWireBlock.java
+@@ -371,9 +371,10 @@ public class RedstoneWireBlock extends Block {
+ 
+     public int getBlockSignal(final Level level, final BlockPos pos) {
+         io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData().shouldSignal = false; // Folia - region threading
++        try { // LightCone - 中途丟出例外時也要還原，否則整個區域的紅石線不再輸出訊號
+         int blockSignal = level.getBestNeighborSignal(pos);
+-        io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData().shouldSignal = true; // Folia - region threading
+         return blockSignal;
++        } finally { io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData().shouldSignal = true; } // Folia - region threading // LightCone - 中途丟出例外時也要還原，否則整個區域的紅石線不再輸出訊號
+     }
+ 
+     private void checkCornerChangeAt(final Level level, final BlockPos pos) {

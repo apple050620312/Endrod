@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:27:18 +0800
+Subject: [PATCH] Find the plugin behind combined command requirements
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+用 Predicate.or 等方法組合出來的使用條件是 JDK 的類別，看不出是哪個外掛的；傳送給玩家的
+指令清單又是另一份複本。節點改為記得上一層與複本的來源，沿著找到登記的外掛。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/com/mojang/brigadier/tree/CommandNode.java b/com/mojang/brigadier/tree/CommandNode.java
+index bd9b43346c21232eb1ef9678f820bf7167683cdc..f88f33edb199aadc15c7c55d6374d26d45ee5b1a 100644
+--- a/com/mojang/brigadier/tree/CommandNode.java
++++ b/com/mojang/brigadier/tree/CommandNode.java
+@@ -36,6 +36,10 @@ public abstract class CommandNode<S> implements Comparable<CommandNode<S>> {
+     public CommandNode<io.papermc.paper.command.brigadier.CommandSourceStack> unwrappedCached = null; // Paper - Brigadier Command API
+     public CommandNode<io.papermc.paper.command.brigadier.CommandSourceStack> wrappedCached = null; // Paper - Brigadier Command API
+     public io.papermc.paper.command.brigadier.APICommandMeta apiCommandMeta; // Paper - Brigadier Command API
++    // LightCone start - 排隊執行的外掛 - 只有最上層的節點登記了外掛
++    public CommandNode<S> lightcone$parent; // 最上層是 null
++    public CommandNode<S> lightcone$source; // 傳送指令清單用的複本是從哪個節點來的
++    // LightCone end - 排隊執行的外掛
+     // CraftBukkit start
+     public void removeCommand(String name) {
+         this.children.remove(name);
+@@ -99,6 +103,7 @@ public abstract class CommandNode<S> implements Comparable<CommandNode<S>> {
+             }
+         } else {
+             children.put(node.getName(), node);
++            if (node.lightcone$parent == null && !(this instanceof RootCommandNode)) node.lightcone$parent = this; // LightCone - 排隊執行的外掛
+             if (node instanceof LiteralCommandNode) {
+                 literals.put(node.getName(), (LiteralCommandNode<S>) node);
+             } else if (node instanceof ArgumentCommandNode) {
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index 155d441f037029d82606b0c3980bf649e08c9a08..e8ca4de27a1af2d8699670a186235ab3aed4f932 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -590,6 +590,7 @@ public class Commands {
+             if (!org.spigotmc.SpigotConfig.sendNamespaced && child.getName().contains(":")) continue; // Spigot
+             if (child.canUse(commandFilter)) {
+                 ArgumentBuilder<S, ?> builder = child.createBuilder();
++                CommandNode<S> lightcone$source = child; // LightCone - 排隊執行的外掛
+                 // Paper start
+                 /*
+                 Because of how commands can be yeeted right left and center due to bad bukkit practices
+@@ -613,6 +614,7 @@ public class Commands {
+                     // Diff copied from LiteralCommand#createBuilder
+                     final com.mojang.brigadier.builder.LiteralArgumentBuilder<S> redirectBuilder = com.mojang.brigadier.builder.LiteralArgumentBuilder.literal(child.getName());
+                     redirectBuilder.requires(redirect.getRequirement());
++                    lightcone$source = redirect; // LightCone - 排隊執行的外掛
+                     // builder.forward(redirect.getRedirect(), redirect.getRedirectModifier(), redirect.isFork()); We don't want to migrate the forward, since it's invalid.
+                     if (redirect.getCommand() != null) {
+                         redirectBuilder.executes(redirect.getCommand());
+@@ -630,6 +632,7 @@ public class Commands {
+                 }
+ 
+                 CommandNode<S> node = builder.build();
++                node.lightcone$source = lightcone$source; // LightCone - 排隊執行的外掛
+                 converted.put(child, node);
+                 target.addChild(node);
+                 if (!child.getChildren().isEmpty()) {

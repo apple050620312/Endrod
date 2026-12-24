@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:34:00 +0800
+Subject: [PATCH] Refuse background mounts and item drops before changing state
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛在自己的執行緒上讓實體上下載具時，原本先改了乘坐關係才被拒絕。留下的關係可能只有一邊，或乘客在別的區域，之後載具的區域去傳送乘客就會停止。現在在第一個修改之前就拒絕。還沒加入世界的實體不屬於任何區域，仍可以先組好。
+
+每個 tick 檢查乘坐關係時，乘客在別的區域或關係只剩一邊就只解除關係，不去動別的區域的實體。被載具遺忘的乘客自己存檔，不會遺失或重複。
+
+背景移除裝著物品的箱子礦車時，原本先把物品分出來才被拒絕，分出來的物品會消失。現在先拒絕，物品留在原處。
+
+背景改變的屬性由所屬的區域在下一個 tick 處理。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/Containers.java b/net/minecraft/world/Containers.java
+index e9e2ef680cfc72cd47fa13d72c03619d2f1ca5fc..dce0019b47803ff8576dbad1bf78ede50abe4c80 100644
+--- a/net/minecraft/world/Containers.java
++++ b/net/minecraft/world/Containers.java
+@@ -38,6 +38,7 @@ public class Containers {
+         double yo = Math.floor(y) + random.nextDouble() * centerRange;
+         double zo = Math.floor(z) + random.nextDouble() * centerRange + halfSize;
+ 
++        if (!itemStack.isEmpty()) lightcone.plugin.AsyncReads.denyAsync("item drop"); // LightCone - 加入世界時會拒絕，先分出來的物品就消失了
+         while (!itemStack.isEmpty()) {
+             ItemEntity entity = new ItemEntity(level, xo, yo, zo, itemStack.split(random.nextInt(21) + 10));
+             float pow = 0.05F;
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index e2288dfd36e12e06ed6fde4efc595a29fc9f0f31..141b8bc88edb90556096caf4031b24523afd63ea 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -2821,7 +2821,7 @@ public abstract class Entity
+     }
+ 
+     public boolean save(final ValueOutput output) {
+-        return !this.isPassenger() && this.saveAsPassenger(output);
++        return (!this.isPassenger() || this.lightcone$isForgotten()) && this.saveAsPassenger(output); // LightCone - 載具不會替它存檔時要自己存
+     }
+ 
+     public void saveWithoutId(final ValueOutput output) {
+@@ -3553,6 +3553,7 @@ public abstract class Entity
+         if (entityToRide == this.vehicle || entityToRide.level != this.level) { // Paper - Ensure entity passenger world matches ridden entity (bad plugins)
+             return false;
+         }
++        this.lightcone$denyAsyncRide(entityToRide, "entity mount"); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+ 
+         // LightCone start - 互相乘坐的實體一定在同一個區域
+         final boolean apart = !lightcone.region.RiderRegions.canRide(this, entityToRide);
+@@ -3644,6 +3645,42 @@ public abstract class Entity
+         return team == null || !team.isAlliedTo(otherTeam) || team.isAllowFriendlyFire();
+     }
+ 
++    // LightCone start - 背景改到一半的乘坐關係會讓區域停止
++    /** 正在跨區移動的實體不會觸發事件，沒有別的地方會拒絕。外掛自己建立、還沒加入世界的實體不屬於任何區域，可以在背景組好。 */
++    private void lightcone$denyAsyncRide(final Entity other, final String operation) {
++        if (!this.lightcone$neverAdded() || !other.lightcone$neverAdded()) {
++            lightcone.plugin.AsyncReads.denyAsync(operation);
++        }
++    }
++
++    private boolean lightcone$neverAdded() {
++        return !this.valid && this.handoff == null && this.tickCount == 0;
++    }
++
++    /** 載具已經不列著這個實體。載具在別的區域時，兩邊各自在自己的區域解除關係，中間會有一小段時間是這樣。 */
++    private boolean lightcone$isForgotten() {
++        return this.vehicle != null && !this.vehicle.passengers.contains(this) && lightcone.config.LightConeConfig.get().plugins.asyncAccess();
++    }
++
++    /** 乘坐關係只剩一邊，或乘客在別的區域時，只解除關係。去傳送別的區域的實體會讓區域停止。 */
++    private void lightcone$repairRiding() {
++        if (this.lightcone$isForgotten()) {
++            this.vehicle = null;
++        }
++        if (this.passengers.isEmpty() || !lightcone.config.LightConeConfig.get().plugins.asyncAccess()) {
++            return;
++        }
++        for (final Entity passenger : this.passengers) {
++            if (passenger.hasNullCallback()) {
++                continue; // 還沒加入世界
++            }
++            if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(passenger) || passenger.vehicle != this) {
++                this.lightcone$forgetPassenger(passenger);
++            }
++        }
++    }
++    // LightCone end - 背景改到一半的乘坐關係會讓區域停止
++
+     public void removeVehicle() {
+         // Paper start - Force entity dismount during teleportation
+         this.removeVehicle(false);
+@@ -3652,6 +3689,7 @@ public abstract class Entity
+     public void removeVehicle(boolean suppressCancellation) {
+         // Paper end - Force entity dismount during teleportation
+         if (this.vehicle != null) {
++            this.lightcone$denyAsyncRide(this.vehicle, "entity dismount"); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+             Entity oldVehicle = this.vehicle;
+             this.vehicle = null;
+             if (!oldVehicle.removePassenger(this, suppressCancellation) && !this.lightcone$leftRegion()) this.vehicle = oldVehicle; // CraftBukkit // Paper - Force entity dismount during teleportation
+@@ -5376,6 +5414,7 @@ public abstract class Entity
+     // Folia end - region threading
+     // Folia start - fix passenger desync
+     public void fixPassengerDesync() {
++        this.lightcone$repairRiding(); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+         if (this.isPassenger() || !this.isVehicle()) {
+             return;
+         }
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 94ef88342062e4658cd4f3dfc846199eef0e5633..9bd3b5c76829afd084ad6d893efca7a3e20e733c 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -1379,6 +1379,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     }
+ 
+     private void refreshDirtyAttributes() {
++        if (lightcone.plugin.AsyncReads.mayApply()) return; // LightCone - 外掛可能在背景修改屬性；下一個 tick 由所屬的區域處理
+         Set<AttributeInstance> attributesToUpdate = this.getAttributes().getAttributesToUpdate();
+ 
+         for (AttributeInstance changedAttributeInstance : attributesToUpdate) {

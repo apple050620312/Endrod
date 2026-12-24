@@ -65,7 +65,7 @@ class PluginGateTest {
         }
     }
 
-    private static final GateConfig CONFIG = new GateConfig(5_000, 1_000_000, 2_000_000, 60_000_000_000L, 100_000_000L);
+    private static final GateConfig CONFIG = new GateConfig(5_000, 1_000_000, 1_000_000, 2_000_000, 60_000_000_000L, 100_000_000L);
 
     private final List<String> reports = Collections.synchronizedList(new ArrayList<>());
     private PluginGate<String> gate = new PluginGate<>(CONFIG, reports::add);
@@ -1038,7 +1038,7 @@ class PluginGateTest {
 
     @Test
     void theTokenGoesToWhoeverWaitedLongEnough() throws Exception {
-        gate = new PluginGate<>(new GateConfig(0, 0, 60_000_000_000L, 60_000_000_000L, 100_000_000L), reports::add);
+        gate = new PluginGate<>(new GateConfig(0, 0, 0, 60_000_000_000L, 60_000_000_000L, 100_000_000L), reports::add);
         AtomicBoolean entered = new AtomicBoolean();
         String first = Thread.currentThread().getName();
         gate.enter("甲外掛");
@@ -1817,7 +1817,7 @@ class PluginGateTest {
     @Test
     void reportersMayCallBackIntoTheGate() throws Exception {
         CountDownLatch reported = new CountDownLatch(1);
-        gate = new PluginGate<>(new GateConfig(0, 1_000_000, 1_000_000, 20_000_000, 100_000_000), text -> {
+        gate = new PluginGate<>(new GateConfig(0, 1_000_000, 1_000_000, 1_000_000, 20_000_000, 100_000_000), text -> {
             reports.add(text);
             reported.countDown();
             gate.enter("記錄");
@@ -1843,7 +1843,7 @@ class PluginGateTest {
     /** 建立診斷執行緒時還拿著內部的鎖，不可以執行到外掛的程式碼。 */
     @Test
     void reportingDoesNotRunPluginCode() throws Exception {
-        gate = new PluginGate<>(new GateConfig(5_000, 1_000_000, 2_000_000, 20_000_000L, 100_000_000L), reports::add);
+        gate = new PluginGate<>(new GateConfig(5_000, 1_000_000, 1_000_000, 2_000_000, 20_000_000L, 100_000_000L), reports::add);
         AtomicBoolean ran = new AtomicBoolean();
         InheritableThreadLocal<String> inherited = new InheritableThreadLocal<>() {
             @Override
@@ -1909,7 +1909,7 @@ class PluginGateTest {
     /** 恢復後沒有等待就取得別的區域，也算有進展。 */
     @Test
     void aHungPluginIsWaitedForAgainAfterItTouchesAnotherRegion() throws Exception {
-        gate = new PluginGate<>(new GateConfig(5_000, 1_000_000, 2_000_000, 60_000_000_000L, 400_000_000L), reports::add);
+        gate = new PluginGate<>(new GateConfig(5_000, 1_000_000, 1_000_000, 2_000_000, 60_000_000_000L, 400_000_000L), reports::add);
         CountDownLatch ready = new CountDownLatch(1);
         CountDownLatch resume = new CountDownLatch(1);
         CountDownLatch touched = new CountDownLatch(1);
@@ -2021,7 +2021,7 @@ class PluginGateTest {
 
     @Test
     void brokenRegionNamesDoNotLoseTheWaiter() throws Exception {
-        PluginGate<Object> broken = new PluginGate<>(new GateConfig(0, 1_000_000, 1_000_000, 5_000_000, 0), text -> {
+        PluginGate<Object> broken = new PluginGate<>(new GateConfig(0, 1_000_000, 1_000_000, 1_000_000, 5_000_000, 0), text -> {
             reports.add(text);
             throw new AssertionError("診斷本身失敗");
         });
@@ -2217,7 +2217,7 @@ class PluginGateTest {
 
     @Test
     void longWaitsAreReportedWithTheHolder() throws Exception {
-        gate = new PluginGate<>(new GateConfig(0, 1_000_000, 1_000_000, 20_000_000, 0), text -> {
+        gate = new PluginGate<>(new GateConfig(0, 1_000_000, 1_000_000, 1_000_000, 20_000_000, 0), text -> {
             reports.add(text);
             throw new IllegalStateException("診斷本身失敗");
         });
@@ -2233,6 +2233,58 @@ class PluginGateTest {
         assertFree();
     }
 
+    /** 醒得慢要反映在估計值上；自己時間到而醒來的不算。 */
+    @Test
+    void slowWakeupsAreMeasured() throws Exception {
+        ThreadControl slow = new ThreadControl() {
+            @Override
+            public long nanoTime() {
+                return SYSTEM.nanoTime();
+            }
+
+            @Override
+            public boolean spin(BooleanSupplier awake, long nanos) {
+                return awake.getAsBoolean();
+            }
+
+            @Override
+            public void park(long nanos) {
+                SYSTEM.park(nanos);
+                LockSupport.parkNanos(4_000_000);
+            }
+
+            @Override
+            public void unpark(Thread thread) {
+                SYSTEM.unpark(thread);
+            }
+
+            @Override
+            public long lockOwner(long threadId) {
+                return NO_OWNER;
+            }
+        };
+        gate = new PluginGate<>(new GateConfig(0, 1_000_000, 30_000_000, 60_000_000_000L, 60_000_000_000L, 100_000_000L), reports::add, slow);
+        assertEquals(0, gate.wakeNanos());
+        for (int i = 0; i < 10; i++) {
+            wakes("QUEUED", () -> {
+                gate.enter("外掛");
+                gate.exit();
+            }, true, () -> {});
+        }
+        assertTrue(gate.wakeNanos() > 1_500_000 && gate.wakeNanos() <= 10_000_000, () -> "估計值 " + gate.wakeNanos());
+    }
+
+    /** 叫醒一個人要多久，會決定等多久才直接指定下一個人；上下限都要守住。 */
+    @Test
+    void patienceGrowsWithSlowWakeups() {
+        GateConfig config = new GateConfig(0, 1_000_000, 30_000_000, 1, 1, 0);
+        assertEquals(1_000_000, config.patience(8, 0));
+        assertEquals(1_000_000, config.patience(3, 50_000));
+        assertEquals(12_000_000, config.patience(3, 1_000_000));
+        assertEquals(30_000_000, config.patience(31, 10_000_000));
+        assertEquals(1_000_000, config.withFixedPatience().patience(31, 10_000_000));
+    }
+
     /**
      * 查鎖的間隔比測試時限還長，沒有人叫醒的執行緒會一直睡。少叫醒一次不會出錯，只會讓每次跨區都慢幾毫秒，
      * 其他測試看不出來。
@@ -2244,7 +2296,7 @@ class PluginGateTest {
     @Test
     void waitersAreWokenByWhoeverLetsThemContinue() throws Exception {
         for (long patience : new long[] {0, 60_000_000_000L}) {
-            gate = new PluginGate<>(new GateConfig(0, patience, 60_000_000_000L, 60_000_000_000L, 100_000_000L), reports::add);
+            gate = new PluginGate<>(new GateConfig(0, patience, patience, 60_000_000_000L, 60_000_000_000L, 100_000_000L), reports::add);
 
             // QUEUED：等別人用完權杖
             wakes("QUEUED", () -> {

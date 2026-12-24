@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:34:01 +0800
+Subject: [PATCH] Refuse to open screens from background threads before closing
+ the old one
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+打開畫面之前會先關閉目前的畫面，之後才觸發事件並被拒絕，玩家的畫面已經處理到一半。現在在關閉之前就拒絕。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+index a795f29063a84a2a3189dc04df9ea02cac4b6060..c88aadec15b444da032d2b7abd11ec40e0e92b21 100644
+--- a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
++++ b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+@@ -1494,6 +1494,7 @@ public class CraftEventFactory {
+     }
+ 
+     public static com.mojang.datafixers.util.Pair<net.kyori.adventure.text.@Nullable Component, @Nullable AbstractContainerMenu> callInventoryOpenEventWithTitle(ServerPlayer player, AbstractContainerMenu container, boolean cancelled) {
++        lightcone.plugin.AsyncReads.denyAsync("inventory open"); // LightCone - 事件會拒絕，先改觀看者名單的話，名單可能損壞
+         container.startOpen(); // delegate start open logic to before InventoryOpenEvent is fired
+         if (player.containerMenu != player.inventoryMenu) { // fire INVENTORY_CLOSE if one already open
+             player.connection.handleContainerClose(new ServerboundContainerClosePacket(player.containerMenu.containerId), InventoryCloseEvent.Reason.OPEN_NEW); // Paper - Inventory close reason

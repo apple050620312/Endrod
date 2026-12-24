@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 08:28:01 +0800
+Subject: [PATCH] Keep background API calls working without a region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊的外掛在自己的執行緒上呼叫 API 時沒有目前區域，原本會在讀取區域資料時丟出 NullPointerException，或把不屬於目前區域的實體當成不存在，甚至因此清掉生物的目標。
+
+方塊事件與方塊更新改由那個位置的區域送出；尋路暫存每次建立新的；查詢生物目標與投射物主人時照常回傳。紅石線的訊號讀取改用已經處理好這個情況的方法。
+
+背景執行緒不再被當成「玩家已離開區域」，丟物品會直接丟出例外，不會排到之後才執行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index b0a817c04cf0475e6ed29b5b7f2b57611910a098..9cf53341cdbdaabc4c94b91812fa891aa06c96d8 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -147,6 +147,7 @@ public final class RegionizedServer {
+     public static void ensureGlobalTickThread(final String reason) {
+         if (!isGlobalTickThread()) {
+             if (lightcone.plugin.RegionAccess.claimGlobal()) return; // LightCone - 排隊執行的外掛
++            if (lightcone.plugin.AsyncReads.isAllowed()) return; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             throw new IllegalStateException(reason);
+         }
+     }
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index d41d36be2d3810615fe3693c5d915585ec0e7103..09f2733340a7e6fe9c5506b5b8f45e40be784aee 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -2064,6 +2064,13 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     public void sendBlockUpdated(final BlockPos pos, final BlockState old, final BlockState current, final @Block.UpdateFlags int updateFlags) {
+         lightcone.plugin.RegionAccess.beforeCall(this, pos); // LightCone - 外掛直接呼叫時可能在別的區域
+         final io.papermc.paper.threadedregions.RegionizedWorldData regionizedWorldData = this.getCurrentWorldData(); // Folia - region threading
++        // LightCone start - 排隊執行的外掛可以在自己的執行緒上讀寫；要送給玩家的變更由那裡的區域記錄
++        if (regionizedWorldData == null && lightcone.plugin.AsyncReads.mayApply()) {
++            final BlockPos at = pos.immutable();
++            io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(this, at.getX() >> 4, at.getZ() >> 4, () -> this.sendBlockUpdated(at, old, current, updateFlags));
++            return;
++        }
++        // LightCone end - 排隊執行的外掛可以在自己的執行緒上讀寫；要送給玩家的變更由那裡的區域記錄
+         if (false && this.isUpdatingNavigations) { // Folia - region threading
+             String message = "recursive call to sendBlockUpdated";
+             Util.logAndPauseIfInIde("recursive call to sendBlockUpdated", new IllegalStateException("recursive call to sendBlockUpdated"));
+@@ -2289,6 +2296,13 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     @Override
+     public void blockEvent(final BlockPos pos, final Block block, final int b0, final int b1) {
+         lightcone.plugin.RegionAccess.beforeQueue(this, pos); // LightCone - 排隊執行的外掛
++        // LightCone start - 排隊執行的外掛可以在自己的執行緒上讀寫
++        if (this.getCurrentWorldData() == null && lightcone.plugin.AsyncReads.mayApply()) {
++            final BlockPos at = pos.immutable();
++            io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(this, at.getX() >> 4, at.getZ() >> 4, () -> this.blockEvent(at, block, b0, b1));
++            return;
++        }
++        // LightCone end - 排隊執行的外掛可以在自己的執行緒上讀寫
+         this.getCurrentWorldData().pushBlockEvent(new BlockEventData(pos, block, b0, b1)); // Folia - regionised ticking
+     }
+ 
+@@ -3173,6 +3187,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     }
+ 
+     public PathTypeCache getPathTypeCache() {
++        if (lightcone.plugin.AsyncReads.mayApply() && this.getCurrentWorldData() == null) return new PathTypeCache(); // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+         return this.getCurrentWorldData().pathTypesByPosCache; // Folia - region threading
+     }
+ 
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 92c537af47172c040850fcdf3b5b56aaf3d3f4cb..e2288dfd36e12e06ed6fde4efc595a29fc9f0f31 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -3536,6 +3536,7 @@ public abstract class Entity
+      */
+     public final boolean lightcone$leftRegion() {
+         return this instanceof ServerPlayer player && player.connection != null && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this)
++            && ca.spottedleaf.moonrise.common.util.TickThread.isTickThread() // 背景執行緒本來就沒有區域，由各自的檢查拒絕
+             && !lightcone.plugin.RegionAccess.reached(player); // 外掛直接呼叫時還沒取得他的區域，和被傳走不同
+     }
+     // LightCone end - 處理函式把玩家傳走後就不可以再動他
+diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
+index 4f9b6950d74a73140d5161b4d9b3fabf9f12eb24..c8ec8f3740b59b8557b50f4e87585a6ebabd60a2 100644
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -268,7 +268,7 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+     @Override
+     public @Nullable LivingEntity getTarget() {
+         // Folia start - region threading
+-        if (this.target != null && (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.target) || this.target.isRemoved())) {
++        if (this.target != null && (!lightcone.plugin.AsyncReads.canSee(this.target) || this.target.isRemoved())) { // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             this.target = null;
+             return null;
+         }
+@@ -282,7 +282,7 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+ 
+     protected @Nullable LivingEntity asValidTarget(final @Nullable LivingEntity target) {
+         // Folia start - region threading
+-        if (target != null && (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(target) || target.isRemoved())) {
++        if (target != null && (!lightcone.plugin.AsyncReads.canSee(target) || target.isRemoved())) { // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             return null;
+         }
+         // Folia end - region threading
+diff --git a/net/minecraft/world/entity/projectile/Projectile.java b/net/minecraft/world/entity/projectile/Projectile.java
+index a0e2e0f2f4258cf8c714b33df5b1d3dd758215a5..9b74017564e7f272ae75028dc9ee9e734ceba5d0 100644
+--- a/net/minecraft/world/entity/projectile/Projectile.java
++++ b/net/minecraft/world/entity/projectile/Projectile.java
+@@ -92,7 +92,7 @@ public abstract class Projectile extends Entity implements TraceableEntity {
+     @Override
+     public Entity getOwner() {
+         Entity ret = this.getOwnerRaw();
+-        return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(ret) && (ret == null || !ret.isRemoved()) ? ret : null;
++        return lightcone.plugin.AsyncReads.canSee(ret) && (ret == null || !ret.isRemoved()) ? ret : null; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+     }
+     // Folia end - region threading
+ 
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index cadb0e7d2eb610c2329b7eabcf995af93b504726..3352f2a383dd2ab86fe2af4e2900a3f93f8e5be9 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -845,7 +845,9 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         final List<net.minecraft.server.level.ServerPlayer> instead = lightcone.plugin.RegionAccess.playersInstead((ServerLevel)this);
+         if (instead != null) return instead;
+         // LightCone end - 外掛直接呼叫時可能沒有目前區域
+-        return this.getCurrentWorldData().getLocalPlayers();
++        final io.papermc.paper.threadedregions.RegionizedWorldData data = this.getCurrentWorldData();
++        if (data == null && lightcone.plugin.AsyncReads.mayApply()) return ((ServerLevel)this).players(); // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
++        return data.getLocalPlayers();
+     }
+     // Folia end - region ticking
+ 
+diff --git a/net/minecraft/world/level/block/RedstoneWireBlock.java b/net/minecraft/world/level/block/RedstoneWireBlock.java
+index e11071dae736d31787ac96a49231da2dbe2c1ef6..c8940464751ad48214a5527a9574255c8e15e4ae 100644
+--- a/net/minecraft/world/level/block/RedstoneWireBlock.java
++++ b/net/minecraft/world/level/block/RedstoneWireBlock.java
+@@ -466,12 +466,12 @@ public class RedstoneWireBlock extends Block {
+ 
+     @Override
+     protected int getDirectSignal(final BlockState state, final BlockGetter level, final BlockPos pos, final Direction direction) {
+-        return !io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData().shouldSignal ? Redstone.SIGNAL_MIN : state.getSignal(level, pos, direction); // Folia - region threading
++        return !this.isSignalSource(state) ? Redstone.SIGNAL_MIN : state.getSignal(level, pos, direction); // Folia - region threading
+     }
+ 
+     @Override
+     protected int getSignal(final BlockState state, final BlockGetter level, final BlockPos pos, final Direction direction) {
+-        if (io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData().shouldSignal && direction != Direction.DOWN) { // Folia - region threading
++        if (this.isSignalSource(state) && direction != Direction.DOWN) { // Folia - region threading // LightCone - 背景執行緒沒有區域資料
+             int power = this.ownSignal(state, level, pos);
+             if (power == 0) {
+                 return Redstone.SIGNAL_MIN;

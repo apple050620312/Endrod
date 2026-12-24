@@ -22,13 +22,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import net.minecraft.SharedConstants;
 import net.minecraft.commands.synchronization.ArgumentTypeInfos;
+import net.minecraft.server.Bootstrap;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.PluginIdentifiableCommand;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.PluginDescriptionFile;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -60,6 +63,12 @@ class CommandOwnerTest {
     private final CommandSourceStack source = (CommandSourceStack) Proxy.newProxyInstance(
         CommandSourceStack.class.getClassLoader(), new Class<?>[] {CommandSourceStack.class}, (self, method, args) -> null);
     private Object previous;
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+    }
 
     @BeforeEach
     void start() throws Exception {
@@ -126,6 +135,56 @@ class CommandOwnerTest {
         for (final String input : List.of("vanilla", "execute run vanilla", "native", "aware:native", "execute run native")) {
             assertNull(this.owner(input), input);
         }
+    }
+
+    /** 使用條件與參數解析在執行之前就會呼叫，這時只有單一節點。 */
+    @Test
+    void findsPluginOfSingleNodes() {
+        for (final String name : List.of("paint", "queued:paint", "brush", "draw", "legacy")) {
+            assertEquals("queued", PluginCalls.queuedCode(this.server.getRoot().getChild(name)), name);
+        }
+        for (final String name : List.of("vanilla", "execute", "native", "aware:native")) {
+            assertNull(PluginCalls.queuedCode(this.server.getRoot().getChild(name)), name);
+        }
+    }
+
+    /** 用 {@code Predicate.or} 等方法組合出來的條件是 JDK 的類別，看不出是哪個外掛的。送給玩家的清單又是另一份複本。 */
+    @Test
+    void findsPluginOfCombinedRequirements() throws Exception {
+        final java.util.function.Predicate<CommandSourceStack> combined = ((java.util.function.Predicate<CommandSourceStack>) stack -> true).or(stack -> false);
+        assertNull(combined.getClass().getClassLoader());
+        this.register(meta("queued", false), literal("combo").requires(combined).then(literal("deep").requires(combined).then(literal("er").requires(combined).executes(NOTHING))).build());
+        this.register(meta("aware", true), literal("own").requires(combined).then(literal("deep").requires(combined).executes(NOTHING)).build());
+        final com.mojang.brigadier.tree.RootCommandNode registered = new com.mojang.brigadier.tree.RootCommandNode();
+        for (final String name : List.of("combo", "own", "vanilla")) {
+            registered.addChild(this.server.getRoot().getChild(name));
+        }
+        final com.mojang.brigadier.tree.RootCommandNode sent = new com.mojang.brigadier.tree.RootCommandNode();
+        final java.lang.reflect.Method copy = net.minecraft.commands.Commands.class.getDeclaredMethod("fillUsableCommands",
+            com.mojang.brigadier.tree.CommandNode.class, com.mojang.brigadier.tree.CommandNode.class, Object.class, Map.class);
+        copy.setAccessible(true);
+        copy.invoke(null, registered, sent, null, new java.util.HashMap<>(Map.of(registered, sent)));
+
+        for (final com.mojang.brigadier.tree.CommandNode root : List.of(registered, sent)) {
+            assertEquals("queued", PluginCalls.queuedCode(root.getChild("combo")));
+            assertEquals("queued", PluginCalls.queuedCode(root.getChild("combo").getChild("deep")));
+            assertEquals("queued", PluginCalls.queuedCode(root.getChild("combo").getChild("deep").getChild("er")));
+            assertNull(PluginCalls.queuedCode(root.getChild("own")));
+            assertNull(PluginCalls.queuedCode(root.getChild("own").getChild("deep")));
+            assertNull(PluginCalls.queuedCode(root.getChild("vanilla")));
+        }
+    }
+
+    /** 說明的主題可以是外掛的類別，指令本身是伺服器的。 */
+    @Test
+    void queuesHelp() throws Exception {
+        PaperCommands.INSTANCE.getDispatcherInternal().getRoot().addChild(BukkitCommandNode.of("help", new org.bukkit.command.defaults.HelpCommand() {
+            @Override
+            public boolean testPermissionSilent(final CommandSender target) {
+                return true;
+            }
+        }));
+        assertEquals("（說明）", this.owner("help paint"));
     }
 
     private static LiteralArgumentBuilder<CommandSourceStack> literal(final String name) {

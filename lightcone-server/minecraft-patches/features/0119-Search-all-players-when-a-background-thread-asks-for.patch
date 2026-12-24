@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:58:30 +0800
+Subject: [PATCH] Search all players when a background thread asks for the
+ nearest one
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊的外掛在自己的執行緒上直接呼叫核心找玩家的方法時沒有目前區域，原本會丟出 NullPointerException。現在和 Paper 一樣找整個世界的玩家。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 3352f2a383dd2ab86fe2af4e2900a3f93f8e5be9..63087f5c16450b9bfbb8b6048545fd19c6732767 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -845,10 +845,16 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         final List<net.minecraft.server.level.ServerPlayer> instead = lightcone.plugin.RegionAccess.playersInstead((ServerLevel)this);
+         if (instead != null) return instead;
+         // LightCone end - 外掛直接呼叫時可能沒有目前區域
++        return this.lightcone$localPlayers();
++    }
++
++    // LightCone start - 排隊執行的外掛可以在自己的執行緒上讀寫
++    private List<net.minecraft.server.level.ServerPlayer> lightcone$localPlayers() {
+         final io.papermc.paper.threadedregions.RegionizedWorldData data = this.getCurrentWorldData();
+-        if (data == null && lightcone.plugin.AsyncReads.mayApply()) return ((ServerLevel)this).players(); // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
++        if (data == null && lightcone.plugin.AsyncReads.mayApply()) return ((ServerLevel)this).players();
+         return data.getLocalPlayers();
+     }
++    // LightCone end - 排隊執行的外掛可以在自己的執行緒上讀寫
+     // Folia end - region ticking
+ 
+     protected Level(
+@@ -2093,7 +2099,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     @Override
+     public List<net.minecraft.server.level.ServerPlayer> lightcone$playersToSearch() {
+         final List<net.minecraft.server.level.ServerPlayer> instead = lightcone.plugin.RegionAccess.playersToSearch((ServerLevel)this);
+-        return instead != null ? instead : this.getCurrentWorldData().getLocalPlayers();
++        return instead != null ? instead : this.lightcone$localPlayers();
+     }
+ 
+     /** 和 getCurrentWorldData() 相同，多了目前區域不屬於這個世界時先換到該位置。 */

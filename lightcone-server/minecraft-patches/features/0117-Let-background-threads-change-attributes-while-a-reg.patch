@@ -1,0 +1,323 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:34:01 +0800
+Subject: [PATCH] Let background threads change attributes while a region ticks
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛在自己的執行緒上頻繁修改屬性時，區域走訪同一個集合會丟出例外，伺服器因此停止。
+
+背景執行緒改的是複製品，改好才換上；改變過的屬性先放進另一個集合，由所屬的區域收走並送給玩家。修改時持有物件的鎖。區域讀取屬性時不上鎖。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/ai/attributes/AttributeInstance.java b/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
+index 82fb9b7092ee37bb4b46ad9a352df64821259ddc..bc9ce5b201277e6da93df877bdc39dfccd987d66 100644
+--- a/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
++++ b/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
+@@ -21,8 +21,11 @@ import org.jspecify.annotations.Nullable;
+ public class AttributeInstance {
+     private final Holder<Attribute> attribute;
+     private final Map<AttributeModifier.Operation, Map<Identifier, AttributeModifier>> modifiersByOperation = Maps.newEnumMap(AttributeModifier.Operation.class);
+-    private final Map<Identifier, AttributeModifier> modifierById = new Object2ObjectArrayMap<>();
+-    private final Map<Identifier, AttributeModifier> permanentModifiers = new Object2ObjectArrayMap<>();
++    // LightCone start - 外掛可能在背景修改屬性
++    // 修改時要持有這個物件的鎖，並且一律經過 lightcone$change。背景執行緒改的是複製品，改好才換上，區域不用上鎖就能讀取
++    private volatile Map<Identifier, AttributeModifier> modifierById = new Object2ObjectArrayMap<>();
++    private volatile Map<Identifier, AttributeModifier> permanentModifiers = new Object2ObjectArrayMap<>();
++    // LightCone end - 外掛可能在背景修改屬性
+     private double baseValue;
+     private boolean dirty = true;
+     private double cachedValue;
+@@ -34,6 +37,27 @@ public class AttributeInstance {
+         this.baseValue = attribute.value().getDefaultValue();
+     }
+ 
++    // LightCone start - 外掛可能在背景修改屬性
++    /**
++     * @param modifier 要放入的修飾；{@code null} 代表移除
++     * @return 原本的修飾
++     */
++    private @Nullable AttributeModifier lightcone$change(final boolean permanent, final Identifier id, final @Nullable AttributeModifier modifier) {
++        final Map<Identifier, AttributeModifier> current = permanent ? this.permanentModifiers : this.modifierById;
++        final boolean background = lightcone.plugin.AsyncReads.mayApply();
++        final Map<Identifier, AttributeModifier> changed = background ? new Object2ObjectArrayMap<>(current) : current;
++        final AttributeModifier previous = modifier == null ? changed.remove(id) : changed.put(id, modifier);
++        if (background) {
++            if (permanent) {
++                this.permanentModifiers = changed;
++            } else {
++                this.modifierById = changed;
++            }
++        }
++        return previous;
++    }
++    // LightCone end - 外掛可能在背景修改屬性
++
+     public Holder<Attribute> getAttribute() {
+         return this.attribute;
+     }
+@@ -43,10 +67,12 @@ public class AttributeInstance {
+     }
+ 
+     public void setBaseValue(final double baseValue) {
++        if (baseValue != this.baseValue) synchronized (this) { // LightCone - 外掛可能在背景修改屬性
+         if (baseValue != this.baseValue) {
+             this.baseValue = baseValue;
+             this.setDirty();
+         }
++        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
+     @VisibleForTesting
+@@ -55,6 +81,7 @@ public class AttributeInstance {
+     }
+ 
+     public Set<AttributeModifier> getModifiers() {
++        if (lightcone.plugin.AsyncReads.mayApply()) synchronized (this) { return ImmutableSet.copyOf(this.modifierById.values()); } // LightCone - 外掛可能在背景修改屬性
+         return ImmutableSet.copyOf(this.modifierById.values());
+     }
+ 
+@@ -71,21 +98,26 @@ public class AttributeInstance {
+     }
+ 
+     private void addModifier(final AttributeModifier modifier) {
+-        AttributeModifier previous = this.modifierById.putIfAbsent(modifier.id(), modifier);
++        synchronized (this) { // LightCone - 外掛可能在背景修改屬性
++        AttributeModifier previous = this.modifierById.get(modifier.id()); // LightCone - 外掛可能在背景修改屬性
+         if (previous != null) {
+             throw new IllegalArgumentException("Modifier is already applied on this attribute!");
+         }
++        this.lightcone$change(false, modifier.id(), modifier); // LightCone - 外掛可能在背景修改屬性
+ 
+         this.getModifiers(modifier.operation()).put(modifier.id(), modifier);
+         this.setDirty();
++        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
+     public void addOrUpdateTransientModifier(final AttributeModifier modifier) {
+-        AttributeModifier oldModifier = this.modifierById.put(modifier.id(), modifier);
++        synchronized (this) { // LightCone - 外掛可能在背景修改屬性
++        AttributeModifier oldModifier = this.lightcone$change(false, modifier.id(), modifier); // LightCone - 外掛可能在背景修改屬性
+         if (modifier != oldModifier) {
+             this.getModifiers(modifier.operation()).put(modifier.id(), modifier);
+             this.setDirty();
+         }
++        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
+     public void addTransientModifier(final AttributeModifier modifier) {
+@@ -93,14 +125,18 @@ public class AttributeInstance {
+     }
+ 
+     public void addOrReplacePermanentModifier(final AttributeModifier modifier) {
++        synchronized (this) { // LightCone - 外掛可能在背景修改屬性
+         this.removeModifier(modifier.id());
+         this.addModifier(modifier);
+-        this.permanentModifiers.put(modifier.id(), modifier);
++        this.lightcone$change(true, modifier.id(), modifier); // LightCone - 外掛可能在背景修改屬性
++        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
+     public void addPermanentModifier(final AttributeModifier modifier) {
++        synchronized (this) { // LightCone - 外掛可能在背景修改屬性
+         this.addModifier(modifier);
+-        this.permanentModifiers.put(modifier.id(), modifier);
++        this.lightcone$change(true, modifier.id(), modifier); // LightCone - 外掛可能在背景修改屬性
++        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
+     public void addPermanentModifiers(final Collection<AttributeModifier> modifiers) {
+@@ -119,15 +155,18 @@ public class AttributeInstance {
+     }
+ 
+     public boolean removeModifier(final Identifier id) {
+-        AttributeModifier modifier = this.modifierById.remove(id);
++        if (this.modifierById.get(id) == null) return false; // LightCone - 外掛可能在背景修改屬性
++        synchronized (this) { // LightCone - 外掛可能在背景修改屬性
++        AttributeModifier modifier = this.lightcone$change(false, id, null); // LightCone - 外掛可能在背景修改屬性
+         if (modifier == null) {
+             return false;
+         }
+ 
+         this.getModifiers(modifier.operation()).remove(id);
+-        this.permanentModifiers.remove(id);
++        this.lightcone$change(true, id, null); // LightCone - 外掛可能在背景修改屬性
+         this.setDirty();
+         return true;
++        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
+     public void removeModifiers() {
+@@ -138,8 +177,10 @@ public class AttributeInstance {
+ 
+     public double getValue() {
+         if (this.dirty) {
++            synchronized (this) { // LightCone - 外掛可能在背景修改屬性
++            this.dirty = false; // LightCone - 外掛可能在背景修改屬性；先清掉，計算途中的修改才不會被蓋過
+             this.cachedValue = this.calculateValue();
+-            this.dirty = false;
++            } // LightCone - 外掛可能在背景修改屬性
+         }
+ 
+         return this.cachedValue;
+@@ -170,18 +211,29 @@ public class AttributeInstance {
+     }
+ 
+     public void replaceFrom(final AttributeInstance other) {
++        synchronized (this) { // LightCone - 外掛可能在背景修改屬性
+         this.baseValue = other.baseValue;
++        // LightCone start - 外掛可能在背景修改屬性
++        if (lightcone.plugin.AsyncReads.mayApply()) {
++            this.modifierById = new Object2ObjectArrayMap<>(other.modifierById);
++            this.permanentModifiers = new Object2ObjectArrayMap<>(other.permanentModifiers);
++        } else {
+         this.modifierById.clear();
+         this.modifierById.putAll(other.modifierById);
+         this.permanentModifiers.clear();
+         this.permanentModifiers.putAll(other.permanentModifiers);
++        }
++        // LightCone end - 外掛可能在背景修改屬性
+         this.modifiersByOperation.clear();
++        if (!other.modifiersByOperation.isEmpty()) synchronized (other) { // LightCone - 外掛可能在背景修改屬性；預設值由所有實體共用，沒有修飾時不上鎖
+         other.modifiersByOperation
+             .forEach(
+                 (operation, attributeModifiers) -> this.getModifiers(operation)
+                     .putAll((Map<? extends Identifier, ? extends AttributeModifier>)attributeModifiers)
+             );
++        } // LightCone - 外掛可能在背景修改屬性
+         this.setDirty();
++        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
+     public AttributeInstance.Packed pack() {
+@@ -189,15 +241,17 @@ public class AttributeInstance {
+     }
+ 
+     public void apply(final AttributeInstance.Packed packed) {
++        synchronized (this) { // LightCone - 外掛可能在背景修改屬性
+         this.baseValue = packed.baseValue;
+ 
+         for (AttributeModifier modifier : packed.modifiers) {
+-            this.modifierById.put(modifier.id(), modifier);
++            this.lightcone$change(false, modifier.id(), modifier); // LightCone - 外掛可能在背景修改屬性
+             this.getModifiers(modifier.operation()).put(modifier.id(), modifier);
+-            this.permanentModifiers.put(modifier.id(), modifier);
++            this.lightcone$change(true, modifier.id(), modifier); // LightCone - 外掛可能在背景修改屬性
+         }
+ 
+         this.setDirty();
++        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
+     public record Packed(Holder<Attribute> attribute, double baseValue, List<AttributeModifier> modifiers) {
+diff --git a/net/minecraft/world/entity/ai/attributes/AttributeMap.java b/net/minecraft/world/entity/ai/attributes/AttributeMap.java
+index 68bad6752bd313ca3ebde7fd4e3b2c46c5dee3ef..79f9491df1ef25718cb24bfd00f5d703deb1d9c8 100644
+--- a/net/minecraft/world/entity/ai/attributes/AttributeMap.java
++++ b/net/minecraft/world/entity/ai/attributes/AttributeMap.java
+@@ -14,7 +14,12 @@ import net.minecraft.resources.Identifier;
+ import org.jspecify.annotations.Nullable;
+ 
+ public class AttributeMap {
+-    private final Map<Holder<Attribute>, AttributeInstance> attributes = new Object2ObjectOpenHashMap<>();
++    // LightCone start - 外掛可能在背景修改屬性
++    // 背景執行緒不直接改區域正在使用的集合：新增屬性時複製一份再換掉，改變過的屬性先放進 lightcone$changed，由區域收走。
++    // 修改 attributes 時要持有這個物件的鎖，區域讀取時不用。
++    private volatile Map<Holder<Attribute>, AttributeInstance> attributes = new Object2ObjectOpenHashMap<>();
++    private volatile @Nullable Set<AttributeInstance> lightcone$changed;
++    // LightCone end - 外掛可能在背景修改屬性
+     private final Set<AttributeInstance> attributesToSync = new ObjectOpenHashSet<>();
+     private final Set<AttributeInstance> attributesToUpdate = new ObjectOpenHashSet<>();
+     private final AttributeSupplier supplier;
+@@ -24,6 +29,36 @@ public class AttributeMap {
+     }
+ 
+     private void onAttributeModified(final AttributeInstance attributeInstance) {
++        // LightCone start - 外掛可能在背景修改屬性
++        if (lightcone.plugin.AsyncReads.mayApply()) {
++            Set<AttributeInstance> changed = this.lightcone$changed;
++            if (changed == null) {
++                synchronized (this) {
++                    changed = this.lightcone$changed;
++                    if (changed == null) {
++                        this.lightcone$changed = changed = java.util.concurrent.ConcurrentHashMap.newKeySet();
++                    }
++                }
++            }
++            changed.add(attributeInstance);
++            return;
++        }
++        this.lightcone$markChanged(attributeInstance);
++    }
++
++    private void lightcone$collectChanged() {
++        final Set<AttributeInstance> changed = this.lightcone$changed;
++        if (changed != null && !changed.isEmpty() && !lightcone.plugin.AsyncReads.mayApply()) {
++            for (final java.util.Iterator<AttributeInstance> iterator = changed.iterator(); iterator.hasNext(); ) {
++                final AttributeInstance instance = iterator.next();
++                iterator.remove(); // 先移除，之後又改變的才會再放進來
++                this.lightcone$markChanged(instance);
++            }
++        }
++    }
++
++    private void lightcone$markChanged(final AttributeInstance attributeInstance) {
++        // LightCone end - 外掛可能在背景修改屬性
+         this.attributesToUpdate.add(attributeInstance);
+         if (attributeInstance.getAttribute().value().isClientSyncable()) {
+             this.attributesToSync.add(attributeInstance);
+@@ -31,10 +66,12 @@ public class AttributeMap {
+     }
+ 
+     public Set<AttributeInstance> getAttributesToSync() {
++        this.lightcone$collectChanged(); // LightCone - 外掛可能在背景修改屬性
+         return this.attributesToSync;
+     }
+ 
+     public Set<AttributeInstance> getAttributesToUpdate() {
++        this.lightcone$collectChanged(); // LightCone - 外掛可能在背景修改屬性
+         return this.attributesToUpdate;
+     }
+ 
+@@ -43,7 +80,30 @@ public class AttributeMap {
+     }
+ 
+     public @Nullable AttributeInstance getInstance(final Holder<Attribute> attribute) {
+-        return this.attributes.computeIfAbsent(attribute, key -> this.supplier.createInstance(this::onAttributeModified, (Holder<Attribute>)key));
++        // LightCone start - 外掛可能在背景修改屬性
++        final boolean background = lightcone.plugin.AsyncReads.mayApply();
++        if (!background) {
++            final AttributeInstance existing = this.attributes.get(attribute);
++            if (existing != null || !this.supplier.hasAttribute(attribute)) return existing;
++        }
++        synchronized (this) {
++            final AttributeInstance existing = this.attributes.get(attribute);
++            if (existing != null) return existing;
++            final AttributeInstance created = this.supplier.createInstance(this::onAttributeModified, attribute);
++            if (created != null) this.lightcone$put(attribute, created, background);
++            return created;
++        }
++    }
++
++    private void lightcone$put(final Holder<Attribute> attribute, final AttributeInstance instance, final boolean background) {
++        if (background) {
++            final Map<Holder<Attribute>, AttributeInstance> copy = new Object2ObjectOpenHashMap<>(this.attributes);
++            copy.put(attribute, instance);
++            this.attributes = copy;
++        } else {
++            this.attributes.put(attribute, instance);
++        }
++        // LightCone end - 外掛可能在背景修改屬性
+     }
+ 
+     public boolean hasAttribute(final Holder<Attribute> attribute) {
+@@ -151,7 +211,7 @@ public class AttributeMap {
+     // Paper - start - living entity allow attribute registration
+     public void registerAttribute(Holder<Attribute> attributeBase) {
+         AttributeInstance attributeModifiable = new AttributeInstance(attributeBase, AttributeInstance::getAttribute);
+-        attributes.put(attributeBase, attributeModifiable);
++        synchronized (this) { this.lightcone$put(attributeBase, attributeModifiable, lightcone.plugin.AsyncReads.mayApply()); } // LightCone - 外掛可能在背景修改屬性
+     }
+     // Paper - end - living entity allow attribute registration
+ 

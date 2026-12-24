@@ -159,7 +159,18 @@ public final class SharedInventories {
 
     /** 核心讀取選單的內容、準備送給玩家之前呼叫。 */
     public static Use enter(final AbstractContainerMenu menu) {
-        return menu.slots.isEmpty() ? null : enter(menu.slots.getFirst().container);
+        final Container container = menu.slots.isEmpty() ? null : menu.slots.getFirst().container;
+        final PluginCalls.Scope queued = PluginCalls.enterMenu(menu); // 選單或容器是外掛的類別
+        if (queued == null) {
+            return container == null ? null : enter(container);
+        }
+        try {
+            final Lock lock = container == null ? null : lockOf(container);
+            return lock == null ? new Use(queued, null) : enter(container, lock, queued);
+        } catch (final Throwable failure) {
+            PluginCalls.exit(queued);
+            throw failure;
+        }
     }
 
     /**
@@ -177,6 +188,9 @@ public final class SharedInventories {
                     return REFUSED;
                 }
             }
+        }
+        if (queued == null) {
+            queued = PluginCalls.enterMenu(player.containerMenu); // 選單或容器是外掛的類別
         }
         final AbstractContainerMenu menu = player.containerMenu;
         final Container container = menu.slots.isEmpty() ? null : menu.slots.getFirst().container;
@@ -574,6 +588,10 @@ public final class SharedInventories {
      * @return 玩家已經離開，畫面也關完了，呼叫的一方不可以再處理
      */
     public static boolean closed(final ServerPlayer player, final InventoryCloseEvent.Reason reason, final boolean notify, final boolean unloaded) {
+        if (!TickThread.isTickThread()) {
+            // 觸發事件時本來就會這樣拒絕，但在那之前已經改到區域正在關閉的畫面
+            throw new IllegalStateException("InventoryCloseEvent may only be triggered synchronously.");
+        }
         final Closing unfinished = player.containerMenu.lightcone$unfinished;
         if (unfinished != null && !isFiring(player, unfinished)) {
             if (!player.lightcone$leftRegion()) {

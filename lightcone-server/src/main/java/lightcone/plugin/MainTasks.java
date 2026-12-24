@@ -5,9 +5,11 @@ import com.mojang.logging.LogUtils;
 import io.papermc.paper.plugin.configuration.PluginMeta;
 import io.papermc.paper.util.ServerStopRejectedExecutionException;
 import java.util.Collection;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 
@@ -128,6 +130,29 @@ public final class MainTasks {
             }
             RegionAccess.safepoint();
             runQueued(task);
+        }
+        RegionAccess.safepoint();
+    }
+
+    // ───── 每 tick 執行的工作 ─────
+
+    private static final List<Submitted> TICKABLES = new CopyOnWriteArrayList<>();
+
+    /**
+     * {@code MinecraftServer.addTickable}。沒有主執行緒的伺服器不執行這些工作，只替排隊的外掛補上。
+     *
+     * @return 是否接手
+     */
+    public static boolean addTickable(final Runnable tickable) {
+        final PluginMeta owner = PluginCallbacks.queuedOwner(tickable);
+        return owner != null && TICKABLES.add(new Submitted(tickable, owner.getName(), false));
+    }
+
+    /** 全域 tick 每次呼叫一次，只能在工作單位之間。例外不攔截，和原本相同。 */
+    public static void tickTickables() {
+        for (final Submitted tickable : TICKABLES) {
+            RegionAccess.safepoint();
+            runQueued(tickable);
         }
         RegionAccess.safepoint();
     }

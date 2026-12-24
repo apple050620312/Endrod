@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:57:01 +0800
+Subject: [PATCH] Keep attribute reads and copies consistent with background
+ changes
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+getValue 先清掉記號才計算，這段期間不上鎖的讀取會拿到舊的值。區域剛好在這時處理改變過的屬性時，
+會用舊的最大血量判斷，之後不再處理。改成算完才清掉。
+
+重生與跨世界複製屬性時，前幾個欄位沒有鎖住來源，可能複製到一半的修改。改成在來源的鎖內完整複製一份
+再換上，不同時持有兩邊的鎖。預設值不會再變，建立新的屬性時直接填入，不上鎖。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/ai/attributes/AttributeInstance.java b/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
+index bc9ce5b201277e6da93df877bdc39dfccd987d66..3ef552169af3e193b1426cd694491505889f9561 100644
+--- a/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
++++ b/net/minecraft/world/entity/ai/attributes/AttributeInstance.java
+@@ -27,7 +27,7 @@ public class AttributeInstance {
+     private volatile Map<Identifier, AttributeModifier> permanentModifiers = new Object2ObjectArrayMap<>();
+     // LightCone end - 外掛可能在背景修改屬性
+     private double baseValue;
+-    private boolean dirty = true;
++    private volatile boolean dirty = true; // LightCone - 外掛可能在背景修改屬性
+     private double cachedValue;
+     private final Consumer<AttributeInstance> onDirty;
+ 
+@@ -178,8 +178,8 @@ public class AttributeInstance {
+     public double getValue() {
+         if (this.dirty) {
+             synchronized (this) { // LightCone - 外掛可能在背景修改屬性
+-            this.dirty = false; // LightCone - 外掛可能在背景修改屬性；先清掉，計算途中的修改才不會被蓋過
+             this.cachedValue = this.calculateValue();
++            this.dirty = false; // LightCone - 外掛可能在背景修改屬性；算完才清掉，不上鎖的讀取才不會拿到舊的值
+             } // LightCone - 外掛可能在背景修改屬性
+         }
+ 
+@@ -210,32 +210,35 @@ public class AttributeInstance {
+         return this.modifiersByOperation.getOrDefault(operation, Map.of()).values();
+     }
+ 
+-    public void replaceFrom(final AttributeInstance other) {
+-        synchronized (this) { // LightCone - 外掛可能在背景修改屬性
+-        this.baseValue = other.baseValue;
+-        // LightCone start - 外掛可能在背景修改屬性
+-        if (lightcone.plugin.AsyncReads.mayApply()) {
+-            this.modifierById = new Object2ObjectArrayMap<>(other.modifierById);
+-            this.permanentModifiers = new Object2ObjectArrayMap<>(other.permanentModifiers);
+-        } else {
+-        this.modifierById.clear();
+-        this.modifierById.putAll(other.modifierById);
+-        this.permanentModifiers.clear();
+-        this.permanentModifiers.putAll(other.permanentModifiers);
++    // LightCone start - 外掛可能在背景修改屬性
++    /** 這個物件剛建立，別的執行緒還拿不到。{@code source} 必須是不會再變的預設值，或由呼叫者持有它的鎖。 */
++    final void lightcone$fillNew(final AttributeInstance source) {
++        this.baseValue = source.baseValue;
++        this.modifierById.putAll(source.modifierById);
++        this.permanentModifiers.putAll(source.permanentModifiers);
++        if (!source.modifiersByOperation.isEmpty()) {
++            source.modifiersByOperation.forEach((operation, modifiers) -> this.getModifiers(operation).putAll(modifiers));
+         }
+-        // LightCone end - 外掛可能在背景修改屬性
+-        this.modifiersByOperation.clear();
+-        if (!other.modifiersByOperation.isEmpty()) synchronized (other) { // LightCone - 外掛可能在背景修改屬性；預設值由所有實體共用，沒有修飾時不上鎖
+-        other.modifiersByOperation
+-            .forEach(
+-                (operation, attributeModifiers) -> this.getModifiers(operation)
+-                    .putAll((Map<? extends Identifier, ? extends AttributeModifier>)attributeModifiers)
+-            );
+-        } // LightCone - 外掛可能在背景修改屬性
+         this.setDirty();
+-        } // LightCone - 外掛可能在背景修改屬性
+     }
+ 
++    public void replaceFrom(final AttributeInstance other) {
++        // 先完整複製一份再換上：來源可能正在背景修改。不同時持有兩邊的鎖，互相複製時才不會互等
++        final AttributeInstance copy = new AttributeInstance(other.attribute, ignored -> {});
++        synchronized (other) {
++            copy.lightcone$fillNew(other);
++        }
++        synchronized (this) {
++            this.baseValue = copy.baseValue;
++            this.modifierById = copy.modifierById;
++            this.permanentModifiers = copy.permanentModifiers;
++            this.modifiersByOperation.clear();
++            this.modifiersByOperation.putAll(copy.modifiersByOperation);
++            this.setDirty();
++        }
++    }
++    // LightCone end - 外掛可能在背景修改屬性
++
+     public AttributeInstance.Packed pack() {
+         return new AttributeInstance.Packed(this.attribute, this.baseValue, List.copyOf(this.permanentModifiers.values()));
+     }
+diff --git a/net/minecraft/world/entity/ai/attributes/AttributeSupplier.java b/net/minecraft/world/entity/ai/attributes/AttributeSupplier.java
+index 5d2c1cfbdd20c5c195790b5241c3a607c51aa72c..35aa200b75ba8764f9db0a2fcb2b0ba5a60c7f99 100644
+--- a/net/minecraft/world/entity/ai/attributes/AttributeSupplier.java
++++ b/net/minecraft/world/entity/ai/attributes/AttributeSupplier.java
+@@ -47,7 +47,7 @@ public class AttributeSupplier {
+         }
+ 
+         AttributeInstance result = new AttributeInstance(attribute, onDirty);
+-        result.replaceFrom(template);
++        result.lightcone$fillNew(template); // LightCone - 外掛可能在背景修改屬性；預設值由所有實體共用而且不會再變，不用上鎖
+         return result;
+     }
+ 

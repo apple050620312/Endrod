@@ -73,6 +73,11 @@ public final class ActionHold {
         return wanted() && acquire(events, false);
     }
 
+    /** 和 {@link #beforeAction(Events)} 相同，用在已經知道是哪個排隊的外掛時。 */
+    public static boolean beforeAction(final String plugin) {
+        return Thread.currentThread() instanceof final TickThread thread && canAcquire(thread.lightcone$plugins) && acquire(thread.lightcone$plugins, plugin, false);
+    }
+
     /**
      * 操作途中有沒有可能等待。不成立時不會等到別人，不必先記下狀態留著比對，也不必找出要替哪些事件取得權杖。
      *
@@ -98,13 +103,19 @@ public final class ActionHold {
             return false;
         }
         final PluginContext context = thread.lightcone$plugins;
-        if (context.depth != 0 || !context.inUnit) {
-            return false; // 外掛程式碼內已經持有；沒有工作單位時沒有歸還的時機
-        }
-        final String plugin = events.listener();
-        if (plugin == null) {
+        if (!canAcquire(context)) {
             return false;
         }
+        final String plugin = events.listener();
+        return plugin != null && acquire(context, plugin, unit);
+    }
+
+    /** 外掛程式碼內已經持有；沒有工作單位時沒有歸還的時機。 */
+    private static boolean canAcquire(final PluginContext context) {
+        return context.depth == 0 && context.inUnit;
+    }
+
+    private static boolean acquire(final PluginContext context, final String plugin, final boolean unit) {
         if (context.areaLocks != 0) {
             PluginCalls.reportAreaLock(plugin);
             return false;

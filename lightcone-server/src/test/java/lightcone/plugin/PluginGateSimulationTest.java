@@ -48,8 +48,8 @@ class PluginGateSimulationTest {
             totals.seeds++;
             SimulatedThreads threads = real ? new SimulatedThreads.Real() : new SimulatedThreads.Deterministic(seed);
             GateConfig config = real
-                ? new GateConfig(seed % 3 * 5_000, 100_000, 300_000, 4_000_000_000L, 0)
-                : new GateConfig(20_000, 1_000_000, new long[] {3_000, 60_000, 5_000_000}[(int) (seed % 3)], Long.MAX_VALUE / 2, 0);
+                ? new GateConfig(seed % 3 * 5_000, 100_000, seed % 2 == 0 ? 100_000 : 3_000_000, 300_000, 4_000_000_000L, 0)
+                : new GateConfig(20_000, 1_000_000, seed % 2 == 0 ? 1_000_000 : 30_000_000, new long[] {3_000, 60_000, 5_000_000}[(int) (seed % 3)], Long.MAX_VALUE / 2, 0);
             SimulatedWorld world = new SimulatedWorld(threads, config, seed, locks, workers, sections, 6, ticks);
             threads.run();
             long[] counts = new long[14];

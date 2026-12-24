@@ -3,11 +3,13 @@ package lightcone.region;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.mojang.logging.LogUtils;
 import java.util.concurrent.TimeUnit;
+import lightcone.entity.FarGoals;
 import lightcone.plugin.CrossRegionConflictException;
 import lightcone.plugin.PluginTiers;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
 import org.slf4j.Logger;
 
 /**
@@ -64,6 +66,9 @@ public final class NotOwnedException extends IllegalStateException {
         if (skipped >= 0L) {
             LOGGER.warn("{} {} 在 {} 的 tick 碰到別的區域，這個 tick 沒有做完，實體保留（同類訊息先前略過 {} 次）",
                 entity.getClass().getSimpleName(), entity.getUUID(), entity.position(), skipped, thrown);
+        }
+        if (owned && entity instanceof final Mob mob) {
+            FarGoals.abandon(mob);
         }
         return true;
     }
