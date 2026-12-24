@@ -62,7 +62,7 @@ public final class LightConeConfig {
      * @param worldMetadata 任何執行緒都可以存取世界的 metadata
      * @param defaultPermissions 預設為 true 的權限也登記給一般玩家
      * @param blockEntityCount 可以查詢會執行的方塊實體數量
-     * @param ownedChunkCallbacks 在別的執行緒要區塊時，接在後面的動作一律在擁有區塊的執行緒執行
+     * @param ownedChunkCallbacks 在別的執行緒要區塊時，接在後面的動作在擁有區塊的執行緒執行
      * @param syncTaskLimitMillis 所有外掛每 tick 的同步工作合計最多做幾毫秒，其餘延後；0 代表不限制
      * @param regionTurns 停住所有區域之後，先讓每個區域各走完一個 tick，才開始下一個全域 tick
      */
@@ -253,7 +253,7 @@ public final class LightConeConfig {
             bool(yaml, "plugins.world-metadata", true, "外掛可以在任何執行緒讀寫世界的 metadata。關閉時與 Folia 相同，只有全域區域可以，在玩家或方塊的事件裡使用會丟出例外。"),
             bool(yaml, "plugins.default-permissions", true, "外掛宣告為所有人都有的權限，也登記給一般玩家。關閉時與 Folia 相同，執行中才加入的這類權限只登記給管理員，一般玩家收不到它的子權限。"),
             bool(yaml, "plugins.block-entity-count", true, "外掛可以查詢世界裡會執行的方塊實體（熔爐、漏斗等）數量，結果是接近的數字。關閉時與 Folia 相同，查詢會丟出例外。"),
-            bool(yaml, "plugins.owned-chunk-callbacks", true, "外掛在別的執行緒用 getChunkAtAsync 要區塊時，接在後面的動作（thenAccept 等）一律在擁有那個區塊的執行緒執行。關閉時與 Folia 相同，區塊剛好先載入完成時，動作會在外掛自己的執行緒執行，讀取方塊會失敗。"),
+            bool(yaml, "plugins.owned-chunk-callbacks", true, "外掛在別的執行緒用 getChunkAtAsync 要區塊時，接在後面的動作（thenAccept、thenApply、whenComplete 等）在擁有那個區塊的執行緒執行。關閉時與 Folia 相同，區塊剛好先載入完成時，動作會在外掛自己的執行緒執行，讀取方塊會失敗。"),
             integer(yaml, "plugins.sync-task-limit-millis", 250, 0, 60_000, "所有外掛在同一個 tick 裡的同步工作（BukkitScheduler）合計最多做幾毫秒。超過時，這個 tick 有 100 件以上的外掛開始落後：剩下的延後到之後的 tick，用剩餘的時間分批做，好幾個外掛落後時輪流，並在主控台記錄。不到 100 件的外掛照樣當場做完，所以只有幾件很久的工作時仍會超過。做的時候其他區域仍要停住。落後的外掛做完一個 tick 才前進，它的延遲工作也跟著晚，計時器在每個時間用滿的 tick 最多少輪到一次；自己的工作順序不變，一般工作的件數也不變；不同外掛之間的先後可能改變。每個 tick 新增的工作長期比這個時間多時追不上，延後的件數會一直增加，沒有上限，要調高這個數字或設成 0。停服時會先做完，最多 30 秒。0 代表不限制，和 Paper 一樣當場做完，工作太多時所有玩家都會停住。"),
             bool(yaml, "plugins.region-turns", true, "外掛的同步工作停住所有區域之後，先讓每個區域各走完一個 tick，再開始下一個全域 tick。讓出的時間不會比停住的久，最多 1 秒。平常停住的時間很短，不會多等。關閉時全域 tick 照自己的時間表開始，外掛很重時區域可能一直走不完一個 tick，玩家會一直停住。")
         );

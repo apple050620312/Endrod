@@ -13,14 +13,18 @@ import java.util.Arrays;
  */
 public final class TickRateWindow {
 
-    private final long windowNanos;
     private final long bucketNanos;
     private final long[] epochs;
     private final int[] ticks;
     private final long[] intervals;
+    /** tick 本身的耗時，計算使用率用。 */
+    private final long[] lengths;
+    /** 另外加上 tick 之間的工作，計算每個 tick 的耗時用。 */
     private final long[] busy;
     private final Extremes intervalExtremes;
     private final Extremes busyExtremes;
+    /** 第一個 tick 開始的時間，用來判斷有沒有資料已經離開視窗。 */
+    private long firstTick = Long.MAX_VALUE;
 
     private record Extremes(long[] least, long[] greatest) {
 
@@ -38,11 +42,11 @@ public final class TickRateWindow {
         if (buckets <= 0 || windowNanos < buckets) {
             throw new IllegalArgumentException("window=" + windowNanos + ", buckets=" + buckets);
         }
-        this.windowNanos = windowNanos;
         this.bucketNanos = windowNanos / buckets;
         this.epochs = new long[buckets];
         this.ticks = new int[buckets];
         this.intervals = new long[buckets];
+        this.lengths = new long[buckets];
         this.busy = new long[buckets];
         this.intervalExtremes = new Extremes(buckets);
         this.busyExtremes = new Extremes(buckets);
@@ -52,25 +56,30 @@ public final class TickRateWindow {
     /**
      * @param tickStart tick 開始的時間（{@link System#nanoTime()}）
      * @param sinceLastTick 距離上一個 tick 開始多久
-     * @param busyNanos 這個 tick 的耗時
+     * @param tickNanos tick 本身的耗時
+     * @param betweenNanos 上一個 tick 結束之後、這個 tick 開始之前做的工作
      */
-    public void add(final long tickStart, final long sinceLastTick, final long busyNanos) {
+    public void add(final long tickStart, final long sinceLastTick, final long tickNanos, final long betweenNanos) {
+        final long busyNanos = tickNanos + betweenNanos;
+        this.firstTick = Math.min(this.firstTick, tickStart);
         final long epoch = Math.floorDiv(tickStart, this.bucketNanos);
         final int index = Math.floorMod(epoch, this.epochs.length);
         if (this.epochs[index] != epoch) {
             this.epochs[index] = epoch;
             this.ticks[index] = 0;
             this.intervals[index] = 0L;
+            this.lengths[index] = 0L;
             this.busy[index] = 0L;
         }
         this.intervalExtremes.add(index, sinceLastTick, this.ticks[index] == 0);
         this.busyExtremes.add(index, busyNanos, this.ticks[index] == 0);
         ++this.ticks[index];
         this.intervals[index] += sinceLastTick;
+        this.lengths[index] += tickNanos;
         this.busy[index] += busyNanos;
     }
 
-    private record Totals(long ticks, long interval, long busy) {}
+    private record Totals(long ticks, long interval, long length, long busy) {}
 
     private boolean isInside(final int index, final long newest) {
         final long age = newest - this.epochs[index];
@@ -81,6 +90,7 @@ public final class TickRateWindow {
         final long newest = Math.floorDiv(now, this.bucketNanos);
         long totalTicks = 0L;
         long totalInterval = 0L;
+        long totalLength = 0L;
         long totalBusy = 0L;
         for (int i = 0; i < this.epochs.length; ++i) {
             if (!this.isInside(i, newest)) {
@@ -88,9 +98,10 @@ public final class TickRateWindow {
             }
             totalTicks += this.ticks[i];
             totalInterval += this.intervals[i];
+            totalLength += this.lengths[i];
             totalBusy += this.busy[i];
         }
-        return new Totals(totalTicks, totalInterval, totalBusy);
+        return new Totals(totalTicks, totalInterval, totalLength, totalBusy);
     }
 
     /** 視窗內的平均 TPS；沒有任何 tick 時回傳 {@code fallback}。 */
@@ -99,16 +110,26 @@ public final class TickRateWindow {
         return totals.interval() <= 0L ? fallback : (double)totals.ticks() / ((double)totals.interval() / 1.0E9);
     }
 
-    /** 視窗內每個 tick 平均的耗時（奈秒）；沒有任何 tick 時是 0。 */
+    /** 視窗內每個 tick 平均的耗時（奈秒），包含上一個 tick 結束後做的工作；沒有任何 tick 時是 0。 */
     public double averageBusy(final long now) {
         final Totals totals = this.totals(now);
         return totals.ticks() == 0L ? 0.0 : (double)totals.busy() / totals.ticks();
     }
 
-    /** 視窗內耗時佔全部時間的比例；沒有任何 tick 時是 0。 */
+    /**
+     * 視窗內執行 tick 的時間佔全部時間的比例；沒有任何 tick 時是 0。
+     *
+     * <p>算法和 {@link TickData} 相同：tick 之間的工作不算，區域出現的時間比視窗短時仍然除以整個視窗。
+     */
     public double busyShare(final long now) {
-        final Totals totals = this.totals(now);
-        return totals.interval() <= 0L ? 0.0 : (double)totals.busy() / totals.interval();
+        return this.busyShare(this.totals(now), now);
+    }
+
+    private double busyShare(final Totals totals, final long now) {
+        final long start = (Math.floorDiv(now, this.bucketNanos) - this.epochs.length + 1L) * this.bucketNanos;
+        // 有資料離開視窗之後，最新的一格還沒過完，實際涵蓋的時間比視窗短
+        final long covered = this.firstTick < start ? Math.max(1L, now - start) : this.epochs.length * this.bucketNanos;
+        return (double)totals.length() / covered;
     }
 
     /**
@@ -130,7 +151,7 @@ public final class TickRateWindow {
         }
         final int count = Math.toIntExact(totals.ticks());
         return new TickData.TickReportData(
-            count, oldest * this.bucketNanos, now, totals.busy(), (double)totals.busy() / this.windowNanos,
+            count, oldest * this.bucketNanos, now, totals.busy(), this.busyShare(totals, now),
             segments(this.perTick(this.intervals, this.intervalExtremes, count, newest), totals.interval(), true),
             segments(this.perTick(this.busy, this.busyExtremes, count, newest), totals.busy(), false),
             segments(new long[count], 0L, false)

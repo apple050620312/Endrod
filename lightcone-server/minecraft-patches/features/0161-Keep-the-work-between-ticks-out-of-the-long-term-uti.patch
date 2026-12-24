@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 04:34:46 +0800
+Subject: [PATCH] Keep the work between ticks out of the long-term utilisation
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+5 分鐘與 15 分鐘的使用率把 tick 之間做的工作也算進去，和 5 秒、15 秒、1 分鐘的算法不同。分開記錄，每個 tick 的耗時仍然包含它。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index 2314099e99995c168544db92f98ef2c562df1f62..9b5dd02901e0ee0cf2a85d818aa01e6d8575eff0 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -732,8 +732,8 @@ public final class TickRegionScheduler {
+                 this.tickTimes15s.addDataFrom(time);
+                 this.tickTimes1m.addDataFrom(time);
+                 // LightCone start - 固定記憶體的長時間 TPS
+-                this.tickRate5m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval), this.lightcone$lastTickNanos); // LightCone - tick rate
+-                this.tickRate15m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval), this.lightcone$lastTickNanos); // LightCone - tick rate
++                this.tickRate5m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval), time.tickLength(), time.intermediateTaskExecutionTime()); // LightCone - tick rate
++                this.tickRate15m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval), time.tickLength(), time.intermediateTaskExecutionTime()); // LightCone - tick rate
+                 // LightCone end - 固定記憶體的長時間 TPS
+             }
+         }

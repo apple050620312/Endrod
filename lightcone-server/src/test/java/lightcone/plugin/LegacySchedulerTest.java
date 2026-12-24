@@ -2,11 +2,13 @@ package lightcone.plugin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import lightcone.config.LightConeConfig;
+import lightcone.schedule.ChunkFuture;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -106,6 +108,23 @@ class LegacySchedulerTest {
         assertTrue(PluginTiers.mayReachOthers());
         assertFalse(PluginTiers.hasQueued(), "不可以連累其他標示支援的外掛");
         assertFalse(ActionHold.isActive());
+    }
+
+    /** 其他區域都停著，排進去的動作要等這個工作結束才會執行，外掛在工作裡等結果就永遠等不到。 */
+    @Test
+    void 同步工作要到區塊時後續動作當場執行() throws Exception {
+        final List<Object> seen = new ArrayList<>();
+        final CompletableFuture<String> earlier = ChunkFuture.create(null, 0, 0);
+        assertInstanceOf(ChunkFuture.class, earlier);
+        earlier.complete("先前要的");
+        this.scheduler.runTask(this.plugin, () -> {
+            final CompletableFuture<String> now = ChunkFuture.create(null, 0, 0);
+            now.complete("工作裡要的");
+            seen.add(now.thenApply(chunk -> chunk + "！").getNow("沒有執行"));
+            seen.add(earlier.thenApply(chunk -> chunk + "！").getNow("沒有執行"));
+        });
+        this.tick();
+        assertEquals(List.of("工作裡要的！", "先前要的！"), seen);
     }
 
     @Test

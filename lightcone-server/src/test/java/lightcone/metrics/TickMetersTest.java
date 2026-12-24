@@ -25,7 +25,7 @@ class TickMetersTest {
             long now = start;
             for (int i = 0; i < 20_000; ++i) {
                 now += SECOND / 16;
-                window.add(now, SECOND / 16, 0L);
+                window.add(now, SECOND / 16, 0L, 0L);
             }
             assertEquals(16.0, window.averageTps(now, 0.0), 1.0E-6);
         }
@@ -37,16 +37,17 @@ class TickMetersTest {
         assertEquals(0.0, window.averageBusy(0L));
         assertEquals(0.0, window.busyShare(0L));
         for (int i = 1; i <= 2_000; ++i) {
-            window.add(i * SECOND / 20, SECOND / 20, SECOND / 200);
+            window.add(i * SECOND / 20, SECOND / 20, SECOND / 200, SECOND / 400);
         }
-        assertEquals(SECOND / 200.0, window.averageBusy(100 * SECOND), 1.0E-6);
-        assertEquals(0.1, window.busyShare(100 * SECOND), 1.0E-9);
+        assertEquals(SECOND * 3 / 400.0, window.averageBusy(100 * SECOND), 1.0E-6);
+        // 只有 100 秒的資料，和逐 tick 的統計一樣除以整個視窗；tick 之間的工作不算
+        assertEquals(10.0 / 300.0, window.busyShare(100 * SECOND), 1.0E-9);
     }
 
     @Test
     void 超出視窗的資料不列入() {
         final TickRateWindow window = new TickRateWindow(300 * SECOND, 30);
-        window.add(0L, SECOND, 0L);
+        window.add(0L, SECOND, 0L, 0L);
         assertEquals(1.0, window.averageTps(299 * SECOND, -1.0));
         assertEquals(-1.0, window.averageTps(300 * SECOND, -1.0));
     }
@@ -63,7 +64,7 @@ class TickMetersTest {
             final double load = i < 20_000 ? i / 20_000.0 : (40_000 - i) / 20_000.0;
             final long interval = (long)(SECOND / 20 * (1.0 + 2.0 * load * random.nextDouble()));
             now += interval;
-            window.add(now, interval, 0L);
+            window.add(now, interval, 0L, 0L);
             exact.add(new long[] {now, interval});
             while (now - exact.peekFirst()[0] > span) {
                 exact.pollFirst();

@@ -20,12 +20,16 @@ class TickRateWindowTest {
     private long now;
     private long previous = Long.MIN_VALUE;
 
-    private void tick(final long sinceLast, final long busy) {
+    private void tick(final long sinceLast, final long length) {
+        this.tick(sinceLast, length, 0L);
+    }
+
+    private void tick(final long sinceLast, final long length, final long between) {
         this.now += sinceLast;
-        final TickTime time = new TickTime(this.previous, this.now, this.now, 0L, this.now + busy, 0L, 0L, 0L, false);
+        final TickTime time = new TickTime(this.previous, this.now, this.now, 0L, this.now + length, 0L, between, 0L, false);
         this.previous = this.now;
         this.exact.addDataFrom(time);
-        this.window.add(time.tickStart(), time.differenceFromLastTick(INTERVAL), time.tickLength());
+        this.window.add(time.tickStart(), time.differenceFromLastTick(INTERVAL), time.tickLength(), time.intermediateTaskExecutionTime());
     }
 
     private static void same(final TickData.SegmentData expected, final TickData.SegmentData actual, final double tolerance) {
@@ -64,6 +68,26 @@ class TickRateWindowTest {
         same(expected.tpsData().segment1PercentWorst(), actual.tpsData().segment1PercentWorst(), 1.0E-9);
         same(expected.timePerTickData().segment95PercentBest(), actual.timePerTickData().segment95PercentBest(), 1.0E-9);
         same(expected.timePerTickData().segment5PercentWorst(), actual.timePerTickData().segment5PercentWorst(), 1.0E-9);
+    }
+
+    /** tick 之間做的工作算進每個 tick 的耗時，但不算進使用率。視窗涵蓋的時間還沒滿一格時也不可以低估。 */
+    @Test
+    void workBetweenTicksIsNotUtilisation() {
+        for (int i = 0; i < 9_000; ++i) {
+            this.tick(INTERVAL, 10_000_000L, 20_000_000L);
+        }
+        final TickData.TickReportData expected = this.exact.generateTickReport(null, this.now, INTERVAL);
+        assertEquals(0.2, expected.utilisation(), 1.0E-3);
+        assertEquals(30_000_000.0, expected.timePerTickData().segmentAll().average(), 1.0);
+        for (final long later : new long[] {0L, 3_000_000_000L, 9_900_000_000L}) {
+            while (this.now < 450_000_000_000L + later) {
+                this.tick(INTERVAL, 10_000_000L, 20_000_000L);
+            }
+            assertEquals(0.2, this.window.report(this.now).utilisation(), 1.0E-3);
+            assertEquals(0.2, this.window.busyShare(this.now), 1.0E-3);
+            assertEquals(30_000_000.0, this.window.report(this.now).timePerTickData().segmentAll().average(), 1.0);
+            assertEquals(30_000_000.0, this.window.averageBusy(this.now), 1.0);
+        }
     }
 
     /** 忽快忽慢時，tick 數、平均、最小與最大仍然是準的，舊的資料會離開。 */

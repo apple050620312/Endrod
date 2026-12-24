@@ -83,6 +83,19 @@ class ChunkFutureTest {
         assertTrue(this.ran.isEmpty());
     }
 
+    /** 先接 exceptionally 再接其他動作也一樣。 */
+    @Test
+    void actionsAfterExceptionallyRunOnTheOwner() {
+        this.future.complete("chunk");
+        this.future.exceptionally(_ -> "壞了").thenAccept(this::note);
+        final ChunkFuture<String> failed = new ChunkFuture<>(this.region::add);
+        failed.completeExceptionally(new IllegalStateException("測試"));
+        failed.exceptionally(_ -> "救回").thenAccept(this::note);
+        assertTrue(this.ran.isEmpty());
+        this.runRegion();
+        assertEquals(List.of("chunk", "救回"), this.ran);
+    }
+
     /** 和一般的 future 相同，取消之後還沒開始的動作不執行。 */
     @Test
     void cancelledActionsDoNotRun() {
