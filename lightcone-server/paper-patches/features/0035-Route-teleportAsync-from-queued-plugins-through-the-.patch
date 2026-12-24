@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:14:12 +0800
+Subject: [PATCH] Route teleportAsync from queued plugins through the
+ synchronous path
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊的外掛呼叫 teleportAsync 時，改用同步傳送的處理，騎乘、乘客與離線的結果才會
+和單一主執行緒的伺服器相同。
+
+關閉方式：config/lightcone.yml 的 plugins.paper-teleports 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 84733e390b71df150d18a19991957b17921c3538..757759c52678faa1b2d6b9d7b2e9ccd8e8302af1 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -1278,6 +1278,9 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         };
+         // LightCone start - 排隊執行的外掛
+         if (lightcone.plugin.PluginTiers.isQueuedCaller()) {
++            if (lightcone.config.LightConeConfig.get().plugins.paperTeleports()) {
++                return lightcone.plugin.PluginTeleports.async(this.getHandleRaw(), locationClone, () -> this.teleport0(locationClone, cause, teleportFlags));
++            }
+             lightcone.plugin.PluginTeleports.whenLoaded(this.entity, locationClone, () -> {
+                 if (!this.taskScheduler.schedule(run, (Entity retired) -> complete.accept(Boolean.FALSE), 1L)) {
+                     complete.accept(Boolean.FALSE);

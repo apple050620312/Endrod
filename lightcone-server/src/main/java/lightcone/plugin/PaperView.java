@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.Set;
 import lightcone.config.LightConeConfig;
+import org.bukkit.plugin.java.PluginClassLoader;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -23,7 +24,7 @@ import org.objectweb.asm.Opcodes;
  * 這一層放在外掛（與它的函式庫）和伺服器的類別載入器之間，Paper 沒有的類別一律回答找不到，其餘原樣轉交。
  * 直接使用排程、判斷伺服器名稱的外掛看到的答案也要一致，見 {@link #isPaperCaller()}。
  */
-public final class PaperView extends ClassLoader {
+public final class PaperView extends ClassLoader implements PluginClassLoader.AddedClassSource {
 
     static {
         ClassLoader.registerAsParallelCapable();
@@ -93,6 +94,12 @@ public final class PaperView extends ClassLoader {
     public static URLClassLoader librariesFor(final PluginMeta meta, final URL[] libraries, final ClassLoader parent) {
         return PluginTiers.isQueued(meta) && LightConeConfig.get().plugins.sharedMainThread()
             ? new RewritingLoader(libraries, parent) : new URLClassLoader(libraries, parent);
+    }
+
+    /** 外掛在執行中用 {@code addURL} 加進自己載入器的函式庫，和伺服器替它下載的一樣處理。 */
+    @Override
+    public PluginClassLoader.AddedClasses addedClasses() {
+        return LightConeConfig.get().plugins.sharedMainThread() ? new LibraryClasses() : null;
     }
 
     public static boolean isHidden(final String name) {

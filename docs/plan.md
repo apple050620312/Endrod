@@ -45,7 +45,7 @@ The design is in [design.md](design.md). This document describes the phases, whe
 - Core pinning and NUMA on Linux.
 - Running for several days without a break, and upgrading to new Minecraft versions.
 
-Every change that differs from Folia must have a switch in the configuration, the way Paper does it. Turning it off goes back to what Folia does. Fixes that restore vanilla behaviour, and optimisations that give the same results as vanilla, are on by default. Options that move away from vanilla behaviour are off by default. A few changes cannot be turned off, because two threads could then modify the same data at the same time. Those will be listed with the reason. Some changes do not have a switch yet; we are going through them and adding the missing ones.
+Every change that differs from Folia must have a switch in the configuration, the way Paper does it. Turning it off goes back to what Folia does. Fixes that restore vanilla behaviour, and optimisations that give the same results as vanilla, are on by default. Options that move away from vanilla behaviour are off by default. A few changes cannot be turned off, because two threads could then modify the same data at the same time. Those are listed, with the reason, in [section 12 of the design](design.md#12-changes-without-a-switch). Some changes do not have a switch yet; we are going through them and adding the missing ones.
 
 ## 2. Levels of verification
 

@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:44:38 +0800
+Subject: [PATCH] Let the server handle classes added to a plugin class loader
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+API 模組的檔案。外掛用 addURL 加進自己載入器的類別，先交給父載入器提供的處理
+方式；沒有提供時和以前相同。這個類別是 final，伺服器端沒有其他接點。
+
+關閉方式：config/lightcone.yml 的 plugins.shared-main-thread 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java b/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
+index c53cac5cbaa65a1c984043f69d159118c80fa6dd..48f81a3f319c0665328381607ff79442b787c7f3 100644
+--- a/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
++++ b/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
+@@ -51,6 +51,26 @@ public final class PluginClassLoader extends URLClassLoader implements io.paperm
+     private io.papermc.paper.plugin.provider.classloader.PluginClassLoaderGroup classLoaderGroup; // Paper
+     public io.papermc.paper.plugin.provider.entrypoint.DependencyContext dependencyContext; // Paper
+ 
++    // LightCone start - 執行中加入的函式庫也要改寫
++    private final AddedClasses addedClasses;
++
++    /** 父載入器實作這個介面時，用 {@code addURL} 加進來的類別先交給它處理。 */
++    @org.jetbrains.annotations.ApiStatus.Internal
++    public interface AddedClassSource {
++        /** @return 不需要處理時是 {@code null} */
++        @Nullable AddedClasses addedClasses();
++    }
++
++    @org.jetbrains.annotations.ApiStatus.Internal
++    public interface AddedClasses extends java.io.Closeable {
++        /** @return {@code null} 代表照原本的方式載入 */
++        @Nullable AddedClass find(@NotNull String name, @NotNull URL location);
++    }
++
++    @org.jetbrains.annotations.ApiStatus.Internal
++    public record AddedClass(byte @NotNull [] bytecode, @NotNull CodeSource source, @Nullable Manifest manifest) {}
++    // LightCone end - 執行中加入的函式庫也要改寫
++
+     static {
+         ClassLoader.registerAsParallelCapable();
+     }
+@@ -70,6 +90,7 @@ public final class PluginClassLoader extends URLClassLoader implements io.paperm
+         this.manifest = jar.getManifest();
+         this.url = file.toURI().toURL();
+         this.libraryLoader = libraryLoader;
++        this.addedClasses = parent instanceof final AddedClassSource source ? source.addedClasses() : null; // LightCone - 執行中加入的函式庫也要改寫
+ 
+         this.logger = com.destroystokyo.paper.utils.PaperPluginLogger.getLogger(description); // Paper - Register logger early
+         // Paper start
+@@ -264,7 +285,7 @@ public final class PluginClassLoader extends URLClassLoader implements io.paperm
+             }
+ 
+             if (result == null) {
+-                result = super.findClass(name);
++                result = this.lightcone$findAdded(name, path); // LightCone - 執行中加入的函式庫也要改寫
+             }
+ 
+             classes.put(name, result);
+@@ -274,9 +295,38 @@ public final class PluginClassLoader extends URLClassLoader implements io.paperm
+         return result;
+     }
+ 
++    // LightCone start - 執行中加入的函式庫也要改寫
++    private Class<?> lightcone$findAdded(final String name, final String path) throws ClassNotFoundException {
++        if (this.addedClasses == null) {
++            return super.findClass(name);
++        }
++        final URL location = this.findResource(path);
++        if (location == null) {
++            throw new ClassNotFoundException(name);
++        }
++        final AddedClass added = this.addedClasses.find(name, location);
++        if (added == null) {
++            return super.findClass(name);
++        }
++        final int dot = name.lastIndexOf('.');
++        if (dot != -1 && this.getDefinedPackage(name.substring(0, dot)) == null) {
++            try {
++                if (added.manifest() == null) {
++                    this.definePackage(name.substring(0, dot), null, null, null, null, null, null, null);
++                } else {
++                    this.definePackage(name.substring(0, dot), added.manifest(), added.source().getLocation());
++                }
++            } catch (final IllegalArgumentException ignored) {
++                // 別的執行緒剛好先定義了
++            }
++        }
++        return this.defineClass(name, added.bytecode(), 0, added.bytecode().length, added.source());
++    }
++    // LightCone end - 執行中加入的函式庫也要改寫
++
+     @Override
+     public void close() throws IOException {
+-        try {
++        try (this.addedClasses) { // LightCone - 執行中加入的函式庫也要改寫
+             // Paper start
+             Collection<Class<?>> classes = getClasses();
+             for (Class<?> clazz : classes) {

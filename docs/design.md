@@ -303,6 +303,8 @@ The current tick that queued plugins read is a single global value, not the valu
 
 Handlers still run on the threads of their regions. That breaks plugins that remember the main thread or keep data in a `ThreadLocal`, so when a queued plugin and its libraries are loaded, calls that get the current thread are rewritten. These plugins always see the same main thread and share the contents of their `ThreadLocal`s. Threads created by the plugin itself and asynchronous tasks are not affected. With `plugins.shared-main-thread` turned off, nothing is rewritten.
 
+Libraries that a plugin adds to its own class loader with `addURL` while running are rewritten too. The source, signatures and manifest of their classes stay the same as without rewriting.
+
 For players joining, leaving, respawning and changing worlds, and for most player packets that fire events, the token is acquired before the unit of work starts. No other plugin code can run in between. The list of online players therefore only changes while the token is held, and handlers can read it directly. When there are no queued plugins, none of these checks do anything.
 
 ### 8.3 Exclusive access
@@ -332,7 +334,11 @@ Every time the holder of exclusive access passes an ownership check, the "curren
 
 When a plugin searches for entities in an area, only regions with loaded chunks in that area are requested. Positions without a region cannot contain entities and are ignored. If no other region is involved, exclusive access is not needed at all.
 
+For a very large area, such as a whole world, checking every position would run out of memory. The existing regions are walked instead, and only those that overlap the area are stopped. The result is the same. There is no switch for this, because the old way made the server run out of memory.
+
 **Moving entities directly**: a plugin can call core methods that change the position of an entity, or teleport it synchronously. If the new position belongs to another region, both regions are stopped first. The same object then moves over together with its entries in the lists of the old region, its scheduled tasks and its time offsets. A player or a vehicle with passengers is taken apart, each member moves to the new region, and the group is put back together. The regions have to be stopped before the position changes. Otherwise, other plugins that run during the wait would see an entity whose position does not match the chunk it is registered in. Events on the way can remove a member or let it ride something else, and such a member is not put back on the old vehicle. An entity that is moved into a chunk that was never loaded stays there until the chunk loads. If the chunk was unloaded a moment ago and is still waiting to leave its region, the entity is saved together with it. After being saved and loaded again, an entity with a custom class from a plugin becomes an ordinary mob, as on Paper.
+
+**Asynchronous teleports**: when a queued plugin calls `teleportAsync`, the destination is loaded first. The other regions are then stopped and the teleport follows the rules of a synchronous one: a riding entity dismounts first, a player carrying passengers cannot change worlds, and no teleport event is fired for a player who has already left. Plugins marked as supporting Folia follow Folia's rules. So do queued plugins when `plugins.paper-teleports` is off.
 
 When the plugin code ends, the "current region" switches back to the original region immediately, but exclusive access is kept until this unit of work ends. All regions can still be accessed during that time. The handler may already have teleported the entity that is being processed to another region or even another world, and the remaining steps in the core still use it.
 
@@ -440,3 +446,20 @@ These keep terrain and player data from being lost:
 
 - A chunk that failed to load is not saved until it can be read again. Anything built in it during that time is gone once the chunk unloads. Players are warned when they place or break blocks there, and the coordinates are listed when the server stops.
 - When a player's data file temporarily cannot be read, or both the current and the previous copy are damaged, the login is refused.
+
+## 12. Changes without a switch
+
+In principle, every change that differs from Folia has a switch. The ones below do not. Turning one off on its own would let different regions modify the same data at the same time, or make players' items disappear:
+
+| Change | Without it |
+| --- | --- |
+| Entities riding each other are always in the same region; a respawning player does not take passengers along | Two regions read and write the vehicle and its passengers at the same time |
+| After a plugin moves a player to another region during an event, the original region stops handling that player's packets, screens and vehicle | The original region modifies a player that another region is already handling |
+| A player who is leaving is not handed to another region; if a plugin teleports them during the quit event, the remaining steps are done at the new position | The player stays in the online list after leaving, or the item on their cursor disappears |
+| Advancements, default permissions, boss bar viewers and plugin inventories can be accessed at the same time | Several regions modify the same data at the same time |
+| Queued plugins get the token before changing the world, and blocks and entities are checked again after waiting | A plugin interrupts an action halfway through, or overwrites a block that was just changed |
+| When a plugin searches an area as large as a whole world, the existing regions are walked instead | The server runs out of memory |
+
+The parts that belong to queueing plugins can be turned off together with `plugins.allow-unsupported`. Ordinary Paper plugins then cannot be loaded, which is the same as Folia.
+
+Some other changes simply do not have a switch yet. They are not in this table.

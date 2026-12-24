@@ -15,6 +15,8 @@ import org.slf4j.Logger;
 public final class PlayerInbox {
 
     private static final Logger LOGGER = LogUtils.getLogger();
+    /** 登出時最多處理幾輪。處理的過程可能又放入新的，不可以因此沒完沒了，擋住登出與停服。 */
+    private static final int MAX_ROUNDS = 64;
 
     private Queue<Consumer<ServerPlayer>> queue = new ArrayDeque<>();
     private volatile boolean waiting;
@@ -52,14 +54,19 @@ public final class PlayerInbox {
 
     /** 登出、存檔之前呼叫。 */
     public void close(final ServerPlayer player) {
-        while (true) {
+        for (int round = 1; ; ++round) {
             this.drain(player);
             synchronized (this) {
                 if (this.queue.isEmpty()) {
                     this.closed = true;
                     return;
                 }
+                if (round == MAX_ROUNDS) {
+                    this.closed = true;
+                    break;
+                }
             }
         }
+        this.drain(player);
     }
 }

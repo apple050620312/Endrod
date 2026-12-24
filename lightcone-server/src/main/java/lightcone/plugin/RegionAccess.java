@@ -13,6 +13,7 @@ import io.papermc.paper.threadedregions.ThreadedRegionizer.ThreadedRegion;
 import io.papermc.paper.threadedregions.TickRegionScheduler;
 import io.papermc.paper.threadedregions.TickRegions.TickRegionData;
 import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -38,6 +39,9 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 public final class RegionAccess {
 
     private static final long REGION_WAIT_NANOS = TimeUnit.SECONDS.toNanos(10L);
+    /** 範圍不超過這麼多個 section 時逐一取得，沒有區域的位置也會停住，之後才能寫入。 */
+    private static final int MAX_WALKED_SECTIONS = 256;
+    private static final int MAX_ROUNDS = 8;
     private static volatile boolean closing;
 
     private RegionAccess() {}
@@ -401,6 +405,9 @@ public final class RegionAccess {
             return false;
         }
         final int shift = world.regioniser.sectionChunkShift;
+        if ((1L + (toChunkX >> shift) - (fromChunkX >> shift)) * (1L + (toChunkZ >> shift) - (fromChunkZ >> shift)) > MAX_WALKED_SECTIONS) {
+            return claimExisting(world, fromChunkX >> shift, fromChunkZ >> shift, toChunkX >> shift, toChunkZ >> shift);
+        }
         ThreadedRegion<TickRegionData, TickRegionSectionData> single = null;
         boolean several = false;
         for (int z = fromChunkZ >> shift; z <= toChunkZ >> shift; ++z) {
@@ -417,6 +424,49 @@ public final class RegionAccess {
             TickRegionScheduler.lightcone$switchRegion(single, null);
         }
         return true;
+    }
+
+    /**
+     * 範圍很大時只取得已經存在的區域，成本和世界裡的區域有關，和範圍的面積無關。沒有區域的位置沒有已載入的區塊，不必取得；
+     * 替它們逐一建立參照的話，外掛查幾千格就會有幾萬個，歸還時要全部合併。
+     */
+    private static boolean claimExisting(final ServerLevel world, final int fromX, final int fromZ, final int toX, final int toZ) {
+        final ThreadedRegionizer<TickRegionData, TickRegionSectionData> regioniser = world.regioniser;
+        final int shift = regioniser.sectionChunkShift;
+        for (int round = 0; round < MAX_ROUNDS; ++round) {
+            final PluginContext context = PluginContext.current();
+            final int waits = context.waits;
+            final boolean stopped = context.retained;
+            final List<ThreadedRegion<TickRegionData, TickRegionSectionData>> regions = new ArrayList<>();
+            regioniser.computeForAllRegions(regions::add);
+            ThreadedRegion<TickRegionData, TickRegionSectionData> single = null;
+            boolean several = false;
+            for (final ThreadedRegion<TickRegionData, TickRegionSectionData> region : regions) {
+                for (final long section : region.getOwnedSections().toLongArray()) {
+                    final int x = CoordinateUtils.getChunkX(section);
+                    final int z = CoordinateUtils.getChunkZ(section);
+                    if (x < fromX || x > toX || z < fromZ || z > toZ) {
+                        continue;
+                    }
+                    final ThreadedRegion<TickRegionData, TickRegionSectionData> held = acquire(world, x << shift, z << shift, false);
+                    if (held != null) {
+                        several |= single != null && single != held;
+                        single = held;
+                    } else if (context.areaLocks != 0) {
+                        return false;
+                    }
+                    break;
+                }
+            }
+            // 等待期間別人可能前進過，區域會合併或分開。停住之後整輪都沒有變才算數
+            if (waits == context.waits && stopped == context.retained) {
+                if (!several && single != null && single != TickRegionScheduler.getCurrentRegion()) {
+                    TickRegionScheduler.lightcone$switchRegion(single, null);
+                }
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 外掛讀取區塊之前呼叫。只取得，不換目前區域；沒有區域的位置不會有已載入的區塊，不必取得。 */

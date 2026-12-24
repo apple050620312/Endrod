@@ -2,11 +2,15 @@ package lightcone.region;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+import net.minecraft.server.level.ServerPlayer;
 import org.junit.jupiter.api.Test;
 
 class PlayerInboxTest {
@@ -37,6 +41,27 @@ class PlayerInboxTest {
         assertFalse(inbox.offer(player -> done.add("c")));
         inbox.drain(null);
         assertEquals(List.of("a", "b"), done);
+    }
+
+    @Test
+    void 登出時一直有新的也會結束() {
+        final PlayerInbox inbox = new PlayerInbox();
+        final AtomicInteger done = new AtomicInteger();
+        final AtomicInteger refused = new AtomicInteger();
+        final Consumer<ServerPlayer> again = new Consumer<>() {
+            @Override
+            public void accept(final ServerPlayer player) {
+                done.incrementAndGet();
+                if (!inbox.offer(this)) {
+                    refused.incrementAndGet();
+                }
+            }
+        };
+        inbox.offer(again);
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> inbox.close(null));
+        assertEquals(1, refused.get());
+        assertTrue(done.get() > 1);
+        assertFalse(inbox.offer(again));
     }
 
     @Test

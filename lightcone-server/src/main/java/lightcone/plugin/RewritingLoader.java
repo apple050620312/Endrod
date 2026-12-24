@@ -1,19 +1,11 @@
 package lightcone.plugin;
 
 import java.io.IOException;
-import java.net.JarURLConnection;
 import java.net.URL;
 import java.net.URLClassLoader;
-import java.net.URLConnection;
 import java.net.URLStreamHandlerFactory;
-import java.security.CodeSigner;
-import java.security.CodeSource;
-import java.util.HashMap;
-import java.util.Map;
 import java.util.Set;
-import java.util.jar.JarEntry;
-import java.util.jar.JarFile;
-import java.util.jar.Manifest;
+import org.bukkit.plugin.java.PluginClassLoader;
 
 /**
  * 排隊的外掛的函式庫也要改寫，否則同一條執行緒在外掛與函式庫眼中會是不同的物件。伺服器替外掛下載的函式庫，和外掛自己用
@@ -29,8 +21,7 @@ public class RewritingLoader extends URLClassLoader {
     private static final Set<String> OWN = Set.of(MainThread.class.getName(), MainThreadLocal.class.getName(),
         MainThreadLocal.Inheritable.class.getName(), PaperView.class.getName(), RewritingLoader.class.getName());
 
-    private final Map<String, JarFile> jars = new HashMap<>();
-    private boolean closed;
+    private final LibraryClasses classes = new LibraryClasses();
 
     public RewritingLoader(final URL[] urls) {
         super(urls);
@@ -72,91 +63,30 @@ public class RewritingLoader extends URLClassLoader {
         if (url == null) {
             return super.findClass(name);
         }
-        final byte[] rewritten;
-        URL source = url;
-        CodeSigner[] signers = null;
-        Manifest manifest = null;
-        try {
-            final URLConnection connection = url.openConnection();
-            connection.setUseCaches(false); // 同一個路徑的 jar 可能被外掛換成新的
-            final JarFile jar = connection instanceof final JarURLConnection inJar ? this.open(inJar) : null;
-            final JarEntry entry = jar == null ? null : jar.getJarEntry(((JarURLConnection)connection).getEntryName());
-            if (jar != null && entry == null) {
-                return super.findClass(name);
-            }
-            final byte[] original;
-            try (var in = entry == null ? connection.getInputStream() : jar.getInputStream(entry)) {
-                original = in.readAllBytes();
-            }
-            rewritten = PaperView.rewrite(name, original);
-            if (rewritten == original) {
-                return super.findClass(name);
-            }
-            if (entry != null) {
-                source = ((JarURLConnection)connection).getJarFileURL();
-                signers = entry.getCodeSigners(); // 讀完內容之後才有
-                manifest = jar.getManifest();
-            }
-        } catch (final IOException | IllegalStateException e) { // 後者是載入器同時被關閉
+        final PluginClassLoader.AddedClass library = this.classes.find(name, url);
+        if (library == null) {
             return super.findClass(name);
         }
         final int dot = name.lastIndexOf('.');
         if (dot != -1 && this.getDefinedPackage(name.substring(0, dot)) == null) {
             final String owner = name.substring(0, dot);
             try {
-                if (manifest == null) {
+                if (library.manifest() == null) {
                     this.definePackage(owner, null, null, null, null, null, null, null);
                 } else {
-                    this.definePackage(owner, manifest, source);
+                    this.definePackage(owner, library.manifest(), library.source().getLocation());
                 }
             } catch (final IllegalArgumentException e) {
                 // 別的執行緒剛好先定義了
             }
         }
-        return this.defineClass(name, rewritten, 0, rewritten.length, new CodeSource(source, signers));
-    }
-
-    /** 每個 jar 只開一次：有簽章的 jar 每次打開都要重新驗證整份清單，逐個類別打開時，一個函式庫就要好幾秒。 */
-    private JarFile open(final JarURLConnection connection) throws IOException {
-        final String key = connection.getJarFileURL().toExternalForm();
-        synchronized (this.jars) {
-            JarFile jar = this.jars.get(key);
-            if (jar == null) {
-                if (this.closed) {
-                    throw new IOException("載入器已經關閉");
-                }
-                jar = connection.getJarFile();
-                this.jars.put(key, jar);
-            }
-            return jar;
-        }
+        return this.defineClass(name, library.bytecode(), 0, library.bytecode().length, library.source());
     }
 
     @Override
     public void close() throws IOException {
-        IOException failure = null;
-        try {
+        try (this.classes) {
             super.close();
-        } catch (final IOException e) {
-            failure = e;
-        }
-        synchronized (this.jars) {
-            this.closed = true;
-            for (final JarFile jar : this.jars.values()) {
-                try {
-                    jar.close();
-                } catch (final IOException e) {
-                    if (failure == null) {
-                        failure = e;
-                    } else {
-                        failure.addSuppressed(e);
-                    }
-                }
-            }
-            this.jars.clear();
-        }
-        if (failure != null) {
-            throw failure;
         }
     }
 }

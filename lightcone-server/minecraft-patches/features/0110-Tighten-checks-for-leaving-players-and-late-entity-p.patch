@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 11:13:01 +0800
+Subject: [PATCH] Tighten checks for leaving players and late entity packets
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+離線途中的玩家要傳送時，用和後面相同的範圍判斷目的地是不是自己的區域，兩處的結果
+才會一致。
+
+實體剛加入世界、還沒開始追蹤時錯過的封包，排隊外掛自己的執行緒也可能放入，改用可以
+同時存取的佇列。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index 31d3302270afc3ee872d71c4d0ede87ec636eff8..a67ab2b17b63ad0de6e8b39ac35713e68fe9495e 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1006,7 +1006,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                 this.level.getCurrentWorldData().trackerEntities.add(entity); // Folia - region threading
+                 // Paper end - optimise entity tracker
+                 final boolean lightcone$late = lightcone.plugin.TrackingEvents.deferPairing(trackedEntity); // LightCone - 操作途中不等外掛
+-                if (lightcone$late) trackedEntity.lightcone$missed = new java.util.ArrayList<>(2); else // LightCone - 操作途中不等外掛
++                if (lightcone$late) trackedEntity.lightcone$missed = new java.util.concurrent.ConcurrentLinkedQueue<>(); else // LightCone - 操作途中不等外掛
+                 trackedEntity.updatePlayers(this.level.getLocalPlayers()); // Folia - region threading
+                 if (entity instanceof ServerPlayer player) {
+                     this.updatePlayerStatus(player, true);
+@@ -1516,8 +1516,8 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+         // LightCone end - 排隊執行的外掛
+ 
+         // LightCone start - 操作途中不等外掛
+-        /** 加入世界之後、玩家看得到之前錯過的動畫與聲音；其他狀態在開始看到時會完整送出。null 代表沒有延後。 */
+-        @Nullable List<lightcone$Missed> lightcone$missed;
++        /** 加入世界之後、玩家看得到之前錯過的動畫與聲音；其他狀態在開始看到時會完整送出。null 代表沒有延後。外掛的執行緒也可能放入。 */
++        volatile java.util.@Nullable Queue<lightcone$Missed> lightcone$missed;
+ 
+         private record lightcone$Missed(Packet<? super ClientGamePacketListener> packet, Predicate<ServerPlayer> receivers) {}
+ 
+@@ -1528,7 +1528,8 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                 || missed instanceof net.minecraft.network.protocol.game.ClientboundDamageEventPacket
+                 || missed instanceof net.minecraft.network.protocol.game.ClientboundHurtAnimationPacket
+                 || missed instanceof net.minecraft.network.protocol.game.ClientboundSoundEntityPacket) {
+-                this.lightcone$missed.add(new lightcone$Missed(missed, receivers));
++                final java.util.Queue<lightcone$Missed> queue = this.lightcone$missed;
++                if (queue != null) queue.add(new lightcone$Missed(missed, receivers));
+             }
+         }
+ 
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 5fab6a82908c526597bed2e2dbeceafe4345e9f7..92c537af47172c040850fcdf3b5b56aaf3d3f4cb 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4855,7 +4855,7 @@ public abstract class Entity
+         // LightCone start - 離線途中不可以把玩家交給別的區域
+         if ((teleportFlags & TELEPORT_FLAG_SYNC) == 0L && lightcone.event.TravelEvents.isLeaving(this)
+             && !(destination == this.level()
+-                && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(destination, ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos))
++                && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(destination, ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos), lightcone.region.CompactRegions.teleportReach(destination))
+                 && ((teleportFlags & TELEPORT_FLAG_LOAD_CHUNK) == 0L || destination.areChunksLoadedForMove(this.getBoundingBoxAt(pos.x, pos.y, pos.z))))) {
+             return false;
+         }

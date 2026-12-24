@@ -3,7 +3,12 @@ package lightcone.plugin;
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import io.papermc.paper.entity.TeleportFlag;
+import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import lightcone.config.LightConeConfig;
 import lightcone.event.TravelEvents;
 import lightcone.region.RiderRegions;
 import lightcone.world.WorldUnloadedException;
@@ -229,6 +234,44 @@ public final class PluginTeleports {
     }
 
     /**
+     * 排隊的外掛要求的非同步傳送。單一主執行緒的伺服器會等目前的工作做完，在下一個 tick 之前照同步傳送的規則處理；外掛常在
+     * 呼叫之後才改變自己的狀態，所以目的地已經載入時也不可以當場傳送。
+     *
+     * @param teleport 在外掛的程式碼內執行的同步傳送
+     */
+    public static CompletableFuture<Boolean> async(final Entity entity, final Location to, final BooleanSupplier teleport) {
+        final CompletableFuture<Boolean> result = new CompletableFuture<>();
+        final Consumer<Entity> run = PluginCalls.callback((final Entity current) -> {
+            try {
+                result.complete(!isLeaving(current) && teleport.getAsBoolean());
+            } catch (final Exception failure) {
+                LOGGER.error("{} 傳送失敗", current, failure);
+                result.completeExceptionally(failure);
+            }
+        });
+        final Consumer<Entity> retired = PluginCalls.callback((final Entity gone) -> result.complete(Boolean.FALSE));
+        final Runnable schedule = () -> {
+            if (!entity.getBukkitEntity().taskScheduler.schedule(run, retired, 1L)) {
+                // 已經不在了。外掛可能還沒接上後續動作，所以也不可以當場通知
+                RegionizedServer.getInstance().addTask(() -> retired.accept(entity));
+            }
+        };
+        // 範圍要和 whenLoaded 載入的相同。已經載入時不必繞到目的地的區域，連續呼叫的順序才會和呼叫時相同
+        if (isLoaded(((CraftWorld)to.getWorld()).getHandle(), entity.getBoundingBoxAt(to.getX(), to.getY(), to.getZ()).inflate(3.0, 0.0, 3.0))) {
+            schedule.run();
+        } else {
+            whenLoaded(entity, to, schedule, () -> retired.accept(entity));
+        }
+        return result;
+    }
+
+    /** 踢出的玩家要等區域處理連線時才移除。單一主執行緒的伺服器在傳送之前就會處理到。 */
+    private static boolean isLeaving(final Entity entity) {
+        return entity instanceof final ServerPlayer player
+            && (player.hasDisconnected() || player.connection == null || player.connection.connection.handleConnectionDisconnectOnNextTick);
+    }
+
+    /**
      * 外掛要求的非同步傳送：先載入目的地，對象這段期間留在原地，載入後才觸發事件並傳送。
      *
      * @param failed 目的地的世界已經卸載
@@ -299,7 +342,11 @@ public final class PluginTeleports {
         }
         TickThread.ensureTickThread(entity, "Cannot teleport entity");
         if (entity.isPassenger()) {
-            entity.stopRiding();
+            if (entity instanceof ServerPlayer && LightConeConfig.get().plugins.paperTeleports()) {
+                entity.removeVehicle(); // stopRiding 會先把玩家移到載具旁邊，並多觸發一次傳送事件
+            } else {
+                entity.stopRiding();
+            }
         }
         final Vec3 movement = entity.getDeltaMovement();
         final Vec3 velocity = new Vec3(
