@@ -6,6 +6,21 @@ Paper plugins that do not declare support for region threads can be loaded witho
 
 To check compatibility, we run the same plugin on LightCone and on Paper 26.3 and compare the results. The numbers below only cover the actions we tested. Most features of these plugins have not been tested.
 
+## Six kinds of plugins
+
+The goal is to support all six kinds below.
+
+| Kind | Today | How it runs |
+| --- | --- | --- |
+| Bukkit plugins | Work | Take turns |
+| Paper plugins | Work | Take turns |
+| Plugins adapted to Folia | Work | Directly in each region, except a few that [queue by default](#plugins-that-queue-automatically) |
+| Plugins written for Folia | Folia's API is all there, but we have not tested this kind on its own yet | Directly in each region |
+| Plugins adapted to CanvasMC | Partly work. Features that only CanvasMC has do not take effect | Directly if they are also marked as supporting Folia. Those marked only `canvas-supported` take turns |
+| Plugins written for CanvasMC | Do not work yet, because CanvasMC's own plugin API is missing | |
+
+The tests below compare with Paper. About a third of the public plugins we tested are marked as supporting Folia.
+
 ## Basic actions with 502 public plugins
 
 The actions compared line by line are logging in, running commands, breaking and placing blocks, using chests and hoppers, fighting, teleporting, entering the Nether, and dying and respawning.

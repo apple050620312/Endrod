@@ -48,6 +48,7 @@ Other numbers. Lower is better:
 | Use every core | 200 players spread out keep 20 TPS | 19.8 in the trial run, Paper gets 0.7 |
 | A busy region does not slow down the others | With 5,000 mobs in one place, players far away keep 20 TPS | 20.0 in the trial run, Paper gets 11.8 |
 | Ordinary Paper plugins just work | Public plugins run the same actions and give the same results as on Paper | 431 of 479 give exactly the same results |
+| Support six kinds of plugins | Plugins for Bukkit and Paper, adapted to or written for Folia, and adapted to or written for CanvasMC all load and work | Bukkit, Paper and Folia-supported plugins work. CanvasMC's own plugin API is **not there yet**. [Status of each kind](docs/compatibility.md#six-kinds-of-plugins) |
 | Keep up with Paper under many heavy plugins | With the same plugins, TPS is not lower than Paper's and stalls are not longer | **Not there yet:** TPS is about the same, but the longest stall was 15.6 s and Paper's was 6.9 s. We are working on it |
 | Vanilla mechanics stay the same | The mechanics tests give the same results as Paper | All 190 pass |
 | Use less memory than Folia | Less memory in use after a full garbage collection with the same 200 players | 8,307 MB in the trial run, Folia uses 9,592 MB |
