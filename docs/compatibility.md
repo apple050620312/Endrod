@@ -64,6 +64,15 @@ Four test players in four regions used them the way real players would:
 
 The only differences from Paper were random results, ordering, and one extra message from the duels plugin, which takes its own Folia path.
 
+## Loading and unloading plugins without a restart
+
+We tested PlugManX 3.2.1. The results of `list`, `info`, `lookup`, `usage`, `deps`, `load`, `unload`, `reload`, `enable`, `disable`, `restart`, `dump`, `check`, `reloadconfig` and `reloadmode` were the same as on Paper. The plugins we loaded and unloaded were Chunky, EssentialsX, WorldEdit, WorldGuard, VaultUnlocked and GSit. Jars added after the server had started could be loaded too.
+
+The test environment has no network, so two things are still unconfirmed:
+
+- `check` asks outside websites for new versions, and both servers answered that they could not find any.
+- LuckPerms downloads libraries when it starts. It failed to start on both servers, so we have not tested reloading it while it works normally.
+
 ## Older clients
 
 Older clients can join through ViaVersion, ViaBackwards and ViaRewind. We simulated 1.8, 1.12.2, 1.16.5, 1.20.1 and 1.21.4 clients with a protocol translator: logging in, breaking and placing blocks, using chests, fighting, teleporting and respawning gave the same results as on Paper. Real older game clients have not been tested yet.

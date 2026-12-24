@@ -64,6 +64,15 @@
 
 和 Paper 的差異只有隨機結果、先後順序，以及決鬥外掛走自己的 Folia 流程時多出的一行訊息。
 
+## 不重開伺服器就載入、卸載外掛
+
+用 PlugManX 3.2.1 測過，`list`、`info`、`lookup`、`usage`、`deps`、`load`、`unload`、`reload`、`enable`、`disable`、`restart`、`dump`、`check`、`reloadconfig` 和 `reloadmode` 的結果都和 Paper 相同。拿來載入與卸載的外掛有 Chunky、EssentialsX、WorldEdit、WorldGuard、VaultUnlocked 和 GSit。伺服器開好之後才放進去的 jar 也能載入。
+
+測試環境沒有網路，所以有兩件事還沒確認：
+
+- `check` 要連到外部網站查新版本，兩邊都回答查不到。
+- LuckPerms 啟動時要下載函式庫，兩邊都啟動失敗，還沒測到它正常運作時的重新載入。
+
 ## 舊版客戶端
 
 舊版客戶端可以透過 ViaVersion、ViaBackwards 與 ViaRewind 連線。用協定轉換程式模擬 1.8、1.12.2、1.16.5、1.20.1 與 1.21.4 的客戶端，登入、挖掘與放置方塊、使用箱子、打鬥、傳送與死亡重生的結果都和 Paper 相同；還沒有用真正的舊版遊戲測過。
