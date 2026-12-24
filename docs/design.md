@@ -497,6 +497,7 @@ In principle, every change that differs from Folia has a switch, listed in [Conf
 | Advancements, default permissions, boss bar viewers and plugin inventories can be accessed at the same time | Several regions modify the same data at the same time |
 | Queued plugins get the token before changing the world, and blocks and entities are checked again after waiting | A plugin interrupts an action halfway through, or overwrites a block that was just changed |
 | When a plugin searches an area as large as a whole world, the existing regions are walked instead | The server runs out of memory |
+| When the server itself searches an area for entities, the part outside the current region is skipped | It reads entities that another region is modifying, or two regions write to the same cache at the same time |
 | Finding out which structure a position belongs to does not require owning the chunk where the structure starts | After a world is reopened from disk, the server may stop when players come near a structure |
 | When one step of the world tick touches another region, only that step is skipped and logged | The whole server stops |
 | After a plugin moves a mob far away directly, the paths and targets it still remembers but can no longer read are cleared | The mob fails on every tick and stays where it is |

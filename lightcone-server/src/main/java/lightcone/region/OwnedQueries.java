@@ -45,6 +45,19 @@ public final class OwnedQueries {
     /** 停住其他區域時，範圍內的區域一直在變就放棄。 */
     private static final int MAX_ROUNDS = 16;
 
+    /** 會擋住其他實體的，例如船與界伏蚌。 */
+    public static final EntityTypeTest<Entity, Entity> HARD_COLLIDING = new EntityTypeTest<>() {
+        @Override
+        public Entity tryCast(final Entity entity) {
+            return entity.moonrise$isHardColliding() ? entity : null;
+        }
+
+        @Override
+        public Class<? extends Entity> getBaseClass() {
+            return Entity.class;
+        }
+    };
+
     private OwnedQueries() {}
 
     /**
@@ -216,6 +229,25 @@ public final class OwnedQueries {
             }
         }
         return false;
+    }
+
+    /**
+     * 上游直接查登記表、之後才略過別的區域的地方使用。略過別的區域是預期的結果，所以不留下記錄。
+     *
+     * @return 範圍全部屬於目前的區域時回傳 {@code false}，由呼叫者照原本的方式查詢
+     */
+    public static boolean addOwned(final ServerLevel world, final AABB box, final List<Entity> into) {
+        final ThreadedRegion<TickRegionData, TickRegionSectionData> region = currentRegion(world);
+        if (region == null || TickThread.isTickThreadFor(world, minChunk(box.minX), minChunk(box.minZ), maxChunk(box.maxX), maxChunk(box.maxZ))) {
+            return false;
+        }
+        visitLoaded(world, box, (slices, chunkX, chunkZ, owner) -> {
+            if (owner == region) {
+                slices.getEntities((Entity)null, box, into, null);
+            }
+            return false;
+        });
+        return true;
     }
 
     /** 終界龍的部位不在區塊的實體清單裡，查詢實體時要另外確認能不能讀。 */
