@@ -1,0 +1,146 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:19:20 +0800
+Subject: [PATCH] Tidy up early chunk tasks and scheduling while stopping
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 停服時，外掛在 PluginDisableEvent 裡排區域工作會丟 NullPointerException。停服執行緒沒有所屬的區域，現在和單一
+  主執行緒的伺服器相同，收下但不執行。
+- tick 正在等這個區域時，提早執行區塊工作的執行緒不再搶先。
+- 停止排程器時，兩組執行緒合計最多等到指定的時間，原本各等一次。
+- 看完終界片尾回到主世界時，外掛給的飛行等能力和死亡後一樣重設（travel.paper-respawn），和 Paper 相同。
+- 把新方法移到不相關的註解之前。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 3b9f2387b261a31bbc0c34dd7f71fa552b4e57e2..7152019bb798b3436b46b4d11efa2a77c4400174 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -1381,7 +1381,6 @@ public final class ChunkHolderManager {
+         this.chunkHolders.remove(CoordinateUtils.getChunkKey(holder.chunkX, holder.chunkZ));
+     }
+ 
+-    // note: never call while inside the chunk system, this will absolutely break everything
+     // LightCone start - tick 之間執行區塊工作
+     /** 載入一個區塊會連帶產生周圍幾百個未完成的區塊，只有 tick 才會卸載。積太多時不可以再加快載入，否則記憶體會用完。 */
+     public boolean lightcone$mayLoadEarly() {
+@@ -1389,6 +1388,7 @@ public final class ChunkHolderManager {
+     }
+     // LightCone end - tick 之間執行區塊工作
+ 
++    // note: never call while inside the chunk system, this will absolutely break everything
+     public void processUnloads() {
+         TickThread.ensureTickThread("Cannot unload chunks off-main");
+ 
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index bedfd45019fef9595bb299b6ff306ca6608d5c48..e164e11916f472102522a08189f20e9b756218ef 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -328,8 +328,11 @@ public final class TickRegionScheduler {
+             return this.scheduler.getAliveThreads().length == 0 && (this.lightcone$early == null || this.lightcone$early.threads().stream().noneMatch(Thread::isAlive)); // LightCone - tick 之間執行區塊工作
+         }
+ 
+-        final long maxWait = maxWaitNS == 0L ? 0L : Math.max(1L, TimeUnit.NANOSECONDS.toMillis(maxWaitNS)); // LightCone - tick 之間執行區塊工作
+-        return this.scheduler.join(maxWait) && (this.lightcone$early == null || this.lightcone$early.join(maxWait)); // LightCone - tick 之間執行區塊工作
++        // LightCone start - tick 之間執行區塊工作
++        final long start = System.nanoTime();
++        final java.util.function.LongSupplier left = () -> maxWaitNS == 0L ? 0L : Math.max(1L, TimeUnit.NANOSECONDS.toMillis(maxWaitNS - (System.nanoTime() - start)));
++        return this.scheduler.join(left.getAsLong()) && (this.lightcone$early == null || this.lightcone$early.join(left.getAsLong()));
++        // LightCone end - tick 之間執行區塊工作
+     }
+ 
+     void dumpAliveThreadTraces(final String reason) {
+@@ -478,8 +481,8 @@ public final class TickRegionScheduler {
+         private static final long LIGHTCONE_EARLY_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(5L);
+ 
+         private void lightcone$runEarly() {
+-            if (!this.lightcone$unit.tryLock()) {
+-                return; // 正在執行的那一方結束時會再檢查
++            if (this.lightcone$tickDue || !this.lightcone$unit.tryLock()) {
++                return; // 正在執行或等著執行的那一方結束時會再檢查
+             }
+             final long due = this.getScheduledStart();
+             try {
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index b5d0643d939323d208179659877d0ea201465956..84113faf0494274e8f7eae9ac7ffe80f406882b6 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -105,6 +105,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+ 
+         final LocationScheduledTask ret = new LocationScheduledTask(plugin, world, chunkX, chunkZ, -1, task);
+ 
++        if (lightcone.plugin.StoppingServer.ownsEverything()) return ret; // LightCone - 停服時外掛的執行緒判斷 - 收下但不會執行，和單一主執行緒的伺服器相同
+         if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld)world).getHandle(), chunkX, chunkZ)) { // LightCone - 停服時外掛的執行緒判斷
+             scheduleInternalOnRegion(ret, delayTicks);
+         } else {
+@@ -138,6 +139,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+ 
+         final LocationScheduledTask ret = new LocationScheduledTask(plugin, world, chunkX, chunkZ, periodTicks, task);
+ 
++        if (lightcone.plugin.StoppingServer.ownsEverything()) return ret; // LightCone - 停服時外掛的執行緒判斷 - 收下但不會執行，和單一主執行緒的伺服器相同
+         if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld)world).getHandle(), chunkX, chunkZ)) { // LightCone - 停服時外掛的執行緒判斷
+             scheduleInternalOnRegion(ret, initialDelayTicks);
+         } else {
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 67787657bf66be96d1037b67747b9a98af840e58..ea305c181bdf679452cbe7a33ef7a71d9dd1bc67 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -110,8 +110,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         // Folia end - region threading
+         final ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler chunkTaskScheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler();
+         // LightCone start - tick 之間執行區塊工作
+-        final boolean waiting = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThread();
+-        if (waiting) this.level.lightcone$chunkWaits.add(chunkX, chunkZ);
++        final Runnable waited = ca.spottedleaf.moonrise.common.util.TickThread.isTickThread() ? null : this.level.lightcone$chunkWaits.add(chunkX, chunkZ, chunkX, chunkZ);
+         try {
+         // LightCone end - tick 之間執行區塊工作
+         final CompletableFuture<ChunkAccess> completable = new CompletableFuture<>();
+@@ -139,7 +138,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         }
+ 
+         return ret;
+-        } finally { if (waiting) this.level.lightcone$chunkWaits.remove(chunkX, chunkZ); } // LightCone - tick 之間執行區塊工作
++        } finally { if (waited != null) waited.run(); } // LightCone - tick 之間執行區塊工作
+     }
+ 
+     private ChunkAccess getChunkFallback(final int chunkX, final int chunkZ, final ChunkStatus toStatus,
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index caa0e88b1cf72dfdd3ccf380054e2f4a26350a03..ea23b5cae71c82f4ab9db68e76cdaaef5ba353c0 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1921,7 +1921,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (!credits) origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION); // LightCone - 播放片尾時已經離開世界
+         // must be manually removed from connections, delay until after reset() so that we do not trip any thread checks
+         this.level().getCurrentWorldData().removeConnection(this);
+-        lightcone.world.EndCredits.end(this); // LightCone - 恢復終界片尾
++        this.lightcone$endCredits(); // LightCone - 恢復終界片尾
+ 
+         ca.spottedleaf.concurrentutil.completable.CallbackCompletable<org.bukkit.Location> spawnPosComplete =
+             new ca.spottedleaf.concurrentutil.completable.CallbackCompletable<>();
+@@ -2039,6 +2039,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         this.reset();
+     }
+ 
++    /** 看完片尾回到主世界時，外掛給的飛行等能力和死亡後一樣不保留。 */
++    private void lightcone$endCredits() {
++        if (this.lightcone$creditsPos != null && lightcone.config.LightConeConfig.get().travel.paperRespawn()) {
++            this.gameMode.lightcone$resetAbilities();
++        }
++        lightcone.world.EndCredits.end(this);
++    }
++
+     /** 進行中的重生。傳送會清掉 lightcone$travel，所以要分開。 */
+     public final java.util.concurrent.atomic.AtomicReference<lightcone.event.RespawnTurn> lightcone$respawning = new java.util.concurrent.atomic.AtomicReference<>();
+ 
+@@ -2079,7 +2087,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         lightcone.event.RespawnTurn.use(this.lightcone$respawning); // 已經補滿血，不會再重複要求重生
+         // reset() 會檢查執行緒，所以之後才能從連線清單移除
+         origin.getCurrentWorldData().removeConnection(this);
+-        lightcone.world.EndCredits.end(this);
++        this.lightcone$endCredits();
+         final ServerLevel destination = ((org.bukkit.craftbukkit.CraftWorld)to.getWorld()).getHandle();
+         this.setServerLevel(destination);
+         this.transform(new Vec3(to.getX(), to.getY(), to.getZ()), to.getYaw(), to.getPitch(), Vec3.ZERO);

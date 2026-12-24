@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:19:21 +0800
+Subject: [PATCH] Stop tracking a chunk wait when the load cannot start
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛要求載入區塊時，如果當場就失敗，等待的登記要收回，否則那個位置之後會一直被當成有外掛在等。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 85877c16a15503a8e1a2e5f73325d1168237ce2c..328442d6b75a08b686564e4a790433ad346da021 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -2154,15 +2154,16 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         }
+         // LightCone end - 排隊執行的外掛
+         final Consumer<Chunk> callback = lightcone.plugin.PluginCalls.callback(cb::accept); // LightCone - 排隊執行的外掛
+-        this.world.lightcone$chunkWaits.add(x, z); // LightCone - tick 之間執行區塊工作
++        final Runnable waited = this.world.lightcone$chunkWaits.add(x, z, x, z); try { // LightCone - tick 之間執行區塊工作
+         ca.spottedleaf.moonrise.common.PlatformHooks.get().scheduleChunkLoad(
+             this.getHandle(), x, z, gen, ChunkStatus.FULL, true,
+             urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+             (ChunkAccess chunk) -> {
+-                this.world.lightcone$chunkWaits.remove(x, z); // LightCone - tick 之間執行區塊工作
++                waited.run(); // LightCone - tick 之間執行區塊工作
+                 callback.accept(chunk == null ? null : new CraftChunk((net.minecraft.world.level.chunk.LevelChunk)chunk));
+             }
+         );
++        } catch (final Throwable thr) { waited.run(); throw thr; } // LightCone - tick 之間執行區塊工作
+ 
+     }
+ 
+@@ -2183,17 +2184,18 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         }
+         // LightCone end - 排隊執行的外掛
+         final Consumer<List<ChunkAccess>> callback = lightcone.plugin.PluginCalls.callback(ignored -> cb.run()); // LightCone - 排隊執行的外掛
+-        this.world.lightcone$chunkWaits.addAll(minX, minZ, maxX, maxZ); // LightCone - tick 之間執行區塊工作
++        final Runnable waited = this.world.lightcone$chunkWaits.add(minX, minZ, maxX, maxZ); try { // LightCone - tick 之間執行區塊工作
+         this.getHandle().loadChunks(
+             minX, minZ, maxX, maxZ,
+             urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+             // LightCone start - tick 之間執行區塊工作
+             chunks -> {
+-                this.world.lightcone$chunkWaits.removeAll(minX, minZ, maxX, maxZ);
++                waited.run();
+                 callback.accept(chunks); // LightCone - 排隊執行的外掛
+             }
+             // LightCone end - tick 之間執行區塊工作
+         );
++        } catch (final Throwable thr) { waited.run(); throw thr; } // LightCone - tick 之間執行區塊工作
+     }
+ 
+     @Override

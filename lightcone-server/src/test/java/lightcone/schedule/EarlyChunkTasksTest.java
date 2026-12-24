@@ -17,29 +17,29 @@ class EarlyChunkTasksTest {
     void remembersEveryWaiterOfTheSameChunk() {
         final ChunkWaits waits = new ChunkWaits();
         assertTrue(waits.isEmpty());
-        waits.add(-3, 7);
-        waits.add(-3, 7);
-        waits.remove(-3, 7);
+        final Runnable first = waits.add(-3, 7, -3, 7);
+        final Runnable second = waits.add(-3, 7, -3, 7);
+        first.run();
+        first.run(); // 同一個等待結束兩次，不可以影響別人的
         assertTrue(waits.contains(-3, 7));
         assertFalse(waits.contains(7, -3));
-        waits.remove(-3, 7);
-        waits.remove(-3, 7); // 多移除一次不可以變成負數
+        second.run();
         assertTrue(waits.isEmpty());
-        waits.add(-3, 7);
+        waits.add(-3, 7, -3, 7);
         assertTrue(waits.contains(-3, 7));
     }
 
     @Test
     void remembersOverlappingAreas() {
         final ChunkWaits waits = new ChunkWaits();
-        waits.addAll(-1, 2, 1, 3);
-        waits.addAll(1, 3, 2, 3);
+        final Runnable first = waits.add(-1, 2, 1, 3);
+        final Runnable second = waits.add(1, 3, 2, 3);
         assertTrue(waits.contains(-1, 2));
         assertFalse(waits.contains(2, 2));
-        waits.removeAll(-1, 2, 1, 3);
+        first.run();
         assertFalse(waits.contains(-1, 2));
         assertTrue(waits.contains(1, 3));
-        waits.removeAll(1, 3, 2, 3);
+        second.run();
         assertTrue(waits.isEmpty());
     }
 

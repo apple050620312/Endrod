@@ -245,7 +245,7 @@ public final class LightConeConfig {
             bool(yaml, "plugins.borrow-regions", true, "標示支援區域執行緒的外掛在錯誤的執行緒讀寫世界時，暫時停住其他區域讓它做完。外掛第一次這樣做時可能仍會看到一次例外，之後它的工作會和排隊的外掛輪流執行；想避免第一次的例外，就把它加進 queued。外掛存取之後如果又等別的區域做完某件事，所有區域會一起停到它放棄為止，主控台會說明是哪個外掛；關閉這一項可以避免。關閉時和 Folia 相同，每次都丟出例外。"),
             bool(yaml, "plugins.paper-teleports", true, "排隊的外掛傳送對象時，細節和 Paper 相同：teleportAsync 會讓騎乘中的先下來，載著乘客的玩家不能換世界，已經離線的不觸發事件；玩家因傳送而下來時不會多一次傳送事件。teleportAsync 傳送的當下會停住其他區域。關閉時不停住，但這些情況的結果和 Paper 不同。"),
             bool(yaml, "plugins.paper-ownership", true, "排隊的外掛輪到自己執行時，用 isOwnedByCurrentRegion 或 isGlobalTickThread 詢問都會得到「是」，和 Paper 的主執行緒相同；有些外掛得到「否」就不做事。關閉時得到真正的答案，別的區域的玩家與位置是「否」。"),
-            bool(yaml, "plugins.stopping-access", true, "關閉伺服器、停用外掛的時候，標示支援的外掛也和在 Paper 上一樣可以存取所有區域與全域的資料，不論哪一種外掛，停用時要求下一個 tick 執行的工作都當場做完。這時所有區域都已經停止，不會有別人同時存取。關閉時與 Folia 相同，外掛停用時排的工作會被拒絕或不會執行，可能來不及存檔。"),
+            bool(yaml, "plugins.stopping-access", true, "關閉伺服器、停用外掛的時候，標示支援的外掛也和在 Paper 上一樣可以存取所有區域與全域的資料，不論哪一種外掛，停用時要求下一個 tick 執行的工作和 teleportAsync 都當場做完。這時所有區域都已經停止，不會有別人同時存取。關閉時與 Folia 相同，外掛停用時排的工作會被拒絕或不會執行，可能來不及存檔。"),
             bool(yaml, "plugins.async-access", true, "排隊執行的外掛在自己的執行緒或非同步工作裡，可以像在 Paper 上一樣讀寫實體、讀取方塊與修改世界設定。修改方塊、傳送、上下載具、丟出物品、打開或關閉畫面、加入與移除實體仍會丟出例外。標示支援的外掛用 BukkitScheduler 排的非同步工作，以及被排隊外掛的非同步工作呼叫時，也一樣。關閉時和 Folia 一樣，全部丟出例外。"),
             bool(yaml, "plugins.adaptive-queue", true, "主機很忙、執行緒醒得慢時，排隊的外掛先讓醒著的執行緒使用執行權，等得更久才指定給等最久的人，免得每次都在等人醒來。要等多久才指定，會依實際情況從 1 毫秒最多放寬到 30 毫秒。關閉時固定是 1 毫秒。"),
             bool(yaml, "plugins.folia-brand", true, "外掛詢問伺服器是否和 Folia 相容時回答是，這類外掛才會使用支援多區域的寫法。關閉時不承認，和沿用 Folia 但改了名稱的伺服器相同。"),
@@ -280,7 +280,7 @@ public final class LightConeConfig {
         );
         this.travel = new Travel(
             bool(yaml, "travel.keep-open-screens", true, "玩家傳送到同一個世界的其他區域時，開著的畫面、游標與合成格的物品都照原版保留。關閉時與 Folia 相同，傳送前一律關閉。"),
-            bool(yaml, "travel.paper-respawn", true, "玩家死亡後重生時和 Paper 相同：外掛給的飛行能力會重設，滲漿、織網等死亡時的效果會發生，沒有打開畫面就不會觸發關閉畫面的事件。關閉時與 Folia 相同，保留飛行能力、沒有這些效果，並多一次關閉事件。")
+            bool(yaml, "travel.paper-respawn", true, "玩家死亡後重生、看完終界片尾回到主世界時和 Paper 相同：外掛給的飛行能力會重設，滲漿、織網等死亡時的效果會發生，沒有打開畫面就不會觸發關閉畫面的事件。關閉時與 Folia 相同，保留飛行能力、沒有這些效果，並多一次關閉事件。")
         );
         this.entities = new Entities(
             bool(yaml, "entities.section-boxes", true, "查詢範圍內的實體時，先用連續存放的碰撞範圍排除碰不到的。結果與關閉時相同。"),

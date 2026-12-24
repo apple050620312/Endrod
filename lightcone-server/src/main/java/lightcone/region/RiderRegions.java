@@ -27,6 +27,14 @@ public final class RiderRegions {
         return !isInWorld(passenger) || isTogether(vehicle, passenger.level(), passenger.moonrise$getSectionX(), passenger.moonrise$getSectionZ());
     }
 
+    /**
+     * 登入時還原的載具最後沒有騎上去，可不可以照原版移除。外掛在途中把玩家送走時，載具已經在世界裡，要和裡面的物品一起留下。
+     * 玩家正在傳送途中時 {@link #canRide} 一律放行，不能用來判斷。
+     */
+    public static boolean mayDiscard(final Entity passenger, final Entity vehicle) {
+        return !vehicle.isRemoved() && isInWorld(passenger) && canRide(passenger, vehicle);
+    }
+
     /** 實體的載具或乘客已經在別的區域時，不可以加入世界。 */
     public static boolean canJoin(final Entity entity, final Level level, final int chunkX, final int chunkZ) {
         final Entity vehicle = entity.getVehicle();

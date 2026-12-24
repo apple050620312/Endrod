@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:09:07 +0800
+Subject: [PATCH] Keep the restored vehicle when a plugin sent the player away
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家騎著載具登入時，標示支援區域執行緒的外掛在乘坐事件裡把玩家傳到別的區域，玩家就不會騎上去。原本的程式把載具當成
+多餘的移除，箱船裡的物品跟著消失。載具這時已經在世界裡，留在原地由區塊存檔。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index cbf501e268754e80bb136c5bbaabac833970ed10..caa0e88b1cf72dfdd3ccf380054e2f4a26350a03 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -805,7 +805,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+                 if (!this.isPassenger()) {
+                     LOGGER.warn("Couldn't reattach entity to player");
+-                    if (vehicle.isRemoved() || !lightcone.region.RiderRegions.canRide(this, vehicle)) return; // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠 - 外掛在加入世界的事件裡把載具搬到別的區域，留在那裡由區塊存檔
++                    if (!lightcone.region.RiderRegions.mayDiscard(this, vehicle)) return; // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠 - 外掛在加入世界的事件裡把載具搬到別的區域，留在那裡由區塊存檔
+                     vehicle.discard(null); // CraftBukkit - add Bukkit remove cause
+ 
+                     for (Entity entity : vehicle.getIndirectPassengers()) {

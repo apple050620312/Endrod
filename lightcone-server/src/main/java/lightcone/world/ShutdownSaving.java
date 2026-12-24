@@ -87,8 +87,11 @@ public final class ShutdownSaving {
             file.close();
             return;
         }
-        unsynced.add(file.getPath());
-        file.lightcone$close(false);
+        try {
+            file.lightcone$close(false);
+        } finally {
+            unsynced.add(file.getPath()); // 內容全部寫出之後才登記，等硬碟寫入時才不會漏掉後半段
+        }
     }
 
     /** 關閉一個世界的全部區域檔，並等硬碟寫入所有內容。每個檔案的失敗互不影響，全部做完才回報。 */
@@ -97,20 +100,31 @@ public final class ShutdownSaving {
         for (final RegionFileStorage storage : storages) {
             for (final RegionFile file : storage.lightcone$openFiles()) {
                 unsynced.remove(file.getPath()); // 寫入期間又打開過，關閉時會一起等
-                tasks.add(() -> {
-                    file.close();
-                    return null;
-                });
+                tasks.add(step(file.getPath(), file::close));
             }
         }
         for (final Path path : List.copyOf(unsynced)) {
             unsynced.remove(path);
-            tasks.add(() -> {
-                sync(path);
-                return null;
-            });
+            tasks.add(step(path, () -> sync(path)));
         }
         runAll(tasks, SYNC_THREADS);
+    }
+
+    @FunctionalInterface
+    private interface Step {
+        void run() throws IOException;
+    }
+
+    /** 失敗時寫出是哪一個檔案。 */
+    private static Callable<Void> step(final Path path, final Step step) {
+        return () -> {
+            try {
+                step.run();
+            } catch (final IOException ex) {
+                throw new IOException("Failed to finish writing " + path, ex);
+            }
+            return null;
+        };
     }
 
     /** 等的是整個檔案，不限於這次打開之後寫入的內容。 */
