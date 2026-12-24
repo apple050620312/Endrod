@@ -3,6 +3,7 @@ package lightcone.plugin;
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import lightcone.command.Functions;
+import lightcone.config.LightConeConfig;
 import lightcone.region.RegionReferences;
 import lightcone.world.WorldUnloadedException;
 import io.papermc.paper.threadedregions.RegionizedServer;
@@ -12,11 +13,13 @@ import io.papermc.paper.threadedregions.ThreadedRegionizer.ThreadedRegion;
 import io.papermc.paper.threadedregions.TickRegionScheduler;
 import io.papermc.paper.threadedregions.TickRegions.TickRegionData;
 import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.entity.Entity;
@@ -232,6 +235,93 @@ public final class RegionAccess {
         }
     }
 
+    /** 和 {@link #beforeQueue} 相同，用在核心自己一定從正確的區域呼叫、只有外掛直接呼叫才會用錯區域的方法。 */
+    public static void beforeCall(final ServerLevel world, final BlockPos pos) {
+        if (PluginContext.inPluginCode() && LightConeConfig.get().plugins.directCalls()) {
+            beforeQueue(world, pos);
+        }
+    }
+
+    /**
+     * 外掛呼叫的核心方法要走訪「這個區域的玩家」時，改成走訪哪些玩家。
+     *
+     * <p>已經停住其他區域時一律是整個世界：目前區域這時只是外掛最後碰過的位置，和要找的範圍無關。
+     *
+     * @return null 代表照原本的方式，只走訪目前區域
+     */
+    public static List<ServerPlayer> playersInstead(final ServerLevel world) {
+        if (!PluginContext.inPluginCode() || !PluginTiers.isActive() || !LightConeConfig.get().plugins.directCalls()) {
+            return null;
+        }
+        if (!PluginContext.current().retained) {
+            final RegionizedWorldData current = TickRegionScheduler.getCurrentRegionizedWorldData();
+            if (current != null && current.world == world) {
+                return null;
+            }
+            claimShared();
+        }
+        return world.players();
+    }
+
+    /**
+     * 外掛不經過 Bukkit 拿到玩家、直接呼叫核心的方法時，先取得玩家所在的區域。
+     *
+     * @return 已經取得
+     */
+    public static boolean reached(final ServerPlayer player) {
+        if (!PluginContext.inPluginCode() || !LightConeConfig.get().plugins.directCalls()) {
+            return false;
+        }
+        final PluginContext context = PluginContext.current();
+        final PluginContext.Departure departure = player.lightcone$departure;
+        if (departure != null && departure.context() == context && departure.task() == context.task && departure.depth() > context.depth) {
+            return false; // 這一層做到一半，事件的處理函式把他傳走了
+        }
+        beforeEntity(player);
+        return TickThread.isTickThreadFor(player);
+    }
+
+    /** 玩家移出目前區域時呼叫。不知道是誰傳送的，所以外層都不可以再動他。 */
+    public static void departed(final ServerPlayer player) {
+        departed(player, Integer.MAX_VALUE);
+    }
+
+    /** 排隊的外掛自己傳送完之後，同一層可以繼續操作他。 */
+    static void departedHere(final ServerPlayer player) {
+        departed(player, PluginContext.current().depth);
+    }
+
+    private static void departed(final ServerPlayer player, final int depth) {
+        if (Thread.currentThread() instanceof TickThread thread) {
+            final PluginContext context = thread.lightcone$plugins;
+            player.lightcone$departure = context.depth == 0 ? null : new PluginContext.Departure(context, context.task, depth);
+        }
+    }
+
+    /** 不在 tick 執行緒上也可以讀取區塊裡的方塊實體。放置途中暫存的方塊只屬於那個區域，所以看不到。 */
+    public static boolean readsAsync() {
+        return !TickThread.isTickThread() && PluginTiers.hasQueued() && LightConeConfig.get().plugins.directCalls();
+    }
+
+    /** 外掛要找玩家，範圍可能超出目前區域：全部玩家都在目前區域時不必停住其他區域。 */
+    public static List<ServerPlayer> playersToSearch(final ServerLevel world) {
+        final List<ServerPlayer> instead = playersInstead(world);
+        if (instead != null || !PluginContext.inPluginCode() || !PluginTiers.isActive() || !LightConeConfig.get().plugins.directCalls()) {
+            return instead;
+        }
+        if (world.players().size() == world.getCurrentWorldData().getLocalPlayers().size()) {
+            return null;
+        }
+        claimShared();
+        return world.players();
+    }
+
+    /** 外掛要送封包給附近的玩家：只讀位置，不必停住其他區域。 */
+    public static List<ServerPlayer> playersToNotify(final ServerLevel world) {
+        return PluginContext.inPluginCode() && PluginTiers.isActive() && LightConeConfig.get().plugins.directCalls()
+            ? world.players() : world.getLocalPlayers();
+    }
+
     /** 外掛結束後，核心還要繼續處理的對象已經被移到別的區域：換過去做完，工作單位結束時會換回來。 */
     public static void follow(final Entity entity) {
         if (PluginTiers.isActive() && !TickThread.isTickThreadFor(entity)) {
@@ -381,6 +471,30 @@ public final class RegionAccess {
         if (overtaken) {
             ++context.waits;
             PluginCalls.reportOvertaken(context.plugin);
+        }
+    }
+
+    /**
+     * 其他區域還停著時，由核心換到該位置做完一段工作。正在執行標示支援的外掛時也可以：不允許的是它自己存取，而且獨占
+     * 早就取得了，不會再等待。沒有獨占時不做任何事。
+     */
+    static void visitHeld(final ServerLevel world, final int chunkX, final int chunkZ, final Runnable work) {
+        if (!PluginTiers.isActive() || !(Thread.currentThread() instanceof final TickThread thread)) {
+            return;
+        }
+        final PluginContext context = thread.lightcone$plugins;
+        if (!context.retained || context.areaLocks != 0) {
+            return;
+        }
+        final boolean suspended = context.suspended;
+        context.suspended = false;
+        try {
+            visit(world, chunkX, chunkZ, () -> {
+                work.run();
+                return null;
+            });
+        } finally {
+            context.suspended = suspended;
         }
     }
 

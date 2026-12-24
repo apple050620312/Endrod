@@ -271,6 +271,12 @@ public final class PluginGate<R> {
         }
     }
 
+    /** 目前持有權杖的執行緒，沒有人持有時是 null。讀到之後隨時可能改變。 */
+    Thread tokenThread() {
+        Slot<R> holder = token;
+        return holder == null ? null : holder.thread;
+    }
+
     /** 這條執行緒是否已經持有權杖：持有時通知外掛不必等待。 */
     public boolean hasToken() {
         return token == slots.get();

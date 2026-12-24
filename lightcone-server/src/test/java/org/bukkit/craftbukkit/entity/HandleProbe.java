@@ -14,4 +14,36 @@ public final class HandleProbe {
     public static boolean setVelocity() {
         return getHandle();
     }
+
+    public static boolean sendEquipmentChange() {
+        return getHandle();
+    }
+
+    public static boolean sendPotionEffectChange() {
+        return getHandle();
+    }
+
+    public static boolean sendPotionEffectChangeRemove() {
+        return getHandle();
+    }
+
+    public static boolean sendEntityEffect() {
+        return getHandle();
+    }
+
+    public static boolean sendBlockDamage() {
+        return getHandle();
+    }
+
+    public static boolean playHurtAnimation() {
+        return getHandle();
+    }
+
+    public static boolean playEffect() {
+        return getHandle();
+    }
+
+    public static boolean swingMainHand() {
+        return getHandle();
+    }
 }

@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:35:52 +0800
+Subject: [PATCH] Remember the server thread plugins treat as the main thread
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊執行的外掛不論在哪個區域執行，都以這條執行緒當作主執行緒。
+
+關閉：plugins.shared-main-thread
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 02aa7c74daa88e2c8c80299a372336801b35530c..4c71de837d8244e5df0a709babe98721ed6a4bb4 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -605,6 +605,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         HolderGetter<Block> blockLookup = this.registries.compositeAccess().lookupOrThrow(Registries.BLOCK).filterFeatures(this.worldData.enabledFeatures());
+         this.structureTemplateManager = new StructureTemplateManager(worldStem.resourceManager(), storageSource, fixerUpper, blockLookup);
+         this.serverThread = serverThread;
++        lightcone.plugin.MainThread.bind(serverThread); // LightCone - 排隊的外掛看到的主執行緒
+         this.executor = Util.backgroundExecutor();
+         this.resources.managers.getRecipeManager().finalizeRecipeLoading(this.worldData.enabledFeatures());
+         this.tickFrame = TracyClient.createDiscontinuousFrame("Server Tick");

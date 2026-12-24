@@ -56,6 +56,15 @@ class ParallelPoolTest {
         }
     }
 
+    /** 等到執行緒停在沒有期限的等待。項目裡的等待都有期限，所以這時一定是在等其他小包。 */
+    private static void awaitParked(Thread thread) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT);
+        while (thread.getState() != Thread.State.WAITING) {
+            assertTrue(System.nanoTime() - deadline < 0L, "呼叫者一直沒有停下來等");
+            Thread.onSpinWait();
+        }
+    }
+
     private static void sleepMillis(long millis) {
         // 前一步的 latch 可能晚一點才 unpark，留下的許可會讓 parkNanos 立刻返回
         long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
@@ -386,7 +395,11 @@ class ParallelPoolTest {
             pool.run(region, kind, 2, i -> {
                 bothInside.countDown();
                 await(bothInside);
-                sleepMillis(Thread.currentThread() == self ? 20 : 60);
+                if (Thread.currentThread() != self) {
+                    // 等呼叫者做完自己的部分、真的停下來等之後才開始計時；只比誰睡得久的話，機器忙碌時順序會反過來
+                    awaitParked(self);
+                }
+                sleepMillis(20);
             });
             pool.run(region, kind, 1, i -> sleepMillis(10));
 
@@ -396,7 +409,7 @@ class ParallelPoolTest {
             assertEquals(1, stats.sequentialCalls());
             assertTrue(stats.computeNanos() >= 15_000_000L, stats.toString());
             assertTrue(stats.waitNanos() >= 15_000_000L, stats.toString());
-            assertTrue(stats.workerNanos() >= 50_000_000L, stats.toString());
+            assertTrue(stats.workerNanos() >= 35_000_000L, stats.toString());
             assertTrue(stats.sequentialNanos() >= 8_000_000L, stats.toString());
             assertTrue(stats.dispatchNanos() > 0, stats.toString());
 

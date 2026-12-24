@@ -1,0 +1,538 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:36:05 +0800
+Subject: [PATCH] Skip behaviors whose required memories cannot match
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+記憶改變時更新位元，行為狀態改變時通知所在的位置；行為或記憶種類增加時重建。
+外掛的行為可以覆寫任何一步，所以每次都照原本的方式詢問。
+
+關閉：entities.brain-steps
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/ai/Brain.java b/net/minecraft/world/entity/ai/Brain.java
+index 707587d942a935a6561c977aed4412d33600a2a2..8a593d289cb143c9ad44b35a990e9df74f2b94c3 100644
+--- a/net/minecraft/world/entity/ai/Brain.java
++++ b/net/minecraft/world/entity/ai/Brain.java
+@@ -102,8 +102,46 @@ public class Brain<E extends LivingEntity> {
+     }
+ 
+     private void registerMemory(final MemoryModuleType<?> memoryType) {
+-        this.memories.putIfAbsent(memoryType, MemorySlot.create());
++        // LightCone start - 攤平行為清單
++        if (this.memories.containsKey(memoryType)) {
++            return;
++        }
++        final MemorySlot<?> slot = MemorySlot.create();
++        final int index = this.memories.size();
++        if (index < this.lightcone$slots.length) {
++            slot.lightcone$setOwner(this, 1L << index);
++            this.lightcone$slots[index] = slot;
++        } else {
++            this.lightcone$allTracked = false;
++        }
++        this.memories.put(memoryType, slot);
++        this.lightcone$steps = null; // 原本沒有登記的記憶可能是某個行為的條件
++        // LightCone end - 攤平行為清單
++    }
++
++    // LightCone start - 攤平行為清單
++    /** 有值的記憶，每種一個位元；由 {@link MemorySlot} 更新。種類超過 64 種時，超過的沒有位元。 */
++    public long lightcone$presentMemories;
++    /** 有值而且會過期的記憶。 */
++    public long lightcone$expiringMemories;
++    private final MemorySlot<?>[] lightcone$slots = new MemorySlot<?>[Long.SIZE];
++    private boolean lightcone$allTracked = true;
++    private lightcone.entity.@Nullable BrainSteps<E> lightcone$steps;
++
++    /** 沒有登記或沒有位元時是 0。 */
++    public long lightcone$memoryBit(final MemoryModuleType<?> type) {
++        final MemorySlot<?> slot = this.memories.get(type);
++        return slot == null ? 0L : slot.lightcone$bit();
++    }
++
++    private lightcone.entity.BrainSteps<E> lightcone$steps() {
++        lightcone.entity.BrainSteps<E> steps = this.lightcone$steps;
++        if (steps == null) {
++            this.lightcone$steps = steps = new lightcone.entity.BrainSteps<>(this, this.availableBehaviorsByPriority);
++        }
++        return steps;
+     }
++    // LightCone end - 攤平行為清單
+ 
+     public Brain() {
+         this.setCoreActivities(ImmutableSet.of(Activity.CORE));
+@@ -267,6 +305,12 @@ public class Brain<E extends LivingEntity> {
+     @VisibleForDebug
+     public List<BehaviorControl<? super E>> getRunningBehaviors() {
+         List<BehaviorControl<? super E>> runningBehaviours = new ObjectArrayList<>();
++        // LightCone start - 攤平行為清單
++        if (lightcone.entity.EntitySwitches.brainSteps) {
++            this.lightcone$steps().collectRunning(runningBehaviours);
++            return runningBehaviours;
++        }
++        // LightCone end - 攤平行為清單
+ 
+         for (Map<Activity, Set<BehaviorControl<? super E>>> behavioursByActivities : this.availableBehaviorsByPriority.values()) {
+             for (Set<BehaviorControl<? super E>> behaviors : behavioursByActivities.values()) {
+@@ -371,11 +415,13 @@ public class Brain<E extends LivingEntity> {
+                 .computeIfAbsent(activity, key -> Sets.newLinkedHashSet())
+                 .add(behavior);
+         }
++        this.lightcone$steps = null; // LightCone - 攤平行為清單
+     }
+ 
+     @VisibleForTesting
+     public void removeAllBehaviors() {
+         this.availableBehaviorsByPriority.clear();
++        this.lightcone$steps = null; // LightCone - 攤平行為清單
+     }
+ 
+     public boolean isActive(final Activity activity) {
+@@ -396,6 +442,14 @@ public class Brain<E extends LivingEntity> {
+     }
+ 
+     private void forgetOutdatedMemories() {
++        // LightCone start - 攤平行為清單；沒有期限的記憶不需要處理
++        if (lightcone.entity.EntitySwitches.brainSteps && this.lightcone$allTracked) {
++            for (long bits = this.lightcone$expiringMemories; bits != 0L; bits &= bits - 1L) {
++                this.lightcone$slots[Long.numberOfTrailingZeros(bits)].tick();
++            }
++            return;
++        }
++        // LightCone end - 攤平行為清單；沒有期限的記憶不需要處理
+         this.memories.values().forEach(MemorySlot::tick);
+     }
+ 
+@@ -430,6 +484,12 @@ public class Brain<E extends LivingEntity> {
+ 
+     private void startEachNonRunningBehavior(final ServerLevel level, final E body) {
+         long time = level.getGameTime();
++        // LightCone start - 攤平行為清單
++        if (lightcone.entity.EntitySwitches.brainSteps) {
++            this.lightcone$steps().start(this, this.activeActivities, level, body, time);
++            return;
++        }
++        // LightCone end - 攤平行為清單
+ 
+         for (Map<Activity, Set<BehaviorControl<? super E>>> behavioursByActivities : this.availableBehaviorsByPriority.values()) {
+             for (Entry<Activity, Set<BehaviorControl<? super E>>> behavioursForActivity : behavioursByActivities.entrySet()) {
+diff --git a/net/minecraft/world/entity/ai/behavior/Behavior.java b/net/minecraft/world/entity/ai/behavior/Behavior.java
+index f78464bcbf82fdc7cbf43c2ee586586b2cdfa552..b9771a88c23aab4f86fe0bad5f92df248f4719c7 100644
+--- a/net/minecraft/world/entity/ai/behavior/Behavior.java
++++ b/net/minecraft/world/entity/ai/behavior/Behavior.java
+@@ -12,6 +12,31 @@ public abstract class Behavior<E extends LivingEntity> implements BehaviorContro
+     public static final int DEFAULT_DURATION = 60;
+     protected final Map<MemoryModuleType<?>, MemoryStatus> entryCondition;
+     private Behavior.Status status = Behavior.Status.STOPPED;
++
++    // LightCone start - 攤平行為清單
++    private lightcone.entity.BrainSteps.Slot lightcone$slot;
++
++    @Override
++    public final boolean lightcone$setSlot(final lightcone.entity.BrainSteps.Slot slot) {
++        if (!slot.canReplace(this.lightcone$slot)) {
++            return false;
++        }
++        this.lightcone$slot = slot;
++        return true;
++    }
++
++    private void lightcone$setStatus(final Behavior.Status status) {
++        this.status = status;
++        if (this.lightcone$slot != null) {
++            this.lightcone$slot.set(status == Behavior.Status.RUNNING);
++        }
++    }
++
++    @Override
++    public void lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) {
++        into.addAll(this.entryCondition);
++    }
++    // LightCone end - 攤平行為清單
+     private long endTimestamp;
+     private final int minDuration;
+     private final int maxDuration;
+@@ -58,7 +83,7 @@ public abstract class Behavior<E extends LivingEntity> implements BehaviorContro
+         }
+         // Paper end - configurable behavior tick rate and timings
+         if (this.hasRequiredMemories(body) && this.checkExtraStartConditions(level, body)) {
+-            this.status = Behavior.Status.RUNNING;
++            this.lightcone$setStatus(Behavior.Status.RUNNING); // LightCone - 攤平行為清單
+             int duration = this.minDuration + level.getRandom().nextInt(this.maxDuration + 1 - this.minDuration);
+             this.endTimestamp = timestamp + duration;
+             this.start(level, body, timestamp);
+@@ -85,7 +110,7 @@ public abstract class Behavior<E extends LivingEntity> implements BehaviorContro
+ 
+     @Override
+     public final void doStop(final ServerLevel level, final E body, final long timestamp) {
+-        this.status = Behavior.Status.STOPPED;
++        this.lightcone$setStatus(Behavior.Status.STOPPED); // LightCone - 攤平行為清單
+         this.stop(level, body, timestamp);
+     }
+ 
+diff --git a/net/minecraft/world/entity/ai/behavior/BehaviorControl.java b/net/minecraft/world/entity/ai/behavior/BehaviorControl.java
+index e8d41e9ec02de957f6b745582c239048e079580a..87fbd0f999f2eef8a7a28d2011a8a54b28500f2f 100644
+--- a/net/minecraft/world/entity/ai/behavior/BehaviorControl.java
++++ b/net/minecraft/world/entity/ai/behavior/BehaviorControl.java
+@@ -17,4 +17,14 @@ public interface BehaviorControl<E extends LivingEntity> {
+     void doStop(ServerLevel level, E body, long timestamp);
+ 
+     String debugString();
++
++    // LightCone start - 攤平行為清單
++    /** 加入開始之前必須成立的記憶條件；預設不加，代表每次都要嘗試。 */
++    default void lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) {}
++
++    /** 記下狀態改變時要通知的位置；回傳 {@code false} 代表不會通知。 */
++    default boolean lightcone$setSlot(final lightcone.entity.BrainSteps.Slot slot) {
++        return false;
++    }
++    // LightCone end - 攤平行為清單
+ }
+diff --git a/net/minecraft/world/entity/ai/behavior/DoNothing.java b/net/minecraft/world/entity/ai/behavior/DoNothing.java
+index d78ec930cec1db1b16575eb50df0a615943937fb..6026667ea089c7563a01d8510be2276804e0ec0a 100644
+--- a/net/minecraft/world/entity/ai/behavior/DoNothing.java
++++ b/net/minecraft/world/entity/ai/behavior/DoNothing.java
+@@ -9,6 +9,26 @@ public class DoNothing implements BehaviorControl<LivingEntity> {
+     private final int minDuration;
+     private final int maxDuration;
+     private Behavior.Status status = Behavior.Status.STOPPED;
++
++    // LightCone start - 攤平行為清單
++    private lightcone.entity.BrainSteps.Slot lightcone$slot;
++
++    @Override
++    public final boolean lightcone$setSlot(final lightcone.entity.BrainSteps.Slot slot) {
++        if (!slot.canReplace(this.lightcone$slot)) {
++            return false;
++        }
++        this.lightcone$slot = slot;
++        return true;
++    }
++
++    private void lightcone$setStatus(final Behavior.Status status) {
++        this.status = status;
++        if (this.lightcone$slot != null) {
++            this.lightcone$slot.set(status == Behavior.Status.RUNNING);
++        }
++    }
++    // LightCone end - 攤平行為清單
+     private long endTimestamp;
+ 
+     public DoNothing(final int minDuration, final int maxDuration) {
+@@ -28,7 +48,7 @@ public class DoNothing implements BehaviorControl<LivingEntity> {
+ 
+     @Override
+     public final boolean tryStart(final ServerLevel level, final LivingEntity body, final long timestamp) {
+-        this.status = Behavior.Status.RUNNING;
++        this.lightcone$setStatus(Behavior.Status.RUNNING); // LightCone - 攤平行為清單
+         int duration = this.minDuration + level.getRandom().nextInt(this.maxDuration + 1 - this.minDuration);
+         this.endTimestamp = timestamp + duration;
+         return true;
+@@ -43,7 +63,7 @@ public class DoNothing implements BehaviorControl<LivingEntity> {
+ 
+     @Override
+     public final void doStop(final ServerLevel level, final LivingEntity body, final long timestamp) {
+-        this.status = Behavior.Status.STOPPED;
++        this.lightcone$setStatus(Behavior.Status.STOPPED); // LightCone - 攤平行為清單
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/entity/ai/behavior/GateBehavior.java b/net/minecraft/world/entity/ai/behavior/GateBehavior.java
+index 3adfb334068d3722329f91011c41d5e59b1956c9..4aeda9a0837ad7eb3c6f854addfb3e4b41b9edb0 100644
+--- a/net/minecraft/world/entity/ai/behavior/GateBehavior.java
++++ b/net/minecraft/world/entity/ai/behavior/GateBehavior.java
+@@ -22,6 +22,31 @@ public class GateBehavior<E extends LivingEntity> implements BehaviorControl<E>
+     private final ShufflingList<BehaviorControl<? super E>> behaviors = new ShufflingList<>(false); // Paper - Fix Concurrency issue in ShufflingList during worldgen
+     private Behavior.Status status = Behavior.Status.STOPPED;
+ 
++    // LightCone start - 攤平行為清單
++    private lightcone.entity.BrainSteps.Slot lightcone$slot;
++
++    @Override
++    public final boolean lightcone$setSlot(final lightcone.entity.BrainSteps.Slot slot) {
++        if (!slot.canReplace(this.lightcone$slot)) {
++            return false;
++        }
++        this.lightcone$slot = slot;
++        return true;
++    }
++
++    private void lightcone$setStatus(final Behavior.Status status) {
++        this.status = status;
++        if (this.lightcone$slot != null) {
++            this.lightcone$slot.set(status == Behavior.Status.RUNNING);
++        }
++    }
++
++    @Override
++    public void lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) {
++        into.addAll(this.entryCondition);
++    }
++    // LightCone end - 攤平行為清單
++
+     public GateBehavior(
+         final Map<MemoryModuleType<?>, MemoryStatus> entryCondition,
+         final Set<MemoryModuleType<?>> exitErasedMemories,
+@@ -67,7 +92,7 @@ public class GateBehavior<E extends LivingEntity> implements BehaviorControl<E>
+     @Override
+     public final boolean tryStart(final ServerLevel level, final E body, final long timestamp) {
+         if (this.hasRequiredMemories(body)) {
+-            this.status = Behavior.Status.RUNNING;
++            this.lightcone$setStatus(Behavior.Status.RUNNING); // LightCone - 攤平行為清單
+             this.orderPolicy.apply(this.behaviors);
+             this.runningPolicy.apply(this.behaviors, level, body, timestamp); // Paper - Perf: Remove streams from hot code
+             return true;
+@@ -92,7 +117,7 @@ public class GateBehavior<E extends LivingEntity> implements BehaviorControl<E>
+ 
+     @Override
+     public final void doStop(final ServerLevel level, final E body, final long timestamp) {
+-        this.status = Behavior.Status.STOPPED;
++        this.lightcone$setStatus(Behavior.Status.STOPPED); // LightCone - 攤平行為清單
+         // Paper start - Perf: Remove streams from hot code
+         for (final BehaviorControl<? super E> behavior : this.behaviors) {
+             if (behavior.getStatus() == Behavior.Status.RUNNING) {
+diff --git a/net/minecraft/world/entity/ai/behavior/OneShot.java b/net/minecraft/world/entity/ai/behavior/OneShot.java
+index d7b97e35e1aa5264f191048cb448d18d28f75ea8..eb3b344518ed2793772f8e39bcc7a355876f2779 100644
+--- a/net/minecraft/world/entity/ai/behavior/OneShot.java
++++ b/net/minecraft/world/entity/ai/behavior/OneShot.java
+@@ -7,6 +7,26 @@ import net.minecraft.world.entity.ai.behavior.declarative.Trigger;
+ public abstract class OneShot<E extends LivingEntity> implements BehaviorControl<E>, Trigger<E> {
+     private Behavior.Status status = Behavior.Status.STOPPED;
+ 
++    // LightCone start - 攤平行為清單
++    private lightcone.entity.BrainSteps.Slot lightcone$slot;
++
++    @Override
++    public final boolean lightcone$setSlot(final lightcone.entity.BrainSteps.Slot slot) {
++        if (!slot.canReplace(this.lightcone$slot)) {
++            return false;
++        }
++        this.lightcone$slot = slot;
++        return true;
++    }
++
++    private void lightcone$setStatus(final Behavior.Status status) {
++        this.status = status;
++        if (this.lightcone$slot != null) {
++            this.lightcone$slot.set(status == Behavior.Status.RUNNING);
++        }
++    }
++    // LightCone end - 攤平行為清單
++
+     @Override
+     public final Behavior.Status getStatus() {
+         return this.status;
+@@ -15,7 +35,7 @@ public abstract class OneShot<E extends LivingEntity> implements BehaviorControl
+     @Override
+     public final boolean tryStart(final ServerLevel level, final E body, final long timestamp) {
+         if (this.trigger(level, body, timestamp)) {
+-            this.status = Behavior.Status.RUNNING;
++            this.lightcone$setStatus(Behavior.Status.RUNNING); // LightCone - 攤平行為清單
+             return true;
+         } else {
+             return false;
+@@ -29,7 +49,7 @@ public abstract class OneShot<E extends LivingEntity> implements BehaviorControl
+ 
+     @Override
+     public final void doStop(final ServerLevel level, final E body, final long timestamp) {
+-        this.status = Behavior.Status.STOPPED;
++        this.lightcone$setStatus(Behavior.Status.STOPPED); // LightCone - 攤平行為清單
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/entity/ai/behavior/declarative/BehaviorBuilder.java b/net/minecraft/world/entity/ai/behavior/declarative/BehaviorBuilder.java
+index b3f11434b1ce5a6b74c9f47b300f811c6bb55655..3dfeb7d64e87d5f6559dad790c23979035b28acb 100644
+--- a/net/minecraft/world/entity/ai/behavior/declarative/BehaviorBuilder.java
++++ b/net/minecraft/world/entity/ai/behavior/declarative/BehaviorBuilder.java
+@@ -51,6 +51,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                 return resolvedBuilder.memories();
+             }
+ 
++            @Override
++            public void lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                resolvedBuilder.lightcone$requirements(into);
++            }
++
+             @Override
+             public String debugString() {
+                 return "OneShot[" + resolvedBuilder.debugString() + "]";
+@@ -79,6 +84,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                 return memories;
+             }
+ 
++            @Override
++            public void lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                wrapped.lightcone$requirements(into);
++            }
++
+             @Override
+             public String debugString() {
+                 return "OneShot[stuff]";
+@@ -127,6 +137,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                     return a;
+                 }
+ 
++                @Override
++                public boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                    return true;
++                }
++
+                 @Override
+                 public Set<MemoryModuleType<?>> memories() {
+                     return Set.of();
+@@ -196,6 +211,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                         return (R)(rf == null ? null : rf.apply(ra));
+                     }
+ 
++                    @Override
++                    public boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                        return aTrigger.lightcone$requirements(into) && fTrigger.lightcone$requirements(into);
++                    }
++
+                     @Override
+                     public Set<MemoryModuleType<?>> memories() {
+                         Set<MemoryModuleType<?>> memories = new HashSet<>();
+@@ -227,6 +247,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                     return (R)(t == null ? null : func.apply(t));
+                 }
+ 
++                @Override
++                public boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                    return tTrigger.lightcone$requirements(into);
++                }
++
+                 @Override
+                 public Set<MemoryModuleType<?>> memories() {
+                     return tTrigger.memories();
+@@ -268,6 +293,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                     return fr == null ? null : fr.apply(ra, rb);
+                 }
+ 
++                @Override
++                public boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                    return aTrigger.lightcone$requirements(into) && bTrigger.lightcone$requirements(into) && fTrigger.lightcone$requirements(into);
++                }
++
+                 @Override
+                 public Set<MemoryModuleType<?>> memories() {
+                     Set<MemoryModuleType<?>> memories = new HashSet<>();
+@@ -322,6 +352,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                     return rf == null ? null : rf.apply(r1, r2, r3);
+                 }
+ 
++                @Override
++                public boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                    return t1Trigger.lightcone$requirements(into) && t2Trigger.lightcone$requirements(into) && t3Trigger.lightcone$requirements(into) && fTrigger.lightcone$requirements(into);
++                }
++
+                 @Override
+                 public Set<MemoryModuleType<?>> memories() {
+                     Set<MemoryModuleType<?>> memories = new HashSet<>();
+@@ -385,6 +420,12 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                         return rf == null ? null : rf.apply(r1, r2, r3, r4);
+                     }
+ 
++                    @Override
++                    public boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                        return t1Trigger.lightcone$requirements(into) && t2Trigger.lightcone$requirements(into) && t3Trigger.lightcone$requirements(into) && t4Trigger.lightcone$requirements(into)
++                                && fTrigger.lightcone$requirements(into);
++                    }
++
+                     @Override
+                     public Set<MemoryModuleType<?>> memories() {
+                         Set<MemoryModuleType<?>> memories = new HashSet<>();
+@@ -434,6 +475,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                     return value == null ? null : condition.createAccessor(brain, value);
+                 }
+ 
++                @Override
++                public boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                    return into.add(condition);
++                }
++
+                 @Override
+                 public Set<MemoryModuleType<?>> memories() {
+                     return Set.of(condition.memory());
+@@ -458,6 +504,17 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+         Set<MemoryModuleType<?>> memories();
+ 
+         String debugString();
++
++        // LightCone start - 攤平行為清單
++        /**
++         * 依執行順序加入記憶條件，直到第一個可能有副作用的步驟為止。
++         *
++         * @return 是否整個步驟都沒有副作用，後面的步驟可以繼續加入
++         */
++        default boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) {
++            return false;
++        }
++        // LightCone end - 攤平行為清單
+     }
+ 
+     private static final class TriggerWrapper<E extends LivingEntity> extends BehaviorBuilder<E, Unit> {
+@@ -468,6 +525,11 @@ public class BehaviorBuilder<E extends LivingEntity, M> implements App<BehaviorB
+                     return dependentTrigger.trigger(level, body, timestamp) ? Unit.INSTANCE : null;
+                 }
+ 
++                @Override
++                public boolean lightcone$requirements(final lightcone.entity.BrainSteps.Requirements into) { // LightCone - 攤平行為清單
++                    return into.addDependent(dependentTrigger);
++                }
++
+                 @Override
+                 public Set<MemoryModuleType<?>> memories() {
+                     return Set.of();
+diff --git a/net/minecraft/world/entity/ai/memory/MemorySlot.java b/net/minecraft/world/entity/ai/memory/MemorySlot.java
+index 88a89b4c72cc99dc89d3f3cc928b2dfda4125759..16518d96e465281ac0e26b8b0b5be20c26dc7f69 100644
+--- a/net/minecraft/world/entity/ai/memory/MemorySlot.java
++++ b/net/minecraft/world/entity/ai/memory/MemorySlot.java
+@@ -30,6 +30,7 @@ public class MemorySlot<T> {
+     public void set(final T value, final long timeToLive) {
+         this.value = value;
+         this.timeToLive = timeToLive;
++        this.lightcone$changed(); // LightCone - 攤平行為清單
+     }
+ 
+     public void set(final T value) {
+@@ -39,8 +40,35 @@ public class MemorySlot<T> {
+     public void clear() {
+         this.value = null;
+         this.timeToLive = Long.MAX_VALUE;
++        this.lightcone$changed(); // LightCone - 攤平行為清單
+     }
+ 
++    // LightCone start - 攤平行為清單
++    private net.minecraft.world.entity.ai.@Nullable Brain<?> lightcone$owner;
++    private long lightcone$bit;
++
++    /** 只在剛建立、還沒有值的時候呼叫。 */
++    public void lightcone$setOwner(final net.minecraft.world.entity.ai.Brain<?> owner, final long bit) {
++        this.lightcone$owner = owner;
++        this.lightcone$bit = bit;
++    }
++
++    public long lightcone$bit() {
++        return this.lightcone$bit;
++    }
++
++    private void lightcone$changed() {
++        final net.minecraft.world.entity.ai.Brain<?> owner = this.lightcone$owner;
++        if (owner == null) {
++            return;
++        }
++        final long bit = this.lightcone$bit;
++        final boolean present = this.value != null;
++        owner.lightcone$presentMemories = present ? owner.lightcone$presentMemories | bit : owner.lightcone$presentMemories & ~bit;
++        owner.lightcone$expiringMemories = present && this.timeToLive != Long.MAX_VALUE ? owner.lightcone$expiringMemories | bit : owner.lightcone$expiringMemories & ~bit;
++    }
++    // LightCone end - 攤平行為清單
++
+     public boolean hasValue() {
+         return this.value != null;
+     }

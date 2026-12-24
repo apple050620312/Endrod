@@ -1,13 +1,16 @@
 package lightcone.plugin;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
+import lightcone.config.LightConeConfig;
 import io.papermc.paper.event.inventory.PlayerBundleItemSelectEvent;
 import io.papermc.paper.event.player.PlayerLecternPageChangeEvent;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.BooleanSupplier;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
@@ -16,11 +19,13 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.MerchantMenu;
 import net.minecraft.world.item.trading.Merchant;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.LecternBlockEntity;
 import org.bukkit.craftbukkit.block.CraftBlock;
 import org.bukkit.craftbukkit.entity.CraftEntity;
+import org.bukkit.craftbukkit.event.CraftEventFactory;
 import org.bukkit.craftbukkit.inventory.CraftBlockInventoryHolder;
 import org.bukkit.entity.HumanEntity;
 import org.bukkit.event.HandlerList;
@@ -164,7 +169,7 @@ public final class SharedInventories {
      */
     public static Use enterClick(final ServerPlayer player) {
         PluginCalls.Scope queued = null;
-        if (PluginTiers.hasQueued()) { // 只有排隊的外掛能讓玩家打開別的區域的物品欄；原版指令也用協調器，不可以算在內
+        if (PluginTiers.mayReachOthers()) { // 原版指令也用協調器，但不能讓玩家打開別的區域的物品欄
             closeDetached(player);
             if (hasForeign(player)) {
                 queued = stopHolders(player);
@@ -332,7 +337,7 @@ public final class SharedInventories {
             viewer.containerMenu.broadcastChanges();
             return true;
         } catch (final RuntimeException failure) {
-            if (PluginTiers.hasQueued() && hasForeign(viewer)) {
+            if (PluginTiers.mayReachOthers() && hasForeign(viewer)) {
                 return false;
             }
             throw failure;
@@ -341,7 +346,7 @@ public final class SharedInventories {
 
     /** 關閉交易畫面。通知村民可能晚一個 tick，這段時間別的玩家可能已經開始交易。 */
     public static void stopTrading(final Merchant merchant, final Entity viewer) {
-        if (!PluginTiers.hasQueued() || merchant.getTradingPlayer() == viewer) {
+        if (!PluginTiers.mayReachOthers() || merchant.getTradingPlayer() == viewer) {
             merchant.setTradingPlayer(null);
         }
     }
@@ -372,7 +377,7 @@ public final class SharedInventories {
      * 離線），所以不在外掛程式碼內時不停住其他區域，改為稍後執行。
      */
     public static void atHolder(final Container container, final Entity viewer, final Runnable work) {
-        if (!PluginTiers.hasQueued() || !isForeign(container, viewer)) {
+        if (!PluginTiers.mayReachOthers() || !isForeign(container, viewer)) {
             work.run();
             return;
         }
@@ -444,7 +449,7 @@ public final class SharedInventories {
      * @return 觀看者在別的區域，不用再處理
      */
     public static boolean detach(final Object holder, final HumanEntity viewer, final InventoryCloseEvent.Reason reason) {
-        if (!PluginTiers.hasQueued()) {
+        if (!PluginTiers.mayReachOthers()) {
             return false;
         }
         final Player player = (Player)((CraftEntity)viewer).getHandleRaw();
@@ -467,9 +472,13 @@ public final class SharedInventories {
             : holderOf(container) == holder;
     }
 
-    /** 每個 tick 與每次點擊之前，由觀看者的區域呼叫。外掛可以重新打開同一個畫面，所以記號只用一次；沒關成功才留著。 */
+    /** 每個 tick 與每次操作畫面之前，由觀看者的區域呼叫。外掛可以重新打開同一個畫面，所以記號只用一次；沒關成功才留著。 */
     public static void closeDetached(final ServerPlayer viewer) {
         final AbstractContainerMenu menu = viewer.containerMenu;
+        if (menu.lightcone$unfinished != null) {
+            viewer.closeContainer(InventoryCloseEvent.Reason.UNKNOWN); // 事件已經觸發過，只會做完剩下的部分
+            return;
+        }
         final InventoryCloseEvent.Reason reason = menu.lightcone$detached;
         if (reason != null) {
             menu.lightcone$detached = null;
@@ -480,6 +489,195 @@ public final class SharedInventories {
                     menu.lightcone$detached = reason;
                 }
             }
+        }
+    }
+
+    // ───── 傳送到同一個世界的其他區域 ─────
+
+    /**
+     * 傳送之後畫面能不能繼續開著。原版不會因為傳送而關閉，只在下一個 tick 發現離方塊太遠時才關；那種畫面到了別的區域就不能
+     * 檢查，所以離開時先關閉。
+     */
+    public static boolean staysOpen(final ServerPlayer player) {
+        if (!LightConeConfig.get().travel.keepScreens()) {
+            return false;
+        }
+        final AbstractContainerMenu menu = player.containerMenu;
+        if (menu == player.inventoryMenu) {
+            return true;
+        }
+        if (!(menu instanceof MerchantMenu)) {
+            if (menu.checkReachable) {
+                return false;
+            }
+            if (PluginTiers.mayReachOthers()) {
+                return true; // 外掛打開的畫面，主人可以在別的區域
+            }
+        }
+        for (final var slot : menu.slots) {
+            if (hasOtherHolder(slot.container, player)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasOtherHolder(final Container container, final ServerPlayer player) {
+        if (container instanceof final CompoundContainer pair) {
+            return hasOtherHolder(pair.container1, player) || hasOtherHolder(pair.container2, player);
+        }
+        final Object holder = holderOf(container);
+        return holder != null && holder != player;
+    }
+
+    /** {@code holder} 正要移出世界，{@code viewer} 看著他的物品欄。 */
+    public static boolean staysOpen(final Entity holder, final HumanEntity viewer) {
+        return holder instanceof final ServerPlayer player && player.lightcone$movingInWorld && LightConeConfig.get().travel.keepScreens()
+            && (((CraftEntity)viewer).getHandleRaw() == player ? player.lightcone$keepsScreen : PluginTiers.mayReachOthers());
+    }
+
+    /** 原版在傳送之後才發現離得太遠。 */
+    public static InventoryCloseEvent.Reason removalReason(final Entity holder) {
+        return holder instanceof final ServerPlayer player && player.lightcone$movingInWorld && LightConeConfig.get().travel.keepScreens()
+            ? InventoryCloseEvent.Reason.CANT_USE : InventoryCloseEvent.Reason.UNLOADED;
+    }
+
+    /** 正在觸發關閉畫面的事件。處理函式可以再關一次或打開別的畫面，所以每次都是新的物件。 */
+    public static final class Closing {
+
+        /** 處理函式裡又關閉了一次時，外面那一次。 */
+        private final Closing outer;
+        /** 由伺服器關閉：要通知用戶端。用戶端自己關的不可以通知，否則會關掉它剛打開的其他畫面。 */
+        private final boolean notify;
+        /** 方塊已經卸載，不執行畫面的關閉動作。 */
+        private final boolean unloaded;
+        /** 正在同步傳送：回來之後其他區域都還停著，由 {@link #closed} 關完。 */
+        private boolean returns;
+        /** 離開之前已經處理完。玩家可能正由別的執行緒處理，不可以再讀他的畫面。 */
+        private boolean left;
+        /** 觸發事件的執行緒。 */
+        private final Thread thread = Thread.currentThread();
+
+        private Closing(final Closing outer, final boolean notify, final boolean unloaded) {
+            this.outer = outer;
+            this.notify = notify;
+            this.unloaded = unloaded;
+        }
+    }
+
+    /**
+     * 觸發關閉畫面的事件。處理函式把玩家傳到別的區域時，在他能處理下一個封包之前就關完：外掛已經存下內容，這時畫面還開著
+     * 的話，緊接著的點擊會再拿走一份。
+     *
+     * @param notify 是否通知用戶端
+     * @param unloaded 方塊已經卸載，不執行畫面的關閉動作
+     * @return 玩家已經離開，畫面也關完了，呼叫的一方不可以再處理
+     */
+    public static boolean closed(final ServerPlayer player, final InventoryCloseEvent.Reason reason, final boolean notify, final boolean unloaded) {
+        final Closing unfinished = player.containerMenu.lightcone$unfinished;
+        if (unfinished != null && !isFiring(player, unfinished)) {
+            if (!player.lightcone$leftRegion()) {
+                finish(player, player.containerMenu, unfinished, notify);
+            }
+            return true;
+        }
+        final Closing closing = new Closing(player.lightcone$closing, notify, unloaded);
+        player.lightcone$closing = closing;
+        try {
+            CraftEventFactory.handleInventoryCloseEvent(player, reason);
+        } finally {
+            if (!closing.left) { // 離開之後，這個欄位可能正由別的區域使用
+                player.lightcone$closing = closing.outer;
+            }
+        }
+        if (!player.lightcone$leftRegion()) {
+            player.containerMenu.lightcone$unfinished = null; // 傳走之後又回來了，由呼叫的一方關完
+            return false;
+        }
+        if (!closing.left && LightConeConfig.get().travel.keepScreens()) {
+            finishClosing(player);
+        }
+        return true;
+    }
+
+    /** 事件還沒結束：處理函式把玩家傳走之後又關閉畫面時，照常再觸發一次事件。 */
+    private static boolean isFiring(final ServerPlayer player, final Closing unfinished) {
+        if (unfinished.thread != Thread.currentThread()) {
+            return false;
+        }
+        for (Closing each = player.lightcone$closing; each != null; each = each.outer) {
+            if (each == unfinished) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 同步傳送：放下玩家之後會回到關閉畫面的地方，途中不會有別的執行緒處理他，所以不必提早關閉。 */
+    static boolean teleportNow(final Entity entity, final BooleanSupplier teleport) {
+        final Closing closing = entity instanceof final ServerPlayer player ? player.lightcone$closing : null;
+        if (closing == null) {
+            return teleport.getAsBoolean();
+        }
+        closing.returns = true;
+        try {
+            return teleport.getAsBoolean();
+        } finally {
+            closing.returns = false;
+        }
+    }
+
+    /**
+     * 玩家移出區域之前呼叫。之後他隨時可能由別的執行緒處理，所以正在關閉的畫面要先關完。
+     *
+     * @param sameWorld 前往別的世界時，離開的過程本來就會關閉
+     */
+    public static void beforeLeaving(final ServerPlayer player, final boolean sameWorld) {
+        final Closing closing = player.lightcone$closing;
+        if (closing == null) {
+            return;
+        }
+        if (closing.returns) {
+            // 目的地不一定能當場放下他，所以離開之前就要做記號。畫面和裡面的物品都留在他身上，不論接下來是停服、離線還是死亡，
+            // 都會先經過關閉畫面，物品才不會沒有人記得。關閉自己的背包也一樣：游標與合成格的物品要放回去
+            if (sameWorld && LightConeConfig.get().travel.keepScreens()) {
+                player.containerMenu.lightcone$unfinished = closing;
+            }
+            return;
+        }
+        player.lightcone$closing = null;
+        for (Closing each = closing; each != null; each = each.outer) {
+            each.left = true;
+        }
+        if (sameWorld && LightConeConfig.get().travel.keepScreens()) {
+            finish(player, player.containerMenu, closing, true);
+        }
+    }
+
+    /** 其他區域還停著時當場關完。目的地沒能當場放下他的話，他還在路上，由記號讓下一個處理他的區域關完。 */
+    private static void finishClosing(final ServerPlayer player) {
+        if (player.level() instanceof final ServerLevel world) {
+            RegionAccess.visitHeld(world, player.chunkPosition().x(), player.chunkPosition().z(), () -> {
+                final AbstractContainerMenu menu = player.containerMenu;
+                final Closing unfinished = menu.lightcone$unfinished;
+                if (unfinished != null && TickThread.isTickThreadFor(player)) {
+                    finish(player, menu, unfinished, true);
+                }
+            });
+        }
+    }
+
+    /** 事件之後的部分，順序和原本相同。 */
+    private static void finish(final ServerPlayer player, final AbstractContainerMenu menu, final Closing closing, final boolean notify) {
+        menu.lightcone$unfinished = null;
+        menu.transferTo(player.inventoryMenu, player.getBukkitEntity());
+        if (closing.notify && notify) {
+            player.connection.send(new ClientboundContainerClosePacket(menu.containerId));
+        }
+        if (closing.unloaded) {
+            player.containerMenu = player.inventoryMenu;
+        } else {
+            player.doCloseContainer();
         }
     }
 

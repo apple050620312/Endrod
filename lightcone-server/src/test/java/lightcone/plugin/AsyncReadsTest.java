@@ -40,6 +40,23 @@ class AsyncReadsTest {
         }
     }
 
+    /** 只把封包送給玩家，不改世界。 */
+    public static final class SendsPackets implements Callable<Boolean> {
+        @Override
+        public Boolean call() {
+            return HandleProbe.sendEquipmentChange() && HandleProbe.sendPotionEffectChange() && HandleProbe.sendPotionEffectChangeRemove()
+                && HandleProbe.sendEntityEffect() && HandleProbe.sendBlockDamage() && HandleProbe.playHurtAnimation() && HandleProbe.playEffect();
+        }
+    }
+
+    /** 送封包之外還會改實體的揮手狀態。 */
+    public static final class SwingsHand implements Callable<Boolean> {
+        @Override
+        public Boolean call() {
+            return HandleProbe.swingMainHand();
+        }
+    }
+
     private static final class PluginLoader extends ClassLoader implements ConfiguredPluginClassLoader {
         private final PluginMeta meta;
 
@@ -148,5 +165,13 @@ class AsyncReadsTest {
     @Test
     void methodsThatUseTheHandleAreStillChecked() throws Exception {
         assertFalse(onOwnThread(new PluginLoader("AsyncQueued").load(SetsVelocity.class)));
+    }
+
+    @Test
+    void queuedPluginSendsPacketsAboutEntitiesOnItsOwnThread() throws Exception {
+        assertTrue(onOwnThread(new PluginLoader("AsyncQueued").load(SendsPackets.class)));
+        assertFalse(onOwnThread(new PluginLoader("AsyncNative").load(SendsPackets.class)));
+        assertFalse(onRegionThread(new PluginLoader("AsyncQueued").load(SendsPackets.class)));
+        assertFalse(onOwnThread(new PluginLoader("AsyncQueued").load(SwingsHand.class)));
     }
 }

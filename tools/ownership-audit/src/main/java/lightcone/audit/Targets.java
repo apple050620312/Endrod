@@ -29,13 +29,17 @@ final class Targets {
     /** 內容改變卻不經過自己欄位的方法：進入時就當成寫入。 */
     final Map<String, Set<String>> mutators;
     final String stateHolder;
+    /** 只是暫時指向從屬物件的欄位，寫成「類別#欄位」；寫入時不改變它的主人。 */
+    final Set<String> borrowed;
 
-    Targets(final List<String> roots, final List<String> children, final List<Hook> hooks, final Map<String, Set<String>> mutators, final String stateHolder) {
+    Targets(final List<String> roots, final List<String> children, final List<Hook> hooks, final Map<String, Set<String>> mutators, final String stateHolder,
+            final Set<String> borrowed) {
         roots.forEach(name -> this.tracked.put(name, false));
         children.forEach(name -> this.tracked.put(name, true));
         this.hooks = hooks;
         this.mutators = mutators;
         this.stateHolder = stateHolder;
+        this.borrowed = borrowed;
     }
 
     private static final String REGIONS = "io/papermc/paper/threadedregions/";
@@ -117,7 +121,9 @@ final class Targets {
                 level + "chunk/PalettedContainer", Set.of("onResize", "getAndSet", "set", "getAndSetUnchecked", "read"),
                 level + "levelgen/Heightmap", Set.of("setHeight", "setRawData")
             ),
-            MOONRISE + "common/util/TickThread"
+            MOONRISE + "common/util/TickThread",
+            // 正在選擇行為的生物，只在那段期間登記
+            Set.of(REGIONS + "RegionizedWorldData#lightcone$sensing")
         );
     }
 }

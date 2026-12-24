@@ -1,0 +1,536 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:36:03 +0800
+Subject: [PATCH] Do less repeated work for large groups of mobs
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 每個分段把實體的水平碰撞範圍放在連續的陣列，範圍查詢先排除碰不到的，留下的仍用目前的碰撞箱確認。
+- 感測附近生物時，每個實體只算一次距離。結果與穩定排序相同，包括距離相同時的先後。
+- 找最近目標時，只有比目前更近的對象才檢查視線，其他條件照常逐一檢查。鐵巨人保護村莊時，只檢查評價低到會改變目標的村民。
+
+省略的視線檢查記住當時的位置，之後用到時結果不變。方塊改變、執行外掛或換到別的區域之前先補查完。
+改寫視線檢查的類別、外掛的目標、會突然傳送的終界使者與界伏蚌，以及下一個 tick 可能不活躍的生物都不省略。
+
+關閉：entities.section-boxes、entities.sensor-sort、entities.target-search
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+index e23551b52282d76120c2a6f666d4cdb5bbb41bd3..d3d074259951ff0c5a2e3ab218fc62d26d6b1816 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/ChunkEntitySlices.java
+@@ -75,7 +75,7 @@ public final class ChunkEntitySlices {
+         this.chunkZ = chunkZ;
+         this.world = world;
+ 
+-        this.allEntities = new EntityCollectionBySection(this);
++        this.allEntities = new EntityCollectionBySection(this, lightcone.entity.EntitySwitches.sectionBoxes); // LightCone - 分段內的碰撞範圍陣列
+         this.hardCollidingEntities = new EntityCollectionBySection(this);
+         this.entitiesByClass = new Reference2ObjectOpenHashMap<>();
+         this.entitiesByType = new Reference2ObjectOpenHashMap<>();
+@@ -411,13 +411,17 @@ public final class ChunkEntitySlices {
+ 
+         private E[] storage;
+         private int size;
++        private final lightcone.entity.SectionBoxes boxes; // LightCone - 分段內的碰撞範圍陣列
+ 
+-        public BasicEntityList() {
+-            this(0);
++        // LightCone start - 分段內的碰撞範圍陣列
++        public BasicEntityList(final boolean trackBoxes) {
++            this(0, trackBoxes);
+         }
++        // LightCone end - 分段內的碰撞範圍陣列
+ 
+-        public BasicEntityList(final int cap) {
++        public BasicEntityList(final int cap, final boolean trackBoxes) { // LightCone - 分段內的碰撞範圍陣列
+             this.storage = (E[])(cap <= 0 ? EMPTY : new Entity[cap]);
++            this.boxes = trackBoxes ? new lightcone.entity.SectionBoxes() : null; // LightCone - 分段內的碰撞範圍陣列
+         }
+ 
+         public boolean isEmpty() {
+@@ -444,6 +448,11 @@ public final class ChunkEntitySlices {
+             } else {
+                 this.storage[idx] = entity;
+             }
++            // LightCone start - 分段內的碰撞範圍陣列
++            if (this.boxes != null) {
++                this.boxes.add(idx, entity, this.storage);
++            }
++            // LightCone end - 分段內的碰撞範圍陣列
+         }
+ 
+         public int indexOf(final E entity) {
+@@ -471,6 +480,11 @@ public final class ChunkEntitySlices {
+             }
+ 
+             storage[size] = null;
++            // LightCone start - 分段內的碰撞範圍陣列
++            if (this.boxes != null) {
++                this.boxes.remove(idx, entity, size);
++            }
++            // LightCone end - 分段內的碰撞範圍陣列
+ 
+             return true;
+         }
+@@ -485,9 +499,17 @@ public final class ChunkEntitySlices {
+         private final ChunkEntitySlices slices;
+         private final BasicEntityList<Entity>[] entitiesBySection;
+         private int count;
++        private final boolean trackBoxes; // LightCone - 分段內的碰撞範圍陣列
+ 
++        // LightCone start - 分段內的碰撞範圍陣列
+         public EntityCollectionBySection(final ChunkEntitySlices slices) {
++            this(slices, false);
++        }
++        // LightCone end - 分段內的碰撞範圍陣列
++
++        public EntityCollectionBySection(final ChunkEntitySlices slices, final boolean trackBoxes) { // LightCone - 分段內的碰撞範圍陣列
+             this.slices = slices;
++            this.trackBoxes = trackBoxes; // LightCone - 分段內的碰撞範圍陣列
+ 
+             final int sectionCount = slices.maxSection - slices.minSection + 1;
+ 
+@@ -502,7 +524,7 @@ public final class ChunkEntitySlices {
+             }
+ 
+             if (list == null) {
+-                this.entitiesBySection[sectionIndex] = list = new BasicEntityList<>();
++                this.entitiesBySection[sectionIndex] = list = new BasicEntityList<>(this.trackBoxes); // LightCone - 分段內的碰撞範圍陣列
+             }
+ 
+             list.add(entity);
+@@ -545,17 +567,31 @@ public final class ChunkEntitySlices {
+                 }
+ 
+                 final Entity[] storage = list.storage;
++                lightcone.entity.SectionBoxes boxes = lightcone.entity.EntitySwitches.sectionBoxes ? list.boxes : null; // LightCone - 分段內的碰撞範圍陣列
+ 
+                 for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
++                    // LightCone start - 分段內的碰撞範圍陣列
++                    if (boxes != null && !boxes.mayIntersect(i, box)) {
++                        continue;
++                    }
++                    // LightCone end - 分段內的碰撞範圍陣列
+                     final Entity entity = storage[i];
+ 
+                     if (entity == null || entity == except || !entity.getBoundingBox().intersects(box)) {
+                         continue;
+                     }
+ 
+-                    if (predicate != null && !predicate.test(entity)) {
+-                        continue;
++                    // LightCone start - 分段內的碰撞範圍陣列
++                    if (predicate != null) {
++                        final boolean accepted = predicate.test(entity);
++                        if (list.storage != storage) {
++                            boxes = null; // 條件裡加入了實體而換成新的清單，陣列不再對應這次走訪的舊清單
++                        }
++                        if (!accepted) {
++                            continue;
++                        }
+                     }
++                    // LightCone end - 分段內的碰撞範圍陣列
+ 
+                     into.add(entity);
+                 }
+@@ -585,17 +621,31 @@ public final class ChunkEntitySlices {
+                 }
+ 
+                 final Entity[] storage = list.storage;
++                lightcone.entity.SectionBoxes boxes = lightcone.entity.EntitySwitches.sectionBoxes ? list.boxes : null; // LightCone - 分段內的碰撞範圍陣列
+ 
+                 for (int i = 0, len = Math.min(storage.length, list.size()); i < len; ++i) {
++                    // LightCone start - 分段內的碰撞範圍陣列
++                    if (boxes != null && !boxes.mayIntersect(i, box)) {
++                        continue;
++                    }
++                    // LightCone end - 分段內的碰撞範圍陣列
+                     final Entity entity = storage[i];
+ 
+                     if (entity == null || entity == except || !entity.getBoundingBox().intersects(box)) {
+                         continue;
+                     }
+ 
+-                    if (predicate != null && !predicate.test(entity)) {
+-                        continue;
++                    // LightCone start - 分段內的碰撞範圍陣列
++                    if (predicate != null) {
++                        final boolean accepted = predicate.test(entity);
++                        if (list.storage != storage) {
++                            boxes = null; // 條件裡加入了實體而換成新的清單，陣列不再對應這次走訪的舊清單
++                        }
++                        if (!accepted) {
++                            continue;
++                        }
+                     }
++                    // LightCone end - 分段內的碰撞範圍陣列
+ 
+                     into.add(entity);
+                     if (into.size() >= maxCount) {
+diff --git a/io/papermc/paper/entity/activation/ActivationRange.java b/io/papermc/paper/entity/activation/ActivationRange.java
+index b4f9f41a56bbc40e90217c0344c070ebdd08c119..640481fa8cc83974a163db46fbad810991be09eb 100644
+--- a/io/papermc/paper/entity/activation/ActivationRange.java
++++ b/io/papermc/paper/entity/activation/ActivationRange.java
+@@ -161,6 +161,16 @@ public final class ActivationRange {
+             bbByType[ActivationType.FLYING_MONSTER.ordinal()] = player.getBoundingBox().inflate(flyingActivationRange, worldHeight, flyingActivationRange); // Folia - threaded regions
+             bbByType[ActivationType.VILLAGER.ordinal()] = player.getBoundingBox().inflate(villagerActivationRange, worldHeight, villagerActivationRange); // Folia - threaded regions
+ 
++            // LightCone start - 省下的視線檢查
++            final AABB[] nearByType = lightcone.entity.EntitySwitches.targetSearch ? new AABB[bbByType.length] : null;
++            if (nearByType != null) {
++                for (int i = 0; i < nearByType.length; ++i) {
++                    final double range = Math.min(maxBB.getXsize(), bbByType[i].getXsize()) / 2.0 - LIGHTCONE$NEAR_MARGIN;
++                    nearByType[i] = range > 0.0 ? AABB.ofSize(player.position(), range * 2.0, worldHeight * 2.0, range * 2.0) : null;
++                }
++            }
++            // LightCone end - 省下的視線檢查
++
+             final java.util.List<Entity> entities = new java.util.ArrayList<>();  // Folia - region ticking - bypass getEntities thread check, we perform a check on the entities later
+             ((net.minecraft.server.level.ServerLevel)world).moonrise$getEntityLookup().getEntities((Entity)null, maxBB, entities, null); // Folia - region ticking - bypass getEntities thread check, we perform a check on the entities later
+             final boolean tickMarkers = world.paperConfig().entities.markers.tick;
+@@ -175,6 +185,11 @@ public final class ActivationRange {
+                 }
+ 
+                 ActivationRange.activateEntity(entity, bbByType); // Folia - threaded regions
++                // LightCone start - 省下的視線檢查
++                if (nearByType != null && nearByType[entity.activationType.ordinal()] != null && nearByType[entity.activationType.ordinal()].intersects(entity.getBoundingBox())) {
++                    entity.lightcone$nearPlayerTick = io.papermc.paper.threadedregions.RegionizedServer.getCurrentTick();
++                }
++                // LightCone end - 省下的視線檢查
+             }
+         }
+     }
+@@ -184,6 +199,20 @@ public final class ActivationRange {
+      *
+      * @param entity
+      */
++    // LightCone start - 省下的視線檢查
++    /** 生物與玩家一個 tick 內的一般移動不會超過這個距離。 */
++    private static final double LIGHTCONE$NEAR_MARGIN = 10.0;
++
++    /** 下一個 tick 一定還活躍，必須和 {@link #checkIfActive} 一致；例外只有附近的玩家在這個 tick 內傳送、離線或改成旁觀模式。 */
++    public static boolean lightcone$staysActive(final Entity entity) {
++        if (entity.defaultActivationState || entity.tickCount < 20 * 10 - 2) {
++            return true;
++        }
++        final long tick = io.papermc.paper.threadedregions.RegionizedServer.getCurrentTick();
++        return entity.activatedTick > tick || entity.lightcone$nearPlayerTick == tick;
++    }
++    // LightCone end - 省下的視線檢查
++
+     private static void activateEntity(final Entity entity, final AABB[] bbByType) { // Folia - threaded regions
+         if (io.papermc.paper.threadedregions.RegionizedServer.getCurrentTick() > entity.activatedTick) { // Folia - threaded regions
+             if (entity.defaultActivationState) {
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 8bb425f083f3b2872ba7906b8977ce233f740d59..c69a17385ae165b78114b52588ad60b9cf4de54e 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -395,6 +395,9 @@ public final class RegionizedWorldData {
+     public ReferenceList<Entity> trackerEntities = new ReferenceList<>(EMPTY_ENTITY_ARRAY); // Moonrise - entity tracker
+     public boolean iteratingTrackerEntities;
+     public final lightcone.tracker.TrackerPass lightcone$tracker = new lightcone.tracker.TrackerPass(this); // LightCone - 平行計算實體追蹤
++    public lightcone.entity.@org.jspecify.annotations.Nullable PendingSight lightcone$pendingSight; // LightCone - 省下的視線檢查，只在一個生物選擇行為的期間存在
++
++    public net.minecraft.world.entity.ai.sensing.@org.jspecify.annotations.Nullable Sensing lightcone$sensing; // LightCone - 省下的視線檢查，正在選擇行為而且可以省略的生物
+ 
+     // block ticking
+     private final ObjectLinkedOpenHashSet<BlockEventData> blockEvents = new ObjectLinkedOpenHashSet<>();
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index dc31588eb0f39bff6f6596b6ab99138332784bc2..bda2264857bb1d953a0deac3152e85f7ef3a1e59 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -159,6 +159,7 @@ public final class TickRegionScheduler {
+     public static void lightcone$switchRegion(final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region,
+                                            final RegionizedWorldData worldData) {
+         final ca.spottedleaf.moonrise.common.util.TickThread thread = (ca.spottedleaf.moonrise.common.util.TickThread)Thread.currentThread();
++        if (lightcone.entity.EntitySwitches.targetSearch && region != getCurrentRegion()) lightcone.entity.DeferredSight.beforeRegionSwitch(getCurrentRegionizedWorldData()); // LightCone - 省下的視線檢查
+         if (thread instanceof TickThreadRunner runner) {
+             runner.currentTickingRegion = region;
+             runner.currentTickingWorldRegionizedData = worldData != null || region == null ? worldData : region.regioniser.world.worldRegionData.get();
+diff --git a/net/minecraft/server/level/ServerEntityGetter.java b/net/minecraft/server/level/ServerEntityGetter.java
+index f74b1c777fe095808e1428a1e800c85e132f0241..2d617cf79eec3da29842e998081e45ead24d0f13 100644
+--- a/net/minecraft/server/level/ServerEntityGetter.java
++++ b/net/minecraft/server/level/ServerEntityGetter.java
+@@ -91,8 +91,23 @@ public interface ServerEntityGetter extends EntityGetter {
+     ) {
+         double best = -1.0;
+         T result = null;
++        final boolean distanceFirst = lightcone.entity.EntitySwitches.targetSearch; // LightCone - 先比距離再檢查視線
+ 
+         for (T entity : entities) {
++            // LightCone start - 先比距離再檢查視線，不比目前更近的不會被選中
++            if (distanceFirst) {
++                if (targetConditions.lightcone$testWithoutSight(this.getLevel(), source, entity)) {
++                    final double distance = entity.distanceToSqr(x, y, z);
++                    if (!(best == -1.0 || distance < best)) {
++                        targetConditions.lightcone$skipSight(source, entity);
++                    } else if (targetConditions.lightcone$testSight(source, entity)) {
++                        best = distance;
++                        result = entity;
++                    }
++                }
++                continue;
++            }
++            // LightCone end - 先比距離再檢查視線，不比目前更近的不會被選中
+             if (targetConditions.test(this.getLevel(), source, entity)) {
+                 double dist = entity.distanceToSqr(x, y, z);
+                 if (best == -1.0 || dist < best) {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 3121e72fa1ab627d72a1edfb4c13db4c703194d7..d7da6909f13e0af5a8e56975708ebc41e8fbba48 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -284,6 +284,10 @@ public abstract class Entity
+     public float yRotO;
+     public float xRotO;
+     private AABB bb = INITIAL_AABB;
++    // LightCone start - 分段內的碰撞範圍陣列
++    public lightcone.entity.@Nullable SectionBoxes lightcone$boxes;
++    public int lightcone$boxIndex; // 加入時的位置，之後可能已經往前移
++    // LightCone end - 分段內的碰撞範圍陣列
+     public boolean onGround;
+     public boolean horizontalCollision;
+     public boolean verticalCollision;
+@@ -399,6 +403,7 @@ public abstract class Entity
+     // Paper start - EAR 2
+     public final boolean defaultActivationState;
+     public long activatedTick = Integer.MIN_VALUE;
++    public long lightcone$nearPlayerTick = Integer.MIN_VALUE; // LightCone - 省下的視線檢查，這個 tick 離玩家夠近，下一個 tick 仍會活躍
+     public boolean isTemporarilyActive;
+     public long activatedImmunityTick = Integer.MIN_VALUE;
+ 
+@@ -630,6 +635,11 @@ public abstract class Entity
+         if (this.activatedImmunityTick != Integer.MIN_VALUE) {
+             this.activatedImmunityTick += fromTickOffset;
+         }
++        // LightCone start - 省下的視線檢查
++        if (this.lightcone$nearPlayerTick != Integer.MIN_VALUE) {
++            this.lightcone$nearPlayerTick += fromTickOffset;
++        }
++        // LightCone end - 省下的視線檢查
+         if (this.pistonDeltasGameTime != Long.MIN_VALUE) {
+             this.pistonDeltasGameTime += fromRedstoneTimeOffset;
+         }
+@@ -5987,6 +5997,12 @@ public abstract class Entity
+         if (len > 64) maxZ = minZ + 64.0;
+         this.bb = new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+         // CraftBukkit end
++        // LightCone start - 分段內的碰撞範圍陣列
++        final lightcone.entity.SectionBoxes boxes = this.lightcone$boxes;
++        if (boxes != null) {
++            boxes.update(this);
++        }
++        // LightCone end - 分段內的碰撞範圍陣列
+     }
+ 
+     public final float getEyeHeight(final Pose pose) {
+diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
+index ada067ab265c2001f117d1dd5280252e77e14174..9f3fda3eb4d8d6aa6f653b70585822dba852c0df 100644
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -903,6 +903,7 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("sensing");
+         this.sensing.tick();
++        if (lightcone.entity.EntitySwitches.targetSearch) this.sensing.lightcone$begin(this.level().getCurrentWorldData()); try { // LightCone - 省下的視線檢查
+         profiler.pop();
+         int idBasedTickCount = this.tickCount + this.getId();
+         if (idBasedTickCount % 2 != 0 && this.tickCount > 1) {
+@@ -936,6 +937,7 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+         this.jumpControl.tick();
+         profiler.pop();
+         profiler.pop();
++        } finally { this.sensing.lightcone$end(); } // LightCone - 省下的視線檢查，出錯時也要結束
+     }
+ 
+     protected void customServerAiStep(final ServerLevel level) {
+diff --git a/net/minecraft/world/entity/ai/goal/target/DefendVillageTargetGoal.java b/net/minecraft/world/entity/ai/goal/target/DefendVillageTargetGoal.java
+index 83ce3e3e5b289f5d5dfb9589a16102b0607ab8eb..c0b72de27188038498ca59ab811d2264362cca79 100644
+--- a/net/minecraft/world/entity/ai/goal/target/DefendVillageTargetGoal.java
++++ b/net/minecraft/world/entity/ai/goal/target/DefendVillageTargetGoal.java
+@@ -27,15 +27,24 @@ public class DefendVillageTargetGoal extends TargetGoal {
+     public boolean canUse() {
+         AABB grow = this.golem.getBoundingBox().inflate(10.0, 8.0, 10.0);
+         ServerLevel level = getServerLevel(this.golem);
+-        List<? extends LivingEntity> villagers = level.getNearbyEntities(Villager.class, this.attackTargeting, this.golem, grow);
+-        List<Player> players = level.getNearbyPlayers(this.attackTargeting, this.golem, grow);
++        // LightCone start - 只對會影響結果的村民檢查視線
++        final List<Player> players;
++        final List<? extends LivingEntity> villagers;
++        if (lightcone.entity.EntitySwitches.targetSearch && this.golem.getSensing().lightcone$canDefer()) {
++            players = level.getNearbyPlayers(this.attackTargeting, this.golem, grow);
++            villagers = lightcone.entity.TargetSearch.villagersHating(players, level, this.attackTargeting, this.golem, grow);
++        } else {
++            villagers = level.getNearbyEntities(Villager.class, this.attackTargeting, this.golem, grow);
++            players = level.getNearbyPlayers(this.attackTargeting, this.golem, grow);
++        }
++        // LightCone end - 只對會影響結果的村民檢查視線
+ 
+         for (LivingEntity livingEntity : villagers) {
+             Villager villager = (Villager)livingEntity;
+ 
+             for (Player player : players) {
+                 int reputation = villager.getPlayerReputation(player);
+-                if (reputation <= -100) {
++                if (reputation <= lightcone.entity.TargetSearch.ATTACK_REPUTATION) { // LightCone - 和查詢共用門檻
+                     this.potentialTarget = player;
+                 }
+             }
+diff --git a/net/minecraft/world/entity/ai/sensing/NearestLivingEntitySensor.java b/net/minecraft/world/entity/ai/sensing/NearestLivingEntitySensor.java
+index 3578ece216827fd5d8c1206c689fc608e97b50df..8a47997bf4c41b755afc71c08de36a35a520b645 100644
+--- a/net/minecraft/world/entity/ai/sensing/NearestLivingEntitySensor.java
++++ b/net/minecraft/world/entity/ai/sensing/NearestLivingEntitySensor.java
+@@ -18,7 +18,13 @@ public class NearestLivingEntitySensor<T extends LivingEntity> extends Sensor<T>
+         double followRange = body.getAttributeValue(Attributes.FOLLOW_RANGE);
+         AABB boundingBox = body.getBoundingBox().inflate(followRange, followRange, followRange);
+         List<LivingEntity> livingEntities = level.getEntitiesOfClass(LivingEntity.class, boundingBox, mob -> mob != body && mob.isAlive());
+-        livingEntities.sort(Comparator.comparingDouble(body::distanceToSqr));
++        // LightCone start - 距離只算一次
++        if (lightcone.entity.EntitySwitches.sensorSort) {
++            lightcone.entity.DistanceSort.sort(livingEntities, body);
++        } else {
++            livingEntities.sort(Comparator.comparingDouble(body::distanceToSqr));
++        }
++        // LightCone end - 距離只算一次
+         Brain<?> brain = body.getBrain();
+         brain.setMemory(MemoryModuleType.NEAREST_LIVING_ENTITIES, livingEntities);
+         brain.setMemory(MemoryModuleType.NEAREST_VISIBLE_LIVING_ENTITIES, new NearestVisibleLivingEntities(level, body, livingEntities));
+diff --git a/net/minecraft/world/entity/ai/sensing/Sensing.java b/net/minecraft/world/entity/ai/sensing/Sensing.java
+index 0da4d7d500e4297457081b4c83862296c9b92e72..59ed50ed558b512e4cccb16626eab0be8ed73603 100644
+--- a/net/minecraft/world/entity/ai/sensing/Sensing.java
++++ b/net/minecraft/world/entity/ai/sensing/Sensing.java
+@@ -16,7 +16,61 @@ public class Sensing {
+         this.mob = mob;
+     }
+ 
++    // LightCone start - 省下的視線檢查
++    private lightcone.entity.@org.jspecify.annotations.Nullable DeferredSight lightcone$deferred;
++
++    /** 還沒查出對象的省略；一直到查出或丟棄為止，{@link #lightcone$deferred} 都不完整。 */
++    public lightcone.entity.@org.jspecify.annotations.Nullable PendingSight lightcone$pending;
++
++    /** 正在選擇行為，而且可以省略。執行外掛時目前的區域可能換掉，所以記住登記在哪裡。 */
++    private io.papermc.paper.threadedregions.@org.jspecify.annotations.Nullable RegionizedWorldData lightcone$registeredIn;
++
++    /** 開始選擇行為。這段期間省下的檢查，會在方塊改變之前補查。 */
++    public void lightcone$begin(final io.papermc.paper.threadedregions.@org.jspecify.annotations.Nullable RegionizedWorldData worldData) {
++        if (worldData != null && lightcone.entity.DeferredSight.isSupported(this.mob)) {
++            this.lightcone$registeredIn = worldData;
++            worldData.lightcone$sensing = this;
++        }
++    }
++
++    public void lightcone$end() {
++        if (this.lightcone$pending != null) this.lightcone$pending.drop(); // 接下來開始移動，之後不會再檢查視線
++        if (this.lightcone$registeredIn != null) {
++            this.lightcone$registeredIn.lightcone$sensing = null;
++            this.lightcone$registeredIn = null;
++        }
++    }
++
++    public boolean lightcone$canDefer() {
++        return this.lightcone$registeredIn != null;
++    }
++
++    /** 立刻查完省下的檢查。 */
++    public void lightcone$settle() {
++        if (this.lightcone$pending != null) this.lightcone$pending.resolve();
++        if (this.lightcone$deferred != null) this.lightcone$deferred.settle(this.mob, this.seen, this.unseen);
++    }
++
++    /** 這個 tick 原本會在此刻檢查視線，但結果目前用不到。之後真的用到時，以此刻的位置計算。 */
++    public void lightcone$defer(final Entity target) {
++        final int targetId = target.getId();
++        if (this.seen.contains(targetId) || this.unseen.contains(targetId)) {
++            return;
++        }
++        if (this.lightcone$registeredIn == null || !lightcone.entity.PathPass.isVanilla(target)) {
++            this.hasLineOfSight(target);
++            return;
++        }
++        if (this.lightcone$deferred == null) {
++            this.lightcone$deferred = new lightcone.entity.DeferredSight(this.mob.level());
++        }
++        this.lightcone$deferred.add(this.mob, target);
++    }
++    // LightCone end - 省下的視線檢查
++
+     public void tick() {
++        if (this.lightcone$pending != null) this.lightcone$pending.drop(); // LightCone - 省下的視線檢查
++        if (this.lightcone$deferred != null) this.lightcone$deferred.clear(); // LightCone - 省下的視線檢查
+         this.seen.clear();
+         this.unseen.clear();
+     }
+@@ -31,9 +85,10 @@ public class Sensing {
+             return false;
+         }
+ 
++        if (this.lightcone$pending != null) this.lightcone$pending.resolve(); // LightCone - 省下的視線檢查
+         ProfilerFiller profiler = Profiler.get();
+         profiler.push("hasLineOfSight");
+-        boolean hasLineOfSight = this.mob.hasLineOfSight(target);
++        boolean hasLineOfSight = this.lightcone$deferred == null ? this.mob.hasLineOfSight(target) : this.lightcone$deferred.hasLineOfSight(this.mob, target); // LightCone - 省下的視線檢查
+         profiler.pop();
+         if (hasLineOfSight) {
+             this.seen.add(targetId);
+diff --git a/net/minecraft/world/entity/ai/targeting/TargetingConditions.java b/net/minecraft/world/entity/ai/targeting/TargetingConditions.java
+index bd6d9fdeb468428bdf35e888be141293088228a4..898c8db9f9644208f5df3f3e8ad4f8b81389e7af 100644
+--- a/net/minecraft/world/entity/ai/targeting/TargetingConditions.java
++++ b/net/minecraft/world/entity/ai/targeting/TargetingConditions.java
+@@ -57,6 +57,13 @@ public class TargetingConditions {
+     }
+ 
+     public boolean test(final ServerLevel level, final @Nullable LivingEntity targeter, final LivingEntity target) {
++        // LightCone start - 視線可以分開檢查
++        return this.lightcone$testWithoutSight(level, targeter, target) && this.lightcone$testSight(targeter, target);
++    }
++
++    /** 視線以外的全部條件。自訂條件可能觸發事件，所以每個對象都要執行，不可以省略。 */
++    public boolean lightcone$testWithoutSight(final ServerLevel level, final @Nullable LivingEntity targeter, final LivingEntity target) {
++        // LightCone end - 視線可以分開檢查
+         if (targeter == target) {
+             return false;
+         }
+@@ -87,14 +94,25 @@ public class TargetingConditions {
+                 }
+             }
+ 
+-            if (this.checkLineOfSight && targeter instanceof Mob mob && !mob.getSensing().hasLineOfSight(target)) {
+-                return false;
+-            }
++            // LightCone - 視線檢查移到 lightcone$testSight
+         }
+ 
+         return true;
+     }
+ 
++    // LightCone start - 視線可以分開檢查
++    public boolean lightcone$testSight(final @Nullable LivingEntity targeter, final LivingEntity target) {
++        return !this.checkLineOfSight || !(targeter instanceof Mob mob) || mob.getSensing().hasLineOfSight(target);
++    }
++
++    /** 不需要 {@link #lightcone$testSight} 的結果時呼叫，讓同一個 tick 稍後的視線檢查和原本相同。 */
++    public void lightcone$skipSight(final @Nullable LivingEntity targeter, final LivingEntity target) {
++        if (this.checkLineOfSight && targeter instanceof Mob mob) {
++            mob.getSensing().lightcone$defer(target);
++        }
++    }
++    // LightCone end - 視線可以分開檢查
++
+     @FunctionalInterface
+     public interface Selector {
+         boolean test(LivingEntity target, ServerLevel level);
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 808bc0d1397dafe3b58c248506cfba6a9aebbed8..22dc8b72653e52c62f57a758b3fdc1872eb31442 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -385,6 +385,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+         int localX = pos.getX() & 15;
+         int localY = y & 15;
+         int localZ = pos.getZ() & 15;
++        if (lightcone.entity.EntitySwitches.targetSearch) lightcone.entity.DeferredSight.beforeBlockChange(); // LightCone - 省下的視線檢查
+         BlockState oldState = section.setBlockState(localX, localY, localZ, state);
+         if (oldState == state) {
+             return null;

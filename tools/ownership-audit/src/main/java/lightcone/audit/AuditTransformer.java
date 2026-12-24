@@ -197,7 +197,7 @@ final class AuditTransformer implements ClassFileTransformer {
                         method.instructions.insertBefore(insn, this.fieldCheck(field, this.site(owner, method, field, line)));
                         changed = true;
                     }
-                    if (afterSuper && this.isChild(loader, field.desc)) {
+                    if (afterSuper && this.isChild(loader, field.desc) && !this.targets.borrowed.contains(field.owner + "#" + field.name)) {
                         method.instructions.insertBefore(insn, new InsnNode(Opcodes.DUP2));
                         method.instructions.insertBefore(insn, call("link", "(" + OBJECT + OBJECT + ")V"));
                         changed = true;

@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:56:37 +0800
+Subject: [PATCH] Keep items dropped by players who left the region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛可以在事件裡把玩家傳到別的區域，這時丟出的物品要等他抵達後才放下。原本排進玩家自己的
+排程，但離線時會直接捨棄那裡的工作：外掛在離開事件裡同步傳送玩家，游標上的物品就不見了。
+
+改放進玩家的收件匣。離線時在存檔之前處理完，停服時也是；離開事件結束後先換到玩家現在的
+區域，剩下的步驟和加入時一樣在那裡做完。已經離線的玩家不會再有 tick，直接把物品放在他最後
+的位置。
+
+RegionScheduler.execute 對排隊執行的外掛也改成和 run 相同：停用後提交會丟
+IllegalPluginAccessException，已經排進去的不再執行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index b6ebb51445e133f17f3dbae20548d12f1cff848a..9ec340fafdce35c841983f10b13d887ee0a71e0c 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -147,6 +147,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+                         player.drop(carried, false, net.minecraft.util.Prediction.SERVER_ONLY);
+                     }
+                     player.inventoryMenu.removed(player); // LightCone - 背包的合成格不會存檔，停服時也要放回背包或丟在地上
++                    player.lightcone$inbox.close(player); // LightCone - 主人與擊殺者在別的區域 - 還沒輪到他的 tick 處理的結果與物品
+                 } catch (final Throwable thr) {
+                     LOGGER.error("Failed to close player inventory for player: " + player, thr);
+                 }
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index 154803e8494dde8535e92fc96e6e5b01b4aee14a..f44ffe5adfa12c1a38832680d882566f9fc9d3e6 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -29,7 +29,14 @@ import java.util.logging.Level;
+ public final class FoliaRegionScheduler implements RegionScheduler {
+ 
+     private static Runnable wrap(final Plugin plugin, final World world, final int chunkX, final int chunkZ, final Runnable run) {
++        // LightCone start - 排隊執行的外掛
++        final boolean stopsWhenDisabled = lightcone.plugin.PluginTiers.isQueued(plugin);
++        if (stopsWhenDisabled && !plugin.isEnabled()) {
++            throw new IllegalPluginAccessException("Plugin attempted to register task while disabled");
++        }
++        // LightCone end - 排隊執行的外掛
+         return () -> {
++            if (stopsWhenDisabled && !plugin.isEnabled()) return; // LightCone - 排隊執行的外掛
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛
+             try {
+                 run.run();
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index bf6373f9bdcbf893b49d62e184b92bbf048dd3bd..b0a280b4d143d3c42b7b8c43c4e38a4a9a1cd375 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1027,7 +1027,26 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     // LightCone end - 定位列
+     public boolean lightcone$keepsScreen; // LightCone - 傳送時保留畫面
+     public volatile lightcone.plugin.SharedInventories.@Nullable Closing lightcone$closing; // LightCone - 傳送時保留畫面
+-    public lightcone.plugin.PluginContext.@Nullable Departure lightcone$departure; // LightCone - 處理函式把玩家傳走後就不可以再動他
++    // LightCone start - 處理函式把玩家傳走後就不可以再動他
++    public lightcone.plugin.PluginContext.@Nullable Departure lightcone$departure;
++
++    /**
++     * 玩家已經在別的區域，由那裡丟出物品。
++     *
++     * @param drop 由玩家自己的 tick 執行；還沒輪到就離線時，會在存檔之前執行
++     */
++    public void lightcone$dropThere(
++        final net.minecraft.world.item.ItemStack stack, final boolean randomly, final boolean thrownFromHand, final java.util.function.Consumer<ServerPlayer> drop
++    ) {
++        if (this.disconnected || !this.lightcone$inbox.offer(drop)) {
++            // 已經離線，不會再有他的 tick，只能放在他最後的位置
++            io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(this.level(), this.chunkPosition().x(), this.chunkPosition().z(), () -> {
++                final net.minecraft.world.entity.item.ItemEntity entity = this.createItemStackToDrop(stack, randomly, thrownFromHand);
++                if (entity != null) entity.level().addFreshEntity(entity);
++            });
++        }
++    }
++    // LightCone end - 處理函式把玩家傳走後就不可以再動他
+ 
+     public void doTick() {
+         // LightCone start - 主人與擊殺者在別的區域
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index ec81a60b8c2689bd8c47906fcd1d47469137a9e2..9980f031fd32c4efef08a6cb08ed8ac0335a057e 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -555,6 +555,7 @@ public abstract class PlayerList {
+ 
+         org.bukkit.event.player.PlayerQuitEvent playerQuitEvent = new org.bukkit.event.player.PlayerQuitEvent(player.getBukkitEntity(), leaveMessage, player.quitReason); // Paper - Adventure & Add API for quit reason
+         this.cserver.getPluginManager().callEvent(playerQuitEvent);
++        lightcone$attempt(player, "follow the player to another region", () -> lightcone.plugin.RegionAccess.follow(player)); // LightCone - 外掛可能已經把玩家傳到別的區域，剩下的步驟在那裡做完
+         lightcone$attempt(player, "clear the permissions", () -> player.getBukkitEntity().disconnect()); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+ 
+         // CraftBukkit end
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index b036bb6196e09a8b41ede6496386938719104554..08b9284de2bb14be821274fa8fb139bd0322c6fa 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -873,10 +873,14 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         }
+         // LightCone start - 處理函式把玩家傳走後就不可以再動他
+         if (this.lightcone$leftRegion()) {
+-            // 他的位置已經在別的區域，等抵達後再丟，物品才不會消失
+-            final ItemStack kept = itemStack.copy();
+-            ((ServerPlayer) this).queuePacketTask(() -> this.drop(kept, thrownFromHand, prediction, randomly, callEvent, entityOperation));
+-            return null;
++            final ServerPlayer player = (ServerPlayer) this;
++            if (player.hasDisconnected()) lightcone.plugin.RegionAccess.follow(player); // 之後不會再有他的 tick，要當場丟在他身邊
++            if (player.lightcone$leftRegion()) {
++                // 他的位置已經在別的區域，等抵達後再丟，物品才不會消失
++                final ItemStack kept = itemStack.copy();
++                player.lightcone$dropThere(kept, randomly, thrownFromHand, there -> there.drop(kept, thrownFromHand, prediction, randomly, callEvent, entityOperation));
++                return null;
++            }
+         }
+         // LightCone end - 處理函式把玩家傳走後就不可以再動他
+ 

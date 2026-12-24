@@ -1,0 +1,354 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:36:08 +0800
+Subject: [PATCH] Compute likely paths in parallel before ticking entities
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+近戰目標與前往目的地的行為在 tick 結束時登記，尋路時先確認預先算好的結果仍然成立才採用。
+區塊記錄方塊改變的次數，供確認讀過的方塊沒有改變。
+
+預測與每個計算各自接住所有錯誤，當成沒有預先計算；同樣的錯誤會在原本的時機發生，只移除那一隻。
+外掛的生物、外掛的目標與正在乘坐的生物不預先計算，不會多呼叫外掛覆寫的方法。
+
+關閉：parallel.pathfinding
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index c69a17385ae165b78114b52588ad60b9cf4de54e..f21a2f9f61fe11b12202c2d3186c467035130fd9 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -395,6 +395,7 @@ public final class RegionizedWorldData {
+     public ReferenceList<Entity> trackerEntities = new ReferenceList<>(EMPTY_ENTITY_ARRAY); // Moonrise - entity tracker
+     public boolean iteratingTrackerEntities;
+     public final lightcone.tracker.TrackerPass lightcone$tracker = new lightcone.tracker.TrackerPass(this); // LightCone - 平行計算實體追蹤
++    public final lightcone.entity.PathPass lightcone$paths = new lightcone.entity.PathPass(this); // LightCone - 尋路預先計算
+     public lightcone.entity.@org.jspecify.annotations.Nullable PendingSight lightcone$pendingSight; // LightCone - 省下的視線檢查，只在一個生物選擇行為的期間存在
+ 
+     public net.minecraft.world.entity.ai.sensing.@org.jspecify.annotations.Nullable Sensing lightcone$sensing; // LightCone - 省下的視線檢查，正在選擇行為而且可以省略的生物
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index d30c9e3fbf72191cb34f0468c0848a641aace91b..8317db35f0ac8bd9614aa0693873e5e04028f7c2 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -938,6 +938,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             io.papermc.paper.entity.activation.ActivationRange.activateEntities(this); // Paper - EAR
+             } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.ACTIVATE_ENTITIES); } // Folia - profiler
+             foliaProfiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.ENTITY_TICK); try { // Folia - profiler
++            regionizedWorldData.lightcone$paths.begin(this); // LightCone - 尋路預先計算
+             regionizedWorldData // Folia - regionised ticking
+                 .forEachTickingEntity( // Folia - regionised ticking
+                     entity -> {
+@@ -967,7 +968,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                         }
+                     }
+                 );
+-            } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.ENTITY_TICK); } // Folia - profiler
++            } finally { regionizedWorldData.lightcone$paths.end(); foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.ENTITY_TICK); } // Folia - profiler
+             if (this.paperConfig().unsupportedSettings.ticking.blockEntities) { // Paper - option to disable ticking
+             profiler.popPush("blockEntities");
+             foliaProfiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.TILE_ENTITY); try { // Folia - profiler
+diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
+index 9f3fda3eb4d8d6aa6f653b70585822dba852c0df..a50863d73f4d50c6e9e5f2e7308a4eb473cd4542 100644
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -252,6 +252,9 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+         return !this.isNoAi() && firstPassenger instanceof Mob passenger && firstPassenger.canControlVehicle() ? passenger : null;
+     }
+ 
++    /** 前往目的地的行為還在冷卻，下一個 tick 不會尋路；只用來避免白算。 */
++    public boolean lightcone$pathCoolingDown; // LightCone - 尋路預先計算
++
+     public Sensing getSensing() {
+         return this.sensing;
+     }
+diff --git a/net/minecraft/world/entity/ai/Brain.java b/net/minecraft/world/entity/ai/Brain.java
+index 8a593d289cb143c9ad44b35a990e9df74f2b94c3..b0de62cf8b2f600cdc48f6f55adc5531a4215f09 100644
+--- a/net/minecraft/world/entity/ai/Brain.java
++++ b/net/minecraft/world/entity/ai/Brain.java
+@@ -433,6 +433,12 @@ public class Brain<E extends LivingEntity> {
+         this.tickSensors(level, body);
+         this.startEachNonRunningBehavior(level, body);
+         this.tickEachRunningBehavior(level, body);
++        // LightCone start - 尋路預先計算
++        if (lightcone.entity.PathPass.isEnabled() && body instanceof net.minecraft.world.entity.Mob mob && lightcone.entity.PathPass.isPredictable(mob) && !mob.isRemoved()
++            && this.hasMemoryValue(MemoryModuleType.WALK_TARGET) && this.checkMemory(MemoryModuleType.PATH, MemoryStatus.VALUE_ABSENT) && !mob.lightcone$pathCoolingDown) {
++            lightcone.entity.PathPass.expect(level, mob);
++        }
++        // LightCone end - 尋路預先計算
+     }
+ 
+     private void tickSensors(final ServerLevel level, final E body) {
+diff --git a/net/minecraft/world/entity/ai/behavior/MoveToTargetSink.java b/net/minecraft/world/entity/ai/behavior/MoveToTargetSink.java
+index b40da004b5281a041ee896ae176bfb9c4660f353..6479f04cffedb2674361c38bbae6f4bad0f7aa90 100644
+--- a/net/minecraft/world/entity/ai/behavior/MoveToTargetSink.java
++++ b/net/minecraft/world/entity/ai/behavior/MoveToTargetSink.java
+@@ -46,6 +46,7 @@ public class MoveToTargetSink extends Behavior<Mob> {
+     protected boolean checkExtraStartConditions(final ServerLevel level, final Mob body) {
+         if (this.remainingCooldown > 0) {
+             this.remainingCooldown--;
++            body.lightcone$pathCoolingDown = this.remainingCooldown > 0; // LightCone - 尋路預先計算
+             return false;
+         }
+ 
+@@ -83,6 +84,7 @@ public class MoveToTargetSink extends Behavior<Mob> {
+             && !this.reachedTarget(body, body.getBrain().getMemory(MemoryModuleType.WALK_TARGET).get())
+             && body.getNavigation().isStuck()) {
+             this.remainingCooldown = level.getRandom().nextInt(MAX_COOLDOWN_BEFORE_RETRYING);
++            body.lightcone$pathCoolingDown = this.remainingCooldown > 0; // LightCone - 尋路預先計算
+         }
+ 
+         body.getNavigation().stop();
+diff --git a/net/minecraft/world/entity/ai/goal/MeleeAttackGoal.java b/net/minecraft/world/entity/ai/goal/MeleeAttackGoal.java
+index 4ac8b0f115e80b5dfe7ee315c1ec3aafdab9e79b..3776c4f88a67ab44fcb40c165548e3f94c39cc65 100644
+--- a/net/minecraft/world/entity/ai/goal/MeleeAttackGoal.java
++++ b/net/minecraft/world/entity/ai/goal/MeleeAttackGoal.java
+@@ -94,7 +94,8 @@ public class MeleeAttackGoal extends Goal {
+         if (target != null) {
+             this.mob.getLookControl().setLookAt(target, 30.0F, 30.0F);
+             this.ticksUntilNextPathRecalculation = Math.max(this.ticksUntilNextPathRecalculation - 1, 0);
+-            if ((this.followingTargetEvenIfNotSeen || this.mob.getSensing().hasLineOfSight(target))
++            final boolean canFollow = this.followingTargetEvenIfNotSeen || this.mob.getSensing().hasLineOfSight(target); // LightCone - 尋路預先計算
++            if (canFollow // LightCone - 尋路預先計算
+                 && this.ticksUntilNextPathRecalculation <= 0
+                 && (
+                     this.pathedTargetX == 0.0 && this.pathedTargetY == 0.0 && this.pathedTargetZ == 0.0
+@@ -121,8 +122,27 @@ public class MeleeAttackGoal extends Goal {
+ 
+             this.ticksUntilNextAttack = Math.max(this.ticksUntilNextAttack - 1, 0);
+             this.checkAndPerformAttack(target);
++            // LightCone start - 尋路預先計算
++            if (canFollow && this.ticksUntilNextPathRecalculation <= 1 && lightcone.entity.PathPass.isEnabled()) {
++                lightcone.entity.PathPass.expect(this, this.mob);
++            }
++            // LightCone end - 尋路預先計算
++        }
++    }
++
++    // LightCone start - 尋路預先計算
++    /** 這個 tick 很可能重新尋路時先送出計算；條件和 {@link #tick()} 相同，但不取用亂數。 */
++    public void lightcone$predict(final lightcone.entity.PathPass pass, final net.minecraft.server.level.ServerLevel level) {
++        if (!lightcone.entity.PathPass.isPredictable(this.mob) || !lightcone.entity.PathPass.isHere(level, this.mob) || lightcone.entity.PathPass.hasStaleTarget(this.mob)) {
++            return;
++        }
++        final LivingEntity target = this.mob.getTarget();
++        if (target != null && lightcone.entity.PathPass.isVanilla(target) && (this.pathedTargetX == 0.0 && this.pathedTargetY == 0.0 && this.pathedTargetZ == 0.0
++            || target.distanceToSqr(this.pathedTargetX, this.pathedTargetY, this.pathedTargetZ) >= 1.0)) {
++            this.mob.getNavigation().lightcone$predictMoveTo(pass, target, 0);
+         }
+     }
++    // LightCone end - 尋路預先計算
+ 
+     protected void checkAndPerformAttack(final LivingEntity target) {
+         if (this.canPerformAttack(target)) {
+diff --git a/net/minecraft/world/entity/ai/navigation/PathNavigation.java b/net/minecraft/world/entity/ai/navigation/PathNavigation.java
+index 34b71f5276a00dbbc375728246ae544953a54146..2f6d7601e5e67915be3dfca4765a45ba5f2e034a 100644
+--- a/net/minecraft/world/entity/ai/navigation/PathNavigation.java
++++ b/net/minecraft/world/entity/ai/navigation/PathNavigation.java
+@@ -174,7 +174,7 @@ public abstract class PathNavigation {
+         // Paper start - EntityPathfindEvent
+         boolean copiedSet = false;
+         for (BlockPos possibleTarget : targets) {
+-            if (!this.mob.level().getWorldBorder().isWithinBounds(possibleTarget) || !new com.destroystokyo.paper.event.entity.EntityPathfindEvent(this.mob.getBukkitEntity(), // Paper - don't path out of world border
++            if (!this.mob.level().getWorldBorder().isWithinBounds(possibleTarget) || !this.lightcone$predicting && !new com.destroystokyo.paper.event.entity.EntityPathfindEvent(this.mob.getBukkitEntity(), // Paper - don't path out of world border
+                 org.bukkit.craftbukkit.util.CraftLocation.toBukkit(possibleTarget, this.mob.level()), target == null ? null : target.getBukkitEntity()).callEvent()) {
+                 if (!copiedSet) {
+                     copiedSet = true;
+@@ -192,8 +192,24 @@ public abstract class PathNavigation {
+         profiler.push("pathfind");
+         BlockPos fromPos = above ? this.mob.blockPosition().above() : this.mob.blockPosition();
+         int radius = (int)(maxPathLength + radiusOffset);
++        // LightCone start - 尋路預先計算
++        if (this.lightcone$predicting) {
++            this.lightcone$request = lightcone.entity.PathPass.request(
++                (ServerLevel)this.level, this.mob, this.pathFinder, targets, fromPos, radius, maxPathLength, reachRange, this.maxVisitedNodesMultiplier
++            );
++            profiler.pop();
++            return null;
++        }
++        final lightcone.entity.PathRequest request = this.lightcone$request;
++        this.lightcone$request = null;
++        final Path path;
++        if (request != null && ((ServerLevel)this.level).getCurrentWorldData().lightcone$paths.isCurrent(request, this.mob, this.pathFinder, targets, fromPos, radius, maxPathLength, reachRange, this.maxVisitedNodesMultiplier)) {
++            path = lightcone.entity.PathPass.path(request);
++        } else {
+         PathNavigationRegion region = new PathNavigationRegion(this.level, fromPos.offset(-radius, -radius, -radius), fromPos.offset(radius, radius, radius));
+-        Path path = this.pathFinder.findPath(region, this.mob, targets, maxPathLength, reachRange, this.maxVisitedNodesMultiplier);
++        path = this.pathFinder.findPath(region, this.mob, targets, maxPathLength, reachRange, this.maxVisitedNodesMultiplier);
++        }
++        // LightCone end - 尋路預先計算
+         profiler.pop();
+         if (path != null && path.getTarget() != null) {
+             this.targetPos = path.getTarget();
+@@ -204,6 +220,21 @@ public abstract class PathNavigation {
+         return path;
+     }
+ 
++    // LightCone start - 尋路預先計算
++    /** 這個 tick 預先算好的尋路；用過、或這個 tick 的實體處理完就清掉。 */
++    public lightcone.entity.@Nullable PathRequest lightcone$request;
++    /** 正在準備預先計算：不觸發事件，走到搜尋那一步就停。 */
++    public boolean lightcone$predicting;
++
++    /** 和 {@link #moveTo(Entity, int, double)} 相同的前提。 */
++    public void lightcone$predictMoveTo(final lightcone.entity.PathPass pass, final Entity target, final int reachRange) {
++        if (this.pathfindFailures > 10 && this.path == null && this.tick < this.lastFailure + 40) {
++            return;
++        }
++        pass.predict(this, () -> this.createPath(target, reachRange));
++    }
++    // LightCone end - 尋路預先計算
++
+     // Paper start - Perf: Optimise pathfinding
+     private int lastFailure = 0;
+     private int pathfindFailures = 0;
+diff --git a/net/minecraft/world/level/PathNavigationRegion.java b/net/minecraft/world/level/PathNavigationRegion.java
+index 24e82cff2bc2908852bcd4f1367b54690a65e2da..534cae55a962bc04ff90cd104a6264ad66f584de 100644
+--- a/net/minecraft/world/level/PathNavigationRegion.java
++++ b/net/minecraft/world/level/PathNavigationRegion.java
+@@ -89,14 +89,14 @@ public class PathNavigationRegion implements CollisionGetter {
+ 
+     @Nullable
+     @Override
+-    public final FluidState getFluidIfLoaded(BlockPos pos) {
++    public FluidState getFluidIfLoaded(BlockPos pos) { // LightCone - 尋路預先計算
+         ChunkAccess chunk = getChunkIfLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+         return chunk == null ? null : chunk.getFluidState(pos);
+     }
+ 
+     @Nullable
+     @Override
+-    public final BlockState getBlockStateIfLoaded(BlockPos pos) {
++    public BlockState getBlockStateIfLoaded(BlockPos pos) { // LightCone - 尋路預先計算
+         ChunkAccess chunk = getChunkIfLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+         return chunk == null ? null : chunk.getBlockState(pos);
+     }
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 22dc8b72653e52c62f57a758b3fdc1872eb31442..98b51d830ed746daa16c2431a2492a3f046c2f77 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -372,6 +372,9 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+         */ // Paper - Perf: Optimise Chunk#getFluid
+     }
+ 
++    /** 方塊改變的次數，只用來判斷內容是否和先前相同。 */
++    public int lightcone$blockChanges; // LightCone - 尋路預先計算
++
+     @Override
+     public @Nullable BlockState setBlockState(final BlockPos pos, final BlockState state, final @Block.UpdateFlags int flags) {
+         ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.level, pos, "Updating block asynchronously"); // Folia - region threading
+@@ -390,6 +393,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+         if (oldState == state) {
+             return null;
+         }
++        ++this.lightcone$blockChanges; // LightCone - 尋路預先計算
+ 
+         Block newBlock = state.getBlock();
+         this.heightmaps.get(Heightmap.Types.MOTION_BLOCKING).update(localX, y, localZ, state);
+diff --git a/net/minecraft/world/level/pathfinder/PathFinder.java b/net/minecraft/world/level/pathfinder/PathFinder.java
+index b903ae067130b460fca782fa8f37e9405670eeee..a30c5847ce628ad77a586b1a8922be0bc6f84ca7 100644
+--- a/net/minecraft/world/level/pathfinder/PathFinder.java
++++ b/net/minecraft/world/level/pathfinder/PathFinder.java
+@@ -40,6 +40,12 @@ public class PathFinder {
+         this.maxVisitedNodes = maxVisitedNodes;
+     }
+ 
++    // LightCone start - 尋路預先計算
++    public int lightcone$maxVisitedNodes() {
++        return this.maxVisitedNodes;
++    }
++    // LightCone end - 尋路預先計算
++
+     public @Nullable Path findPath(
+         final PathNavigationRegion level,
+         final Mob entity,
+diff --git a/net/minecraft/world/level/pathfinder/PathTypeCache.java b/net/minecraft/world/level/pathfinder/PathTypeCache.java
+index 1a50ec0d56bb4b9c3b0958a0281028c8eff1000c..31d20e13703cf421d89ca9f3e949ed49ea10a5b2 100644
+--- a/net/minecraft/world/level/pathfinder/PathTypeCache.java
++++ b/net/minecraft/world/level/pathfinder/PathTypeCache.java
+@@ -26,14 +26,42 @@ public class PathTypeCache {
+         PathType pathType = WalkNodeEvaluator.getPathTypeFromState(level, pos);
+         this.positions[index] = key;
+         this.pathTypes[index] = pathType;
++        this.lightcone$setUnloaded(index, pathType == PathType.BLOCKED && level.getBlockStateIfLoaded(pos) == null); // LightCone - 尋路預先計算
+         return pathType;
+     }
+ 
++    // LightCone start - 尋路預先計算
++    /** 當時區塊還沒載入的項目。載入後不會自動更新，所以讀到這種項目時，搜尋結果取決於快取的內容。 */
++    private final long[] lightcone$unloaded = new long[SIZE >> 6];
++
++    public boolean lightcone$isUnloaded(final BlockPos pos) {
++        final long key = pos.asLong();
++        final int index = index(key);
++        return (this.lightcone$unloaded[index >> 6] & 1L << index) != 0L && this.positions[index] == key;
++    }
++
++    private void lightcone$setUnloaded(final int index, final boolean unloaded) {
++        final long bit = 1L << index;
++        if (unloaded) {
++            this.lightcone$unloaded[index >> 6] |= bit;
++        } else {
++            this.lightcone$unloaded[index >> 6] &= ~bit;
++        }
++    }
++
++    /** 只讀取，不計算也不存入。 */
++    public @Nullable PathType lightcone$peek(final BlockPos pos) {
++        final long key = pos.asLong();
++        return this.get(index(key), key);
++    }
++    // LightCone end - 尋路預先計算
++
+     public void invalidate(final BlockPos pos) {
+         long key = pos.asLong();
+         int index = index(key);
+         if (this.positions[index] == key) {
+             this.pathTypes[index] = null;
++            this.lightcone$setUnloaded(index, false); // LightCone - 尋路預先計算
+         }
+     }
+ 
+diff --git a/net/minecraft/world/level/pathfinder/PathfindingContext.java b/net/minecraft/world/level/pathfinder/PathfindingContext.java
+index 64e1a34de133beccb90486f247e7e74d6535941f..da5a674a30810813f78c8d2087ddc9ab99dcc7ae 100644
+--- a/net/minecraft/world/level/pathfinder/PathfindingContext.java
++++ b/net/minecraft/world/level/pathfinder/PathfindingContext.java
+@@ -15,6 +15,11 @@ public class PathfindingContext {
+ 
+     public PathfindingContext(final CollisionGetter level, final Mob mob) {
+         this.level = level;
++        // LightCone start - 尋路預先計算
++        if (level instanceof lightcone.entity.PathRequest.Snapshot snapshot) {
++            this.cache = snapshot.cache();
++        } else
++        // LightCone end - 尋路預先計算
+         if (mob.level() instanceof ServerLevel serverLevel) {
+             this.cache = serverLevel.getPathTypeCache();
+         } else {
+diff --git a/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java b/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java
+index 7beeebdf6ddef8114ff8f56f438776c4daf1aa3e..34e8a427e65ced844a1bebd338e208a898bc9809 100644
+--- a/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java
++++ b/net/minecraft/world/level/pathfinder/WalkNodeEvaluator.java
+@@ -349,7 +349,7 @@ public class WalkNodeEvaluator extends NodeEvaluator {
+ 
+     private Node tryFindFirstGroundNodeBelow(final int x, final int y, final int z) {
+         for (int currentY = y - 1; currentY >= this.mob.level().getMinY(); currentY--) {
+-            if (y - currentY > this.mob.getMaxFallDistance()) {
++            if (y - currentY > this.lightcone$maxFallDistance()) { // LightCone - 尋路預先計算
+                 return this.getBlockedNode(x, currentY, z);
+             }
+ 
+@@ -367,6 +367,12 @@ public class WalkNodeEvaluator extends NodeEvaluator {
+         return this.getBlockedNode(x, y, z);
+     }
+ 
++    // LightCone start - 尋路預先計算
++    protected int lightcone$maxFallDistance() {
++        return this.mob.getMaxFallDistance();
++    }
++    // LightCone end - 尋路預先計算
++
+     private boolean hasCollisions(final AABB aabb) {
+         return this.collisionCache.computeIfAbsent(aabb, bb -> !this.currentContext.level().noCollision(this.mob, aabb));
+     }

@@ -196,7 +196,9 @@ Folia first moves the entity out of the world and then puts it down at the desti
 - When the coordinates of the destination are fixed (entering the End, End gateways), the entity leaves the world right after the event, and the destination is loaded afterwards. This way the entity does not fall into lava below the portal while waiting. The End platform can only be built once the End is loaded. If the server stops during this time, the entity returns to its original world.
 - A vehicle leaves together with all its passengers. They are not separated first.
 - A handler may teleport the entity away, remove it, or change who is riding whom. After every event, we check again that the whole group is still in the current region. If it is not, this teleport is abandoned and reported as failed.
+- While a player is disconnecting, a plugin may teleport them or ask for a respawn from the quit event or an inventory close event. The player is no longer handed to another region at that point: `teleportAsync` reports failure and the respawn request is ignored. Otherwise the player would stay in the online player list after leaving. A queued plugin can still teleport the player synchronously. The remaining steps then run in the destination region, and the item on the cursor drops there, as in Paper.
 - When no plugin listens, the original flow is used and there is no extra cost.
+- When a player is teleported to another region of the same world, screens opened by plugins and the items on the cursor and in the crafting grid are kept, as in vanilla. Screens of blocks such as chests are still closed, because the distance to the block can no longer be checked. With `travel.keep-open-screens` turned off, every screen is closed before the teleport, as Folia does.
 
 ### 5.3 An error with a single player
 
@@ -245,6 +247,21 @@ Tracking fires plugin events along the way. A plugin may change visibility, or t
 - Before and after handling each entity, we check that it is still on the tracking list of this region. Ownership must not be used for this: while a plugin holds exclusive access, entities in other regions also count as accessible.
 - After an event, the spawn packet is only sent once we have checked that the player is still watching and that this tracker is still in use.
 
+### 6.2 Large numbers of mobs
+
+When many mobs are close together, most of the time goes into repeated computation, so we remove the repetition first and only then consider running things in parallel:
+
+- When looking for entities in an area, those that cannot be touched are ruled out first, using bounding boxes stored next to each other.
+- When a mob senses nearby entities, the distance to each one is computed once and then sorted.
+- When a mob looks for a target, line of sight is only checked for candidates that could change the result. If a skipped result is needed later, it is computed from the positions at that time. Skipped checks are also completed before a block changes, before plugin code runs and before switching to another region.
+- Mobs such as villagers try dozens of behaviours every tick. Those that cannot start are ruled out first by checking which memories are present.
+- When searching for beds, workstations and bells, a table of fixed size records the area already searched.
+- When threads are idle, some paths are computed in parallel in advance. A path is only used if its preconditions still hold when it is the mob's turn. Otherwise it is computed again the original way.
+
+The results are the same as with these settings turned off, with one exception: a mob that stops acting because no player is nearby may keep using an earlier line-of-sight result. The five settings under `entities` and `parallel.pathfinding` can be turned off separately.
+
+In a test with a flat world and one player, with everything turned on compared with everything turned off on the same build, each tick took about 30% less time with 2,000 mobs and about 34 to 37% less with 5,000. Most of the gain comes from doing less repeated work, not from using several cores. With 5,000 mobs a tick still takes more than 100 milliseconds, which is too slow for 20 TPS.
+
 ## 7. Scheduling
 
 - By default, the number of threads is three quarters of the available processors. The rest is left for networking, chunk loading and garbage collection. Folia's automatic value is low (only 2 threads on 16 logical processors), so it is not used. A value set in `paper-global.yml` is respected.
@@ -265,6 +282,11 @@ Tracking fires plugin events along the way. A plugin may change visibility, or t
 | Queued | All other plugins | Can only run while holding the token |
 | Needs consent | Uses reflection, `Unsafe` or native code to change the inside of the server | Runs queued, after an administrator has explicitly agreed |
 
+A plugin marked as supporting Folia does not necessarily get everything right:
+
+- It still uses `BukkitScheduler`: Folia throws an exception. Here its synchronous tasks stop the other regions before they run, while the rest of the plugin does not queue. With `plugins.legacy-scheduler` turned off, this is handled the way Folia does.
+- It reads or changes the world on the wrong thread: an exception is thrown, as on Folia. The first time this happens, the console names the plugin and the line of code and explains how to make it queue instead. This message can be turned off with `plugins.suggest-queued`.
+
 **Nothing is approved automatically.** We ran static analysis on 849 event handlers from 15 common plugins. It could prove that 0 of them are safe to run in parallel, and only 7 after we had completed the rules for the whole server API. When we read the source code by hand, about a third to a half looked as if they could run at the same time, but that relies on the author having chosen the right concurrent collections and locks. An order such as "check first, then write" is hard to prove from bytecode.
 
 The analyser itself also makes mistakes. Independent tests produced 13 examples that are unsafe but were judged safe, for example private methods of a parent class, default methods with the same name but different parameters, and implementations generated with `Proxy`. The analyser is therefore only used to produce reports. A person reviews them and approves handlers one by one.
@@ -279,7 +301,7 @@ These entry points **must not** acquire the token: tasks of the asynchronous sch
 
 The current tick that queued plugins read is a single global value, not the value of the region they are in. Only then are limits such as "at most so many times per tick" shared by the whole server.
 
-Handlers still run on the threads of their regions, so a plugin that uses `ThreadLocal` as a global variable will read different values. The analysis report has to point out this pattern.
+Handlers still run on the threads of their regions. That breaks plugins that remember the main thread or keep data in a `ThreadLocal`, so when a queued plugin and its libraries are loaded, calls that get the current thread are rewritten. These plugins always see the same main thread and share the contents of their `ThreadLocal`s. Threads created by the plugin itself and asynchronous tasks are not affected. With `plugins.shared-main-thread` turned off, nothing is rewritten.
 
 For players joining, leaving, respawning and changing worlds, and for most player packets that fire events, the token is acquired before the unit of work starts. No other plugin code can run in between. The list of online players therefore only changes while the token is held, and handlers can read it directly. When there are no queued plugins, none of these checks do anything.
 
@@ -341,11 +363,15 @@ In order of importance: the synchronous scheduler, synchronous teleports, scoreb
 - A world can be unloaded from one of its own regions. The rest of that plugin operation still completes, but only in memory; it is not saved.
 - On shutdown, the server waits for a creation or unload in progress before it starts saving. Once saving has started, the list of worlds can no longer change: creating a world throws an exception and unloading returns `false`, so two threads never save the same world at once.
 
+**Calling the server core directly**: a plugin that bypasses the Bukkit API and calls core methods directly may have no current region, or one that is somewhere else. Methods with a position first switch to the region at that position, methods that look for players search the whole world, and direct operations on a player first acquire that player's region. With `plugins.direct-core-calls` turned off, this is handled the way Folia does.
+
 ### 8.6 Cost
 
 Let p be the share of the execution time of a single core that queued plugins take. The speed-up is then limited by plugins to 1/p: at most 10 times at 10%, and at most about 3.3 times at 30%. So we have to keep recording how long each plugin holds the token and makes others wait, to show administrators which one to replace or approve.
 
 Exclusive access costs more: all other regions stop. The price is the time until the slowest unit of work finishes, plus the time the plugin takes. Synchronous scheduler tasks run together once per tick, to avoid stopping all regions again and again.
+
+Measurements show that most of the time goes into taking turns, not into the plugins themselves. With 48 simulated players and an ordinary set of plugins, `PreCreatureSpawnEvent` fires about 200,000 times per second. Plugins spend only 0.8 microseconds on each one, yet it accounts for 90% of all waiting, because vanilla fires it for every position it tries when looking for a place to spawn a mob. With many heavy plugins, synchronous scheduler tasks keep every region stopped for about 60% of the time, and the result is slower than Paper. Neither problem is solved yet.
 
 ## 9. Memory
 
@@ -384,7 +410,7 @@ Several regions really run at the same time, so these differences cannot be remo
 
 Paper has a single main thread, and some plugins are written with that in mind:
 
-- Events run on different threads, so plugins cannot use `ThreadLocal` as a global variable.
+- For plugins marked as supporting Folia, events run on different threads, so they cannot use `ThreadLocal` as a global variable. Queued plugins are not affected by default.
 - Plugins that work directly with internal classes of the server may be incompatible.
 - Until a queued plugin accesses another region for the first time, that region keeps moving on. It only stops after that.
 - When two plugins call the server API while each holds a lock of its own and waits for the other's lock, their code interleaves, and a cross-region API call may throw an exception. Paper has a single main thread, so this cannot happen there.
@@ -395,7 +421,6 @@ A teleport to another region has to wait until the destination is ready, and eve
 
 - After a plugin teleports a player to another region inside an event, the original action stops there, even if the event was not cancelled: no damage is taken, the block being broken stays, and the item being picked up stays on the ground.
 - When a plugin teleports a player to another region inside the dismount event and also cancels that event, the teleport wins: the player arrives at the destination and is no longer on the vehicle.
-- When a plugin teleports a player to another region inside the inventory close event, the items on the cursor and in the crafting grid go back to the inventory. Items that do not fit are dropped where the player was, not at the destination.
 - When a plugin teleports a player to another region inside the inventory open event, or inside the close event of the previous screen, the new screen does not open even if the event was not cancelled.
 - When a plugin listens to teleport events, entities that are not controlled by a player keep moving while waiting for the destination.
 - Teleporting a player to a world that has been unloaded returns `false`; Paper returns `true`.

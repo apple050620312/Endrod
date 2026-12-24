@@ -80,7 +80,8 @@ public final class MainTasks {
         /** @return 不需要排隊時是 null */
         private static String owner(final Runnable run) {
             if (!PluginTiers.hasQueued()) {
-                return null;
+                // 標示支援的外掛排的同步工作會停住其他區域，它再交出來的工作也要一樣
+                return PluginTiers.mayReachOthers() && PluginContext.inPluginCode() ? PluginContext.current().plugin : null;
             }
             PluginMeta owner = PluginTiers.ownerOf(run.getClass());
             if (owner == null) {
@@ -179,7 +180,7 @@ public final class MainTasks {
 
     /** 沒有排隊的外掛時維持原本的行為（丟出例外）。 */
     public static boolean isAvailable() {
-        return PluginTiers.hasQueued();
+        return PluginTiers.hasQueued() || PluginTiers.mayReachOthers() && PluginContext.inPluginCode(); // 後者是標示支援的外掛排的同步工作
     }
 
     /** 排隊的外掛在區域執行緒上時，對它來說就是主執行緒。 */

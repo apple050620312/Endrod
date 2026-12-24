@@ -58,14 +58,20 @@ public final class TrackerPass {
     }
 
     /**
-     * 執行外掛的程式之前，由可能在追蹤途中執行的共用入口呼叫。目前執行緒不在追蹤途中時不做任何事。
+     * 執行外掛的程式之前，由可能在追蹤途中執行的共用入口呼叫。目前執行緒不在追蹤途中，也沒有省下的視線檢查時，不做任何事。
      *
      * <p>{@link #update} 已經列舉會通知外掛的情況，讓整個實體從頭走原本的流程；這裡處理沒有列舉到的。
      */
     public static void beforePluginCode() {
         final RegionizedWorldData worldData = TickRegionScheduler.getCurrentRegionizedWorldData();
-        if (worldData != null && worldData.lightcone$tracker.filtered) {
+        if (worldData == null) {
+            return;
+        }
+        if (worldData.lightcone$tracker.filtered) {
             worldData.lightcone$tracker.pluginsMayRun();
+        }
+        if (worldData.lightcone$pendingSight != null) {
+            worldData.lightcone$pendingSight.resolve();
         }
     }
 

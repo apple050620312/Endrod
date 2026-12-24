@@ -14,6 +14,8 @@ public class Thing implements Item {
     public final int[] array = new int[4];
     public final long[] longs = new long[4];
     public Part part;
+    /** 暫時指向別人的從屬物件。 */
+    public Part borrowed;
 
     public Thing(final String region) {
         this.region = region;

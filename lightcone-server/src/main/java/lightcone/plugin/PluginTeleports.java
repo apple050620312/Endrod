@@ -353,7 +353,12 @@ public final class PluginTeleports {
         if (blocked || !entity.lightcone$canLeaveChunk(true) || !canEnter(world, pos)) {
             return defer(entity, world, pos, yaw, pitch, velocity, cause, flags);
         }
-        return entity.teleportAsync(world, pos, yaw, pitch, velocity, cause, flags | Entity.TELEPORT_FLAG_SYNC, null);
+        final boolean done = SharedInventories.teleportNow(entity,
+            () -> entity.teleportAsync(world, pos, yaw, pitch, velocity, cause, flags | Entity.TELEPORT_FLAG_SYNC, null));
+        if (done && entity instanceof final ServerPlayer player && player.lightcone$departure != null) {
+            RegionAccess.departedHere(player);
+        }
+        return done;
     }
 
     /**

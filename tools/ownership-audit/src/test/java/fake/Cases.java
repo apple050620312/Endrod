@@ -106,6 +106,14 @@ public final class Cases {
         Scheduler.tick("a", () -> thing.part.hidden());
     }
 
+    /** 暫時指向別人的從屬物件，主人不變。 */
+    public static void borrowedPart() {
+        final Thing owner = new Thing("a");
+        final Thing holder = new Thing("b");
+        Scheduler.tick("b", () -> holder.borrowed = owner.part);
+        Scheduler.tick("a", () -> owner.part.put("k"));
+    }
+
     public static void asyncWrite() {
         final Thing thing = new Thing("a");
         final Thread thread = new Thread(() -> thing.number = 3);

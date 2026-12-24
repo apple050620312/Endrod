@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 06:09:04 +0800
+Subject: [PATCH] Load plugin libraries through the main thread view
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛的函式庫也會記下主執行緒或使用 ThreadLocal，要和外掛本身一起改寫，兩邊才會看到相同的結果。
+
+關閉：plugins.shared-main-thread
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java b/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
+index deee22958fc093c9e976a1252f9e7cb9ee50fec6..93c02a1f38e170ea00cc3d5a56381b610ccbd3f2 100644
+--- a/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
++++ b/src/main/java/io/papermc/paper/plugin/loader/PaperClasspathBuilder.java
+@@ -51,7 +51,7 @@ public class PaperClasspathBuilder implements PluginClasspathBuilder {
+ 
+         try {
+             final ClassLoader parent = lightcone.plugin.PaperView.parentFor(configuration, this.getClass().getClassLoader()); // LightCone - 排隊的外掛看到的類別和 Paper 相同
+-            final URLClassLoader libraryLoader = new URLClassLoader(urls, parent); // LightCone - 排隊的外掛看到的類別和 Paper 相同
++            final URLClassLoader libraryLoader = lightcone.plugin.PaperView.librariesFor(configuration, urls, parent); // LightCone - 排隊的外掛看到的類別和 Paper 相同
+             return new PaperPluginClassLoader(logger, source, jarFile, configuration, parent, libraryLoader); // LightCone - 排隊的外掛看到的類別和 Paper 相同
+         } catch (IOException exception) {
+             throw new RuntimeException(exception);

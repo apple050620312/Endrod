@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.Set;
+import lightcone.config.LightConeConfig;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.ClassWriter;
@@ -84,9 +85,14 @@ public final class PaperView extends ClassLoader {
         if (!PluginTiers.isQueued(meta) || !(libraries instanceof URLClassLoader original)) {
             return libraries;
         }
-        final URLClassLoader replaced = new URLClassLoader(original.getURLs(), INSTANCE);
+        final URLClassLoader replaced = librariesFor(meta, original.getURLs(), INSTANCE);
         original.close();
         return replaced;
+    }
+
+    public static URLClassLoader librariesFor(final PluginMeta meta, final URL[] libraries, final ClassLoader parent) {
+        return PluginTiers.isQueued(meta) && LightConeConfig.get().plugins.sharedMainThread()
+            ? new RewritingLoader(libraries, parent) : new URLClassLoader(libraries, parent);
     }
 
     public static boolean isHidden(final String name) {
@@ -153,47 +159,69 @@ public final class PaperView extends ClassLoader {
         return false;
     }
 
-    /**
-     * 外掛指定用伺服器的載入器查類別時不會經過這一層，所以載入外掛的類別時改寫那兩種呼叫。
-     * 沒有用到的類別不會重新產生。
-     */
+    /** 載入排隊的外掛的類別時呼叫。沒有用到的類別不會重新產生。 */
     public static byte[] rewrite(final PluginMeta meta, final byte[] bytecode) {
-        if (!PluginTiers.isQueued(meta) || !contains(bytecode, FOR_NAME) && !contains(bytecode, LOAD_CLASS)) {
+        return PluginTiers.isQueued(meta) ? rewrite(meta.getName(), bytecode) : bytecode;
+    }
+
+    /** @param source 只在失敗時顯示 */
+    static byte[] rewrite(final String source, final byte[] bytecode) {
+        final boolean lookups = contains(bytecode, FOR_NAME) || contains(bytecode, LOAD_CLASS);
+        final boolean threads = LightConeConfig.get().plugins.sharedMainThread() && MainThreadCalls.mayUse(bytecode);
+        if (!lookups && !threads) {
             return bytecode;
         }
         try {
             final ClassReader reader = new ClassReader(bytecode);
             final ClassWriter writer = new ClassWriter(reader, 0);
             final boolean[] changed = new boolean[1];
-            reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
-                @Override
-                public MethodVisitor visitMethod(final int access, final String name, final String descriptor, final String signature, final String[] exceptions) {
-                    return new MethodVisitor(Opcodes.ASM9, super.visitMethod(access, name, descriptor, signature, exceptions)) {
-                        @Override
-                        public void visitMethodInsn(final int opcode, final String owner, final String name, final String descriptor, final boolean isInterface) {
-                            if (opcode == Opcodes.INVOKESTATIC && owner.equals("java/lang/Class") && name.equals("forName")
-                                && descriptor.equals("(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;")) {
-                                changed[0] = true;
-                                super.visitMethodInsn(Opcodes.INVOKESTATIC, SELF, "forName", descriptor, false);
-                            } else if (opcode == Opcodes.INVOKEVIRTUAL && owner.equals("java/lang/ClassLoader") && name.equals("loadClass")
-                                && descriptor.equals("(Ljava/lang/String;)Ljava/lang/Class;")) {
-                                changed[0] = true;
-                                super.visitMethodInsn(Opcodes.INVOKESTATIC, SELF, "loadClass", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;", false);
-                            } else {
-                                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
-                            }
-                        }
-                    };
-                }
-            }, 0);
+            ClassVisitor visitor = writer;
+            if (lookups) {
+                visitor = new Lookups(visitor, changed);
+            }
+            if (threads) {
+                visitor = new MainThreadCalls(visitor, changed);
+            }
+            reader.accept(visitor, 0);
             return changed[0] ? writer.toByteArray() : bytecode;
         } catch (final RuntimeException e) {
-            LogUtils.getClassLogger().warn("無法改寫外掛 {} 的類別，它可能會查到 Paper 沒有的類別", meta.getName(), e);
+            LogUtils.getClassLogger().warn("無法改寫 {} 的類別，它看到的伺服器可能和 Paper 不同", source, e);
             return bytecode;
         }
     }
 
-    private static boolean contains(final byte[] bytes, final byte[] wanted) {
+    /** 外掛指定用伺服器的載入器查類別時不會經過這一層，所以改寫那兩種呼叫。 */
+    private static final class Lookups extends ClassVisitor {
+        private final boolean[] changed;
+
+        private Lookups(final ClassVisitor next, final boolean[] changed) {
+            super(Opcodes.ASM9, next);
+            this.changed = changed;
+        }
+
+        @Override
+        public MethodVisitor visitMethod(final int access, final String name, final String descriptor, final String signature, final String[] exceptions) {
+            final boolean[] changed = this.changed;
+            return new MethodVisitor(Opcodes.ASM9, super.visitMethod(access, name, descriptor, signature, exceptions)) {
+                @Override
+                public void visitMethodInsn(final int opcode, final String owner, final String name, final String descriptor, final boolean isInterface) {
+                    if (opcode == Opcodes.INVOKESTATIC && owner.equals("java/lang/Class") && name.equals("forName")
+                        && descriptor.equals("(Ljava/lang/String;ZLjava/lang/ClassLoader;)Ljava/lang/Class;")) {
+                        changed[0] = true;
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, SELF, "forName", descriptor, false);
+                    } else if (opcode == Opcodes.INVOKEVIRTUAL && owner.equals("java/lang/ClassLoader") && name.equals("loadClass")
+                        && descriptor.equals("(Ljava/lang/String;)Ljava/lang/Class;")) {
+                        changed[0] = true;
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, SELF, "loadClass", "(Ljava/lang/ClassLoader;Ljava/lang/String;)Ljava/lang/Class;", false);
+                    } else {
+                        super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                    }
+                }
+            };
+        }
+    }
+
+    static boolean contains(final byte[] bytes, final byte[] wanted) {
         outer:
         for (int i = 0, end = bytes.length - wanted.length; i <= end; i++) {
             for (int k = 0; k < wanted.length; k++) {

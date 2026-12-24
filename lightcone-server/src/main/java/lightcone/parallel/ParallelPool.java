@@ -124,6 +124,16 @@ public final class ParallelPool {
         return permits.get();
     }
 
+    /** 目前大約有幾個工作者可以幫忙同一個區域。 */
+    public int availableHelpers() {
+        return Math.min(Math.min(permits.get(), workers.length), config.maxWorkersPerRegion());
+    }
+
+    /** 預估的總耗時是否達到平行計算的門檻。 */
+    public boolean isWorthwhile(WorkKind kind, int count) {
+        return kind.estimatedNanosPerItem() * count >= config.minParallelNanos();
+    }
+
     public ParallelStats.Snapshot stats() {
         return stats.snapshot();
     }

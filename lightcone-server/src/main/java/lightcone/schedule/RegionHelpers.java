@@ -67,6 +67,18 @@ public final class RegionHelpers {
         }
     }
 
+    /** 目前大約有幾條輔助執行緒可以幫忙。 */
+    public static int available() {
+        final ParallelPool pool = RegionHelpers.pool;
+        return pool == null ? 0 : pool.availableHelpers();
+    }
+
+    /** 依過去的耗時估計，這麼多項目是否值得分給輔助執行緒。 */
+    public static boolean isWorthwhile(final WorkKind kind, final int count) {
+        final ParallelPool pool = RegionHelpers.pool;
+        return pool != null && pool.isWorthwhile(kind, count);
+    }
+
     public static ParallelStats.Snapshot stats() {
         final ParallelPool pool = RegionHelpers.pool;
         return pool == null ? null : pool.stats();

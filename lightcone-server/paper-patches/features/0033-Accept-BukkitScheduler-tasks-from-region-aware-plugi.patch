@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 06:09:05 +0800
+Subject: [PATCH] Accept BukkitScheduler tasks from region-aware plugins
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+標示支援區域執行緒的外掛排的同步工作，改為停住其他區域後執行；停用外掛時一併取消。
+
+關閉：plugins.legacy-scheduler
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+index 42b9e5a86cbd2070fb20979b8bc2dff04588f760..0faee8a63bc2ee318757adf9723fc858edc445b5 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+@@ -277,7 +277,7 @@ class PaperPluginInstanceManager {
+ 
+         // Folia - region threading
+         // LightCone start - 恢復同步排程器
+-        if (lightcone.plugin.PluginTiers.isQueued(plugin)) {
++        if (lightcone.plugin.PluginTiers.mayUseScheduler(plugin)) {
+             try {
+                 this.server.getScheduler().cancelTasks(plugin);
+             } catch (Throwable ex) {
+diff --git a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
+index e278e727d82e30b81a6220a88cd1cc4509997971..2f45e814ee1828bafd6af05949959aef5821ede2 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
++++ b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
+@@ -467,7 +467,7 @@ public class CraftScheduler implements BukkitScheduler {
+         while (this.isReady(this.currentTick)) {
+             if (!entered && this.pending.peek().getPeriod() >= CraftTask.NO_REPEATING) {
+                 entered = true;
+-                batch = lightcone.plugin.PluginCalls.enterExclusive(this.pending.peek().getOwner());
++                batch = lightcone.plugin.PluginCalls.enterTask(this.pending.peek().getOwner(), true);
+                 this.parsePending(); // 等待期間可能有別的執行緒取消工作
+                 continue;
+             }
+@@ -482,7 +482,7 @@ public class CraftScheduler implements BukkitScheduler {
+             }
+             if (task.isSync()) {
+                 this.currentTask = task;
+-                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(task.getOwner()); // LightCone - 恢復同步排程器
++                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterTask(task.getOwner(), false); // LightCone - 恢復同步排程器
+                 try {
+                     task.run();
+                 } catch (final Throwable throwable) {
+@@ -530,8 +530,9 @@ public class CraftScheduler implements BukkitScheduler {
+ 
+     protected CraftTask handle(final CraftTask task, final long delay) { // Paper
+         // LightCone start - 恢復同步排程器
+-        // 只給排隊執行的外掛；編號是 -1 的內部工作（取消）沒有所屬外掛
+-        if (task.getTaskId() == -1 ? !lightcone.plugin.PluginTiers.isActive() : !lightcone.plugin.PluginTiers.isQueued(task.getOwner())) throw new UnsupportedOperationException(); // Folia - region threading
++        // 編號是 -1 的內部工作（取消）沒有所屬外掛
++        if (task.getTaskId() == -1 ? !lightcone.plugin.PluginTiers.isActive() : !lightcone.plugin.PluginTiers.mayUseScheduler(task.getOwner())) throw new UnsupportedOperationException(); // Folia - region threading
++        if (task.getTaskId() != -1 && task.isSync()) lightcone.plugin.PluginTiers.scheduled(task.getOwner());
+         // LightCone end - 恢復同步排程器
+         // Paper start
+         if (!this.isAsyncScheduler && !task.isSync()) {

@@ -1,0 +1,282 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:35:52 +0800
+Subject: [PATCH] Let queued plugins call world methods from anywhere
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+播放粒子、找最近的玩家、放置與更新方塊、掉落物品、長樹、使用物品都會用到目前區域的資料。
+外掛在同步工作裡直接呼叫時沒有目前區域，會丟出空指標例外；在別的區域的事件裡呼叫，只找得到那裡的玩家。
+非同步執行緒讀取方塊實體也一樣。
+
+核心自己呼叫時只多讀一兩個欄位。
+關閉：plugins.direct-core-calls
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerEntityGetter.java b/net/minecraft/server/level/ServerEntityGetter.java
+index 7316c756f1c228eef710219a659c79684d155183..f74b1c777fe095808e1428a1e800c85e132f0241 100644
+--- a/net/minecraft/server/level/ServerEntityGetter.java
++++ b/net/minecraft/server/level/ServerEntityGetter.java
+@@ -16,17 +16,17 @@ public interface ServerEntityGetter extends EntityGetter {
+     ServerLevel getLevel();
+ 
+     default @Nullable Player getNearestPlayer(final TargetingConditions targetConditions, final LivingEntity source) {
+-        return this.getNearestEntity(this.getLocalPlayers(), targetConditions, source, source.getX(), source.getY(), source.getZ()); // Folia - region threading
++        return this.getNearestEntity(this.lightcone$playersToSearch(), targetConditions, source, source.getX(), source.getY(), source.getZ()); // Folia - region threading
+     }
+ 
+     default @Nullable Player getNearestPlayer(
+         final TargetingConditions targetConditions, final LivingEntity source, final double x, final double y, final double z
+     ) {
+-        return this.getNearestEntity(this.getLocalPlayers(), targetConditions, source, x, y, z); // Folia - region threading
++        return this.getNearestEntity(this.lightcone$playersToSearch(), targetConditions, source, x, y, z); // Folia - region threading
+     }
+ 
+     default @Nullable Player getNearestPlayer(final TargetingConditions targetConditions, final double x, final double y, final double z) {
+-        return this.getNearestEntity(this.getLocalPlayers(), targetConditions, null, x, y, z); // Folia - region threading
++        return this.getNearestEntity(this.lightcone$playersToSearch(), targetConditions, null, x, y, z); // Folia - region threading
+     }
+ 
+     default <T extends LivingEntity> @Nullable T getNearestEntity(
+@@ -108,7 +108,7 @@ public interface ServerEntityGetter extends EntityGetter {
+     default List<Player> getNearbyPlayers(final TargetingConditions targetConditions, final LivingEntity source, final AABB bb) {
+         List<Player> foundPlayers = new ArrayList<>();
+ 
+-        for (Player player : this.getLocalPlayers()) { // Folia - region threading
++        for (Player player : this.lightcone$playersToSearch()) { // Folia - region threading
+             if (bb.contains(player.getX(), player.getY(), player.getZ()) && targetConditions.test(this.getLevel(), source, player)) {
+                 foundPlayers.add(player);
+             }
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 1a5f41e4ff6af96703f352e520131b469ec07222..f3e1f7a34973a6c5b43600e8f0b91f8b7d3fee4d 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -2043,6 +2043,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+ 
+     @Override
+     public void sendBlockUpdated(final BlockPos pos, final BlockState old, final BlockState current, final @Block.UpdateFlags int updateFlags) {
++        lightcone.plugin.RegionAccess.beforeCall(this, pos); // LightCone - 外掛直接呼叫時可能在別的區域
+         final io.papermc.paper.threadedregions.RegionizedWorldData regionizedWorldData = this.getCurrentWorldData(); // Folia - region threading
+         if (false && this.isUpdatingNavigations) { // Folia - region threading
+             String message = "recursive call to sendBlockUpdated";
+@@ -2209,6 +2210,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             case STANDARD -> Explosion.BlockInteraction.DESTROY; // CraftBukkit - handle custom explosion type
+         };
+         Vec3 center = new Vec3(x, y, z);
++        lightcone.plugin.RegionAccess.beforeCall(this, BlockPos.containing(center)); // LightCone - 外掛直接呼叫時可能在別的區域
+         ServerExplosion explosion = new ServerExplosion(this, source, damageSource, damageCalculator, center, r, fire, blockInteraction);
+         if (configurator != null) configurator.accept(explosion); // Paper - Allow explosions to damage source
+         int blockCount = explosion.explode();
+@@ -2593,7 +2595,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         final double zSpeed,
+         final ClientboundLevelParticlesPacket.RandomizationType randomizationType
+     ) {
+-        return this.sendParticlesSource(this.getLocalPlayers(), sender, particle, overrideLimiter, alwaysShow, x, y, z, count, xDist, yDist, zDist, xSpeed, ySpeed, zSpeed, randomizationType); // Folia - region threading
++        return this.sendParticlesSource(lightcone.plugin.RegionAccess.playersToNotify(this), sender, particle, overrideLimiter, alwaysShow, x, y, z, count, xDist, yDist, zDist, xSpeed, ySpeed, zSpeed, randomizationType); // Folia - region threading
+     }
+ 
+     public <T extends ParticleOptions> int sendParticlesSource(
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 79dc969554feda94c94516ae96ae91abc23f5d38..8cffe36f698b358440e43f10c1698c27e93ebba5 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1025,6 +1025,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public final lightcone.waypoint.WaypointReceiver lightcone$waypoints = new lightcone.waypoint.WaypointReceiver(new lightcone.waypoint.Waypoints.PlayerViewer(this));
+     public boolean lightcone$movingInWorld;
+     // LightCone end - 定位列
++    public lightcone.plugin.PluginContext.@Nullable Departure lightcone$departure; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+     public void doTick() {
+         // LightCone start - 主人與擊殺者在別的區域
+@@ -2050,6 +2051,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         try { // LightCone - 定位列
+         this.level().removePlayerImmediately(this, Entity.RemovalReason.CHANGED_DIMENSION);
+         } finally { this.lightcone$movingInWorld = false; } // LightCone - 定位列
++        lightcone.plugin.RegionAccess.departed(this); // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+         this.setServerLevel(destination);
+         this.transform(pos, yaw, pitch, velocity);
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 17f26a12c891077f54651b0274f499483c0b67ad..3121e72fa1ab627d72a1edfb4c13db4c703194d7 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -3525,7 +3525,8 @@ public abstract class Entity
+      * 其他實體傳送時會換成新的物件，寫到舊物件上沒有影響，所以固定回傳 {@code false}。
+      */
+     public final boolean lightcone$leftRegion() {
+-        return this instanceof ServerPlayer player && player.connection != null && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this);
++        return this instanceof ServerPlayer player && player.connection != null && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this)
++            && !lightcone.plugin.RegionAccess.reached(player); // 外掛直接呼叫時還沒取得他的區域，和被傳走不同
+     }
+     // LightCone end - 處理函式把玩家傳走後就不可以再動他
+ 
+diff --git a/net/minecraft/world/item/ItemStack.java b/net/minecraft/world/item/ItemStack.java
+index f237cb01d254b484eb60bacab111827674a7c742..915fc800014f0f28425ac0d7353ee1743639e158 100644
+--- a/net/minecraft/world/item/ItemStack.java
++++ b/net/minecraft/world/item/ItemStack.java
+@@ -381,6 +381,7 @@ public final class ItemStack implements DataComponentHolder, ItemInstance {
+             DataComponentPatch previousPatch = this.components.asPatch();
+             int previousCount = this.getCount();
+             ServerLevel level = (ServerLevel) context.getLevel();
++            lightcone.plugin.RegionAccess.beforeCall(level, pos); // LightCone - 外掛直接呼叫時可能在別的區域
+             io.papermc.paper.threadedregions.RegionizedWorldData worldData = level.getCurrentWorldData(); // Folia - region threading
+             boolean isBonemeal = usedItem == Items.BONE_MEAL;
+ 
+diff --git a/net/minecraft/world/level/EntityGetter.java b/net/minecraft/world/level/EntityGetter.java
+index c7b0009012303bbb51a255de942a5cc29af6887e..613a40217a77ee0772c4dcd9f498eea3a19b2726 100644
+--- a/net/minecraft/world/level/EntityGetter.java
++++ b/net/minecraft/world/level/EntityGetter.java
+@@ -30,6 +30,12 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+     }
+     // Folia end - region threading
+ 
++    // LightCone start - 外掛直接呼叫時可能沒有目前區域
++    default List<? extends Player> lightcone$playersToSearch() {
++        return this.getLocalPlayers();
++    }
++    // LightCone end - 外掛直接呼叫時可能沒有目前區域
++
+     List<? extends Player> players();
+ 
+     default List<Entity> getEntities(final @Nullable Entity except, final AABB bb) {
+@@ -128,7 +134,7 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+         double best = -1.0;
+         Player result = null;
+ 
+-        for (Player player : this.getLocalPlayers()) { // Folia - region threading
++        for (Player player : this.lightcone$playersToSearch()) { // Folia - region threading
+             if (predicate == null || predicate.test(player)) {
+                 double dist = player.distanceToSqr(x, y, z);
+                 if ((range < 0.0 || dist < range * range) && (best == -1.0 || dist < best)) {
+@@ -145,7 +151,7 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+     default List<org.bukkit.entity.HumanEntity> findNearbyBukkitPlayers(double x, double y, double z, double range, @Nullable Predicate<Entity> predicate) {
+         ImmutableList.Builder<org.bukkit.entity.HumanEntity> players = ImmutableList.builder();
+ 
+-        for (Player player : this.getLocalPlayers()) { // Folia - region threading
++        for (Player player : this.lightcone$playersToSearch()) { // Folia - region threading
+             if (predicate == null || predicate.test(player)) {
+                 double dist = player.distanceToSqr(x, y, z);
+ 
+@@ -175,7 +181,7 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+     }
+ 
+     default boolean hasNearbyAlivePlayerThatAffectsSpawning(double x, double y, double z, double range) {
+-        for (Player player : this.getLocalPlayers()) { // Folia - region threading
++        for (Player player : this.lightcone$playersToSearch()) { // Folia - region threading
+             if (EntitySelector.PLAYER_AFFECTS_SPAWNING.test(player)) { // combines NO_SPECTATORS and LIVING_ENTITY_STILL_ALIVE with an "affects spawning" check
+                 double playerDist = player.distanceToSqr(x, y, z);
+                 if (range < 0.0 || playerDist < range * range) {
+@@ -194,7 +200,7 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+     // Paper end - Affects Spawning API
+ 
+     default boolean hasNearbyAlivePlayer(final double x, final double y, final double z, final double range) {
+-        for (Player player : this.getLocalPlayers()) { // Folia - region threading
++        for (Player player : this.lightcone$playersToSearch()) { // Folia - region threading
+             if (EntitySelector.NO_SPECTATORS.test(player) && EntitySelector.LIVING_ENTITY_STILL_ALIVE.test(player)) {
+                 double playerDist = player.distanceToSqr(x, y, z);
+                 if (range < 0.0 || playerDist < range * range) {
+@@ -213,7 +219,7 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+     }
+ 
+     default @Nullable Player getPlayerByUUID(final UUID uuid) {
+-        for (Player player : this.getLocalPlayers()) { // Folia - region threading
++        for (Player player : this.lightcone$playersToSearch()) { // Folia - region threading
+             if (uuid.equals(player.getUUID())) {
+                 return player;
+             }
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 6f9f9cd89b4489caff25d22c7fcc285b176cd03a..8eb5c90d5958bc649bdf989e817fd589c02c2823 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -841,6 +841,10 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+ 
+     @Override
+     public List<net.minecraft.server.level.ServerPlayer> getLocalPlayers() {
++        // LightCone start - 外掛直接呼叫時可能沒有目前區域
++        final List<net.minecraft.server.level.ServerPlayer> instead = lightcone.plugin.RegionAccess.playersInstead((ServerLevel)this);
++        if (instead != null) return instead;
++        // LightCone end - 外掛直接呼叫時可能沒有目前區域
+         return this.getCurrentWorldData().getLocalPlayers();
+     }
+     // Folia end - region ticking
+@@ -1074,7 +1078,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     @Override
+     public boolean setBlock(final BlockPos pos, final BlockState blockState, final @Block.UpdateFlags int updateFlags, final int updateLimit) {
+         ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread((ServerLevel)this, pos, "Updating block asynchronously"); // Folia - region threading
+-        final io.papermc.paper.threadedregions.RegionizedWorldData worldData = this.getCurrentWorldData(); // Folia - region threading
++        final io.papermc.paper.threadedregions.RegionizedWorldData worldData = this.lightcone$worldDataFor(pos); // Folia - region threading // LightCone - 外掛直接呼叫時可能沒有目前區域
+         // CraftBukkit start - tree generation
+         if (worldData.captureTreeGeneration) { // Folia - region threading
+             // Paper start - Protect Bedrock and End Portal/Frames from being destroyed
+@@ -2069,6 +2073,22 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public void onBlockEntityAdded(final BlockEntity blockEntity) {
+     }
+ 
++    // LightCone start - 外掛直接呼叫時可能沒有目前區域
++    @Override
++    public List<net.minecraft.server.level.ServerPlayer> lightcone$playersToSearch() {
++        final List<net.minecraft.server.level.ServerPlayer> instead = lightcone.plugin.RegionAccess.playersToSearch((ServerLevel)this);
++        return instead != null ? instead : this.getCurrentWorldData().getLocalPlayers();
++    }
++
++    /** 和 getCurrentWorldData() 相同，多了目前區域不屬於這個世界時先換到該位置。 */
++    public final io.papermc.paper.threadedregions.RegionizedWorldData lightcone$worldDataFor(final BlockPos pos) {
++        final io.papermc.paper.threadedregions.RegionizedWorldData current = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
++        if (current != null && current.world == this) return current;
++        lightcone.plugin.RegionAccess.beforeCall((ServerLevel)this, pos);
++        return this.getCurrentWorldData();
++    }
++    // LightCone end - 外掛直接呼叫時可能沒有目前區域
++
+     // LightCone start - 排隊執行的外掛讀取方塊時，目前區域可能是空的或屬於別的世界
+     private io.papermc.paper.threadedregions.RegionizedWorldData lightcone$worldDataAt(final BlockPos pos) {
+         final io.papermc.paper.threadedregions.RegionizedWorldData current = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
+diff --git a/net/minecraft/world/level/block/Block.java b/net/minecraft/world/level/block/Block.java
+index c0aab7a11ef6d95aa053ad0002c17f4cc502a651..1ed2ff14df2abbee22d64acebb11b86be1f2106f 100644
+--- a/net/minecraft/world/level/block/Block.java
++++ b/net/minecraft/world/level/block/Block.java
+@@ -482,7 +482,7 @@ public class Block extends BlockBehaviour implements ItemLike {
+             ItemEntity entity = entityFactory.get();
+             entity.setDefaultPickUpDelay();
+             // CraftBukkit start
+-            if (level.getCurrentWorldData().captureDrops != null) { // Folia - region threading
++            if (level.lightcone$worldDataFor(entity.blockPosition()).captureDrops != null) { // Folia - region threading // LightCone - 外掛直接呼叫時可能沒有目前區域
+                 level.getCurrentWorldData().captureDrops.add(entity); // Folia - region threading
+             } else {
+                 level.addFreshEntity(entity);
+diff --git a/net/minecraft/world/level/block/SaplingBlock.java b/net/minecraft/world/level/block/SaplingBlock.java
+index 107e951d6eae4907fa80eb04f52474f015337b7f..91043f867b14b994a768444ec07acdd59dbd341e 100644
+--- a/net/minecraft/world/level/block/SaplingBlock.java
++++ b/net/minecraft/world/level/block/SaplingBlock.java
+@@ -54,6 +54,7 @@ public class SaplingBlock extends VegetationBlock implements BonemealableBlock {
+                 return;
+             }
+             // LightCone end - 長成樹之前先取得外掛權杖；等待期間樹苗變了就放棄
++            lightcone.plugin.RegionAccess.beforeCall(level, pos); // LightCone - 外掛直接呼叫時可能在別的區域
+             // CraftBukkit start
+             io.papermc.paper.threadedregions.RegionizedWorldData worldData = level.getCurrentWorldData(); // Folia - region threading
+             if (worldData.captureTreeGeneration) { // Folia - region threading
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index bf02a49959c1d60c4cda039075088dbc8582dd16..808bc0d1397dafe3b58c248506cfba6a9aebbed8 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -434,7 +434,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+             return null;
+         }
+ 
+-        if (!this.level.isClientSide() && (flags & Block.UPDATE_SKIP_ON_PLACE) == 0 && (!this.level.getCurrentWorldData().captureBlockStates || newBlock instanceof net.minecraft.world.level.block.BaseEntityBlock)) { // CraftBukkit - Don't place while processing the BlockPlaceEvent, unless it's a BlockContainer. Prevents blocks such as TNT from activating when cancelled. // Folia - region threading
++        if (!this.level.isClientSide() && (flags & Block.UPDATE_SKIP_ON_PLACE) == 0 && (!this.level.lightcone$worldDataFor(pos).captureBlockStates || newBlock instanceof net.minecraft.world.level.block.BaseEntityBlock)) { // CraftBukkit - Don't place while processing the BlockPlaceEvent, unless it's a BlockContainer. Prevents blocks such as TNT from activating when cancelled. // Folia - region threading // LightCone - 外掛直接呼叫時可能沒有目前區域
+             state.onPlace(this.level, pos, oldState, movedByPiston);
+         }
+ 
+@@ -478,7 +478,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+ 
+     public @Nullable BlockEntity getBlockEntity(final BlockPos pos, final LevelChunk.EntityCreationType creationType) {
+         // CraftBukkit start
+-        BlockEntity blockEntity = this.level.getCurrentWorldData().capturedTileEntities.get(pos); // Folia - region threading
++        BlockEntity blockEntity = lightcone.plugin.RegionAccess.readsAsync() ? null : this.level.lightcone$worldDataFor(pos).capturedTileEntities.get(pos); // Folia - region threading // LightCone - 外掛直接呼叫時可能沒有目前區域
+         if (blockEntity == null) {
+             blockEntity = this.blockEntities.get(pos);
+         }

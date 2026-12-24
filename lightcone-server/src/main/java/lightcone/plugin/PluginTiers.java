@@ -1,5 +1,6 @@
 package lightcone.plugin;
 
+import com.mojang.logging.LogUtils;
 import io.papermc.paper.plugin.configuration.PluginMeta;
 import io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader;
 import java.util.Locale;
@@ -9,6 +10,7 @@ import lightcone.config.LightConeConfig;
 import net.minecraft.world.entity.Entity;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.RegisteredListener;
+import org.slf4j.Logger;
 
 /** 決定外掛直接執行還是排隊執行。載入外掛時決定一次，之後不變。 */
 public final class PluginTiers {
@@ -20,14 +22,20 @@ public final class PluginTiers {
         boolean mayRunUnqueued(RegisteredListener listener);
     }
 
+    private static final Logger LOGGER = LogUtils.getLogger();
     private static final ClassLoader CORE = Entity.class.getClassLoader();
     private static final Set<String> QUEUED = ConcurrentHashMap.newKeySet();
+    /** 沒有排隊、但用過 {@code BukkitScheduler} 的外掛，只用來避免重複記錄。 */
+    private static final Set<String> SCHEDULED = ConcurrentHashMap.newKeySet();
+    private static final Set<String> SUGGESTED = ConcurrentHashMap.newKeySet();
     private static volatile HandlerPolicy handlerPolicy;
 
     /** 是否載入了任何排隊的外掛。為 false 時其他入口都直接返回。 */
     private static volatile boolean active;
     /** 協調器只為了原版指令啟用，還沒有載入排隊的外掛。 */
     private static volatile boolean commandsOnly;
+    /** 標示支援的外掛排過同步工作。 */
+    private static volatile boolean scheduledWork;
     /** 區域已經開始執行。之後才第一次載入排隊外掛的話，執行中的區域沒有登記，協調器不知道它們存在。 */
     private static volatile boolean sealed;
 
@@ -67,6 +75,14 @@ public final class PluginTiers {
         return active && !commandsOnly;
     }
 
+    /**
+     * 有沒有程式碼能讓一個區域碰到別的區域的物品欄：排隊的外掛，或標示支援的外掛排的同步工作。只用在需要處理這種結果的地方；
+     * 為了排隊外掛的監聽器、指令與回呼而做的事情用 {@link #hasQueued()}，標示支援的外掛才不會跟著等待。
+     */
+    static boolean mayReachOthers() {
+        return hasQueued() || scheduledWork;
+    }
+
     /** 第一個區域開始執行之前呼叫。 */
     public static void seal() {
         sealed = true;
@@ -78,6 +94,41 @@ public final class PluginTiers {
 
     public static boolean isQueued(final PluginMeta meta) {
         return active && meta != null && QUEUED.contains(meta.getName());
+    }
+
+    /** 外掛能不能使用 {@code BukkitScheduler}。標示支援區域執行緒的外掛也常留著這種寫法，它的同步工作照排隊的外掛執行，其餘程式碼不變。 */
+    public static boolean mayUseScheduler(final Plugin plugin) {
+        return active && (isQueued(plugin) || LightConeConfig.get().plugins.legacyScheduler());
+    }
+
+    /** 外掛排了同步工作。執行時和排隊的外掛一樣會存取任何區域，它的其他程式碼不受影響。 */
+    public static void scheduled(final Plugin plugin) {
+        if (isQueued(plugin)) {
+            return;
+        }
+        scheduledWork = true;
+        if (SCHEDULED.add(plugin.getName())) {
+            LOGGER.info("外掛 {} 標示支援區域執行緒，但仍使用 BukkitScheduler。它的同步工作會停住其他區域再執行", plugin.getName());
+        }
+    }
+
+    /**
+     * 擁有權檢查沒有通過時呼叫。不在這裡臨時停住其他區域：不排隊的外掛可能正拿著自己的鎖，而別的區域正在等那把鎖，
+     * 協調器沒有它的紀錄，會互相等待。
+     *
+     * @return 這次建議的外掛名稱；沒有外掛、已經排隊或已經說明過時是 null
+     */
+    public static String suggestQueued() {
+        if (!active || !LightConeConfig.get().plugins.suggestQueued()) {
+            return null;
+        }
+        final PluginMeta plugin = caller();
+        if (plugin == null || isQueued(plugin) || !SUGGESTED.add(plugin.getName())) {
+            return null;
+        }
+        LOGGER.warn("外掛 {} 標示支援區域執行緒，卻在不屬於這個位置的執行緒上存取世界，在 Folia 上也會發生同樣的錯誤。請回報給外掛作者；想先正常使用，"
+            + "可以在 config/lightcone.yml 的 plugins.queued 加入 \"{}\" 後重新啟動，它會改為排隊執行", plugin.getName(), plugin.getName());
+        return plugin.getName();
     }
 
     /** 目前的呼叫是否由排隊的外掛發出。要走訪堆疊，只能用在不常呼叫的地方。 */

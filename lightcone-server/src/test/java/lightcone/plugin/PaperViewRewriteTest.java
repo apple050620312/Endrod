@@ -60,7 +60,7 @@ class PaperViewRewriteTest {
 
     @Test
     void leavesOtherClassesAlone() throws Exception {
-        final byte[] unrelated = PluginEnvironmentTest.renamed(PluginEnvironmentTest.Main.class, "detect/Main");
+        final byte[] unrelated = PluginEnvironmentTest.renamed(MainThreadTest.Provided.class, "detect/Main");
         assertSame(unrelated, PaperView.rewrite(this.meta, unrelated));
         final byte[] original = PluginEnvironmentTest.renamed(PluginEnvironmentTest.Lib.class, "detect/Lib");
         assertSame(original, PaperView.rewrite(new PluginDescriptionFile("other", "1", "detect.Main"), original));

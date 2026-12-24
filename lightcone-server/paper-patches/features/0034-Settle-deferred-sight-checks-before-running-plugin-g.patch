@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:11:21 +0800
+Subject: [PATCH] Settle deferred sight checks before running plugin goals
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛自訂的行為可能移動其他生物，省略的視線檢查必須先依照原本的位置查完。
+
+關閉：entities.target-search
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/com/destroystokyo/paper/entity/ai/PaperCustomGoal.java b/src/main/java/com/destroystokyo/paper/entity/ai/PaperCustomGoal.java
+index 0c827fb200e74dcb7acbcee23f2c0775f92d6862..92b836ecc026999ef20e10be747a564c4f6f6eb5 100644
+--- a/src/main/java/com/destroystokyo/paper/entity/ai/PaperCustomGoal.java
++++ b/src/main/java/com/destroystokyo/paper/entity/ai/PaperCustomGoal.java
+@@ -19,6 +19,7 @@ public class PaperCustomGoal<T extends Mob> extends net.minecraft.world.entity.a
+ 
+     @Override
+     public boolean canUse() {
++        lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 省下的視線檢查，外掛可能移動其他生物
+         final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.lightcone$owner); try { // LightCone - 排隊執行的外掛
+         return handle.shouldActivate();
+         } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+@@ -26,6 +27,7 @@ public class PaperCustomGoal<T extends Mob> extends net.minecraft.world.entity.a
+ 
+     @Override
+     public boolean canContinueToUse() {
++        lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 省下的視線檢查，外掛可能移動其他生物
+         final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.lightcone$owner); try { // LightCone - 排隊執行的外掛
+         return handle.shouldStayActive();
+         } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+@@ -33,16 +35,19 @@ public class PaperCustomGoal<T extends Mob> extends net.minecraft.world.entity.a
+ 
+     @Override
+     public void start() {
++        lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 省下的視線檢查，外掛可能移動其他生物
+         lightcone.plugin.PluginCallbacks.run(this.lightcone$owner, this.handle::start); // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+     public void stop() {
++        lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 省下的視線檢查，外掛可能移動其他生物
+         lightcone.plugin.PluginCallbacks.run(this.lightcone$owner, this.handle::stop); // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+     public void tick() {
++        lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 省下的視線檢查，外掛可能移動其他生物
+         lightcone.plugin.PluginCallbacks.run(this.lightcone$owner, this.handle::tick); // LightCone - 排隊執行的外掛
+     }
+ 

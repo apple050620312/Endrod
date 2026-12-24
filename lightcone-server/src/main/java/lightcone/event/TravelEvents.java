@@ -54,6 +54,22 @@ public final class TravelEvents {
         return (teleportFlags & (Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_NO_EVENT)) == 0L && heard(entity);
     }
 
+    /**
+     * 有玩家正在離線處理的途中。這時不能再交給別的區域：目的地可能馬上放下他，兩邊就會同時處理同一個玩家，他也會一直留在名單上。
+     * 單一主執行緒的伺服器要等區塊載入後才會傳送，那時玩家已經離開，結果同樣是失敗。
+     */
+    public static boolean isLeaving(final Entity entity) {
+        if (entity instanceof final ServerPlayer player && player.hasDisconnected()) {
+            return true;
+        }
+        for (final Entity passenger : entity.getPassengers()) {
+            if (isLeaving(passenger)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean heard(final Entity entity) {
         if (entity instanceof ServerPlayer
             ? heard(PlayerTeleportEvent.getHandlerList())

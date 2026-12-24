@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:36:09 +0800
+Subject: [PATCH] Keep disconnecting players in their region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+離線事件裡把玩家傳到別的區域、或叫他重生時，目的地可能馬上放下他，原本的區域卻還在移除他。
+兩邊同時處理同一個玩家會丟出例外，他也會一直留在線上名單。
+
+離線處理的途中不再把玩家交給別的區域：傳送回傳失敗，重生不做任何事。單一主執行緒的伺服器要等區塊
+載入之後才會傳送，那時玩家已經離開，結果相同。同步傳送由外掛的執行緒當場完成，照舊執行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index af22d88075375ada7da051151567d73ea2fa62a5..bf6373f9bdcbf893b49d62e184b92bbf048dd3bd 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1842,6 +1842,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+     private void respawn(java.util.function.Consumer<ServerPlayer> respawnComplete, org.bukkit.event.player.PlayerRespawnEvent.RespawnReason reason, boolean alive) {
+         ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this, "Cannot respawn entity async");
++        if (this.hasDisconnected()) return; // LightCone - 離線途中不可以把玩家交給別的區域
+ 
+         this.getBukkitEntity(); // force bukkit entity to be created before TPing
+ 
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index d7da6909f13e0af5a8e56975708ebc41e8fbba48..5fab6a82908c526597bed2e2dbeceafe4345e9f7 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4852,6 +4852,14 @@ public abstract class Entity
+         if (!this.canTeleportAsync()) {
+             return false;
+         }
++        // LightCone start - 離線途中不可以把玩家交給別的區域
++        if ((teleportFlags & TELEPORT_FLAG_SYNC) == 0L && lightcone.event.TravelEvents.isLeaving(this)
++            && !(destination == this.level()
++                && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(destination, ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos))
++                && ((teleportFlags & TELEPORT_FLAG_LOAD_CHUNK) == 0L || destination.areChunksLoadedForMove(this.getBoundingBoxAt(pos.x, pos.y, pos.z))))) {
++            return false;
++        }
++        // LightCone end - 離線途中不可以把玩家交給別的區域
+         // 途中會觸發下坐騎、傳送、離開與進入世界等事件，別的外掛不可以看到做到一半的樣子
+         if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY) && (!lightcone.event.TravelEvents.intact(this) || !this.canTeleportAsync())) return false; // LightCone - 等外掛時狀態不可以被改掉
+         if (destination.lightcone$state.isClosed()) return false; // LightCone - 執行中建立與卸載世界

@@ -112,7 +112,8 @@ class AuditTest {
             hook("await", Targets.Position.FINALLY, "parkExit", -1)
         ),
         Map.of("fake/Part", Set.of("hidden")),
-        "fake/FakeThread"
+        "fake/FakeThread",
+        Set.of("fake/Thing#borrowed")
     );
 
     private static String run(final String name, final String... allowed) {
@@ -131,7 +132,7 @@ class AuditTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ownWrites", "foreignListOnlyRead", "notInWorld", "sequential", "handedOver", "mergeUnderLock", "looseHandedOver", "exclusiveClean", "exclusiveBeforeUnit"})
+    @ValueSource(strings = {"ownWrites", "foreignListOnlyRead", "notInWorld", "sequential", "handedOver", "mergeUnderLock", "looseHandedOver", "exclusiveClean", "exclusiveBeforeUnit", "borrowedPart"})
     void acceptsLegalWrites(final String name) {
         final String text = run(name);
         assertTrue(text.startsWith("AUDIT 違規 0 種 0 次"), text);

@@ -1,0 +1,192 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:35:56 +0800
+Subject: [PATCH] Keep open screens when teleporting within a world
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+跨區傳送會先把玩家移出世界，因此連帶關閉畫面，並把游標與合成格的物品放回背包。登入畫面這類不允許關閉的外掛
+會因此踢出玩家。現在留在同一個世界時保留。
+
+- 關閉畫面的事件把玩家傳到別的區域時，在他能處理下一個封包之前就關完，避免物品被多拿一份。
+- 沒關完的狀態記在選單上。每個 tick，以及鐵砧改名、烽火台與選擇交易之前，先把觸發過關閉事件的畫面關完。
+- 停服時，剛完成傳送的玩家交給目的地的區域一起關閉畫面。背包自己的合成格原本也沒有處理，一併放回。
+
+關閉：travel.keep-open-screens。停服時放回背包合成格屬於避免遺失資料，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index ae9adc3c85bde37ed858d603089d838a0b54b5c7..b6ebb51445e133f17f3dbae20548d12f1cff848a 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -79,6 +79,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+                     // assume that world and position are set to destination here
+                     node.root.setLevel(world); // in case the pending teleport is from a portal before it finds the exact destination
+                     world.moonrise$getEntityLookup().addEntityForShutdownTeleportComplete(node.root);
++                    if (node.root instanceof ServerPlayer player && player.connection != null) world.getCurrentWorldData().addConnection(player); // LightCone - 傳送時保留畫面 - 由目的地關閉
+                 }
+ 
+                 // then, rebuild the passenger tree so that when saving only the root vehicle will be written - and if
+@@ -126,7 +127,13 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+ 
+             final RegionizedWorldData worldData = region.regioniser.world.worldRegionData.get();
+ 
+-            for (final ServerPlayer player : worldData.getLocalPlayers()) {
++            // LightCone start - 傳送時保留畫面 - 剛完成傳送的玩家還沒有加入世界，不在這份清單裡
++            final List<ServerPlayer> players = new ArrayList<>(worldData.getLocalPlayers());
++            for (final ServerPlayer player : MinecraftServer.getServer().getPlayerList().getPlayers()) {
++                if (player.connection != null && worldData.hasConnection(player.connection.connection) && !players.contains(player)) players.add(player);
++            }
++            for (final ServerPlayer player : players) {
++            // LightCone end - 傳送時保留畫面 - 剛完成傳送的玩家還沒有加入世界，不在這份清單裡
+                 try {
+                     // close inventory
+                     if (player.containerMenu != player.inventoryMenu) {
+@@ -139,6 +146,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+                         player.containerMenu.setCarried(ItemStack.EMPTY);
+                         player.drop(carried, false, net.minecraft.util.Prediction.SERVER_ONLY);
+                     }
++                    player.inventoryMenu.removed(player); // LightCone - 背包的合成格不會存檔，停服時也要放回背包或丟在地上
+                 } catch (final Throwable thr) {
+                     LOGGER.error("Failed to close player inventory for player: " + player, thr);
+                 }
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index f3e1f7a34973a6c5b43600e8f0b91f8b7d3fee4d..d30c9e3fbf72191cb34f0468c0848a641aace91b 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -3414,8 +3414,9 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                 }
+                 // Paper end - Fix merchant inventory not closing on entity removal
+                 for (org.bukkit.entity.HumanEntity h : Lists.newArrayList(((org.bukkit.inventory.InventoryHolder) entity.getBukkitEntity()).getInventory().getViewers())) {
++                    if (lightcone.plugin.SharedInventories.staysOpen(entity, h)) continue; // LightCone - 傳送時保留畫面
+                     if (lightcone.plugin.SharedInventories.detach(entity, h, org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED)) continue; // LightCone - 主人在別的區域
+-                    h.closeInventory(org.bukkit.event.inventory.InventoryCloseEvent.Reason.UNLOADED); // Paper - Inventory close reason
++                    h.closeInventory(lightcone.plugin.SharedInventories.removalReason(entity)); // Paper - Inventory close reason // LightCone - 傳送時保留畫面
+                 }
+             }
+             // Spigot end
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 8cffe36f698b358440e43f10c1698c27e93ebba5..af22d88075375ada7da051151567d73ea2fa62a5 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -917,7 +917,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+ 
+         // LightCone start - 主人在別的區域
+-        if (this.containerMenu.lightcone$detached != null) {
++        if (this.containerMenu.lightcone$detached != null || this.containerMenu.lightcone$unfinished != null) {
+             lightcone.plugin.SharedInventories.closeDetached(this);
+             if (this.lightcone$leftRegion()) return; // 處理函式把玩家傳走後就不可以再動他
+         }
+@@ -1025,6 +1025,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public final lightcone.waypoint.WaypointReceiver lightcone$waypoints = new lightcone.waypoint.WaypointReceiver(new lightcone.waypoint.Waypoints.PlayerViewer(this));
+     public boolean lightcone$movingInWorld;
+     // LightCone end - 定位列
++    public boolean lightcone$keepsScreen; // LightCone - 傳送時保留畫面
++    public volatile lightcone.plugin.SharedInventories.@Nullable Closing lightcone$closing; // LightCone - 傳送時保留畫面
+     public lightcone.plugin.PluginContext.@Nullable Departure lightcone$departure; // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+     public void doTick() {
+@@ -2048,9 +2050,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         // must be manually removed from connections
+         this.level().getCurrentWorldData().removeConnection(this);
+         this.lightcone$movingInWorld = destination == this.level(); // LightCone - 定位列
++        lightcone.plugin.SharedInventories.beforeLeaving(this, this.lightcone$movingInWorld); // LightCone - 傳送時保留畫面
++        this.lightcone$keepsScreen = this.lightcone$movingInWorld && lightcone.plugin.SharedInventories.staysOpen(this); // LightCone - 傳送時保留畫面
+         try { // LightCone - 定位列
+         this.level().removePlayerImmediately(this, Entity.RemovalReason.CHANGED_DIMENSION);
+-        } finally { this.lightcone$movingInWorld = false; } // LightCone - 定位列
++        } finally { this.lightcone$movingInWorld = this.lightcone$keepsScreen = false; } // LightCone - 定位列
+         lightcone.plugin.RegionAccess.departed(this); // LightCone - 處理函式把玩家傳走後就不可以再動他
+ 
+         this.setServerLevel(destination);
+@@ -2666,12 +2670,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+     @Override
+     public void closeContainer(org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
+-        org.bukkit.craftbukkit.event.CraftEventFactory.handleInventoryCloseEvent(this, reason); // CraftBukkit
++        if (lightcone.plugin.SharedInventories.closed(this, reason, true, false)) return; // CraftBukkit // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // Paper end - Inventory close reason
+-        // LightCone start - 處理函式把玩家傳走後就不可以再動他
+-        // 離開區域時已經先關閉過畫面，游標與合成格的物品也放回背包或丟在原地了；還開著的話由目的地關閉
+-        if (this.lightcone$leftRegion()) return;
+-        // LightCone end - 處理函式把玩家傳走後就不可以再動他
+         this.connection.send(new ClientboundContainerClosePacket(this.containerMenu.containerId));
+         this.doCloseContainer();
+     }
+@@ -2680,9 +2680,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     @Override
+     public void closeUnloadedInventory(org.bukkit.event.inventory.InventoryCloseEvent.Reason reason) {
+         // copied from above
+-        org.bukkit.craftbukkit.event.CraftEventFactory.handleInventoryCloseEvent(this, reason); // CraftBukkit
++        if (lightcone.plugin.SharedInventories.closed(this, reason, true, true)) return; // CraftBukkit // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // Paper end
+-        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         // copied from below
+         this.connection.send(new ClientboundContainerClosePacket(this.containerMenu.containerId));
+         this.containerMenu = this.inventoryMenu;
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 43308ed4a666137333abd33d173e3c823ac205c1..78d5c35d8a1172aded211f6f1a9aad20ca70c76d 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -1202,6 +1202,7 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleRenameItem(final ServerboundRenameItemPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        lightcone.plugin.SharedInventories.closeDetached(this.player); // LightCone - 傳送時保留畫面 - 已經關閉的畫面不可以再操作
+         if (this.player.containerMenu instanceof AnvilMenu menu) {
+             if (!menu.stillValid(this.player)) {
+                 LOGGER.debug("Player {} interacted with invalid menu {}", this.player, menu);
+@@ -1215,6 +1216,7 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleSetBeaconPacket(final ServerboundSetBeaconPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        lightcone.plugin.SharedInventories.closeDetached(this.player); // LightCone - 傳送時保留畫面 - 已經關閉的畫面不可以再操作
+         if (this.player.containerMenu instanceof BeaconMenu menu) {
+             if (!this.player.containerMenu.stillValid(this.player)) {
+                 LOGGER.debug("Player {} interacted with invalid menu {}", this.player, this.player.containerMenu);
+@@ -1406,6 +1408,7 @@ public class ServerGamePacketListenerImpl
+     @Override
+     public void handleSelectTrade(final ServerboundSelectTradePacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
++        lightcone.plugin.SharedInventories.closeDetached(this.player); // LightCone - 傳送時保留畫面 - 已經關閉的畫面不可以再操作
+         int selection = packet.getItem();
+         if (this.player.containerMenu instanceof MerchantMenu menu) {
+             // CraftBukkit start
+@@ -3335,8 +3338,7 @@ public class ServerGamePacketListenerImpl
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+ 
+         if (this.player.isImmobile()) return; // CraftBukkit
+-        CraftEventFactory.handleInventoryCloseEvent(this.player, reason); // CraftBukkit // Paper
+-        if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++        if (lightcone.plugin.SharedInventories.closed(this.player, reason, false, false)) return; // CraftBukkit // Paper // LightCone - 處理函式把玩家傳走後就不可以再動他
+         this.player.doCloseContainer();
+     }
+ 
+diff --git a/net/minecraft/world/entity/player/Player.java b/net/minecraft/world/entity/player/Player.java
+index fbb53b56f35cacbac999d63c0878dcc3773e4c33..6fcbb52b036aead0d24969ea3863166f2ab34295 100644
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -1442,6 +1442,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+     @Override
+     public void remove(final Entity.RemovalReason reason, org.bukkit.event.entity.EntityRemoveEvent.@Nullable Cause eventCause) { // CraftBukkit - add Bukkit remove cause
+         super.remove(reason, eventCause); // CraftBukkit - add Bukkit remove cause
++        if (this instanceof net.minecraft.server.level.ServerPlayer player && player.lightcone$keepsScreen) return; // LightCone - 傳送時保留畫面
+         this.inventoryMenu.removed(this);
+         if (this.hasContainerOpen()) {
+             this.doCloseContainer();
+diff --git a/net/minecraft/world/inventory/AbstractContainerMenu.java b/net/minecraft/world/inventory/AbstractContainerMenu.java
+index 18aeaaa285a5a98d49df8813cd5e1968d50f1391..39fbcfc7fffe5b38b7670af771b535f127fe0d98 100644
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -91,6 +91,8 @@ public abstract class AbstractContainerMenu {
+ 
+     /** 內容的主人離開了世界，由觀看者的區域關上畫面；在那之前的點擊都沒有作用。 */
+     public volatile org.bukkit.event.inventory.InventoryCloseEvent.@Nullable Reason lightcone$detached;
++    /** 關閉的事件已經觸發，處理函式把玩家傳走了，剩下的由他抵達的區域做完。 */
++    public volatile lightcone.plugin.SharedInventories.@Nullable Closing lightcone$unfinished;
+ 
+     private static void lightcone$notify(final org.bukkit.inventory.Inventory inventory, final org.bukkit.craftbukkit.entity.CraftHumanEntity viewer, final boolean open) {
+         final Container container = ((org.bukkit.craftbukkit.inventory.CraftInventory) inventory).getInventory();

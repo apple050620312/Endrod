@@ -43,8 +43,13 @@ public final class LightConeConfig {
      * @param queuedPlugins 不論有沒有標示，都以排隊方式執行
      * @param slowWarningMillis 單次占用超過多久就記錄警告
      * @param partialSearches 標示支援的外掛查詢實體時，範圍碰到別的區域也照常查詢，結果不包含那裡的實體
+     * @param sharedMainThread 排隊的外掛一律看到同一條主執行緒，{@code ThreadLocal} 也共用
+     * @param legacyScheduler 標示支援區域執行緒的外掛也可以使用 {@code BukkitScheduler}
+     * @param directCalls 排隊的外掛直接呼叫伺服器核心的方法時，先換到那個位置的區域
+     * @param suggestQueued 標示支援區域執行緒的外掛在錯誤的執行緒存取世界時，建議加進排隊名單
      */
-    public record Plugins(boolean allowUnsupported, Set<String> nativePlugins, Set<String> queuedPlugins, int slowWarningMillis, boolean partialSearches) {}
+    public record Plugins(boolean allowUnsupported, Set<String> nativePlugins, Set<String> queuedPlugins, int slowWarningMillis, boolean partialSearches,
+                          boolean sharedMainThread, boolean legacyScheduler, boolean directCalls, boolean suggestQueued) {}
 
     /**
      * 單一區域內的平行計算。
@@ -52,8 +57,9 @@ public final class LightConeConfig {
      * @param enabled 總開關
      * @param maxHelpers 輔助執行緒上限；-1 代表依核心數決定
      * @param entityTracker 平行計算實體追蹤
+     * @param pathfinding 平行預先計算地面生物的尋路
      */
-    public record Parallel(boolean enabled, int maxHelpers, boolean entityTracker) {}
+    public record Parallel(boolean enabled, int maxHelpers, boolean entityTracker, boolean pathfinding) {}
 
     /**
      * 移動中的實體跨過區域邊界。
@@ -84,6 +90,24 @@ public final class LightConeConfig {
      */
     public record Memory(boolean sharedAdvancements, boolean compactSections, boolean lazyRandomTickIndex, boolean skipUnreadRanges, boolean trackOfflinePlayers, boolean lazyContainers) {}
 
+    /**
+     * 傳送。
+     *
+     * @param keepScreens 傳送到同一個世界的其他區域時，玩家開著的畫面照原版保留
+     */
+    public record Travel(boolean keepScreens) {}
+
+    /**
+     * 大量生物時的重複計算。結果都和關閉時相同，{@code targetSearch} 的例外見設定說明。
+     *
+     * @param sectionBoxes 範圍查詢先用連續陣列排除碰不到的實體
+     * @param sensorSort 感測附近生物時，每個實體只算一次距離
+     * @param targetSearch 找攻擊目標時，只對可能改變結果的對象檢查視線
+     * @param brainSteps 先用記憶的有無排除不可能開始的行為
+     * @param poiSearch 搜尋床、工作站、鐘時使用固定範圍的表
+     */
+    public record Entities(boolean sectionBoxes, boolean sensorSort, boolean targetSearch, boolean brainSteps, boolean poiSearch) {}
+
     private static volatile LightConeConfig instance = new LightConeConfig(new YamlConfiguration());
 
     public final Regions regions;
@@ -92,6 +116,8 @@ public final class LightConeConfig {
     public final Handoff handoff;
     public final Worlds worlds;
     public final Memory memory;
+    public final Travel travel;
+    public final Entities entities;
 
     private LightConeConfig(final YamlConfiguration yaml) {
         this.regions = new Regions(
@@ -108,12 +134,17 @@ public final class LightConeConfig {
             names(yaml, "plugins.native", "確定支援區域執行緒的外掛名稱，不排隊。填錯會造成資料錯誤。"),
             names(yaml, "plugins.queued", "強制排隊的外掛名稱。標示支援卻出問題時使用。"),
             integer(yaml, "plugins.slow-warning-millis", 50, 0, 60_000, "外掛單次執行超過幾毫秒就記錄警告。0 代表不記錄。"),
-            bool(yaml, "plugins.partial-searches", true, "標示支援的外掛查詢附近的實體時，範圍碰到別的區域也照常查詢，只是結果不包含那裡的實體，並留下記錄；用「附近沒有」決定要不要生成的外掛可能因此多生成。關閉時和 Folia 一樣丟出例外。")
+            bool(yaml, "plugins.partial-searches", true, "標示支援的外掛查詢附近的實體時，範圍碰到別的區域也照常查詢，只是結果不包含那裡的實體，並留下記錄；用「附近沒有」決定要不要生成的外掛可能因此多生成。關閉時和 Folia 一樣丟出例外。"),
+            bool(yaml, "plugins.shared-main-thread", true, "排隊的外掛不論在哪個區域執行，都看到同一條主執行緒，ThreadLocal 的內容也共用，和 Paper 相同。關閉時看到的是各區域自己的執行緒，自己記住主執行緒的外掛會出錯。"),
+            bool(yaml, "plugins.legacy-scheduler", true, "標示支援區域執行緒的外掛也可以使用 BukkitScheduler，排進去的同步工作會停住其他區域再執行。關閉時和 Folia 相同，呼叫時丟出例外。"),
+            bool(yaml, "plugins.direct-core-calls", true, "排隊的外掛可以在任何地方直接呼叫伺服器核心的方法，例如播放粒子、找最近的玩家、引爆。關閉時和 Folia 相同，不在那個位置的區域裡呼叫會出錯，也只找得到同一個區域的玩家。"),
+            bool(yaml, "plugins.suggest-queued", true, "標示支援區域執行緒的外掛第一次在錯誤的執行緒讀寫世界時，在主控台說明怎麼處理。只影響訊息。")
         );
         this.parallel = new Parallel(
             bool(yaml, "parallel.enabled", true, "把單一區域內的唯讀計算分給閒置的執行緒。"),
             integer(yaml, "parallel.max-helpers", -1, -1, 256, "輔助執行緒上限。-1 代表依核心數決定。"),
-            bool(yaml, "parallel.entity-tracker", true, "平行計算實體追蹤（決定哪些玩家看得到哪些實體）。")
+            bool(yaml, "parallel.entity-tracker", true, "平行計算實體追蹤（決定哪些玩家看得到哪些實體）。"),
+            bool(yaml, "parallel.pathfinding", true, "處理實體之前，先平行算好這個 tick 很可能用到的尋路。用到時位置、目標或方塊已經改變就重新計算，所以結果與關閉時相同。")
         );
         this.handoff = new Handoff(
             bool(yaml, "handoff.enabled", true, "高速移動的實體可以跨過區域邊界。關閉時與 Folia 相同，會停在邊界。"),
@@ -131,6 +162,16 @@ public final class LightConeConfig {
             bool(yaml, "memory.skip-unread-ranges", true, "不登記伺服器沒有讀取的三種玩家範圍。只有直接讀取核心內部類別的外掛可能需要關閉；關閉時與 Folia 相同。"),
             bool(yaml, "memory.track-offline-players", true, "記錄離線後仍留在記憶體裡的玩家，用 /lightcone offline 查看，可以找出沒有釋放玩家的外掛。只記名稱與時間，不會延長玩家物件留在記憶體的時間。"),
             bool(yaml, "memory.lazy-containers", true, "區塊載入時，箱子、木桶與界伏盒的物品先壓縮保留，第一次有人用到才解析，存檔內容不變。關閉時與 Folia 相同，載入時就解析。")
+        );
+        this.travel = new Travel(
+            bool(yaml, "travel.keep-open-screens", true, "玩家傳送到同一個世界的其他區域時，開著的畫面、游標與合成格的物品都照原版保留。關閉時與 Folia 相同，傳送前一律關閉。")
+        );
+        this.entities = new Entities(
+            bool(yaml, "entities.section-boxes", true, "查詢範圍內的實體時，先用連續存放的碰撞範圍排除碰不到的。結果與關閉時相同。"),
+            bool(yaml, "entities.sensor-sort", true, "生物感測附近的實體時，每個實體只算一次距離再排序。結果與關閉時相同。"),
+            bool(yaml, "entities.target-search", true, "生物找攻擊目標時，只對可能改變結果的對象檢查視線。結果與關閉時相同，只有一種例外：生物因為附近的玩家離開、換世界，或自己被外掛移走而暫停活動時，會沿用先前的視線結果，直到它再次查看那個對象；這段時間中間的方塊改變了，結果可能不同。"),
+            bool(yaml, "entities.brain-steps", true, "村民這類生物每個 tick 會嘗試幾十種行為，先用記憶的有無排除不可能開始的。結果與關閉時相同。"),
+            bool(yaml, "entities.poi-search", true, "村民搜尋床、工作站與鐘時，用固定大小的表記錄找過的範圍。結果與關閉時相同。")
         );
     }
 

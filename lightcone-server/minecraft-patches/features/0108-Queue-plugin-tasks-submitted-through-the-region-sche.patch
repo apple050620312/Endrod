@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:36:09 +0800
+Subject: [PATCH] Queue plugin tasks submitted through the region scheduler
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域排程器的 execute 直接執行外掛的工作，沒有先排隊，和 run、runDelayed 不同。
+兩個區域同時執行同一個外掛的工作時，共用的資料會算錯，也不能存取別的區域。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index 5c31694eb9efc81b1a94984d9cc906e53822b61f..154803e8494dde8535e92fc96e6e5b01b4aee14a 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -30,12 +30,15 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+ 
+     private static Runnable wrap(final Plugin plugin, final World world, final int chunkX, final int chunkZ, final Runnable run) {
+         return () -> {
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛
+             try {
+                 run.run();
+             } catch (final Throwable throwable) {
+                 lightcone.world.WorldUnloadedException.rethrow(throwable); // LightCone - 執行中建立與卸載世界
+                 plugin.getLogger().log(Level.WARNING, "Location task for " + plugin.getDescription().getFullName()
+                     + " in world " + world + " at " + chunkX + ", " + chunkZ + " generated an exception", throwable);
++            } finally {
++                lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+             }
+         };
+     }

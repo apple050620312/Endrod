@@ -9,6 +9,8 @@ import org.bukkit.plugin.Plugin;
  * 排隊的外掛在自己的執行緒上讀取世界。Paper 不檢查這些讀取，外掛也習慣這樣用，所以照樣放行；讀到的內容和在 Paper 上
  * 一樣，可能剛好改到一半。標示支援區域執行緒的外掛仍會收到例外。
  *
+ * <p>只送封包、不改世界的方法也一樣。
+ *
  * <p>只放行列出來的方法。會交出可修改內容的方法不可以列進來，除非那些內容自己會攔下寫入；唯一的例外是 {@code getHandle}。
  *
  * <p>區域執行緒不適用。在那裡存取別的區域時，一定要先取得那個區域。
@@ -59,13 +61,16 @@ public final class AsyncReads {
         "getViewDistance", "getSimulationDistance", "getSendViewDistance", "getClientBrandName", "getClientOption", "getResourcePackStatus",
         "hasResourcePack", "getAttackCooldown", "getCooldown", "hasCooldown", "getCooledAttackStrength", "getSleepTicks", "isDeeplySleeping",
         "getHealthScale", "isHealthScaled", "getLastDeathLocation", "isConversing", "getListeningPluginChannels", "channels",
-        "isAllowingServerListings", "getAffectsSpawning", "getIdleDuration", "isSleepingIgnored", "getSpectatorTarget", "hasSeenWinScreen");
+        "isAllowingServerListings", "getAffectsSpawning", "getIdleDuration", "isSleepingIgnored", "getSpectatorTarget", "hasSeenWinScreen",
+        // 只把封包送給玩家，不改世界；讀的是實體編號，或看得到這個實體的玩家
+        "sendBlockDamage", "sendEquipmentChange", "sendPotionEffectChange", "sendPotionEffectChangeRemove", "sendEntityEffect", "playEffect",
+        "playHurtAnimation");
 
     private AsyncReads() {}
 
     /** 執行非同步工作前後呼叫。 */
     public static void enterTask(final Plugin owner) {
-        if (PluginTiers.isQueued(owner)) {
+        if (PluginTiers.mayUseScheduler(owner)) {
             QUEUED_TASK.set(Boolean.TRUE);
         }
     }
@@ -89,7 +94,7 @@ public final class AsyncReads {
                 final StackWalker.StackFrame frame = each.next();
                 final var owner = PluginTiers.ownerOf(frame.getDeclaringClass());
                 if (owner != null) {
-                    return PluginTiers.isQueued(owner) && method != null && METHODS.contains(method);
+                    return (PluginTiers.isQueued(owner) || QUEUED_TASK.get() != null) && method != null && METHODS.contains(method);
                 }
                 if (isApi(frame.getClassName())) {
                     method = frame.getMethodName();

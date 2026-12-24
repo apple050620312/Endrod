@@ -4,6 +4,7 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.mojang.logging.LogUtils;
 import java.util.concurrent.TimeUnit;
 import lightcone.plugin.CrossRegionConflictException;
+import lightcone.plugin.PluginTiers;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -35,6 +36,7 @@ public final class NotOwnedException extends IllegalStateException {
         if (skipped >= 0L) {
             LOGGER.error("{}（同類訊息先前略過 {} 次）", message, skipped, exception);
         }
+        PluginTiers.suggestQueued();
         return exception;
     }
 

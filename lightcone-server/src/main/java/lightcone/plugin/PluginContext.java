@@ -18,6 +18,8 @@ public final class PluginContext {
 
     /** 目前在第幾層排隊的外掛程式碼內。 */
     int depth;
+    /** 第幾次從核心進入排隊的外掛。只用來比較是否相同。 */
+    int task;
     /** 正在執行標示支援區域執行緒的監聽者：不論外層是不是排隊的外掛，它都只能存取目前的區域。 */
     boolean suspended;
     /** 持有幾把區塊系統的區域鎖。持有時不可以等待：協調器查不到這種鎖的擁有者。 */
@@ -29,6 +31,10 @@ public final class PluginContext {
     int tick;
     /** 正在執行的排隊外掛；都結束後是最後一個。只在診斷時使用。 */
     String plugin;
+
+    /** 外掛換掉了這條執行緒的類別載入器，離開外掛時要換回 {@link #ownLoader}。 */
+    boolean loaderReplaced;
+    ClassLoader ownLoader;
 
     /** 下一個執行的指令由玩家或主控台直接輸入，不是從 API 呼叫。 */
     boolean typed;
@@ -54,6 +60,9 @@ public final class PluginContext {
     /** 啟動與停服執行緒沒有自己的區域欄位，切換後的區域放在這裡。 */
     public ThreadedRegion<TickRegionData, TickRegionSectionData> region;
     public RegionizedWorldData worldData;
+
+    /** 玩家在哪一層外掛程式碼裡被移到別的區域。 */
+    public record Departure(PluginContext context, int task, int depth) {}
 
     record Reference(ServerLevel world, long chunkKey) {}
 

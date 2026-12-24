@@ -88,6 +88,10 @@ public final class PluginCalls {
         return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), true) : null;
     }
 
+    /** {@code BukkitScheduler} 的同步工作。排得進來的一律照排隊的外掛執行，不看外掛的等級。 */
+    public static Scope enterTask(final Plugin plugin, final boolean exclusive) {
+        return PluginTiers.isActive() && TickThread.isTickThread() ? begin(plugin.getName(), exclusive) : null;
+    }
 
     /** 外掛交給核心、稍後才在區域執行緒上執行的程式碼。必須在外掛呼叫 API 的當下包裝，之後就查不出是誰的。 */
     public static <T> Consumer<T> callback(final Consumer<T> callback) {
@@ -176,7 +180,10 @@ public final class PluginCalls {
                 WorldUnloadedException.check();
             }
         }
-        ++context.depth;
+        if (++context.depth == 1) {
+            ++context.task;
+            MainThread.entered(context);
+        }
         final Scope scope = new Scope(plugin, exclusive, false);
         context.plugin = plugin;
         return scope;
@@ -238,8 +245,11 @@ public final class PluginCalls {
         final long elapsed = System.nanoTime() - scope.start;
         if (--context.depth != 0) {
             context.plugin = scope.outer;
-        } else if (!context.inUnit) {
-            RegionAccess.release(context);
+        } else {
+            MainThread.exited(context);
+            if (!context.inUnit) {
+                RegionAccess.release(context);
+            }
         }
         if (scope.exclusive) {
             GATE.exitExclusive();
