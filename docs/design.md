@@ -288,7 +288,7 @@ We also tried fixing all positions at the start of the tick and then computing p
 
 | Level | Condition | How it runs |
 | --- | --- | --- |
-| Native | The plugin declares Folia support, or is listed in `plugins.native` | Runs directly. When it touches the world on the wrong thread, the server first tries to borrow that region (section 8.3) |
+| Native | The plugin declares support for region threads (`folia-supported` or `canvas-supported`), or is listed in `plugins.native` | Runs directly. When it touches the world on the wrong thread, the server first tries to borrow that region (section 8.3) |
 | Queued | All other plugins, and those listed in `plugins.queued` | Can only run while holding the token |
 
 The level applies to a whole plugin. Letting individual handlers skip the queue after a review is planned as an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification).
@@ -386,13 +386,15 @@ Every place that fires an event is on a list that says which of the two is used,
 
 In order of importance: the synchronous scheduler, synchronous teleports, scoreboards, creating and unloading worlds at runtime, disabled commands and data pack functions.
 
-**Creating and unloading worlds**: only a plugin that holds exclusive access can do this. All other regions are stopped at that point, and the global region is not halfway through the list of worlds.
+**Creating and unloading worlds**: this needs exclusive access. When a plugin marked as supporting region threads creates a world during startup or from the global scheduler, or unloads one with CanvasMC's `unloadWorldAsync`, the server acquires it on the plugin's behalf, and gives up with an explanation if that takes too long. All other regions are stopped at that point, and the global region is not halfway through the list of worlds.
 
 - A world is created outside any region, in the same environment as when worlds are loaded at startup. Exclusive access is kept until the current unit of work ends, so the plugin can use the new world right away.
 - Before unloading, entities and players travelling to or from the world are placed at their destination. Only then is the world checked for players; if there are any, the call returns `false`, as on Paper.
 - All regions of the world are then stopped, the world is saved and removed from the list. Anything that tries to enter it later gives up.
 - A world can be unloaded from one of its own regions. The rest of that plugin operation still completes, but only in memory; it is not saved.
 - On shutdown, the server waits for a creation or unload in progress before it starts saving. Once saving has started, the list of worlds can no longer change: creating a world throws an exception and unloading returns `false`, so two threads never save the same world at once.
+
+**CanvasMC's plugin API**: CanvasMC defines its own events for asynchronous teleports, portals and respawns. With `plugins.canvas-api` on, each step fires CanvasMC's event first and then Paper's. The destination that is set last applies, and either side can cancel. For respawns, Paper's comes first. A plugin that listens to both kinds only receives CanvasMC's. Queued plugins cannot find these classes, so they do not switch to code meant for running in parallel after detecting them.
 
 **Calling the server core directly**: a plugin that bypasses the Bukkit API and calls core methods directly may have no current region, or one that is somewhere else. Methods with a position first switch to the region at that position, methods that look for players search the whole world, and direct operations on a player first acquire that player's region. With `plugins.direct-core-calls` turned off, this is handled the way Folia does.
 

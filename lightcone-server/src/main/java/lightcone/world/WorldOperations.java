@@ -5,10 +5,14 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
 import com.mojang.logging.LogUtils;
 import lightcone.config.LightConeConfig;
+import lightcone.event.CanvasEvents;
+import lightcone.plugin.ExclusiveCommands;
+import lightcone.plugin.PluginCalls;
 import lightcone.plugin.PluginContext;
 import lightcone.plugin.PluginTeleports;
 import lightcone.plugin.PluginTiers;
 import lightcone.plugin.RegionAccess;
+import lightcone.plugin.StuckRegionsException;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import io.papermc.paper.threadedregions.RegionizedWorldData;
 import io.papermc.paper.threadedregions.ThreadedRegionizer.ThreadedRegion;
@@ -64,6 +68,32 @@ public final class WorldOperations {
             + "要使用的話，請把外掛名稱加到 lightcone.yml 的 plugins.queued");
     }
 
+    /**
+     * Canvas 讓標示支援的外掛在啟動期間與全域 tick 建立世界。這種外掛沒有停住其他區域的權利，由這裡代為取得。
+     *
+     * <p>等待期間別的外掛可能建立同一個世界，所以要在檢查世界清單之前呼叫。
+     *
+     * @return 建立完要結束的範圍；不適用，或呼叫者自己就有權利時是 {@code null}
+     * @throws StuckRegionsException 有區域一直停不下來，通常是那裡的外掛正在等這個世界建立
+     */
+    public static PluginCalls.Scope hold() {
+        final LightConeConfig config = LightConeConfig.get();
+        if (!config.plugins.canvasApi() || !config.worlds.runtimeChanges() || PluginContext.inPluginCode()
+            || !TickThread.isTickThread() || TickThread.isShutdownThread()) {
+            return null;
+        }
+        final boolean starting = TickRegionScheduler.getCurrentRegion() == null && TickRegionScheduler.getCurrentTickingTask() == null;
+        if (!starting && !RegionizedServer.isGlobalTickThread()) {
+            return null;
+        }
+        try {
+            return ExclusiveCommands.enterUnlessStuck();
+        } catch (final StuckRegionsException ex) {
+            LOGGER.warn("沒有建立世界：{}", ex.getMessage()); // 外掛可能沒有顯示這個例外
+            throw ex;
+        }
+    }
+
     /** 停住其他區域後建立世界。期間不屬於任何區域，和啟動時載入世界的環境相同。 */
     public static <T> T create(final Supplier<T> work) {
         stopOthers("建立世界");
@@ -95,6 +125,7 @@ public final class WorldOperations {
         if (!RUNNING.stop(SHUTDOWN_WAIT_MINUTES, TimeUnit.MINUTES)) {
             LOGGER.error("等不到進行中的世界建立或卸載完成，直接繼續停服");
         }
+        AsyncUnload.refuseForShutdown();
     }
 
     /** 停服要存檔的世界。已經關閉的由卸載的一方存檔。 */
@@ -168,12 +199,13 @@ public final class WorldOperations {
      * <p>可以從這個世界自己的區域呼叫。外掛這次操作剩下的步驟仍會做完，和單一主執行緒的伺服器一樣只留在記憶體，不會存檔；
      * 之後由 {@link WorldUnloadedException} 結束這個區域的 tick。
      *
+     * @param quiet 監聽這些 Canvas 事件組的外掛已經知道了，不再收到 {@code WorldSaveEvent}；{@link CanvasEvents#NONE} 代表都要通知
      * @param remove 從世界清單移除
      * @return 事件處理函式又讓玩家進入這個世界，或停服已經開始存檔時回傳 false，世界維持原狀
      */
-    public static boolean unload(final ServerLevel world, final boolean save, final Runnable remove) {
+    public static boolean unload(final ServerLevel world, final boolean save, final int quiet, final Runnable remove) {
         if (save && !world.lightcone$state.isClosed()) {
-            new WorldSaveEvent(world.getWorld()).callEvent();
+            CanvasEvents.call(new WorldSaveEvent(world.getWorld()), quiet);
         }
         if (world.lightcone$state.isClosed()) {
             return true; // 事件處理函式已經卸載了
@@ -339,7 +371,7 @@ public final class WorldOperations {
         return ret;
     }
 
-    private static boolean isOccupied(final ServerLevel world) {
+    static boolean isOccupied(final ServerLevel world) {
         if (!world.players().isEmpty() || world.lightcone$state.hasArriving()) {
             return true;
         }

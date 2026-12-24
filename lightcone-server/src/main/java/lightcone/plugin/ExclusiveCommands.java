@@ -101,7 +101,16 @@ public final class ExclusiveCommands {
      * @throws CrossRegionConflictException 現在無法停住其他區域，還沒動到任何狀態
      */
     public static PluginCalls.Scope enter() {
-        return isEnabled() && TickThread.isTickThread() ? enter(true) : null;
+        return isEnabled() && TickThread.isTickThread() ? enter(PluginCalls.begin(OWNER, true)) : null;
+    }
+
+    /**
+     * 和 {@link #enter()} 相同，但有區域一直不停時放棄。替標示支援的外掛停住其他區域時使用：它可能在區域執行緒上等這件事做完。
+     *
+     * @throws StuckRegionsException 放棄了，還沒動到任何狀態
+     */
+    public static PluginCalls.Scope enterUnlessStuck() {
+        return isEnabled() && TickThread.isTickThread() ? enter(PluginCalls.beginExclusive(OWNER, new StopPatience())) : null;
     }
 
     /**
@@ -127,11 +136,10 @@ public final class ExclusiveCommands {
             }
             context.retained = true;
         }
-        return enter(false);
+        return enter(PluginCalls.begin(OWNER, false));
     }
 
-    private static PluginCalls.Scope enter(final boolean unitStart) {
-        final PluginCalls.Scope scope = PluginCalls.begin(OWNER, unitStart);
+    private static PluginCalls.Scope enter(final PluginCalls.Scope scope) {
         try {
             // 不能只看是否持有獨占：因為鎖的循環而提早回來時，獨占是借來的，借出的人還在別的區域做到一半
             RegionAccess.claimShared();

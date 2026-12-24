@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:19:45 +0800
+Subject: [PATCH] Fire Canvas portal events and cover the remaining teleport
+ paths
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+穿過地獄門與終界門時觸發 EntityPortalAsyncEvent 與 EntityPostPortalAsyncEvent。前者可以取消，也可以換世界；換到外掛建立的
+終界時先建好平台。只有監聽這一組的外掛收不到同一趟的 Paper 事件，其他外掛照常。
+
+乘客脫隊修正、旁觀者跟隨離開區域的對象，以及實體一個 tick 移動 30 格以上而離開區域時，也觸發 Canvas 的傳送事件。
+移動事件改了目的地而不能傳送時留在原地，不丟出例外。
+
+和 Canvas 不同：setTo(null) 當成取消，Canvas 會丟出例外。移出區域的實體沒有被取消時，照原本的方式走過去，不改用傳送。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+index 67bf2a56279c1e31f026fb004f5b1bb5e9598186..c0bbb05317bb12ff9d4cfcb783694a0c4ea618a3 100644
+--- a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
++++ b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+@@ -2292,7 +2292,7 @@ public class CraftEventFactory {
+         Player bukkitPlayer = player.getBukkitEntity();
+         Location from = bukkitPlayer.getLocation();
+         PlayerPortalEvent event = new PlayerPortalEvent(bukkitPlayer, from, to, cause, searchRadius, true, createRadius);
+-        event.callEvent();
++        lightcone.event.CanvasEvents.call(event, lightcone.event.CanvasEvents.PORTAL); // LightCone - Canvas 的外掛 API
+         if (event.isCancelled() || event.getTo().getWorld() == null || !player.isAlive()) {
+             return null;
+         }
+@@ -2314,7 +2314,7 @@ public class CraftEventFactory {
+         org.bukkit.entity.Entity bukkitEntity = entity.getBukkitEntity();
+         Location from = bukkitEntity.getLocation();
+         EntityPortalEvent event = new EntityPortalEvent(bukkitEntity, from, to, searchRadius, true, createRadius, type);
+-        event.callEvent();
++        lightcone.event.CanvasEvents.call(event, lightcone.event.CanvasEvents.PORTAL); // LightCone - Canvas 的外掛 API
+         if (event.isCancelled() || event.getTo() == null || event.getTo().getWorld() == null || !entity.isAlive()) {
+             return null;
+         }

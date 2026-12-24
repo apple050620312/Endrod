@@ -57,6 +57,14 @@ class WorldStateTest {
     }
 
     @Test
+    void onlyOneUnloadAtATime() {
+        assertTrue(this.state.startUnloading());
+        assertFalse(this.state.startUnloading());
+        this.state.endUnloading();
+        assertTrue(this.state.startUnloading());
+    }
+
+    @Test
     void arrivingPlayersAreCountedOnce() {
         final Runnable arrived = this.state.arriving();
         assertTrue(this.state.hasArriving());

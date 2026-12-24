@@ -184,16 +184,33 @@ public final class PluginCalls {
     }
 
     static Scope begin(final String plugin, final boolean exclusive) {
-        return begin(plugin, exclusive, null);
+        return begin(plugin, exclusive, null, null);
     }
 
-    /** @param cause 只在診斷時顯示類別名稱 */
-    private static Scope begin(final String plugin, final boolean exclusive, final Object cause) {
+    /**
+     * 停住其他區域，但它們一直不停時放棄。
+     *
+     * @throws StuckRegionsException 放棄了
+     * @throws CrossRegionConflictException 正在停服
+     */
+    static Scope beginExclusive(final String plugin, final StopPatience patience) {
+        return begin(plugin, true, null, patience);
+    }
+
+    /**
+     * @param cause 只在診斷時顯示類別名稱
+     * @param patience 不是 {@code null} 時不會一直等
+     */
+    private static Scope begin(final String plugin, final boolean exclusive, final Object cause, final StopPatience patience) {
         final PluginContext context = PluginContext.current();
         if (context.areaLocks != 0) {
             reportAreaLock(plugin);
         }
         final boolean held = context.depth != 0 || GATE.hasToken();
+        if (patience != null && !GATE.reserve(plugin, patience)) {
+            waited(context, true);
+            throw patience.failure(plugin);
+        }
         if (exclusive) {
             GATE.enterExclusive(plugin);
             waited(context, true);
@@ -334,7 +351,7 @@ public final class PluginCalls {
         }
         for (final RegisteredListener listener : listeners) {
             if (PluginTiers.isQueued(listener)) {
-                return begin(listener.getPlugin().getName(), false, event);
+                return begin(listener.getPlugin().getName(), false, event, null);
             }
         }
         // 監聽者都不排隊，但外層是排隊的外掛，或這個工作單位還持有獨占

@@ -16,6 +16,9 @@ class PluginGateSimulationTest {
     /** 要不要加入標示支援、卻會在事件途中要求別的區域的外掛。 */
     private static final ThreadLocal<Boolean> NATIVES = ThreadLocal.withInitial(() -> Boolean.getBoolean("lightcone.simulation.natives"));
 
+    /** 預先要求獨占的人會不會中途放棄。 */
+    private static final ThreadLocal<Boolean> QUITTERS = ThreadLocal.withInitial(() -> Boolean.getBoolean("lightcone.simulation.quitters"));
+
     static final class Totals {
         final Map<String, Integer> failures = new TreeMap<>();
         final Map<String, String> examples = new TreeMap<>();
@@ -24,6 +27,7 @@ class PluginGateSimulationTest {
         int seedsWithHandoff;
         long lateWakes;
         long lent;
+        long quits;
         final long[] counts = new long[14];
 
         void fail(String kind, String detail) {
@@ -57,6 +61,7 @@ class PluginGateSimulationTest {
                 : new GateConfig(20_000, 1_000_000, seed % 2 == 0 ? 1_000_000 : 30_000_000, new long[] {3_000, 60_000, 5_000_000}[(int) (seed % 3)], Long.MAX_VALUE / 2, 0);
             SimulatedWorld world = new SimulatedWorld(threads, config, seed, locks, workers, sections, 6, ticks);
             world.natives = NATIVES.get();
+            world.quitters = QUITTERS.get();
             threads.run();
             long[] counts = new long[14];
             for (GateStats.Snapshot s : world.gate.stats().values()) {
@@ -81,6 +86,7 @@ class PluginGateSimulationTest {
             boolean handoff = counts[3] + counts[4] + counts[12] > 0;
             totals.seedsWithHandoff += handoff ? 1 : 0;
             totals.lent += world.lent.get();
+            totals.quits += world.quits.get();
             if (threads instanceof SimulatedThreads.Deterministic d) {
                 totals.lateWakes += d.lateWakes;
             }
@@ -134,6 +140,32 @@ class PluginGateSimulationTest {
     @Test
     void nativePluginsBorrowingOnRealThreads() {
         verifyNatives(true, true, 30);
+    }
+
+    @Test
+    void givingUpBeforeEveryoneStops() {
+        verifyQuitters(false, false, 300);
+    }
+
+    @Test
+    void givingUpWithLocks() {
+        verifyQuitters(false, true, 500);
+    }
+
+    @Test
+    void givingUpOnRealThreads() {
+        verifyQuitters(true, true, 30);
+    }
+
+    private static void verifyQuitters(boolean real, boolean locks, int seeds) {
+        QUITTERS.set(true);
+        try {
+            Totals totals = simulate(1, seeds, real, locks, 3, 14, 60);
+            assertEquals(0, totals.failed(), () -> totals + "\n" + totals.examples);
+            assertTrue(real || totals.quits > seeds, "幾乎沒有測到：" + totals.quits + "／" + totals.counts[2]);
+        } finally {
+            QUITTERS.remove();
+        }
     }
 
     @Test

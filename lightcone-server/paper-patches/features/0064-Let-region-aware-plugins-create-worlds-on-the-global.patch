@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:47:30 +0800
+Subject: [PATCH] Let region-aware plugins create worlds on the global tick
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Canvas 允許標示支援區域執行緒的外掛在啟動期間與全域 tick 呼叫 createWorld，這裡原本一律丟例外。
+這種外掛沒有停住其他區域的權利，由核心代為取得，做法和 unloadWorldAsync 相同；在其他區域呼叫時照樣丟例外。
+
+詢問是否和 Paper 相容時也和 Canvas 一樣回答是。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+index 6467225951fc2d3103ab4daa03c47a591250feaa..bcbc7268d05e9cb9515be9c5bdc18694bc0b32f5 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -77,7 +77,7 @@ public record ServerBuildInfoImpl(
+     public boolean isBrandCompatible(final @NotNull Key brandId) {
+         if (lightcone.plugin.PaperView.isPaperCaller()) return brandId.equals(BRAND_PAPER_ID); // LightCone - 排隊的外掛看到的行為和單一主執行緒相同
+         return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID) && lightcone.config.LightConeConfig.get().plugins.foliaBrand()
+-            || brandId.equals(BRAND_CANVAS_ID) && lightcone.config.LightConeConfig.get().plugins.canvasApi(); // LightCone - 外掛靠這個判斷要不要使用區域排程器
++            || (brandId.equals(BRAND_CANVAS_ID) || brandId.equals(BRAND_PAPER_ID)) && lightcone.config.LightConeConfig.get().plugins.canvasApi(); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index cd6d08fcc86911ae68f89c5709dfd5145ee50b40..ee20cb6111fb499636554f21be032c01bce4f2b1 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -1209,6 +1209,16 @@ public final class CraftServer implements Server {
+ 
+     @Override
+     public World createWorld(WorldCreator creator) {
++        // LightCone start - Canvas 的外掛 API
++        final lightcone.plugin.PluginCalls.Scope held = lightcone.world.WorldOperations.hold();
++        if (held != null) {
++            try {
++                return this.createWorld(creator);
++            } finally {
++                lightcone.plugin.PluginCalls.exit(held);
++            }
++        }
++        // LightCone end - Canvas 的外掛 API
+         lightcone.world.WorldOperations.checkCaller("建立世界"); // LightCone - 執行中建立與卸載世界
+         Preconditions.checkState(this.console.getAllLevels().iterator().hasNext(), "Cannot create additional worlds on STARTUP");
+         //Preconditions.checkState(!this.console.isIteratingOverLevels, "Cannot create a world while worlds are being ticked"); // Paper - Cat - Temp disable. We'll see how this goes.

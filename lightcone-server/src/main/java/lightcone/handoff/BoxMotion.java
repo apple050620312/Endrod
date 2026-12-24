@@ -31,6 +31,8 @@ public final class BoxMotion extends Motion {
     private final Vec3 delta;
     private final Vec3 wanted;
     private final double moveY;
+    /** 移動當下是否不受碰撞影響。惱鬼只在自己的 tick 期間如此，出發時已經還原。 */
+    private final boolean passesWalls;
     private Vec3 from;
     private final boolean xFirst;
     private final @Nullable Runnable afterMove;
@@ -55,6 +57,7 @@ public final class BoxMotion extends Motion {
         this.delta = delta;
         this.wanted = wanted;
         this.moveY = moveY;
+        this.passesWalls = entity.noPhysics;
         this.xFirst = Math.abs(wanted.x) >= Math.abs(wanted.z);
         this.afterMove = afterMove;
         this.startFromEntity();
@@ -104,6 +107,15 @@ public final class BoxMotion extends Motion {
         entity.pendingMotion = new BoxMotion(entity, horizontal, wanted, 0.0, null);
     }
 
+    boolean passesWalls() {
+        return this.passesWalls;
+    }
+
+    /** 這個 tick 原本要移動多遠。 */
+    Vec3 requested() {
+        return this.delta;
+    }
+
     private boolean alongX() {
         return (this.phase == 0) == this.xFirst;
     }
@@ -117,7 +129,7 @@ public final class BoxMotion extends Motion {
         this.started = true;
         final boolean alongX = this.alongX();
         double move = this.wantedAlong();
-        if (this.border != null && !this.entity.noPhysics) {
+        if (this.border != null && !this.passesWalls) {
             move = alongX ? CollisionUtil.collideX(this.border, this.box, move) : CollisionUtil.collideZ(this.border, this.box, move);
         }
         this.reach = move;
@@ -167,7 +179,7 @@ public final class BoxMotion extends Motion {
                 this.begin();
             }
             final double move = this.reach;
-            if (move == 0.0 || this.entity.noPhysics) {
+            if (move == 0.0 || this.passesWalls) {
                 this.endPhase(move);
                 continue;
             }

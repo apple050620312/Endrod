@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 03:59:54 +0800
+Subject: [PATCH] Clean up what plugins leave in the regions through the Canvas
+ API
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 區域分割時複製還沒生效的暫停、恢復與衝刺，合併時由留下的區域接手；先前漏掉 play 的話，區域會一直停住。
+- 外掛停用時解除它要求的暫停與衝刺，並清掉它的區域資料。先前沒有指令可以恢復被暫停的區域，用 PlugMan 卸載的外掛也會一直佔用記憶體。
+- unloadWorldAsync 排定之後若開始停服，補回報 FAIL_IS_SHUTDOWN，外掛才不會一直等。
+- 關閉 plugins.allow-unsupported 時，監聽 Canvas 重生事件的外掛也走完整的重生流程：重生點的世界已經卸載時會換地方，沒有用到的
+  重生錨會退回電量。
+- 在 API 說明寫明合併與分割的回呼裡不可以呼叫哪些方法。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+index 233edff5009f2861224064054645308798245364..40cd05ec8271d7fb5841912e32683007ee77b2c1 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+@@ -344,6 +344,16 @@ class PaperPluginInstanceManager {
+             this.handlePluginException("Error occurred (in the plugin loader) while removing chunk tickets for " + pluginName + " (Is it up to date?)", ex, plugin); // Paper
+         }
+ 
++        // LightCone start - Canvas 的外掛 API
++        try {
++            if (!this.server.isStopping()) {
++                lightcone.plugin.PluginLeftovers.clear(plugin);
++            }
++        } catch (Throwable ex) {
++            this.handlePluginException("Error occurred (in the plugin loader) while removing region data for " + pluginName + " (Is it up to date?)", ex, plugin);
++        }
++        // LightCone end - Canvas 的外掛 API
++
+     }
+ 
+     private void handlePluginException(String msg, Throwable ex, Plugin plugin) {

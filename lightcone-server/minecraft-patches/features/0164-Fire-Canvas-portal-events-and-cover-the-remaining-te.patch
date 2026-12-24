@@ -1,0 +1,115 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:19:45 +0800
+Subject: [PATCH] Fire Canvas portal events and cover the remaining teleport
+ paths
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+穿過地獄門與終界門時觸發 EntityPortalAsyncEvent 與 EntityPostPortalAsyncEvent。前者可以取消，也可以換世界；換到外掛建立的
+終界時先建好平台。只有監聽這一組的外掛收不到同一趟的 Paper 事件，其他外掛照常。
+
+乘客脫隊修正、旁觀者跟隨離開區域的對象，以及實體一個 tick 移動 30 格以上而離開區域時，也觸發 Canvas 的傳送事件。
+移動事件改了目的地而不能傳送時留在原地，不丟出例外。
+
+和 Canvas 不同：setTo(null) 當成取消，Canvas 會丟出例外。移出區域的實體沒有被取消時，照原本的方式走過去，不改用傳送。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 115902edf21881439c25de813ad63c264bc03ca3..5916c21d5e6897d0393c65234bd464ff75b447f6 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -977,7 +977,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                         }
+                     }
+                     if (follows ? realCamera.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(realCamera) : realCamera == camera) {
+-                        this.teleportToCameraOffRegion(TELEPORT_FLAG_NO_EVENT); // LightCone - 傳送事件
++                        this.teleportToCameraOffRegion(TELEPORT_FLAG_NO_PAPER_EVENT); // LightCone - 傳送事件
+                     }
+                     // LightCone end - 旁觀者跟隨
+                 }
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 192e3651c2ef1e0487fbd64b51652a7379f3eafe..36ed0c3ad70e98e403318d041b4f899c99f05b41 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -773,7 +773,7 @@ public class ServerGamePacketListenerImpl
+                     // there to avoid any 'Moved wrongly' or 'Moved too quickly' errors.
+                     // We only do this if the Event was not cancelled.
+                     if (!oldTo.equals(event.getTo()) && !event.isCancelled()) {
+-                        this.player.getBukkitEntity().teleportAsync(event.getTo(), PlayerTeleportEvent.TeleportCause.PLUGIN); // Folia - region threading
++                        lightcone.event.TravelEvents.redirect(this.player, event.getTo()); // LightCone - Canvas 的外掛 API // Folia - region threading
+                         return;
+                     }
+ 
+@@ -1864,7 +1864,7 @@ public class ServerGamePacketListenerImpl
+                         // there to avoid any 'Moved wrongly' or 'Moved too quickly' errors.
+                         // We only do this if the Event was not cancelled.
+                         if (!oldTo.equals(event.getTo()) && !event.isCancelled()) {
+-                            this.player.getBukkitEntity().teleportAsync(event.getTo(), PlayerTeleportEvent.TeleportCause.PLUGIN); // Folia - region threading
++                            lightcone.event.TravelEvents.redirect(this.player, event.getTo()); // LightCone - Canvas 的外掛 API // Folia - region threading
+                             return;
+                         }
+ 
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index fa23001de95dcca19c390d42af9d7cf231cc1320..e1e323f6c0949dcd1cbc98afd6ded291ed00c012 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -5077,7 +5077,7 @@ public abstract class Entity
+             return false;
+         }
+ 
+-        return this.portalToAsync(destination, portalPos, true, PortalType.END, null);
++        return this.lightcone$portal(destination, portalPos, PortalType.END); // LightCone - Canvas 的外掛 API
+     }
+ 
+     public boolean netherPortalLogicAsync(BlockPos portalPos) {
+@@ -5095,9 +5095,26 @@ public abstract class Entity
+             return false;
+         }
+ 
+-        return this.portalToAsync(destination, portalPos, true, PortalType.NETHER, null);
++        return this.lightcone$portal(destination, portalPos, PortalType.NETHER); // LightCone - Canvas 的外掛 API
+     }
+ 
++    // LightCone start - Canvas 的外掛 API
++    private boolean lightcone$portal(final ServerLevel destination, final BlockPos portalPos, final PortalType type) {
++        if (!lightcone.event.CanvasEvents.wantsPortals()) {
++            return this.portalToAsync(destination, portalPos, true, type, null);
++        }
++        if (!this.canPortalAsync(destination, true)) {
++            return false;
++        }
++        final org.bukkit.PortalType bukkitType = type == PortalType.END ? org.bukkit.PortalType.ENDER : org.bukkit.PortalType.NETHER;
++        final ServerLevel chosen = lightcone.event.CanvasEvents.beforePortal(this, destination, bukkitType);
++        if (chosen == null) {
++            return this.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this); // 處理函式可能把它移走了
++        }
++        return this.portalToAsync(chosen, portalPos, true, type, lightcone.event.CanvasEvents.afterPortal(this, bukkitType));
++    }
++    // LightCone end - Canvas 的外掛 API
++
+     private static final java.util.concurrent.atomic.AtomicLong CREATE_PORTAL_DOUBLE_CHECK = new java.util.concurrent.atomic.AtomicLong();
+     private static final java.util.concurrent.atomic.AtomicLong TELEPORT_HOLD_TICKET_GEN = new java.util.concurrent.atomic.AtomicLong();
+ 
+@@ -5421,7 +5438,7 @@ public abstract class Entity
+ 
+             // place
+             passengerTree.root.placeInAsync(
+-                originWorld, destination, Entity.TELEPORT_FLAG_LOAD_CHUNK | (takePassengers ? Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS : 0L),
++                originWorld, destination, Entity.TELEPORT_FLAG_PORTAL | Entity.TELEPORT_FLAG_LOAD_CHUNK | (takePassengers ? Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS : 0L),
+                 passengerTree,
+                 (Entity teleported) -> {
+                     if (info.postTeleportTransition() != null) {
+@@ -5513,7 +5530,7 @@ public abstract class Entity
+ 
+         this.teleportAsync(
+             (ServerLevel)this.level(), this.position, null, null, null,
+-            org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_NO_EVENT, // LightCone - 傳送事件
++            org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_NO_PAPER_EVENT, // LightCone - 傳送事件
+             null
+         );
+     }

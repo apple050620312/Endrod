@@ -64,6 +64,7 @@
 | [Folia](https://github.com/PaperMC/Folia) | 伺服器的基底：區域與區域排程 | GPL-3.0 |
 | [Paper](https://github.com/PaperMC/Paper) | Folia 的上游，以及外掛 API | GPL-3.0，部分為 MIT |
 | [Moonrise](https://github.com/Tuinity/Moonrise)、[ConcurrentUtil](https://github.com/Spottedleaf/ConcurrentUtil) | Paper 與 Folia 內的區塊系統與並行資料結構 | GPL-3.0 |
+| [Canvas](https://github.com/CraftCanvasMC/Canvas) | `io.canvasmc.canvas` 的外掛 API 類別，以及 `Server`、`World`、`OfflinePlayer` 對應的方法。伺服器端的實作是自己寫的 | GPL-3.0 |
 | Spigot、CraftBukkit、Bukkit | Paper 的上游 | 見 Paper repository 的授權說明 |
 
 建置使用 Gradle 與 [paperweight](https://github.com/PaperMC/paperweight)。測試與量測工具使用 JUnit、Gson 與 `jsonschema`。
@@ -74,7 +75,7 @@ Minecraft 屬於 Mojang 與 Microsoft。這個 repository 沒有任何完整的 
 
 閱讀這些專案是為了比較做法，沒有取用它們的程式碼。
 
-- [Canvas](https://github.com/CraftCanvasMC/Canvas)，也是 benchmark 的比較對象之一。
+- [Canvas](https://github.com/CraftCanvasMC/Canvas) 的伺服器端，也是 benchmark 的比較對象之一。它的外掛 API 列在第 2 節。
 - [ShreddedPaper](https://github.com/MultiPaper/ShreddedPaper)、[Luminol](https://github.com/Luminol-Custom-Archived/Luminol)、[Leaf](https://github.com/Winds-Studio/Leaf)。
 - [Async](https://github.com/AxalotLDev/Async)、[C2ME](https://github.com/RelativityMC/C2ME-fabric)、[MCMTFabric](https://github.com/himekifee/MCMTFabric)、[JMT-MCMT](https://github.com/jediminer543/JMT-MCMT)、[DimensionalThreading](https://github.com/WearBlackAllDay/DimensionalThreading)。
 

@@ -2,6 +2,7 @@ package lightcone.handoff;
 
 import ca.spottedleaf.concurrentutil.util.Priority;
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
+import ca.spottedleaf.moonrise.common.util.TickThread;
 import ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager;
 import ca.spottedleaf.moonrise.patches.chunk_system.ticket.ChunkSystemTicketType;
 import com.mojang.logging.LogUtils;
@@ -11,6 +12,7 @@ import io.papermc.paper.threadedregions.TickRegionScheduler;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
+import lightcone.event.CanvasEvents;
 import lightcone.plugin.MobHold;
 import lightcone.plugin.TrackingEvents;
 import lightcone.world.WorldUnloadedException;
@@ -98,6 +100,9 @@ public final class Transit {
         }
         if (root.isPassenger() || !root.position().equals(start)) {
             return false; // 出發前觸發的事件把它傳走或讓它坐上載具，這次移動作廢
+        }
+        if (motion instanceof final BoxMotion box && box.passesWalls() && CanvasEvents.leaveRegion(root, box.requested())) {
+            return root.isRemoved() || !TickThread.isTickThreadFor(root);
         }
         final ServerLevel world = (ServerLevel)root.level();
         final Transit transit = new Transit(world, root, motion);

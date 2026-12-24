@@ -25,7 +25,8 @@ This page lists what is finished and usable today. For the differences from Pape
 - Respawn, world change, teleport and portal events, which Folia does not fire, are fired again. So are the synchronous login, spawn location and chat events. Plugins can cancel or change them.
 - Plugins can use the scoreboard API, and the locator bar shows players in other regions.
 - Plugins can add advancements while the server is running, and the progress of online players does not go backwards.
-- Plugins can create, load and unload worlds while the server is running, for example multi-world, skyblock and minigame plugins. A plugin that declares support for region threads has to be added to `plugins.queued` first.
+- Plugins can create, load and unload worlds while the server is running, for example multi-world, skyblock and minigame plugins. A plugin that declares support for region threads can create worlds during startup and from the global scheduler; to do it anywhere else, add it to `plugins.queued` first.
+- [CanvasMC's plugin API](compatibility.md#canvasmcs-plugin-api) is provided: events for teleports, portals, respawns and saving, changing the tick rate of a single region, and unloading worlds asynchronously.
 
 ## Memory
 

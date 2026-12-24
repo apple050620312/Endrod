@@ -20,6 +20,8 @@ public final class WorldState {
     private volatile boolean gone;
 
     /** 用物件本身識別，同一個工作可以登記好幾次。 */
+    private final AtomicBoolean unloading = new AtomicBoolean();
+
     private static final class Waiting {
         private final Runnable work;
 
@@ -95,6 +97,15 @@ public final class WorldState {
                 arrived.run();
             }
         };
+    }
+
+    /** @return 已經有人要求卸載、還沒有結果時是 {@code false} */
+    boolean startUnloading() {
+        return this.unloading.compareAndSet(false, true);
+    }
+
+    void endUnloading() {
+        this.unloading.set(false);
     }
 
     boolean hasArriving() {

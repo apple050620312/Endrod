@@ -73,6 +73,16 @@ public final class PluginGate<R> {
         }
     }
 
+    /** 還在執行的執行緒，以及它負責的區域。 */
+    record Running<R>(Thread thread, R region) {}
+
+    /** 等其他執行緒停住時要不要放棄。由等待的人呼叫，這時持有 mutex，不可以再呼叫這個類別，也不可以等待。 */
+    interface Patience<R> {
+
+        /** @param running 還沒停住的執行緒；停在這個類別裡等待的不算，輪到時會自己往前走 */
+        boolean isOver(long waitedNanos, List<Running<R>> running);
+    }
+
     private static final int NOT_DECLARED = -1;
 
     /** 一條執行緒。除了標明的欄位，其他執行緒只能在持有 mutex 時存取。 */
@@ -94,6 +104,8 @@ public final class PluginGate<R> {
         long missedAt = -1L;
         /** 不在排隊的外掛裡時，這個工作單位還可以等別人停住多久，用完就放棄；0 代表一直等。 */
         long limit;
+        /** 見 {@link PluginGate#reserve}；沒有在用時是 null。 */
+        Patience<R> patience;
         /** 停服後才使用：上次取得權利、歸還或離開等待的時間，以及之後是否讓人等到逾時。 */
         long progressAt;
         boolean hung;
@@ -597,6 +609,48 @@ public final class PluginGate<R> {
 
     public void exitExclusive() {
         exit(true);
+    }
+
+    /**
+     * 先取得獨占並保留到工作單位結束，但其他人一直不停住時可以放棄。和 {@link #enterExclusive} 一樣只能在工作單位開始之前呼叫；
+     * 取得之後要接著呼叫它，沒有在執行區域的執行緒才會在離開時歸還。
+     *
+     * <p>別人已經取得獨占時不會放棄：他可能正在存取這條執行緒的區域。
+     *
+     * @return 是否取得；放棄或正在停服時是 false，和沒有呼叫過相同
+     */
+    boolean reserve(String plugin, Patience<R> patience) {
+        Slot<R> me = slots.get();
+        GateStats entry = entry(plugin);
+        mutex.lock();
+        long limit = me.limit;
+        me.limit = 0L;
+        me.patience = patience;
+        try {
+            if (token != me) {
+                acquire(me, entry, me.call == null);
+            }
+            if (token == me && exclusive != me) {
+                if (me.call == null) {
+                    me.blame = entry;
+                }
+                borrow(me, false);
+            }
+            if (exclusive == me) {
+                me.used = true;
+                return true;
+            }
+            if (me.region == null && me.call == null) {
+                endUnit(me);
+                unlist(me);
+                settle();
+            }
+            return false;
+        } finally {
+            me.patience = null;
+            me.limit = limit;
+            unlock();
+        }
     }
 
     private GateStats entry(String plugin) {
@@ -1296,6 +1350,11 @@ public final class PluginGate<R> {
                 me.state = State.RUNNING;
                 break;
             }
+            if (me.patience != null && (me.state == State.RESERVING || me.state == State.BORROWING) && exclusive == null
+                && isOver(me, now - start)) {
+                me.state = State.RUNNING;
+                break;
+            }
             if (now - nextProbe >= 0) {
                 nextProbe = now + config.probeNanos();
             }
@@ -1323,6 +1382,20 @@ public final class PluginGate<R> {
             Thread.currentThread().interrupt();
         }
         return waited;
+    }
+
+    private boolean isOver(Slot<R> me, long waited) {
+        List<Running<R>> running = new ArrayList<>();
+        for (Slot<R> slot : active) {
+            if (slot != me && slot.state == State.RUNNING) {
+                running.add(new Running<>(slot.thread, slot.region));
+            }
+        }
+        try {
+            return me.patience.isOver(waited, running);
+        } catch (Throwable e) {
+            return true; // 丟出去的話會留在名單上，權利再也傳不下去
+        }
     }
 
     /** 只能由等待的人發現：停住別人的執行緒可能一直不會回到這裡。 */

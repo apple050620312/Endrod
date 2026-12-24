@@ -133,6 +133,9 @@ final class SimulatedWorld {
     final AtomicLong lent = new AtomicLong();
     /** 是否加入標示支援、卻會要求別的區域的外掛。 */
     boolean natives;
+    /** 預先要求獨占的人會不會中途放棄。 */
+    boolean quitters;
+    final AtomicLong quits = new AtomicLong();
     final AtomicLong moves = new AtomicLong();
     /** 核心因為和鎖互相卡住而放棄的操作。 */
     final AtomicLong abandoned = new AtomicLong();
@@ -416,6 +419,23 @@ final class SimulatedWorld {
         me.free = true;
         inPlugin();
         return waited[0];
+    }
+
+    /** @return 等到一半放棄了，這時不可以留下任何權利 */
+    private boolean quits() {
+        if (!quitters) {
+            return false;
+        }
+        SimThread me = current();
+        boolean[] reserved = new boolean[1];
+        gated(() -> reserved[0] = gate.reserve("放棄", (waited, running) -> me.random.nextInt(4) == 0));
+        if (!reserved[0]) {
+            quits.incrementAndGet();
+            if (gate.exclusiveThread() == me.thread || gate.hasToken()) {
+                throw threads.fail("放棄後還有權利：" + me);
+            }
+        }
+        return !reserved[0];
     }
 
     private long lockTransfers() {
@@ -1368,6 +1388,10 @@ final class SimulatedWorld {
         if (command && me.random.nextBoolean()) {
             // 封包處理之前就要求獨占
             me.unit = null;
+            if (quits()) {
+                me.unit = r;
+                return;
+            }
             enter(true);
             me.unit = r;
             boolean here = p.region == r;
@@ -1580,6 +1604,10 @@ final class SimulatedWorld {
                 return;
             }
             boolean reserve = me.random.nextInt(4) != 0;
+            if (reserve && quits()) {
+                threads.step();
+                continue;
+            }
             enter(reserve);
             command(null, me.random);
             exit(reserve);

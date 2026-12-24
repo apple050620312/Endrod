@@ -16,10 +16,39 @@ The goal is to support all six kinds below.
 | Paper plugins | Work | Take turns |
 | Plugins adapted to Folia | Work | Directly in each region, except a few that [queue by default](#plugins-that-queue-automatically) |
 | Plugins written for Folia | Folia's API is all there, but we have not tested this kind on its own yet | Directly in each region |
-| Plugins adapted to CanvasMC | Partly work. Features that only CanvasMC has do not take effect | Directly if they are also marked as supporting Folia. Those marked only `canvas-supported` take turns |
-| Plugins written for CanvasMC | Do not work yet, because CanvasMC's own plugin API is missing | |
+| Plugins adapted to CanvasMC | Work | Directly in each region |
+| Plugins written for CanvasMC | Work, [5 of them tried out](#canvasmcs-plugin-api) | Directly in each region |
 
 The tests below compare with Paper. About a third of the public plugins we tested are marked as supporting Folia.
+
+## CanvasMC's plugin API
+
+With `plugins.canvas-api` on, which is the default, LightCone provides CanvasMC's own plugin API, and plugins marked `canvas-supported: true` run directly in each region. It covers:
+
+- Events for teleports, portals, respawns, the end credits, saving a player and unloading a world. What can be cancelled or changed is the same as on CanvasMC.
+- Reading and changing the tick rate of a single region, pausing or sprinting a region, and letting a plugin keep its own data in each region.
+- Unloading a world without stopping yourself first, scheduling cleanup by location while the server stops, and looking up the respawn point of an offline player.
+
+The classes in `simd`, which speed up map colour conversion, are not provided. They need an extra startup option, and we found no public plugin that uses them.
+
+We put 5 public plugins on CanvasMC 26.3-1063 and on LightCone, did the same things on both and compared the results:
+
+| Plugin | What we did | Result |
+| --- | --- | --- |
+| Skyllia (with WorldEdit) | Created an island, set and used its home and warp, died and respawned on it, changed its biome, visited the nether island, deleted it and created another | Same |
+| TelentityX | Teleported far away and to another world while riding a horse, carrying or leading an animal, or with a wolf | Same |
+| TownyFlight (with Towny) | Flew in our own town, left it, changed worlds, died and respawned, deleted the town | Same |
+| PetalAntiFreecam (with packetevents) | Teleported above and below the height where blocks are hidden, far away and to another world, reloaded the settings | Same |
+| CanvasRespawnFix (with EssentialsX) | Died and respawned at the spawn point set in EssentialsX | Works on LightCone. CanvasMC does not load EssentialsX, so there is nothing to compare with |
+
+Differences from CanvasMC that a plugin may run into:
+
+- Plugins that only know Paper also receive the Paper event for the same teleport, portal or respawn. A plugin that listens to both kinds only gets CanvasMC's and is not notified twice.
+- An event handler may teleport the same entity again. CanvasMC throws an exception.
+- The event after a respawn carries the position where the player really respawned, and the event after a teleport carries the direction the entity faced before it. CanvasMC gives the position before the change and the direction afterwards.
+- When a plugin changes the respawn position of a player who uses a respawn anchor, the anchor gets its charge back.
+- All regions stop for a moment while a world is unloaded. Do not wait on a region thread for the global thread to create or unload a world, because the two wait for each other. LightCone usually gives up after about a second and explains why. If a plugin that takes turns keeps accessing other regions at the same time, the wait lasts until the plugin's own time limit, and other regions stop during that time as well.
+- The lowest tick rate of a region is 1. CanvasMC goes down to 0.01.
 
 ## Basic actions with 502 public plugins
 

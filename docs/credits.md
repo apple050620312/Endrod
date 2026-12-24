@@ -64,6 +64,7 @@ When we read these repositories, only PlaceRevertDropFix had a license (MIT). We
 | [Folia](https://github.com/PaperMC/Folia) | The base of the server: regions and their scheduling | GPL-3.0 |
 | [Paper](https://github.com/PaperMC/Paper) | Upstream of Folia, and the plugin API | GPL-3.0, parts under MIT |
 | [Moonrise](https://github.com/Tuinity/Moonrise) and [ConcurrentUtil](https://github.com/Spottedleaf/ConcurrentUtil) | The chunk system and concurrent data structures inside Paper and Folia | GPL-3.0 |
+| [Canvas](https://github.com/CraftCanvasMC/Canvas) | The plugin API classes in `io.canvasmc.canvas` and the matching methods of `Server`, `World` and `OfflinePlayer`. The server side is our own code | GPL-3.0 |
 | Spigot, CraftBukkit and Bukkit | Upstream of Paper | See the license notes in the Paper repository |
 
 Building uses Gradle and [paperweight](https://github.com/PaperMC/paperweight). Tests and measuring tools use JUnit, Gson and `jsonschema`.
@@ -74,7 +75,7 @@ Minecraft belongs to Mojang and Microsoft. This repository contains no complete 
 
 We read these projects to compare approaches. No code was taken from them.
 
-- [Canvas](https://github.com/CraftCanvasMC/Canvas), which is also one of the servers in our benchmark.
+- The server side of [Canvas](https://github.com/CraftCanvasMC/Canvas), which is also one of the servers in our benchmark. Its plugin API is listed in section 2.
 - [ShreddedPaper](https://github.com/MultiPaper/ShreddedPaper), [Luminol](https://github.com/Luminol-Custom-Archived/Luminol) and [Leaf](https://github.com/Winds-Studio/Leaf).
 - [Async](https://github.com/AxalotLDev/Async), [C2ME](https://github.com/RelativityMC/C2ME-fabric), [MCMTFabric](https://github.com/himekifee/MCMTFabric), [JMT-MCMT](https://github.com/jediminer543/JMT-MCMT) and [DimensionalThreading](https://github.com/WearBlackAllDay/DimensionalThreading).
 

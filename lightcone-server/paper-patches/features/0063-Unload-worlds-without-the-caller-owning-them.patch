@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:41:35 +0800
+Subject: [PATCH] Unload worlds without the caller owning them
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+補上 Canvas 的 Server.unloadWorldAsync。標示支援區域執行緒的外掛沒有停住其他區域的權利，所以由全域 tick 代為取得，
+和會碰到整個世界的指令相同，再走原本的卸載流程。檢查的順序照 Canvas，結果一律在全域 tick 回報。
+
+只懂 Paper 的外掛照樣收到 WorldUnloadEvent 與 WorldSaveEvent，否則會留著已經卸載的世界；監聽 Canvas 事件的外掛不重複通知。
+
+和 Canvas 不同：進行期間所有區域會停住，不另開執行緒。worlds.runtime-changes 或 plugins.allow-unsupported 關閉時
+回報 FAIL_UNKNOWN，並在主控台說明原因。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index dcae007cd5be0bcbb726e35d27a0259e4d941f76..cd6d08fcc86911ae68f89c5709dfd5145ee50b40 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -1402,15 +1402,31 @@ public final class CraftServer implements Server {
+         }
+ 
+         // LightCone start - 執行中建立與卸載世界 - 每個區域要分開存檔
+-        return lightcone.world.WorldOperations.unload(handle, save, () -> {
+-            final Map<String, World> worlds = new LinkedHashMap<>(this.worlds);
+-            worlds.remove(world.getName().toLowerCase(Locale.ROOT));
+-            this.worlds = worlds;
+-            this.console.removeLevel(handle);
+-        });
+-        // LightCone end - 執行中建立與卸載世界
++        return lightcone.world.WorldOperations.unload(handle, save, lightcone.event.CanvasEvents.NONE, () -> this.lightcone$forget(handle));
++    }
++
++    /** 從世界清單移除，由卸載流程呼叫。 */
++    public void lightcone$forget(final ServerLevel handle) {
++        final Map<String, World> worlds = new LinkedHashMap<>(this.worlds);
++        worlds.remove(handle.getWorld().getName().toLowerCase(Locale.ROOT));
++        this.worlds = worlds;
++        this.console.removeLevel(handle);
++    }
++    // LightCone end - 執行中建立與卸載世界
++
++    // LightCone start - Canvas 的外掛 API
++    @Override
++    public void unloadWorldAsync(String name, boolean save, Consumer<io.canvasmc.canvas.WorldUnloadResult> callback) {
++        this.unloadWorldAsync(Preconditions.checkNotNull(this.getWorld(name), "Unknown world with name " + name), save, callback);
+     }
+ 
++    @Override
++    public void unloadWorldAsync(World world, boolean save, Consumer<io.canvasmc.canvas.WorldUnloadResult> callback) {
++        io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Can only unload worlds on global tick");
++        lightcone.world.AsyncUnload.request(this, ((CraftWorld) world).getHandle(), save, callback);
++    }
++    // LightCone end - Canvas 的外掛 API
++
+     @Override
+     public World getRespawnWorld() {
+         return this.console.findRespawnDimension().getWorld();

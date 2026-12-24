@@ -24,7 +24,7 @@ import org.objectweb.asm.Opcodes;
  * 這一層放在外掛（與它的函式庫）和伺服器的類別載入器之間，Paper 沒有的類別一律回答找不到，其餘原樣轉交。
  * 直接使用排程、判斷伺服器名稱的外掛看到的答案也要一致，見 {@link #isPaperCaller()}。
  */
-public final class PaperView extends ClassLoader implements PluginClassLoader.AddedClassSource {
+public final class PaperView extends ClassLoader implements PluginClassLoader.AddedClassSource, PluginClassLoader.MissingClassMessage {
 
     static {
         ClassLoader.registerAsParallelCapable();
@@ -67,7 +67,7 @@ public final class PaperView extends ClassLoader implements PluginClassLoader.Ad
     private static final byte[] FOR_NAME = "forName".getBytes(StandardCharsets.US_ASCII);
     private static final byte[] LOAD_CLASS = "loadClass".getBytes(StandardCharsets.US_ASCII);
 
-    private static final PaperView INSTANCE = new PaperView(PaperView.class.getClassLoader());
+    static final PaperView INSTANCE = new PaperView(PaperView.class.getClassLoader());
 
     private final ClassLoader server;
 
@@ -78,15 +78,20 @@ public final class PaperView extends ClassLoader implements PluginClassLoader.Ad
 
     /** 建立外掛的類別載入器時用的父載入器。要在 {@link PluginTiers#admit} 之後呼叫。 */
     public static ClassLoader parentFor(final PluginMeta meta, final ClassLoader server) {
-        return PluginTiers.isQueued(meta) ? INSTANCE : server;
+        if (PluginTiers.isQueued(meta)) {
+            return INSTANCE;
+        }
+        return LightConeConfig.get().plugins.canvasApi() ? server : CanvasView.INSTANCE;
     }
 
     /** 函式庫的載入器由 API 模組建立，父載入器固定是伺服器，所以要換成同樣內容、不同父載入器的一個。 */
     public static ClassLoader librariesFor(final PluginMeta meta, final ClassLoader libraries) throws IOException {
-        if (!PluginTiers.isQueued(meta) || !(libraries instanceof URLClassLoader original)) {
+        final ClassLoader server = PaperView.class.getClassLoader();
+        final ClassLoader parent = parentFor(meta, server);
+        if (parent == server || !(libraries instanceof URLClassLoader original)) {
             return libraries;
         }
-        final URLClassLoader replaced = librariesFor(meta, original.getURLs(), INSTANCE);
+        final URLClassLoader replaced = librariesFor(meta, original.getURLs(), parent);
         original.close();
         return replaced;
     }
@@ -102,7 +107,15 @@ public final class PaperView extends ClassLoader implements PluginClassLoader.Ad
         return LightConeConfig.get().plugins.sharedMainThread() ? new LibraryClasses() : null;
     }
 
+    @Override
+    public String missingMessage(final String name) {
+        return CanvasView.missing(name);
+    }
+
     public static boolean isHidden(final String name) {
+        if (CanvasView.isCanvas(name)) {
+            return true;
+        }
         if (name.startsWith(REGIONS)) {
             return !SHARED.contains(name.substring(REGIONS.length()));
         }
@@ -119,7 +132,7 @@ public final class PaperView extends ClassLoader implements PluginClassLoader.Ad
 
     @Override
     protected Class<?> loadClass(final String name, final boolean resolve) throws ClassNotFoundException {
-        if (isHidden(name)) {
+        if (isHidden(name) && !CanvasView.isForProxy(name)) {
             throw new ClassNotFoundException(name);
         }
         return this.server.loadClass(name);

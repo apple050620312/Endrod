@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 03:48:44 +0800
+Subject: [PATCH] Answer "compatible with Paper" only to plugins made for
+ Canvas
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Canvas 說自己和 Paper 相容，Folia 不是。只標示支援 Folia 的外掛可能靠這個判斷能不能用單一主執行緒的寫法，
+所以改成只對自己標示 canvas-supported 的外掛照 Canvas 回答，其他的維持和 Folia 相同。
+
+「和 Canvas 相容嗎」仍然對所有標示支援的外掛回答是：有外掛只標示支援 Folia，卻使用 Canvas 的事件。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+index bcbc7268d05e9cb9515be9c5bdc18694bc0b32f5..21f8762335d1def7826a74726fb292f7ecb46cc5 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -77,7 +77,8 @@ public record ServerBuildInfoImpl(
+     public boolean isBrandCompatible(final @NotNull Key brandId) {
+         if (lightcone.plugin.PaperView.isPaperCaller()) return brandId.equals(BRAND_PAPER_ID); // LightCone - 排隊的外掛看到的行為和單一主執行緒相同
+         return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID) && lightcone.config.LightConeConfig.get().plugins.foliaBrand()
+-            || (brandId.equals(BRAND_CANVAS_ID) || brandId.equals(BRAND_PAPER_ID)) && lightcone.config.LightConeConfig.get().plugins.canvasApi(); // LightCone - 外掛靠這個判斷要不要使用區域排程器
++            || brandId.equals(BRAND_CANVAS_ID) && lightcone.config.LightConeConfig.get().plugins.canvasApi()
++            || brandId.equals(BRAND_PAPER_ID) && lightcone.plugin.PluginTiers.isCanvasCaller(); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+     }
+ 
+     @Override
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/configuration/PaperPluginMeta.java b/src/main/java/io/papermc/paper/plugin/provider/configuration/PaperPluginMeta.java
+index 3df923bc29b6434faded28d489dcc85a502c9369..197bab0a50aa001f35bafe64c6cd28576d3d4856 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/configuration/PaperPluginMeta.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/configuration/PaperPluginMeta.java
+@@ -264,6 +264,11 @@ public class PaperPluginMeta implements PluginMeta {
+     public void lightcone$ignoreCanvasSupported() {
+         this.canvasSupported = false;
+     }
++
++    /** 外掛自己有沒有標示支援 Canvas，不看 {@code folia-supported}。 */
++    public boolean lightcone$isCanvasSupported() {
++        return this.canvasSupported;
++    }
+     // LightCone end - canvas-supported 標示
+     // Folia end
+ 

@@ -9,6 +9,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import lightcone.config.LightConeConfig;
+import lightcone.event.CanvasEvents;
 import lightcone.event.TravelEvents;
 import lightcone.region.RiderRegions;
 import lightcone.world.WorldUnloadedException;
@@ -36,7 +37,7 @@ public final class PluginTeleports {
     private PluginTeleports() {}
 
     /** 對外掛來說已經完成的傳送。位置以這裡為準，實體真正移動要等目前的區塊操作做完。 */
-    public record Deferred(ServerLevel world, Vec3 pos, float yaw, float pitch, PlayerTeleportEvent.TeleportCause cause, long flags) {
+    public record Deferred(ServerLevel world, Vec3 pos, float yaw, float pitch, PlayerTeleportEvent.TeleportCause cause, long flags, Location from) {
         public Location location() {
             return new Location(this.world.getWorld(), this.pos.x, this.pos.y, this.pos.z, this.yaw, this.pitch);
         }
@@ -64,7 +65,7 @@ public final class PluginTeleports {
             entity.setDeltaMovement(velocity); // 外掛之後設定的速度要能蓋過它
         }
         entity.lightcone$deferred = new Deferred(world, pos, yaw == null ? entity.getYRot() : yaw, pitch == null ? entity.getXRot() : pitch, cause,
-            flags & ~Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_NO_EVENT);
+            flags & ~Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_NO_EVENT, null);
         return true;
     }
 
@@ -79,9 +80,13 @@ public final class PluginTeleports {
                 return;
             }
             if (scope == null) {
-                entity.teleportAsync(last.world, last.pos, last.yaw, last.pitch, null, last.cause, last.flags, null);
+                entity.teleportAsync(last.world, last.pos, last.yaw, last.pitch, null, last.cause, last.flags,
+                    last.from == null ? null : arrived -> CanvasEvents.arrived(arrived, last.from, last.location(), last.cause));
             } else {
-                move(entity, last.world, last.pos, last.yaw, last.pitch, null, last.cause, last.flags & ~Entity.TELEPORT_FLAG_LOAD_CHUNK);
+                final org.bukkit.craftbukkit.entity.CraftEntity bukkit = entity.getBukkitEntity();
+                if (move(entity, last.world, last.pos, last.yaw, last.pitch, null, last.cause, last.flags & ~Entity.TELEPORT_FLAG_LOAD_CHUNK)) {
+                    arrived(bukkit, last.from, last.location(), last.cause);
+                }
             }
         } catch (final WorldUnloadedException thrown) {
             throw thrown;
@@ -89,6 +94,25 @@ public final class PluginTeleports {
             LOGGER.error("外掛 {} 的傳送沒有完成，對象留在原本的位置：{}", plugin, entity, thrown); // 丟出去會讓整個區域停止
         } finally {
             PluginCalls.exit(scope);
+        }
+    }
+
+    /** 傳送又延後時，等真正抵達才觸發。 */
+    private static void arrived(
+        final org.bukkit.craftbukkit.entity.CraftEntity bukkit, final Location from, final Location to, final PlayerTeleportEvent.TeleportCause cause
+    ) {
+        if (from == null) {
+            return;
+        }
+        final Entity entity = bukkit.getHandleRaw();
+        final Deferred last = entity.lightcone$deferred;
+        if (last == null) {
+            if (entity instanceof ServerPlayer) {
+                RegionAccess.follow(entity); // 換世界之後，目前區域仍是呼叫者的
+            }
+            CanvasEvents.arrived(entity, from, to, cause);
+        } else {
+            entity.lightcone$deferred = new Deferred(last.world, last.pos, last.yaw, last.pitch, last.cause, last.flags, from);
         }
     }
 
@@ -324,9 +348,21 @@ public final class PluginTeleports {
         return true;
     }
 
-    public static boolean teleport(final Entity entity, final Location to, final PlayerTeleportEvent.TeleportCause cause, final Set<Relative> relatives) {
+    public static boolean teleport(final Entity entity, final Location planned, final PlayerTeleportEvent.TeleportCause cause, final Set<Relative> relatives) {
         if (!entity.isAlive() || !entity.valid) {
             return false;
+        }
+        final org.bukkit.craftbukkit.entity.CraftEntity handle = entity.getBukkitEntity();
+        final Location from = CanvasEvents.wantsTeleports() ? handle.getLocation() : null;
+        final Location to = from == null ? planned : CanvasEvents.beforeTeleport(entity, from, planned, cause);
+        if (to == null) {
+            return false;
+        }
+        if (from != null) {
+            TickThread.ensureTickThread(entity, "Cannot teleport entity");
+            if (!entity.isAlive() || !entity.valid) {
+                return false;
+            }
         }
         final Location target;
         if (entity instanceof final ServerPlayer player) {
@@ -335,12 +371,13 @@ public final class PluginTeleports {
             }
             final Player bukkit = player.getBukkitEntity();
             final PlayerTeleportEvent event = new PlayerTeleportEvent(bukkit, bukkit.getLocation(), to.clone(), cause, apiFlags(relatives));
-            if (!event.callEvent() || event.getTo() == null) {
+            if (!CanvasEvents.call(event, CanvasEvents.TELEPORT) || event.getTo() == null) {
                 return false;
             }
             target = event.getTo();
         } else {
-            final EntityTeleportEvent event = CraftEventFactory.callEntityTeleportEvent(entity, to.clone());
+            final EntityTeleportEvent event = CanvasEvents.expect(EntityTeleportEvent.class, CanvasEvents.TELEPORT,
+                () -> CraftEventFactory.callEntityTeleportEvent(entity, to.clone()));
             if (event.isCancelled() || event.getTo() == null) {
                 return false;
             }
@@ -360,8 +397,12 @@ public final class PluginTeleports {
             relatives.contains(Relative.DELTA_Y) ? movement.y : 0.0,
             relatives.contains(Relative.DELTA_Z) ? movement.z : 0.0
         );
-        return move(entity, ((CraftWorld)target.getWorld()).getHandle(), new Vec3(target.getX(), target.getY(), target.getZ()),
+        final boolean done = move(entity, ((CraftWorld)target.getWorld()).getHandle(), new Vec3(target.getX(), target.getY(), target.getZ()),
             target.getYaw(), target.getPitch(), velocity, cause, TravelEvents.keepVelocity(relatives));
+        if (done) {
+            arrived(handle, from, target, cause);
+        }
+        return done;
     }
 
     /**

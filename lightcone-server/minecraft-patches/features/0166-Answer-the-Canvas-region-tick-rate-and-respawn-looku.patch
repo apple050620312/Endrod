@@ -1,0 +1,402 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:33:20 +0800
+Subject: [PATCH] Answer the Canvas region, tick rate, and respawn lookups
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+補上 Canvas 加在 Server、World、OfflinePlayer 等類別的方法（unloadWorldAsync 另外提交）：區域清單與切區數值、各區域的
+耗時與負載、單獨暫停或衝刺一個區域、區域資料、儲存一個區域、不佔用呼叫者的重生點查詢、停服時站在指定的區域。
+切區數值是我們實際使用的，不是 Canvas 的。標示支援的外掛詢問是否和 Canvas 相容時回答是，伺服器名稱不變。
+
+
+和 Canvas 不同：區域的區塊清單不含多餘的 0；暫停在區域重新排程與分割後保留；外掛在合併或分割自己的區域資料時丟出例外，
+只記錄錯誤，不影響區域；tick 速率最低是 1，和 /tick rate 相同。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 3f0e8e85aa342e3a129f24a528bb24dd9e2c9d7a..12db122eef15ac9c9093469cf4245ecf39e56013 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -36,6 +36,43 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+     }
+ 
+ 
++    // LightCone start - Canvas 的外掛 API
++    /** 外掛在停服執行緒上停用時，用來暫時站在指定的區域。@return 不是停服執行緒時是 {@code null} */
++    public static io.canvasmc.canvas.@org.jspecify.annotations.Nullable ServerShutdownHandler lightcone$handler() {
++        return Thread.currentThread() instanceof RegionShutdownThread thread ? thread.new Handler() : null;
++    }
++
++    private final class Handler implements io.canvasmc.canvas.ServerShutdownHandler {
++
++        @Override
++        public void runShutdownAt(final org.bukkit.plugin.Plugin plugin, final org.bukkit.World world, final int chunkX, final int chunkZ,
++                                  final java.util.function.Consumer<io.canvasmc.canvas.region.WorldRegionizer.ChunkRegion> scheduledTask) {
++            if (Thread.currentThread() != RegionShutdownThread.this) {
++                throw new IllegalStateException("Shutdown tasks must run on the shutdown thread");
++            }
++            if (RegionShutdownThread.this.shuttingDown != null) {
++                throw new IllegalStateException("Cannot run shutdown task when the shutdown thread already has a context set");
++            }
++            final ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData> region =
++                ((org.bukkit.craftbukkit.CraftWorld)world).getHandle().regioniser.getRegionAtUnsynchronised(chunkX, chunkZ);
++            if (region == null) {
++                throw new IllegalArgumentException("No region exists at " + new ChunkPos(chunkX, chunkZ));
++            }
++            RegionShutdownThread.this.shuttingDown = region;
++            try {
++                scheduledTask.accept(region);
++            } finally {
++                RegionShutdownThread.this.shuttingDown = null;
++            }
++        }
++
++        @Override
++        public List<org.bukkit.World> getWorlds() {
++            return org.bukkit.Bukkit.getWorlds();
++        }
++    }
++    // LightCone end - Canvas 的外掛 API
++
+     static RegionizedWorldData getWorldData() {
+         final Thread currentThread = Thread.currentThread();
+         if (currentThread instanceof RegionShutdownThread shutdownThread) {
+diff --git a/io/papermc/paper/threadedregions/ThreadedRegionizer.java b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+index 61502070a997549db963f4c3017bd078ba4042e6..132dff4ae108854320bb2151b768239ef2c55551 100644
+--- a/io/papermc/paper/threadedregions/ThreadedRegionizer.java
++++ b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+@@ -26,7 +26,44 @@ import java.util.concurrent.locks.StampedLock;
+ import java.util.function.BooleanSupplier;
+ import java.util.function.Consumer;
+ 
+-public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegionData<R, S>, S extends ThreadedRegionizer.ThreadedRegionSectionData> {
++public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegionData<R, S>, S extends ThreadedRegionizer.ThreadedRegionSectionData> implements io.canvasmc.canvas.region.WorldRegionizer { // LightCone - Canvas 的外掛 API
++
++    // LightCone start - Canvas 的外掛 API
++    @Override
++    public org.bukkit.World getWorld() {
++        return this.world.getWorld();
++    }
++
++    @Override
++    public void computeForAllChunkRegions(final Consumer<ChunkRegion> forEach) {
++        this.computeForAllRegions(forEach);
++    }
++
++    @Override
++    public void computeForAllChunkRegionsUnsynchronized(final Consumer<ChunkRegion> forEach) {
++        this.computeForAllRegionsUnsynchronised(forEach);
++    }
++
++    @Override
++    public int getSectionShift() {
++        return this.sectionChunkShift;
++    }
++
++    @Override
++    public int getRegionSectionMergeRadius() {
++        return this.regionSectionMergeRadius;
++    }
++
++    @Override
++    public int getEmptySectionCreateRadius() {
++        return this.emptySectionCreateRadius;
++    }
++
++    @Override
++    public double getMaxDeadRegionPercent() {
++        return this.maxDeadRegionPercent;
++    }
++    // LightCone end - Canvas 的外掛 API
+ 
+     private static final Logger LOGGER = LogUtils.getLogger();
+ 
+@@ -875,7 +912,39 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+         }
+     }
+ 
+-    public static final class ThreadedRegion<R extends ThreadedRegionData<R, S>, S extends ThreadedRegionSectionData> {
++    public static final class ThreadedRegion<R extends ThreadedRegionData<R, S>, S extends ThreadedRegionSectionData> implements io.canvasmc.canvas.region.WorldRegionizer.ChunkRegion { // LightCone - Canvas 的外掛 API
++
++        // LightCone start - Canvas 的外掛 API
++        @Override
++        public long[] getOwnedPackedChunkPositions() {
++            return this.getOwnedChunks().toLongArray();
++        }
++
++        @Override
++        public State getState() {
++            return switch (this.state) {
++                case STATE_TRANSIENT -> State.TRANSIENT;
++                case STATE_READY -> State.READY;
++                case STATE_TICKING -> State.TICKING;
++                default -> State.DEAD;
++            };
++        }
++
++        @Override
++        public io.canvasmc.canvas.region.RegionTickData getTickData() {
++            return (io.canvasmc.canvas.region.RegionTickData)this.data;
++        }
++
++        @Override
++        public io.canvasmc.canvas.region.WorldRegionizer getRegionizer() {
++            return this.regioniser;
++        }
++
++        @Override
++        public long getId() {
++            return this.id;
++        }
++        // LightCone end - Canvas 的外掛 API
+ 
+         private static final AtomicLong REGION_ID_GENERATOR = new AtomicLong();
+ 
+@@ -1031,11 +1100,11 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+             this.regioniser.onRegionDestroy(this);
+         }
+ 
+-        private final boolean hasNoAliveSections() {
++        public final boolean hasNoAliveSections() { // LightCone - Canvas 的外掛 API
+             return this.deadSections.size() == this.sectionByKey.size();
+         }
+ 
+-        private final double getDeadSectionPercent() {
++        public final double getDeadSectionPercent() { // LightCone - Canvas 的外掛 API
+             return (double)this.deadSections.size() / (double)this.sectionByKey.size();
+         }
+ 
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index 9b5dd02901e0ee0cf2a85d818aa01e6d8575eff0..a231146bc4d5a8f264436662e9832b2d84ee9dd9 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -403,6 +403,13 @@ public final class TickRegionScheduler {
+         protected final lightcone.metrics.TickRateWindow tickRate15m;
+         // LightCone end - 固定記憶體的長時間 TPS
+         private volatile long lightcone$lastTickNanos; // LightCone - 全伺服器 tick 耗時
++        // LightCone start - Canvas 的外掛 API
++        protected volatile lightcone.schedule.RegionPace lightcone$pace = new lightcone.schedule.RegionPace();
++
++        public final lightcone.schedule.RegionPace lightcone$pace() {
++            return this.lightcone$pace;
++        }
++        // LightCone end - Canvas 的外掛 API
+         protected TickTime currentTickData;
+         protected long intermediateTaskTime = 0L;
+         protected long intermediateTaskTimeCPU = 0L;
+@@ -629,7 +636,8 @@ public final class TickRegionScheduler {
+ 
+             // use max(), don't assume that tickStart >= scheduledStart
+             final long interval = this.lightcone$scheduledInterval; // LightCone - tick rate - 用排定這個 tick 時的間隔，變快時才不會把等待的時間算成落後
+-            final long tickCount = lightcone.schedule.CatchUp.ticksToConsume(this.tickSchedule.getPeriodsAhead(interval, tickStart)); // LightCone - misc.catchup-ticks、tick rate
++            final boolean lightcone$sprinting = this.lightcone$pace.beginTick(); // LightCone - Canvas 的外掛 API
++            final long tickCount = lightcone$sprinting ? 1L : lightcone.schedule.CatchUp.ticksToConsume(this.tickSchedule.getPeriodsAhead(interval, tickStart)); // LightCone - misc.catchup-ticks、tick rate
+ 
+             if (!this.tryMarkTicking()) {
+                 if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
+@@ -694,9 +702,14 @@ public final class TickRegionScheduler {
+                 // in order to ensure all regions get their chance at scheduling, we have to ensure that regions
+                 // that exceed the max tick time are not always prioritised over everything else. Thus, we use the greatest
+                 // of the current time and "ideal" next tick start.
++                // LightCone start - Canvas 的外掛 API - 衝刺期間不等間隔，結束後從最後一個 tick 重新計算
++                if (lightcone$sprinting) this.tickSchedule.setLastPeriod(tickStart);
++                else
++                // LightCone end - Canvas 的外掛 API
+                 this.tickSchedule.advanceBy(tickCount, interval); // LightCone - tick rate
+                 this.lightcone$scheduledInterval = lightcone$tickInterval; // LightCone - tick rate
+-                this.setScheduledStart(TimeUtil.getGreatestTime(tickEnd, this.tickSchedule.getDeadline(this.lightcone$scheduledInterval))); // LightCone - tick rate
++                this.setScheduledStart(this.lightcone$pace.isSprinting() ? tickEnd // LightCone - Canvas 的外掛 API
++                    : TimeUtil.getGreatestTime(tickEnd, this.tickSchedule.getDeadline(this.lightcone$scheduledInterval))); // LightCone - tick rate
+ 
+                 final TickTime time = new TickTime(
+                     lastTickStart, scheduledStart, tickStart, cpuStart, tickEnd, cpuEnd,
+@@ -807,6 +820,22 @@ public final class TickRegionScheduler {
+         }
+         // LightCone end - 固定記憶體的長時間 TPS
+ 
++        // LightCone start - Canvas 的外掛 API
++        /** @return 每個 tick 平均的耗時（奈秒） */
++        public final double lightcone$averageBusy(final boolean fifteenMinutes, final long currTime) {
++            synchronized (this) {
++                return (fifteenMinutes ? this.tickRate15m : this.tickRate5m).averageBusy(currTime);
++            }
++        }
++
++        /** @return 耗時佔全部時間的比例 */
++        public final double lightcone$busyShare(final boolean fifteenMinutes, final long currTime) {
++            synchronized (this) {
++                return (fifteenMinutes ? this.tickRate15m : this.tickRate5m).busyShare(currTime);
++            }
++        }
++        // LightCone end - Canvas 的外掛 API
++
+         /**
+          * Only safe to call if this tick data matches the current ticking region.
+          */
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index dc1b3ecaa61199e5b94031fbb58b5d404b885cdb..30af1a15d871dc18b186788d31af15207ee406fc 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -177,7 +177,52 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+         }
+     }
+ 
+-    public static final class TickRegionData implements ThreadedRegionizer.ThreadedRegionData<TickRegionData, TickRegionSectionData> {
++    public static final class TickRegionData implements ThreadedRegionizer.ThreadedRegionData<TickRegionData, TickRegionSectionData>, io.canvasmc.canvas.region.RegionTickData { // LightCone - Canvas 的外掛 API
++
++        // LightCone start - Canvas 的外掛 API
++        private final lightcone.region.PluginRegionData.Store lightcone$pluginData = new lightcone.region.PluginRegionData.Store(this);
++
++        @Override
++        public io.canvasmc.canvas.region.WorldRegionizer.ChunkRegion getRegion() {
++            return this.region;
++        }
++
++        @Override
++        public org.bukkit.World getWorld() {
++            return this.world.getWorld();
++        }
++
++        @Override
++        public <T> T getOrCreateFromIRegionizedData(final IRegionizedData<T> regionizedData) {
++            return this.lightcone$pluginData.get((lightcone.region.PluginRegionData<T>)regionizedData);
++        }
++
++        @Override
++        public io.canvasmc.canvas.region.RegionThreadingTickManager.RegionHandle getTickManager() {
++            return this.tickHandle.lightcone$pace();
++        }
++
++        @Override
++        public double getMSPT(final Frame timeFrame) {
++            return lightcone.metrics.RegionTimes.mspt(this.tickHandle, timeFrame, System.nanoTime());
++        }
++
++        @Override
++        public double getTPS(final Frame timeFrame) {
++            return lightcone.metrics.RegionTimes.tps(this.tickHandle, timeFrame, System.nanoTime());
++        }
++
++        @Override
++        public double getUtilization(final Frame timeFrame) {
++            return lightcone.metrics.RegionTimes.utilization(this.tickHandle, timeFrame, System.nanoTime());
++        }
++
++        @Override
++        public java.util.concurrent.CompletableFuture<Void> propagateSaveAllTicket(final boolean flush) {
++            return lightcone.world.RegionSave.start(this.world, this.region.getOwnedSections(), flush);
++        }
++        // LightCone end - Canvas 的外掛 API
++
+ 
+         private static final AtomicLong ID_GENERATOR = new AtomicLong();
+         /** Never 0L, since 0L is reserved for global region. */
+@@ -367,6 +412,17 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+                 ((RegionizedData<Object>)data).getCallback().split(from, shift, regionToData, dataSet);
+             }
+ 
++            // LightCone start - Canvas 的外掛 API
++            {
++                final Long2ReferenceOpenHashMap<lightcone.region.PluginRegionData.Store> regionToData = new Long2ReferenceOpenHashMap<>(into.size(), 0.75f);
++                if (!this.lightcone$pluginData.isEmpty()) {
++                    into.forEach((final Long section, final ThreadedRegionizer.ThreadedRegion<TickRegionData, TickRegionSectionData> region) ->
++                        regionToData.put(section.longValue(), region.getData().lightcone$pluginData));
++                    this.lightcone$pluginData.split(shift, regionToData);
++                }
++            }
++            // LightCone end - Canvas 的外掛 API
++
+             // chunk holder manager data
+             {
+                 final ReferenceOpenHashSet<ChunkHolderManager.HolderManagerRegionData> dataSet = new ReferenceOpenHashSet<>(regions.size(), 0.75f);
+@@ -424,6 +480,8 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+                 ((RegionizedData<Object>)regionizedData).getCallback().merge(from, to, fromTickOffset);
+             }
+ 
++            this.lightcone$pluginData.mergeInto(data.lightcone$pluginData, fromTickOffset); // LightCone - Canvas 的外掛 API
++
+             // chunk holder manager data
+             this.holderManagerRegionData.merge(into.getData().holderManagerRegionData, fromTickOffset);
+ 
+@@ -447,6 +505,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+             ret.currentTick = this.currentTick;
+             ret.lastTickStart = this.lastTickStart;
+             ret.tickSchedule.setLastPeriod(this.tickSchedule.getLastPeriod());
++            ret.lightcone$pace = this.lightcone$pace; // LightCone - Canvas 的外掛 API
+ 
+             return ret;
+         }
+@@ -466,6 +525,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+ 
+         private void copyDeadlineAndTickCount(final ConcreteRegionTickHandle from) {
+             this.currentTick = from.currentTick;
++            this.lightcone$pace = from.lightcone$pace.copy(); // LightCone - Canvas 的外掛 API
+ 
+             if (from.getScheduledStart() == TimeUtil.DEADLINE_NOT_SET) {
+                 return;
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 07fedf34a32c6d7b084016878772ba0a3b472d27..db268bfab96a3be20ef1a9fd88aab89f0700e07b 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1968,7 +1968,8 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             profiler.push("tick");
+ 
+             try {
+-                regionizedWorldData.lightcone$beginTick(this.tickRateManager.isFrozen()); // LightCone - tick freeze
++                regionizedWorldData.lightcone$beginTick(this.tickRateManager.isFrozen() || region.getRegionSchedulingHandle().lightcone$pace().isPaused()); // LightCone - tick freeze；Canvas 的外掛 API
++                region.getRegionSchedulingHandle().lightcone$pace().show(regionizedWorldData.getLocalPlayers(), this.tickRateManager); // LightCone - Canvas 的外掛 API
+                 foliaProfiler.startTimer(level.tickTimerId); try { // Folia - profiler
+                 level.tick(haveTime, region); // Folia - region threading
+                 } finally { foliaProfiler.stopTimer(level.tickTimerId); } // Folia - profiler
+diff --git a/net/minecraft/server/ServerTickRateManager.java b/net/minecraft/server/ServerTickRateManager.java
+index 5e7a7cdad438494cc07f09e8700d78dcaef05193..36d889542432c4c46a5d19512a4bac178190e988 100644
+--- a/net/minecraft/server/ServerTickRateManager.java
++++ b/net/minecraft/server/ServerTickRateManager.java
+@@ -25,7 +25,7 @@ public class ServerTickRateManager extends TickRateManager {
+     @Override
+     public boolean runsNormally() {
+         final io.papermc.paper.threadedregions.RegionizedWorldData region = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegionizedWorldData();
+-        return region == null ? super.runsNormally() : region.lightcone$runs;
++        return region == null ? super.runsNormally() && !lightcone.schedule.RegionTicking.isGlobalPaused() : region.lightcone$runs; // Canvas 的外掛 API 可以只暫停全域 tick
+     }
+ 
+     private void lightcone$setSteps(final int steps) {
+@@ -61,6 +61,7 @@ public class ServerTickRateManager extends TickRateManager {
+ 
+     private void updateStateToClients() {
+         this.server.getPlayerList().broadcastAll(ClientboundTickingStatePacket.from(this));
++        lightcone.schedule.RegionPace.resend(this.server.getPlayerList().getPlayers()); // LightCone - Canvas 的外掛 API - 所在區域被暫停的玩家要再通知一次
+     }
+ 
+     private void updateStepTicks() {
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 663a8da034e704c221bcd8e50600dae7911f9377..fddabf832092a5293d338b5720bdad8f19637d7f 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -210,7 +210,8 @@ import net.minecraft.world.scores.criteria.ObjectiveCriteria;
+ import org.jspecify.annotations.Nullable;
+ import org.slf4j.Logger;
+ 
+-public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer { // Paper - rewrite chunk system
++public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer {     public volatile boolean lightcone$seesPause; // LightCone - Canvas 的外掛 API - 已經告訴客戶端所在的區域暫停
++// Paper - rewrite chunk system
+     private static final Logger LOGGER = LogUtils.getLogger();
+     public long lastSave = System.nanoTime(); // Paper // Folia - threaded regions - changed to nanoTime
+     public lightcone.world.@Nullable SavedCompanions lightcone$companions; // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 809f56b9b80d8072f28d2ddcede577ece03e38ce..df1d13f69d860c29db5a0c922c98e38449658976 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -1159,6 +1159,7 @@ public abstract class PlayerList {
+ 
+         player.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.LEVEL_CHUNKS_LOAD_START, 0.0F));
+         this.server.tickRateManager().updateJoiningPlayer(player);
++        player.lightcone$seesPause = false; // LightCone - Canvas 的外掛 API
+     }
+ 
+     public void sendAllPlayerInfo(final ServerPlayer player) {

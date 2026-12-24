@@ -350,6 +350,94 @@ class PluginGateTest {
         assertFree();
     }
 
+    /** 區域裡的外掛在等全域做完一件事，而那件事要先停住這個區域。只有願意放棄的人才解得開。 */
+    @Test
+    void reservingGivesUpWhenARegionWaitsForTheCaller() throws Exception {
+        CompletableFuture<String> result = new CompletableFuture<>();
+        CountDownLatch waiting = new CountDownLatch(1);
+        AtomicBoolean stop = new AtomicBoolean();
+        AtomicInteger ticks = new AtomicInteger();
+        Task stuck = start("乙", () -> {
+            gate.beginRegion("乙");
+            waiting.countDown();
+            assertEquals("放棄", result.get());
+            gate.safepoint();
+            gate.endRegion();
+        });
+        waiting.await();
+        Task other = start("丙", () -> {
+            gate.beginRegion("丙");
+            while (!stop.get()) {
+                gate.safepoint();
+                ticks.incrementAndGet();
+                Thread.sleep(1);
+            }
+            gate.endRegion();
+        });
+        until(() -> ticks.get() > 0);
+        gate.beginRegion("全域");
+        List<PluginGate.Running<String>> seen = new ArrayList<>();
+        assertFalse(gate.reserve("指令", (waited, running) -> {
+            seen.clear();
+            seen.addAll(running);
+            return waited >= 50_000_000L && running.size() == 1; // 丙可能還沒走到可以停的地方
+        }));
+        assertEquals(List.of(new PluginGate.Running<>(stuck.thread(), "乙")), seen);
+        assertFree();
+        int before = ticks.get();
+        until(() -> ticks.get() > before); // 其他區域立刻繼續
+        result.complete("放棄");
+        stuck.join();
+        // 不再有人卡住，下一次照常取得，並保留到工作單位結束
+        assertTrue(gate.reserve("指令", (waited, running) -> false));
+        gate.enterExclusive("指令");
+        gate.touchForeign("丙");
+        gate.exitExclusive();
+        assertTrue(gate.isExclusive());
+        gate.safepoint();
+        assertFree();
+        gate.endRegion();
+        stop.set(true);
+        other.join();
+    }
+
+    /** 已經持有權杖，或沒有在執行區域時也一樣；放棄之後不留下任何東西。 */
+    @Test
+    void reservingGivesUpWithATokenOrWithoutARegion() throws Exception {
+        CountDownLatch waiting = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Task stuck = start("乙", () -> {
+            gate.beginRegion("乙");
+            waiting.countDown();
+            release.await();
+            gate.safepoint();
+            gate.endRegion();
+        });
+        waiting.await();
+        PluginGate.Patience<String> patience = (waited, running) -> waited >= 20_000_000L;
+        assertFalse(gate.reserve("啟動", patience));
+        assertFree();
+        gate.beginRegion("全域");
+        assertTrue(gate.tryKeepToken("原生", 1_000_000_000L));
+        assertFalse(gate.reserve("指令", patience));
+        assertTrue(gate.hasToken() && !gate.isExclusive());
+        gate.enter("外掛");
+        assertFalse(gate.reserve("指令", patience));
+        assertFalse(gate.reserve("指令", (waited, running) -> {
+            throw new IllegalStateException("判斷時出錯");
+        }));
+        gate.exit();
+        gate.safepoint();
+        assertFree();
+        gate.endRegion();
+        release.countDown();
+        stuck.join();
+        assertTrue(gate.reserve("啟動", patience));
+        gate.enterExclusive("啟動");
+        gate.exitExclusive();
+        assertFree();
+    }
+
     @Test
     void reportsOnceWhenABorrowerKeepsEveryoneStopped() throws Exception {
         AtomicBoolean stop = new AtomicBoolean();

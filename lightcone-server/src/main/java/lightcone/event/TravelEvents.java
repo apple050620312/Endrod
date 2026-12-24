@@ -9,9 +9,11 @@ import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 import lightcone.plugin.PluginContext;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.PortalProcessor;
 import net.minecraft.world.entity.PositionMoveRotation;
 import net.minecraft.world.entity.Relative;
@@ -51,7 +53,12 @@ public final class TravelEvents {
 
     /** 這次傳送要不要先觸發事件。同步傳送在更早的地方就觸發過了。 */
     public static boolean wanted(final Entity entity, final long teleportFlags) {
-        return (teleportFlags & (Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_NO_EVENT)) == 0L && heard(entity);
+        return (teleportFlags & (Entity.TELEPORT_FLAG_SYNC | Entity.TELEPORT_FLAG_NO_EVENT)) == 0L
+            && ((teleportFlags & Entity.TELEPORT_FLAG_NO_PAPER_EVENT) == 0L && heard(entity) || wantedByCanvas(teleportFlags));
+    }
+
+    private static boolean wantedByCanvas(final long teleportFlags) {
+        return (teleportFlags & (Entity.TELEPORT_FLAG_NO_CANVAS_EVENT | Entity.TELEPORT_FLAG_PORTAL)) == 0L && CanvasEvents.wantsTeleports();
     }
 
     /**
@@ -161,14 +168,31 @@ public final class TravelEvents {
     ) {
         final Location planned = new Location(destination.getWorld(), pos.x, pos.y, pos.z,
             yaw == null ? entity.getYRot() : yaw, pitch == null ? entity.getXRot() : pitch);
-        final Target target = fire(entity, planned, velocity, cause, portal);
+        final boolean canvas = wantedByCanvas(teleportFlags);
+        final Location departure = canvas ? entity.getBukkitEntity().getLocation() : null;
+        final Location aimed = canvas ? CanvasEvents.beforeTeleport(entity, departure, planned, cause) : planned;
+        if (aimed == null) {
+            return false;
+        }
+        if (canvas && !(intact(entity) && entity.isAlive() && !(entity instanceof final LivingEntity living && living.isSleeping())
+            && ServerLevel.isInSpawnableBounds(BlockPos.containing(aimed.getX(), aimed.getY(), aimed.getZ())))) {
+            if ((teleportFlags & Entity.TELEPORT_FLAG_STRICT) != 0L) {
+                throw new IllegalStateException("Teleport validation failed. Did an event change the entity state?");
+            }
+            return false;
+        }
+        final boolean paper = (teleportFlags & Entity.TELEPORT_FLAG_NO_PAPER_EVENT) == 0L;
+        final int group = CanvasEvents.groupOf(teleportFlags);
+        final Target target = paper ? fire(entity, aimed, velocity, cause, portal, group) : new Target(aimed, velocity);
         if (target == null) {
             return false;
         }
         final Location to = target.location();
-        for (final Entity passenger : entity.getPassengers()) {
-            if (!firePassenger(entity, passenger, entity, to, cause)) {
-                return false;
+        if (paper) {
+            for (final Entity passenger : entity.getPassengers()) {
+                if (!firePassenger(entity, passenger, entity, to, cause, group)) {
+                    return false;
+                }
             }
         }
         if (!intact(entity)) {
@@ -177,12 +201,18 @@ public final class TravelEvents {
         final boolean changed = !to.equals(planned);
         final ServerLevel world = ((CraftWorld)to.getWorld()).getHandle();
         // 外掛指定的地方不一定已經載入，速度也不再沿用
-        final long flags = Entity.TELEPORT_FLAG_NO_EVENT
+        final long flags = Entity.TELEPORT_FLAG_NO_EVENT | teleportFlags & (Entity.TELEPORT_FLAG_PORTAL | Entity.TELEPORT_FLAG_NO_CANVAS_EVENT)
             | (changed ? teleportFlags & ~VELOCITY_MASK | Entity.TELEPORT_FLAG_LOAD_CHUNK : teleportFlags);
         return entity.teleportAsync(
             world, CraftLocation.toVec3(to), changed ? Float.valueOf(to.getYaw()) : yaw, changed ? Float.valueOf(to.getPitch()) : pitch,
-            target.velocity(), cause, flags, complete
+            target.velocity(), cause, flags, canvas ? new CanvasEvents.Arrival(complete, entity, departure, to, cause) : complete
         );
+    }
+
+    /** 只觸發 Paper 的事件，不傳送。@return 外掛決定的目的地；被取消，或處理函式把對象移走時是 {@code null} */
+    static Location ask(final ServerPlayer player, final Location planned, final PlayerTeleportEvent.TeleportCause cause, final int group) {
+        final Target target = fire(player, planned, null, cause, null, group);
+        return target == null || !intact(player) ? null : target.location();
     }
 
     /** @param velocity {@code null} 代表維持原本的速度 */
@@ -190,8 +220,13 @@ public final class TravelEvents {
 
     /** @return 被取消時是 {@code null} */
     private static Target fire(
-        final Entity entity, final Location planned, final Vec3 plannedVelocity, final PlayerTeleportEvent.TeleportCause cause, final PortalProcessor portal
+        final Entity entity, final Location planned, final Vec3 plannedVelocity, final PlayerTeleportEvent.TeleportCause cause, final PortalProcessor portal,
+        final int group
     ) {
+        if (entity instanceof ServerPlayer ? !heard(PlayerTeleportEvent.getHandlerList())
+            : !heard(EntityTeleportEvent.getHandlerList()) && (portal == null || !heard(EntityPortalExitEvent.getHandlerList()))) {
+            return new Target(planned, plannedVelocity);
+        }
         final org.bukkit.entity.Entity bukkit = entity.getBukkitEntity();
         final Location from = bukkit.getLocation();
         final TheEndGatewayBlockEntity gateway = gateway(entity, portal);
@@ -199,7 +234,7 @@ public final class TravelEvents {
             final PlayerTeleportEvent event = gateway == null
                 ? new PlayerTeleportEvent(player.getBukkitEntity(), from, planned.clone(), cause)
                 : new PlayerTeleportEndGatewayEvent(player.getBukkitEntity(), from, planned.clone(), new CraftEndGateway(bukkit.getWorld(), gateway, true));
-            if (!event.callEvent() || event.getTo() == null) {
+            if (!CanvasEvents.call(event, group) || event.getTo() == null) {
                 return null;
             }
             return new Target(event.getTo(), event.getTo().equals(planned) ? plannedVelocity : Vec3.ZERO);
@@ -208,7 +243,7 @@ public final class TravelEvents {
         final EntityTeleportEvent event = gateway == null
             ? new EntityTeleportEvent(bukkit, from, planned.clone())
             : new EntityTeleportEndGatewayEvent(bukkit, from, planned.clone(), new CraftEndGateway(bukkit.getWorld(), gateway, true));
-        if (!event.callEvent() || event.getTo() == null || !intact(entity)) {
+        if (!CanvasEvents.call(event, group) || event.getTo() == null || !intact(entity)) {
             return null;
         }
         final Location to = event.getTo();
@@ -219,7 +254,7 @@ public final class TravelEvents {
         final Vector before = bukkit.getVelocity();
         final Vector after = velocity == null ? before.clone() : CraftVector.toBukkit(velocity);
         final EntityPortalExitEvent exit = new EntityPortalExitEvent(bukkit, bukkit.getLocation(), to.clone(), before, after.clone());
-        if (!exit.callEvent() || exit.getTo() == null) {
+        if (!CanvasEvents.call(exit, group) || exit.getTo() == null) {
             // 取消只會還原座標與速度，仍然會換世界
             final Location back = exit.getFrom().clone();
             back.setWorld(to.getWorld());
@@ -234,7 +269,8 @@ public final class TravelEvents {
      * @return {@code false} 代表整組已經不在目前的區域，不可以再操作
      */
     private static boolean firePassenger(
-        final Entity root, final Entity passenger, final Entity vehicle, final Location vehicleTo, final PlayerTeleportEvent.TeleportCause cause
+        final Entity root, final Entity passenger, final Entity vehicle, final Location vehicleTo, final PlayerTeleportEvent.TeleportCause cause,
+        final int group
     ) {
         if (!intact(root)) {
             return false;
@@ -246,7 +282,7 @@ public final class TravelEvents {
         final Location to = vehicleTo.clone().add(offset.x, offset.y, offset.z);
         to.setYaw(vehicleTo.getYaw() + passenger.getYRot() - vehicle.getYRot());
         to.setPitch(vehicleTo.getPitch() + passenger.getXRot() - vehicle.getXRot());
-        if (fire(passenger, to, null, cause, passenger.portalProcess) == null) {
+        if (fire(passenger, to, null, cause, passenger.portalProcess, group) == null) {
             if (!intact(root)) {
                 return false;
             }
@@ -256,7 +292,7 @@ public final class TravelEvents {
             return true;
         }
         for (final Entity next : passenger.getPassengers()) {
-            if (!firePassenger(root, next, passenger, to, cause)) {
+            if (!firePassenger(root, next, passenger, to, cause, group)) {
                 return false;
             }
         }
@@ -270,7 +306,7 @@ public final class TravelEvents {
             && entity.level().getBlockEntity(portal.getEntryPosition()) instanceof final TheEndGatewayBlockEntity gateway ? gateway : null;
     }
 
-    /** 移動事件被取消，放回原本的位置。這不算傳送，不觸發事件。 */
+    /** 移動事件被取消，放回原本的位置。這不算傳送，不觸發 Paper 的事件；Canvas 把它當成傳送。 */
     public static void putBack(final ServerPlayer player, final Location from) {
         if (!intact(player)) {
             return;
@@ -278,20 +314,29 @@ public final class TravelEvents {
         player.teleportAsync(
             ((CraftWorld)from.getWorld()).getHandle(), CraftLocation.toVec3(from), from.getYaw(), from.getPitch(), Vec3.ZERO,
             PlayerTeleportEvent.TeleportCause.PLUGIN,
-            Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_NO_EVENT, null
+            Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | Entity.TELEPORT_FLAG_NO_PAPER_EVENT, null
+        );
+    }
+
+    /** 移動事件改了目的地。這不是外掛呼叫的傳送，不能成功時留在原地，不可以丟出例外。 */
+    public static void redirect(final ServerPlayer player, final Location to) {
+        to.checkFinite();
+        player.teleportAsync(
+            ((CraftWorld)to.getWorld()).getHandle(), CraftLocation.toVec3(to), to.getYaw(), to.getPitch(), Vec3.ZERO, PlayerTeleportEvent.TeleportCause.PLUGIN,
+            Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS, null
         );
     }
 
     // ───── 到達之後 ─────
 
     /** 對象已經放進新的世界、乘客也坐好之後呼叫。 */
-    public static void changedWorld(final List<Entity.EntityTreeNode> entities, final ServerLevel from) {
+    public static void changedWorld(final List<Entity.EntityTreeNode> entities, final ServerLevel from, final long teleportFlags) {
         if (!heard(PlayerChangedWorldEvent.getHandlerList())) {
             return;
         }
         for (final Entity.EntityTreeNode node : entities) {
             if (node.root instanceof final ServerPlayer player) {
-                new PlayerChangedWorldEvent(player.getBukkitEntity(), from.getWorld()).callEvent();
+                CanvasEvents.call(new PlayerChangedWorldEvent(player.getBukkitEntity(), from.getWorld()), CanvasEvents.groupOf(teleportFlags));
             }
         }
     }

@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:05:34 +0800
+Subject: [PATCH] Fire PlayerSaveEvent after player data is saved
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+存好玩家資料之後通知監聽 Canvas PlayerSaveEvent 的外掛。離線時會有兩次，和 Canvas 相同：離線流程中的存檔是 false，移出世界
+與名單之後是 true。沒有外掛監聽時不建立事件。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index b185b13646569204b8fff07846f3c7dfad369508..809f56b9b80d8072f28d2ddcede577ece03e38ce 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -532,6 +532,7 @@ public abstract class PlayerList {
+         if (advancements != null) {
+             lightcone$attempt(player, "save the advancements", advancements::save); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         }
++        if (lightcone.event.CanvasEvents.wantsSaves()) lightcone$attempt(player, "report the save", () -> lightcone.event.CanvasEvents.saved(player, false)); // LightCone - Canvas 的外掛 API
+         return saved; // LightCone - 離線時已經存好的資料不可以再被蓋掉
+     }
+ 
+@@ -591,6 +592,7 @@ public abstract class PlayerList {
+         lightcone$attempt(player, "finish the results from other regions", () -> player.lightcone$inbox.close(player)); // LightCone - 存檔前處理完其他區域交來的結果
+         lightcone$attempt(player, "store the ender pearls", player.enderPearls::takeAll); // LightCone - 珍珠從世界移到玩家的存檔，包含其他區域的珍珠
+         player.lightcone$savedOnLeave = this.lightcone$save(player); // LightCone - 接下來會移走載具，後面的步驟失敗時不可以再存一次
++        if (lightcone.event.CanvasEvents.wantsSaves()) lightcone$attempt(player, "follow the player to another region", () -> lightcone.plugin.RegionAccess.follow(player)); // LightCone - Canvas 的外掛 API - 處理函式可能把玩家傳到別的區域
+         if (player.isPassenger() && (player.lightcone$companions == null || !player.lightcone$companions.hasVehicle())) lightcone$attempt(player, "remove the vehicle", () -> { // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界；存檔寫的是原本的載具時，現在騎的要留在世界
+             Entity vehicle = player.getRootVehicle();
+             if (vehicle.hasExactlyOnePlayerPassenger() && !(vehicle instanceof ServerPlayer)) { // LightCone - 騎在其他玩家身上時，不可以把對方移出世界
+@@ -648,6 +650,7 @@ public abstract class PlayerList {
+         lightcone$attempt(player, "reset the scoreboard", () -> this.cserver.getScoreboardManager().removePlayer(player.getBukkitEntity())); // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
+         // CraftBukkit end
+         if (lightcone.memory.MemoryConfig.TRACK_OFFLINE_PLAYERS) lightcone.memory.OfflinePlayers.WATCH.track(player, player.getScoreboardName()); // LightCone - 找出離線後沒有被回收的玩家
++        if (lightcone.event.CanvasEvents.wantsSaves()) lightcone$attempt(player, "report the final save", () -> lightcone.event.CanvasEvents.saved(player, true)); // LightCone - Canvas 的外掛 API
+         return playerQuitEvent.quitMessage(); // Paper - Adventure
+     }
+ 

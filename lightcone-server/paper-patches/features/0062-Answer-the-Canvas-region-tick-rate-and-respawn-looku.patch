@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:33:21 +0800
+Subject: [PATCH] Answer the Canvas region, tick rate, and respawn lookups
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+補上 Canvas 加在 Server、World、OfflinePlayer 等類別的方法（unloadWorldAsync 另外提交）：區域清單與切區數值、各區域的
+耗時與負載、單獨暫停或衝刺一個區域、區域資料、儲存一個區域、不佔用呼叫者的重生點查詢、停服時站在指定的區域。
+切區數值是我們實際使用的，不是 Canvas 的。標示支援的外掛詢問是否和 Canvas 相容時回答是，伺服器名稱不變。
+
+
+和 Canvas 不同：區域的區塊清單不含多餘的 0；暫停在區域重新排程與分割後保留；外掛在合併或分割自己的區域資料時丟出例外，
+只記錄錯誤，不影響區域；tick 速率最低是 1，和 /tick rate 相同。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+index 9c0f00d24dcbc38729a356ac9998933b7d68b4b0..6467225951fc2d3103ab4daa03c47a591250feaa 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -76,7 +76,8 @@ public record ServerBuildInfoImpl(
+     @Override
+     public boolean isBrandCompatible(final @NotNull Key brandId) {
+         if (lightcone.plugin.PaperView.isPaperCaller()) return brandId.equals(BRAND_PAPER_ID); // LightCone - 排隊的外掛看到的行為和單一主執行緒相同
+-        return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID) && lightcone.config.LightConeConfig.get().plugins.foliaBrand(); // LightCone - 外掛靠這個判斷要不要使用區域排程器
++        return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID) && lightcone.config.LightConeConfig.get().plugins.foliaBrand()
++            || brandId.equals(BRAND_CANVAS_ID) && lightcone.config.LightConeConfig.get().plugins.canvasApi(); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+     }
+ 
+     @Override
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftOfflinePlayer.java b/src/main/java/org/bukkit/craftbukkit/CraftOfflinePlayer.java
+index 1aa8f1e0a3093a8b9e77213c56f987cd6ca7df86..7dbc8898736badfa755d8e5c61fef764158e5075 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftOfflinePlayer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftOfflinePlayer.java
+@@ -384,6 +384,15 @@ public class CraftOfflinePlayer implements OfflinePlayer, ConfigurationSerializa
+             .orElse(null);
+     }
+ 
++    // LightCone start - Canvas 的外掛 API
++    @Override
++    public java.util.concurrent.CompletableFuture<java.util.Optional<Location>> getRespawnLocationAsync(final boolean loadLocationAndValidate) {
++        final CompoundTag data = this.getData();
++        return lightcone.world.RespawnLocations.find(
++            this.server.console, data == null ? null : data.read("respawn", ServerPlayer.RespawnConfig.CODEC).orElse(null), loadLocationAndValidate);
++    }
++    // LightCone end - Canvas 的外掛 API
++
+     private ServerStatsCounter getStatisticManager() {
+         return this.server.getHandle().getPlayerStats(this.nameAndId.toUncompletedGameProfile());
+     }
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 52ba3905caee07863d0617b5cb69b44701c34fab..dcae007cd5be0bcbb726e35d27a0259e4d941f76 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -365,6 +365,22 @@ public final class CraftServer implements Server {
+             || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
++    // LightCone start - Canvas 的外掛 API
++    @Override
++    public final boolean isOwnedByCurrentRegion(World world, org.bukkit.util.BoundingBox aabb) {
++        return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld) world).getHandle(), new net.minecraft.world.phys.AABB(
++            aabb.getMinX(), aabb.getMinY(), aabb.getMinZ(), aabb.getMaxX(), aabb.getMaxY(), aabb.getMaxZ()
++        )) || lightcone.plugin.PaperView.ownsEverything();
++    }
++
++    @Override
++    public final boolean isOwnedByCurrentRegion(Location position, org.bukkit.util.Vector velocity, int buffer) {
++        return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld) position.getWorld()).getHandle(),
++            org.bukkit.craftbukkit.util.CraftLocation.toVec3(position), org.bukkit.craftbukkit.util.CraftVector.toVec3(velocity), buffer
++        ) || lightcone.plugin.PaperView.ownsEverything();
++    }
++    // LightCone end - Canvas 的外掛 API
++
+     @Override
+     public final boolean isGlobalTickThread() {
+         return io.papermc.paper.threadedregions.RegionizedServer.isGlobalTickThread() // Folia - region threading API
+@@ -3133,4 +3149,53 @@ public final class CraftServer implements Server {
+         }
+     }
+     // Folia end - region TPS API
++    // LightCone start - Canvas 的外掛 API
++    @Override
++    public double[] getRegionAverageTickTimes(Location location) {
++        return this.getRegionAverageTickTimes(location.getWorld(), location.getBlockX() >> 4, location.getBlockZ() >> 4);
++    }
++
++    @Override
++    public double[] getRegionAverageTickTimes(org.bukkit.Chunk chunk) {
++        return this.getRegionAverageTickTimes(chunk.getWorld(), chunk.getX(), chunk.getZ());
++    }
++
++    @Override
++    public double[] getRegionAverageTickTimes(World world, int chunkX, int chunkZ) {
++        final var region = ((CraftWorld)world).getHandle().regioniser.getRegionAtSynchronised(chunkX, chunkZ);
++        if (region == null) return null;
++        final long now = System.nanoTime();
++        final var handle = region.getData().getRegionSchedulingHandle();
++        final double[] times = new double[io.canvasmc.canvas.region.RegionTickData.Frame.values().length];
++        for (final io.canvasmc.canvas.region.RegionTickData.Frame frame : io.canvasmc.canvas.region.RegionTickData.Frame.values()) {
++            times[frame.ordinal()] = lightcone.metrics.RegionTimes.mspt(handle, frame, now);
++        }
++        return times;
++    }
++
++    @Override
++    public <T> io.canvasmc.canvas.region.RegionTickData.IRegionizedData<T> createRegionizedData(
++        java.util.function.BiFunction<io.canvasmc.canvas.region.RegionTickData, World, T> supplier,
++        io.canvasmc.canvas.region.RegionTickData.IRegionizedData.IRegionizedCallback<T> callback
++    ) {
++        return new lightcone.region.PluginRegionData<>(supplier, callback);
++    }
++
++    @Override
++    public <T> T getLocalRegionizedData(io.canvasmc.canvas.region.RegionTickData.IRegionizedData<T> regionizedData) {
++        final var region = io.papermc.paper.threadedregions.TickRegionScheduler.getCurrentRegion();
++        if (region == null) throw new IllegalStateException("Must be on a tick thread runner that currently owns a region");
++        return region.getData().getOrCreateFromIRegionizedData(regionizedData);
++    }
++
++    @Override
++    public io.canvasmc.canvas.region.RegionThreadingTickManager getRegionThreadingTickRateManager() {
++        return lightcone.schedule.RegionTicking.INSTANCE;
++    }
++
++    @Override
++    public io.canvasmc.canvas.ServerShutdownHandler getServerShutdownHandler() {
++        return io.papermc.paper.threadedregions.RegionShutdownThread.lightcone$handler();
++    }
++    // LightCone end - Canvas 的外掛 API
+ }
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 05ece2c45df86c14b948f0f9b178ee4f7fac283a..97b6d9da3b5fce4f94a6e2e8b6ff172f2fe54cfb 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -2233,4 +2233,10 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         return POINTERS_SUPPLIER.view(this);
+     }
+     // Paper end
++    // LightCone start - Canvas 的外掛 API
++    @Override
++    public io.canvasmc.canvas.region.WorldRegionizer getRegionizer() {
++        return this.world.regioniser;
++    }
++    // LightCone end - Canvas 的外掛 API
+ }
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+index 202485db1939a5ad6208b6bd81c47576f6ec5088..2ba85b3b5bcc95ba6bd16c235534f6f55ddd8dd4 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
+@@ -1436,6 +1436,13 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
+             .orElse(null);
+     }
+ 
++    // LightCone start - Canvas 的外掛 API
++    @Override
++    public java.util.concurrent.CompletableFuture<java.util.Optional<Location>> getRespawnLocationAsync(final boolean loadLocationAndValidate) {
++        return lightcone.world.RespawnLocations.find(this.server.getServer(), this.getHandle().getRespawnConfig(), loadLocationAndValidate);
++    }
++    // LightCone end - Canvas 的外掛 API
++
+     @Override
+     public void setRespawnLocation(Location location, boolean override) {
+         if (location == null) {

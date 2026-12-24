@@ -114,8 +114,12 @@ public final class PortalTravel {
         final ServerLevel origin = (ServerLevel)entity.level();
         final Entry entry = netherEntry(entity, origin, portalPos);
         final ServerLevel usual = origin.getServer().getLevel(origin.getTypeKey() == LevelStem.NETHER ? Level.OVERWORLD : Level.NETHER);
-        final EntityPortalReadyEvent ready = new EntityPortalReadyEvent(entity.getBukkitEntity(), usual == null ? null : usual.getWorld(), PortalType.NETHER);
-        if (!ready.callEvent()) {
+        final ServerLevel aimed = usual == null ? null : CanvasEvents.beforePortal(entity, usual, PortalType.NETHER);
+        if (aimed == null && usual != null) {
+            return hasLeft(entity);
+        }
+        final EntityPortalReadyEvent ready = new EntityPortalReadyEvent(entity.getBukkitEntity(), aimed == null ? null : aimed.getWorld(), PortalType.NETHER);
+        if (!CanvasEvents.call(ready, CanvasEvents.PORTAL)) {
             entity.portalProcess = null;
             return hasLeft(entity);
         }
@@ -180,7 +184,7 @@ public final class PortalTravel {
             back(entity, search, current -> {
                 current.lightcone$travel = null;
                 if (transition != null) {
-                    arrive(current, transition, entry.portal(), 0L, null);
+                    arrive(current, transition, entry.portal(), Entity.TELEPORT_FLAG_PORTAL, null, CanvasEvents.afterPortal(current, PortalType.NETHER));
                 }
             }, () -> {});
         };
@@ -220,19 +224,56 @@ public final class PortalTravel {
         }
         final ServerLevel origin = (ServerLevel)entity.level();
         if (origin.getTypeKey() != LevelStem.END) {
-            enterEnd(entity, origin.getServer().getLevel(Level.END));
+            chooseWorld(entity, origin.getServer().getLevel(Level.END), null);
         } else if (entity instanceof final ServerPlayer player) {
             leaveEnd(player);
         } else {
-            leaveEnd(entity, origin.getRespawnData());
+            final LevelData.RespawnData respawn = origin.getRespawnData();
+            chooseWorld(entity, origin.getServer().getLevel(respawn.dimension()), respawn);
         }
         return hasLeft(entity);
     }
 
-    private static void enterEnd(final Entity entity, final ServerLevel destination) {
+    /** @param respawn 離開終界時要回到的地方；進入終界時是 {@code null} */
+    private static void chooseWorld(final Entity entity, final ServerLevel usual, final LevelData.RespawnData respawn) {
+        final ServerLevel destination = usual == null ? null : CanvasEvents.beforePortal(entity, usual, PortalType.ENDER);
         if (destination == null) {
             return;
         }
+        if (destination == usual) {
+            if (respawn == null) {
+                enterEnd(entity, destination);
+            } else {
+                leaveEnd(entity, destination, respawn);
+            }
+        } else if (destination.getTypeKey() != LevelStem.END) {
+            leaveEnd(entity, destination, destination.getRespawnData());
+        } else if (destination == destination.getServer().getLevel(Level.END)) {
+            enterEnd(entity, destination);
+        } else {
+            enterOtherEnd(entity, destination);
+        }
+    }
+
+    /** 外掛改到自己建立的終界。離開時只有原版的終界會建立平台，所以先建好才離開。 */
+    private static void enterOtherEnd(final Entity entity, final ServerLevel destination) {
+        final Search search = new Search();
+        entity.lightcone$travel = search;
+        final BooleanSupplier open = unlessUnloaded(destination, entity, search);
+        destination.moonrise$loadChunksAsync(ServerLevel.END_SPAWN_POINT, 16, Priority.HIGH, chunks -> {
+            if (!open.getAsBoolean()) {
+                return;
+            }
+            ActionHold.beforeAction(ActionHold.ANY); // 會先列出要換掉的方塊、觸發事件，再換掉
+            EndPlatformFeature.createEndPlatform(destination, ServerLevel.END_SPAWN_POINT.below(), true, null);
+            back(entity, search, current -> {
+                current.lightcone$travel = null;
+                enterEnd(current, destination);
+            }, () -> {});
+        });
+    }
+
+    private static void enterEnd(final Entity entity, final ServerLevel destination) {
         final Vec3 spawn = Vec3.atBottomCenterOf(ServerLevel.END_SPAWN_POINT);
         chooseEnd(entity, CraftLocation.toBukkit(
             entity instanceof ServerPlayer ? spawn.subtract(0.0, 1.0, 0.0) : spawn, destination, Direction.WEST.toYRot(), entity.getXRot()),
@@ -246,6 +287,19 @@ public final class PortalTravel {
      */
     public static void buildPlatform(
         final Entity.EntityTreeNode travelers, final ServerLevel origin, final Vec3 from, final ServerLevel end, final Runnable next
+    ) {
+        visit(travelers, origin, from, end, ServerLevel.END_SPAWN_POINT,
+            () -> EndPlatformFeature.createEndPlatform(end, ServerLevel.END_SPAWN_POINT.below(), true, travelers.root), next);
+    }
+
+    /**
+     * 已經離開原本的世界，放進目的地之前先到那裡做一件事。{@code work} 與 {@code next} 都在目的地的區域執行。
+     *
+     * @param work 停服時對象已經放回原本的世界，仍會執行
+     */
+    static void visit(
+        final Entity.EntityTreeNode travelers, final ServerLevel origin, final Vec3 from, final ServerLevel destination, final BlockPos center,
+        final Runnable work, final Runnable next
     ) {
         final ChunkPos chunk = new ChunkPos(CoordinateUtils.getChunkX(from), CoordinateUtils.getChunkZ(from));
         final ChunkHolderManager holders = origin.moonrise$getChunkTaskScheduler().chunkHolderManager;
@@ -261,7 +315,7 @@ public final class PortalTravel {
             if (!started.compareAndSet(false, true)) {
                 return; // 排隊的外掛已經先完成這次傳送
             }
-            EndPlatformFeature.createEndPlatform(end, ServerLevel.END_SPAWN_POINT.below(), true, travelers.root);
+            work.run();
             if (!origin.removePendingTeleport(waiting)) {
                 return; // 停服時已經放回原本的世界
             }
@@ -269,15 +323,11 @@ public final class PortalTravel {
             PluginTeleports.arrived(travelers.getFullTree());
             next.run();
         };
-        PluginTeleports.traveling(travelers, end, Vec3.atCenterOf(ServerLevel.END_SPAWN_POINT), new AABB(ServerLevel.END_SPAWN_POINT).inflate(16.0), enter);
-        end.moonrise$loadChunksAsync(ServerLevel.END_SPAWN_POINT, 16, Priority.HIGH, chunks -> enter.run());
+        PluginTeleports.traveling(travelers, destination, Vec3.atCenterOf(center), new AABB(center).inflate(16.0), enter);
+        destination.moonrise$loadChunksAsync(center, 16, Priority.HIGH, destination.lightcone$state.arriving(chunks -> enter.run()));
     }
 
-    private static void leaveEnd(final Entity entity, final LevelData.RespawnData respawn) {
-        final ServerLevel destination = entity.level().getServer().getLevel(respawn.dimension());
-        if (destination == null) {
-            return;
-        }
+    private static void leaveEnd(final Entity entity, final ServerLevel destination, final LevelData.RespawnData respawn) {
         final Search search = new Search();
         final PortalProcessor portal = entity.portalProcess;
         entity.lightcone$travel = search;
@@ -307,7 +357,7 @@ public final class PortalTravel {
         proceed(entity, current -> arrive(current, new TeleportTransition(
             ((CraftWorld)to.getWorld()).getHandle(), CraftLocation.toVec3(to), Vec3.ZERO, to.getYaw(), to.getPitch(), Relative.DELTA,
             TeleportTransition.PLAY_PORTAL_SOUND.then(TeleportTransition.PLACE_PORTAL_TICKET)
-        ).withCause(PlayerTeleportEvent.TeleportCause.END_PORTAL), portal, teleportFlags, null));
+        ).withCause(PlayerTeleportEvent.TeleportCause.END_PORTAL), portal, teleportFlags | Entity.TELEPORT_FLAG_PORTAL, null, CanvasEvents.afterPortal(current, PortalType.ENDER)));
     }
 
     /**
@@ -317,6 +367,33 @@ public final class PortalTravel {
     public static boolean creditsOff(final ServerPlayer player) {
         final ServerLevel end = player.level().getServer().getLevel(Level.END);
         return !(end == null ? player.level() : end).lightcone$settings.endCredits;
+    }
+
+    /**
+     * 由 Canvas 的外掛決定要不要播放片尾。
+     *
+     * @return 不必再繼續：已經開始播放，或處理函式讓玩家不能再過門
+     */
+    public static boolean showCredits(final ServerPlayer player) {
+        if (!CanvasEvents.wantsCredits() || player.lightcone$travel != null) {
+            return false;
+        }
+        if (movedWhileHolding(player)) {
+            return true; // 移出世界之前不可以有別的外掛執行
+        }
+        final ServerLevel level = player.level();
+        final boolean disabled = level.paperConfig().misc.disableEndCredits;
+        final boolean show = CanvasEvents.credits(
+            player, level.dimension() == Level.END && level.lightcone$settings.endCredits && !player.seenCredits && !disabled);
+        if (!TravelEvents.intact(player) || player.level() != level || !player.canPortalAsync(null, false)) {
+            return true;
+        }
+        if (show) {
+            player.showEndCredits();
+        } else if (disabled) {
+            player.seenCredits = true;
+        }
+        return show;
     }
 
     /** 玩家離開終界是回到重生點，觸發的是重生事件，不是傳送門事件。 */
@@ -338,17 +415,22 @@ public final class PortalTravel {
             if (creditsOff(current)) {
                 current.seenCredits = true;
             }
+            if (CanvasEvents.wantsRespawns()) {
+                proceed(current, moved -> RespawnEvents.leaveEnd((ServerPlayer)moved, to, spot));
+                return;
+            }
             if (spot.missingBlock()) {
                 current.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
             }
             proceed(current, moved -> arrive(moved, new TeleportTransition(
                 ((CraftWorld)to.getWorld()).getHandle(), CraftLocation.toVec3(to), Vec3.ZERO, to.getYaw(), to.getPitch(), TeleportTransition.DO_NOTHING
-            ), portal, 0L, null));
+            ), portal, Entity.TELEPORT_FLAG_PORTAL, null, null));
         }, spot::release));
     }
 
     // ───── 終界閘道 ─────
 
+    /** Canvas 把折躍門當成一般的傳送，不觸發傳送門事件。 */
     public static boolean gateway(final Entity entity, final ServerLevel world, final BlockPos exit, final boolean exact) {
         if (entity.lightcone$travel != null) {
             return false;
@@ -370,7 +452,7 @@ public final class PortalTravel {
             } else {
                 teleported.teleportTo(adjusted.x, adjusted.y, adjusted.z);
             }
-        });
+        }, null);
         return hasLeft(entity);
     }
 
@@ -400,7 +482,8 @@ public final class PortalTravel {
     }
 
     private static void arrive(
-        final Entity entity, final TeleportTransition transition, final PortalProcessor portal, final long teleportFlags, final Consumer<Entity> adjust
+        final Entity entity, final TeleportTransition transition, final PortalProcessor portal, final long teleportFlags, final Consumer<Entity> adjust,
+        final Consumer<Entity> after
     ) {
         final ServerLevel origin = (ServerLevel)entity.level();
         final ServerLevel destination = transition.newLevel();
@@ -427,6 +510,9 @@ public final class PortalTravel {
                     teleported.portalProcess = null;
                 }
                 transition.postTeleportTransition().onTransition(teleported);
+                if (after != null) {
+                    after.accept(teleported);
+                }
             }, portal);
     }
 

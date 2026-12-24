@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 02:24:23 +0800
+Subject: [PATCH] Fire Canvas respawn and end credits events
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+重生時觸發 PlayerRespawnAsyncEvent（玩家已離開原本的世界，可以改位置）與 PlayerPostRespawnAsyncEvent（重生完成之後）。
+進入返回傳送門時觸發 PlayerViewEndCreditsEvent，由外掛決定要不要播放片尾。只有監聽這一組的外掛收不到同一次的 Paper
+重生事件，其他外掛照常，順序是 Paper 在前。
+
+重生點改到別的地方時，已經用掉的重生錨充能會退回。改過的地方由那個區域載入之後才放下玩家。
+
+和 Canvas 不同：PlayerPostRespawnAsyncEvent 的位置是實際重生的地方，Canvas 給的是事件改變之前的。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 5916c21d5e6897d0393c65234bd464ff75b447f6..663a8da034e704c221bcd8e50600dae7911f9377 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1926,9 +1926,15 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         ca.spottedleaf.concurrentutil.completable.CallbackCompletable<org.bukkit.Location> spawnPosComplete =
+             new ca.spottedleaf.concurrentutil.completable.CallbackCompletable<>();
+         boolean[] usedRespawnAnchor = new boolean[1];
++        final boolean[] lightcone$block = new boolean[2]; // LightCone - Canvas 的外掛 API - 是不是床、重生點的方塊是不是不見了
+ 
+         // set up post spawn location logic
+-        spawnPosComplete.addWaiter((spawnLoc, throwable) -> {
++        spawnPosComplete.addWaiter((lightcone$planned, throwable) -> {
++            // LightCone start - Canvas 的外掛 API
++            final lightcone.event.CanvasEvents.Respawn canvas = !lightcone.event.CanvasEvents.wantsRespawns() ? null
++                : new lightcone.event.CanvasEvents.Respawn(lightcone$block[0], usedRespawnAnchor[0], lightcone$block[1], reason);
++            final org.bukkit.Location spawnLoc = canvas == null ? lightcone$planned : canvas.choose(this, lightcone$planned);
++            // LightCone end - Canvas 的外掛 API
+             // update pos and velocity
+             ServerPlayer.this.setPosRaw(spawnLoc.getX(), spawnLoc.getY(), spawnLoc.getZ());
+             ServerPlayer.this.setYRot(spawnLoc.getYaw());
+@@ -1962,6 +1968,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                     if (respawnComplete != null) {
+                         respawnComplete.accept(ServerPlayer.this);
+                     }
++                    if (canvas != null) canvas.finished(ServerPlayer.this, spawnLoc); // LightCone - Canvas 的外掛 API
+                 }
+             );
+         });
+@@ -1981,6 +1988,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                         respawnWorld, respawnConfig, !alive
+                     ).orElse(null);
+                     if (spawnPos == null) {
++                        lightcone$block[1] = true; // LightCone - Canvas 的外掛 API
+                         // no spawn
+                         ServerPlayer.this.connection.send(
+                             new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F)
+@@ -1996,6 +2004,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                     boolean isRespawnAnchor = respawnWorld.getBlockState(respawnConfig.respawnData.pos()).is(net.minecraft.world.level.block.Blocks.RESPAWN_ANCHOR);
+                     boolean isBed = respawnWorld.getBlockState(respawnConfig.respawnData.pos()).is(net.minecraft.tags.BlockTags.BEDS);
+                     usedRespawnAnchor[0] = !alive && isRespawnAnchor;
++                    lightcone$block[0] = isBed; // LightCone - Canvas 的外掛 API
+                     if (spawnPos.consumeAnchorCharge() != null) spawnPos.consumeAnchorCharge().run(); // LightCone - 重生錨要扣電量
+ 
+                     // finished now, pass the location on
+@@ -2053,9 +2062,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     /**
+      * 重生點已經決定，移出世界、重設狀態，再放到重生點。
+      *
++     * @param canvas 離開世界之後再決定一次位置（Canvas 的外掛 API）；不需要時是 {@code null}
+      * @return {@code false} 代表下車事件的處理函式把玩家傳走了，要到他所在的區域再做一次。補血不影響重生
+      */
+-    public boolean lightcone$respawnAt(org.bukkit.Location to, boolean missingBlock, long teleportFlags, java.util.function.Consumer<Entity> complete) {
++    public boolean lightcone$respawnAt(org.bukkit.Location to, boolean missingBlock, long teleportFlags,
++                                    java.util.function.@Nullable UnaryOperator<org.bukkit.Location> canvas, java.util.function.Consumer<Entity> complete) {
+         final boolean credits = this.lightcone$creditsPos != null; // 播放片尾時已經離開世界，也不重設狀態
+         if (!credits) {
+             this.lightcone$endEffects();
+@@ -2088,6 +2099,20 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         // reset() 會檢查執行緒，所以之後才能從連線清單移除
+         origin.getCurrentWorldData().removeConnection(this);
+         this.lightcone$endCredits();
++        // LightCone start - Canvas 的外掛 API
++        if (canvas != null) {
++            lightcone.event.RespawnEvents.ask(this, tree, origin, to, teleportFlags, canvas,
++                (chosen, flags) -> this.lightcone$arriveAt(origin, chosen, missingBlock, flags, tree, complete));
++        } else {
++            this.lightcone$arriveAt(origin, to, missingBlock, teleportFlags, tree, complete);
++        }
++        return true;
++    }
++
++    /** 已經離開原本的世界，放到重生點。 */
++    private void lightcone$arriveAt(ServerLevel origin, org.bukkit.Location to, boolean missingBlock, long teleportFlags, EntityTreeNode tree,
++                                 java.util.function.Consumer<Entity> complete) {
++        // LightCone end - Canvas 的外掛 API
+         final ServerLevel destination = ((org.bukkit.craftbukkit.CraftWorld)to.getWorld()).getHandle();
+         this.setServerLevel(destination);
+         this.transform(new Vec3(to.getX(), to.getY(), to.getZ()), to.getYaw(), to.getPitch(), Vec3.ZERO);
+@@ -2096,7 +2121,6 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             this.lightcone$asPresent(() -> this.setRespawnPosition(null, false, com.destroystokyo.paper.event.player.PlayerSetSpawnEvent.Cause.PLAYER_RESPAWN));
+         }
+         this.placeInAsync(origin, destination, teleportFlags | TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAGS_PLAYER_RESPAWN, tree, complete);
+-        return true;
+     }
+     // LightCone end - 重生事件
+ 
+@@ -2241,6 +2265,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             if (!this.canPortalAsync(null, false)) {
+                 return false;
+             }
++            if (lightcone.event.PortalTravel.showCredits(this)) return this.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this); // LightCone - Canvas 的外掛 API
+             if (lightcone.event.PortalTravel.wanted(this)) return lightcone.event.PortalTravel.end(this); // LightCone - 傳送門事件
+             this.wonGame = true;
+             if (lightcone.event.PortalTravel.creditsOff(this)) this.seenCredits = true; // LightCone - 關閉片尾時當成看過
+diff --git a/net/minecraft/world/level/block/EndPortalBlock.java b/net/minecraft/world/level/block/EndPortalBlock.java
+index 378d7c3271f9a64e229d930e0d52c70dcd6de1b8..78cd09ce053cea3f499cccac420bd81a3dafff18 100644
+--- a/net/minecraft/world/level/block/EndPortalBlock.java
++++ b/net/minecraft/world/level/block/EndPortalBlock.java
+@@ -76,7 +76,7 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+             // CraftBukkit end
+             if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (lightcone.plugin.ActionHold.waitedSince(mark) && lightcone$gone(entity, level, before)) return; // LightCone - 等外掛時狀態不可以被改掉
+-            if (level.lightcone$settings.endCredits && !level.isClientSide() && level.dimension() == Level.END && entity instanceof ServerPlayer player && !player.seenCredits) { // LightCone - 恢復終界片尾
++            if (level.lightcone$settings.endCredits && !level.isClientSide() && level.dimension() == Level.END && entity instanceof ServerPlayer player && !player.seenCredits && !lightcone.event.CanvasEvents.wantsCredits()) { // LightCone - 恢復終界片尾
+                 if (level.paperConfig().misc.disableEndCredits) {player.seenCredits = true; return;} // Paper - Option to disable end credits
+                 player.showEndCredits();
+             } else {

@@ -37,6 +37,14 @@ public final class EndCredits {
         WATCHING.incrementAndGet();
     }
 
+    /**
+     * 畫面上真的在播片尾。不播片尾直接離開終界時，有外掛監聽 Canvas 的重生事件也會先離開世界，那時只是用 {@link #begin}
+     * 留住區域。
+     */
+    public static boolean isWatching(final ServerPlayer player) {
+        return player.lightcone$creditsPos != null && player.wonGame;
+    }
+
     /** 連線已經交給別人，或玩家斷線時呼叫。沒有在播放片尾時不做任何事。 */
     public static void end(final ServerPlayer player) {
         final ChunkPos pos = player.lightcone$creditsPos;

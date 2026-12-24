@@ -3,12 +3,14 @@ package lightcone.plugin;
 import com.mojang.logging.LogUtils;
 import io.papermc.paper.plugin.configuration.PluginMeta;
 import io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader;
+import io.papermc.paper.plugin.provider.configuration.PaperPluginMeta;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import lightcone.config.LightConeConfig;
 import net.minecraft.world.entity.Entity;
 import org.bukkit.plugin.Plugin;
+import org.bukkit.plugin.PluginDescriptionFile;
 import org.bukkit.plugin.RegisteredListener;
 import org.slf4j.Logger;
 
@@ -48,6 +50,13 @@ public final class PluginTiers {
      */
     public static boolean admit(final PluginMeta meta) {
         final LightConeConfig.Plugins config = LightConeConfig.get().plugins;
+        if (!config.canvasApi()) {
+            if (meta instanceof final PluginDescriptionFile description) {
+                description.lightcone$ignoreCanvasSupported();
+            } else if (meta instanceof final PaperPluginMeta paper) {
+                paper.lightcone$ignoreCanvasSupported();
+            }
+        }
         final boolean supported = meta.isFoliaSupported();
         if (!config.allowUnsupported()) {
             return supported;
@@ -148,6 +157,19 @@ public final class PluginTiers {
     /** 目前的呼叫是否由排隊的外掛發出。要走訪堆疊，只能用在不常呼叫的地方。 */
     public static boolean isQueuedCaller() {
         return hasQueued() && isQueued(caller());
+    }
+
+    /**
+     * 目前的呼叫是否由標示支援 Canvas 的外掛發出。Canvas 說自己和 Paper 相容，Folia 不是；只標示支援 Folia 的外掛可能靠這個
+     * 判斷能不能用單一主執行緒的寫法，所以只對專門支援 Canvas 的外掛照 Canvas 回答。
+     */
+    public static boolean isCanvasCaller() {
+        return LightConeConfig.get().plugins.canvasApi() && isCanvasSupported(caller());
+    }
+
+    static boolean isCanvasSupported(final PluginMeta meta) {
+        return meta instanceof final PluginDescriptionFile description && description.lightcone$isCanvasSupported()
+            || meta instanceof final PaperPluginMeta paper && paper.lightcone$isCanvasSupported();
     }
 
     static boolean isQueued(final RegisteredListener listener) {

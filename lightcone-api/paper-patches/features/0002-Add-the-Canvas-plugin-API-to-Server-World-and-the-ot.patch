@@ -1,0 +1,377 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 05:10:00 +0800
+Subject: [PATCH] Add the Canvas plugin API to Server, World and the other
+ interfaces
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+API 模組的檔案。Server、World、OfflinePlayer、ServerBuildInfo 等介面加上 CanvasMC
+外掛會呼叫的方法，實作在伺服器端。io.canvasmc.canvas 套件的類別放在 API 模組的
+src/main/java。排隊執行的外掛看不到這些類別。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/com/destroystokyo/paper/util/VersionFetcher.java b/src/main/java/com/destroystokyo/paper/util/VersionFetcher.java
+index a23e61ad3279dcc108f4a9e20091f3b89b09a469..fffa01f82748910b1236ec7a2ffa7fe207cd7547 100644
+--- a/src/main/java/com/destroystokyo/paper/util/VersionFetcher.java
++++ b/src/main/java/com/destroystokyo/paper/util/VersionFetcher.java
+@@ -19,6 +19,18 @@ public interface VersionFetcher {
+      */
+     long getCacheTime();
+ 
++    // Canvas start - improve version command
++    /**
++     * Allows overriding the full output message with a custom one set by the version fetcher
++     * implementation. If this returns null it uses the Bukkit-provided one
++     *
++     * @return the nullable full out message
++     */
++    default @org.jspecify.annotations.Nullable Component getFullOutMessage() {
++        return null;
++    }
++    // Canvas end - improve version command
++
+     /**
+      * Gets the version message to cache and show to command senders.
+      *
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfo.java b/src/main/java/io/papermc/paper/ServerBuildInfo.java
+index 614b3d9f11b544379ec8facb8860d951d5a0ba3a..f669f12bdc434488e515562fc582567e6caf2b10 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfo.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfo.java
+@@ -17,6 +17,16 @@ public interface ServerBuildInfo {
+      * The brand id for Paper.
+      */
+     Key BRAND_PAPER_ID = Key.key("papermc", "paper");
++    // Canvas start - Rebrand
++    /**
++     * The brand id for Folia.
++     */
++    Key BRAND_FOLIA_ID = Key.key("papermc", "folia");
++    /**
++     * The brand id for Canvas.
++     */
++    Key BRAND_CANVAS_ID = Key.key("canvasmc", "canvas");
++    // Canvas end - Rebrand
+ 
+     /**
+      * Gets the {@code ServerBuildInfo}.
+diff --git a/src/main/java/org/bukkit/OfflinePlayer.java b/src/main/java/org/bukkit/OfflinePlayer.java
+index 13ec9ea1ee08dc97cd2b9d740ad8394cd2ca90fe..87f9f1c332052368d05836db795ee7fdd64f6471 100644
+--- a/src/main/java/org/bukkit/OfflinePlayer.java
++++ b/src/main/java/org/bukkit/OfflinePlayer.java
+@@ -310,6 +310,22 @@ public interface OfflinePlayer extends ServerOperator, AnimalTamer, Configuratio
+      * @return respawn location if exists, otherwise {@code null}.
+      */
+     @Nullable Location getRespawnLocation(boolean loadLocationAndValidate);
++    // Canvas start - region threading
++
++    /**
++     * Gets the Location where the player will spawn at, {@code null} if they don't have a valid respawn point.
++     *
++     * @param loadLocationAndValidate
++     *     load the expected respawn location to retrieve the exact position of the spawn block and check if this
++     *     position is still valid or not. Loading the location will induce a sync chunk load and must hence be used
++     *     with caution.
++     *
++     * @return respawn location if exists, otherwise {@link java.util.Optional#empty()}.
++     *
++     * @apiNote <b>DO NOT BLOCK ON THIS.</b> By blocking on this, you could deadlock the entire server potentially.
++     */
++    java.util.concurrent.CompletableFuture<java.util.Optional<Location>> getRespawnLocationAsync(final boolean loadLocationAndValidate);
++    // Canvas end - region threading
+ 
+     /**
+      * Increments the given statistic for this player.
+diff --git a/src/main/java/org/bukkit/Server.java b/src/main/java/org/bukkit/Server.java
+index 9af62399a458c016024875c2c8f6214a8257d888..adbe5422d068a89df4cc0caf67f718be7e7dd9a7 100644
+--- a/src/main/java/org/bukkit/Server.java
++++ b/src/main/java/org/bukkit/Server.java
+@@ -777,6 +777,26 @@ public interface Server extends PluginMessageRecipient, net.kyori.adventure.audi
+      * @throws IllegalStateException when {@link #isTickingWorlds() isTickingWorlds} is true
+      */
+     public boolean unloadWorld(@NotNull World world, boolean save);
++    // Canvas start - region threading
++
++    /**
++     * Unloads a world asynchronously with an optional callback result
++     *
++     * @param name Name of the world to unload
++     * @param save whether to save the chunks before unloading
++     * @param callback the result consumer for when the world unload is completed
++     */
++    void unloadWorldAsync(@NotNull String name, boolean save, final @NotNull Consumer<io.canvasmc.canvas.WorldUnloadResult> callback);
++
++    /**
++     * Unloads a world asynchronously with an optional callback result
++     *
++     * @param world the world to unload
++     * @param save whether to save the chunks before unloading
++     * @param callback the result consumer for when the world unload is completed
++     */
++    void unloadWorldAsync(@NotNull World world, boolean save, final @NotNull Consumer<io.canvasmc.canvas.WorldUnloadResult> callback);
++    // Canvas end - region threading
+ 
+     /**
+      * Gets the world that players respawn in.
+@@ -2827,6 +2847,25 @@ public interface Server extends PluginMessageRecipient, net.kyori.adventure.audi
+      * @param entity Specified entity.
+      */
+     boolean isOwnedByCurrentRegion(@NotNull Entity entity);
++    // Canvas start - expand region threading api
++
++    /**
++     * Returns whether the current thread is ticking a region and that the region being ticked
++     * owns the specified world and area in the world defined by the bounding box provided.
++     * @param world the world
++     * @param aabb the bounding box
++     */
++    boolean isOwnedByCurrentRegion(@NotNull World world, @NotNull org.bukkit.util.BoundingBox aabb);
++
++    /**
++     * Returns whether the current thread is ticking a region and that the region being ticked
++     * owns the specified position that is adjusted as specified by the velocity provided, with a chunk buffer
++     * @param position the initial position
++     * @param velocity the velocity
++     * @param buffer the chunk buffer
++     */
++    boolean isOwnedByCurrentRegion(@NotNull Location position, @NotNull org.bukkit.util.Vector velocity, int buffer);
++    // Canvas end - expand region threading api
+ 
+     /**
+      * Returns whether the current thread is ticking the global region.
+@@ -2880,4 +2919,69 @@ public interface Server extends PluginMessageRecipient, net.kyori.adventure.audi
+      */
+     double @Nullable [] getRegionTPS(@NotNull World world, int chunkX, int chunkZ);
+     // Folia end - region TPS API
++    // Canvas start - expand region TPS API (pulled from Folia#391)
++
++    /**
++     * Gets the average tick time from the region which owns the specified location, or {@code null} if no region owns
++     * the specified location.
++     *
++     * @param location The location for which to get the TPS
++     * @return Average tick time (5s, 15s, 1m, 5m, 15m), or null if the region doesn't exist
++     */
++    double @Nullable [] getRegionAverageTickTimes(final @NotNull Location location);
++
++    /**
++     * Gets the average tick time from the region which owns the specified chunk, or {@code null} if no region owns
++     * the specified location.
++     *
++     * @param chunk - The specified chunk
++     * @return Average tick time (5s, 15s, 1m, 5m, 15m), or null if the region doesn't exist
++     */
++    double @Nullable [] getRegionAverageTickTimes(final @NotNull Chunk chunk);
++
++    /**
++     * Gets the average tick time from the region which owns the specified chunk, or {@code null} if no region owns
++     * the specified location.
++     *
++     * @param world - World containing the chunk
++     * @param chunkX - X-coordinate of the chunk
++     * @param chunkZ - Z-coordinate of the chunk
++     * @return Average tick time (5s, 15s, 1m, 5m, 15m), or null if the region doesn't exist
++     */
++    double @Nullable [] getRegionAverageTickTimes(final @NotNull World world, final int chunkX, final int chunkZ);
++    // Canvas end - expand region TPS API (pulled from Folia#391)
++    // Canvas start - region threading
++
++    /**
++     * Creates a new regionized data instance
++     * @param supplier the creator for tick region data and a world -> a new regionized data instance
++     * @param callback the split and merge callbacks for the region data
++     * @return a new regionized data instance
++     * @param <T> the generic type of your regionized data
++     */
++    <T> io.canvasmc.canvas.region.RegionTickData.IRegionizedData<@NotNull T> createRegionizedData(final @NotNull java.util.function.BiFunction<io.canvasmc.canvas.region.RegionTickData, org.bukkit.World, T> supplier, final io.canvasmc.canvas.region.RegionTickData.IRegionizedData.IRegionizedCallback<@NotNull T> callback);
++
++    /**
++     * Gets or creates the current thread regionized data based off the {@link io.canvasmc.canvas.region.RegionTickData.IRegionizedData} provided
++     * @param regionizedData the regionized data
++     * @return the fetched or created regionized data
++     * @param <T> the generic type of your regionized data
++     * @throws java.lang.IllegalStateException if not on a tick thread runner, or if the current tick runner doesn't own a region
++     */
++    <T> @NotNull T getLocalRegionizedData(final @NotNull io.canvasmc.canvas.region.RegionTickData.IRegionizedData<T> regionizedData);
++
++    /**
++     * Gets the region threading tick rate manager. This offers the same capabilities as {@link Bukkit#getServerTickManager()}
++     * but is compatible with Folia's region threading structure
++     * @return the server region threading tick manager
++     */
++    @NotNull io.canvasmc.canvas.region.RegionThreadingTickManager getRegionThreadingTickRateManager();
++
++    /**
++     * Gets the server shutdown handler, only available at shutdown
++     * @return the shutdown handler
++     */
++    @Nullable
++    io.canvasmc.canvas.ServerShutdownHandler getServerShutdownHandler();
++    // Canvas end - region threading
+ }
+diff --git a/src/main/java/org/bukkit/World.java b/src/main/java/org/bukkit/World.java
+index 618a28e87277e3f5013ec656c06dddb4bb7fd110..b06ccfe2a7d7f8374fb4ed6af77a279b41850c6d 100644
+--- a/src/main/java/org/bukkit/World.java
++++ b/src/main/java/org/bukkit/World.java
+@@ -4862,4 +4862,13 @@ public interface World extends RegionAccessor, WorldInfo, PluginMessageRecipient
+             }
+         }
+     }
++    // Canvas start - region threading
++
++    /**
++     * Fetches the non-null regionizer for this world
++     * @return the regionizer
++     */
++    @NotNull
++    io.canvasmc.canvas.region.WorldRegionizer getRegionizer();
++    // Canvas end - region threading
+ }
+diff --git a/src/main/java/org/bukkit/event/inventory/InventoryType.java b/src/main/java/org/bukkit/event/inventory/InventoryType.java
+index f1fe88f8beb04944f6be8e3be9bef2d8eaddb15d..51801efb806e92130b7bebfe652678c3c777a464 100644
+--- a/src/main/java/org/bukkit/event/inventory/InventoryType.java
++++ b/src/main/java/org/bukkit/event/inventory/InventoryType.java
+@@ -170,7 +170,12 @@ public enum InventoryType {
+     SMITHING_NEW(4, "Upgrade Gear", MenuType.SMITHING),
+     ;
+ 
+-    private final int size;
++    private volatile int size;
++    // Canvas start - add setter
++    public void setDefaultSize(int size) {
++        this.size = size;
++    }
++    // Canvas end - add setter
+     private final String title;
+     private final MenuType menuType;
+     private final boolean isCreatable;
+diff --git a/src/main/java/org/bukkit/map/MapPalette.java b/src/main/java/org/bukkit/map/MapPalette.java
+index 76ae2750ff7b04a281d4b794dc1f48dd832db2b6..92301b56b902e0eb67e18ac8e788673816ec2096 100644
+--- a/src/main/java/org/bukkit/map/MapPalette.java
++++ b/src/main/java/org/bukkit/map/MapPalette.java
+@@ -35,7 +35,7 @@ public final class MapPalette {
+     }
+ 
+     @NotNull
+-    static final Color[] colors = {
++    public static final Color[] colors = { // Canvas - public
+         // Start generate - MapPalette#colors
+         new Color(0x00000000, true),
+         new Color(0x00000000, true),
+diff --git a/src/main/java/org/bukkit/map/MapRenderer.java b/src/main/java/org/bukkit/map/MapRenderer.java
+index cb7040876a99a5a7e49b81684ef0f3b79584c376..0f8fb78086a0f81a52ad64aaf4f5d3a59f8b63bc 100644
+--- a/src/main/java/org/bukkit/map/MapRenderer.java
++++ b/src/main/java/org/bukkit/map/MapRenderer.java
+@@ -38,6 +38,17 @@ public abstract class MapRenderer {
+         return contextual;
+     }
+ 
++    // Canvas start - 地圖沒有人看時能不能卸載；這裡的地圖不會因此卸載，只提供方法
++    /**
++     * Get whether maps drawn by this renderer may be unloaded while nobody looks at them.
++     *
++     * @return True if the map may be unloaded, false otherwise.
++     */
++    public boolean allowsMapUnload() {
++        return false;
++    }
++    // Canvas end
++
+     /**
+      * Initialize this MapRenderer for the given map.
+      *
+diff --git a/src/main/java/org/bukkit/plugin/PluginDescriptionFile.java b/src/main/java/org/bukkit/plugin/PluginDescriptionFile.java
+index 4a5ac5193bee2107ddc65f37a39046f92e875350..3716b8cfe06b8092e74f52ab7205ad009c4df4ad 100644
+--- a/src/main/java/org/bukkit/plugin/PluginDescriptionFile.java
++++ b/src/main/java/org/bukkit/plugin/PluginDescriptionFile.java
+@@ -270,6 +270,22 @@ public final class PluginDescriptionFile implements io.papermc.paper.plugin.conf
+     // Folia start - block plugins not marked as supported
+     private String foliaSupported;
+     private static final String FOLIA_SUPPORTED_KEY = "folia-supported";
++    // LightCone start - canvas-supported 標示
++    private String canvasSupported;
++    private static final String CANVAS_SUPPORTED_KEY = "canvas-supported";
++
++    /** 設定關閉時，載入外掛之前呼叫，之後的結果和沒有寫這個標示相同。 */
++    @org.jetbrains.annotations.ApiStatus.Internal
++    public void lightcone$ignoreCanvasSupported() {
++        this.canvasSupported = null;
++    }
++
++    /** 外掛自己有沒有標示支援 Canvas，不看 {@code folia-supported}。 */
++    @org.jetbrains.annotations.ApiStatus.Internal
++    public boolean lightcone$isCanvasSupported() {
++        return "true".equalsIgnoreCase(this.canvasSupported);
++    }
++    // LightCone end - canvas-supported 標示
+ 
+     /**
+      * Returns whether the plugin has been marked to be compatible with regionised threading as provided
+@@ -277,6 +293,11 @@ public final class PluginDescriptionFile implements io.papermc.paper.plugin.conf
+      */
+     @Override
+     public boolean isFoliaSupported() {
++        // LightCone start - canvas-supported 標示 - 只有沒寫 folia-supported 或寫 false 時才看
++        if (this.canvasSupported != null && (this.foliaSupported == null || this.foliaSupported.equalsIgnoreCase("false"))) {
++            return this.canvasSupported.equalsIgnoreCase("true");
++        }
++        // LightCone end - canvas-supported 標示
+         return this.foliaSupported != null && this.foliaSupported.equalsIgnoreCase("true");
+     }
+     // Folia end - block plugins not marked as supported
+@@ -1285,6 +1306,11 @@ public final class PluginDescriptionFile implements io.papermc.paper.plugin.conf
+             foliaSupported = map.get(FOLIA_SUPPORTED_KEY).toString();
+         }
+         // Folia end - block plugins not marked as supported
++        // LightCone start - canvas-supported 標示
++        if (map.get(CANVAS_SUPPORTED_KEY) != null) {
++            canvasSupported = map.get(CANVAS_SUPPORTED_KEY).toString();
++        }
++        // LightCone end - canvas-supported 標示
+     }
+ 
+     @NotNull
+@@ -1366,6 +1392,11 @@ public final class PluginDescriptionFile implements io.papermc.paper.plugin.conf
+             map.put(FOLIA_SUPPORTED_KEY, foliaSupported);
+         }
+         // Folia end - block plugins not marked as supported
++        // LightCone start - canvas-supported 標示
++        if (canvasSupported != null) {
++            map.put(CANVAS_SUPPORTED_KEY, canvasSupported);
++        }
++        // LightCone end - canvas-supported 標示
+ 
+         return map;
+     }
+diff --git a/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java b/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
+index 48f81a3f319c0665328381607ff79442b787c7f3..d3e7cf247b6776de83a6be4bf6255af46624821a 100644
+--- a/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
++++ b/src/main/java/org/bukkit/plugin/java/PluginClassLoader.java
+@@ -71,6 +71,14 @@ public final class PluginClassLoader extends URLClassLoader implements io.paperm
+     public record AddedClass(byte @NotNull [] bytecode, @NotNull CodeSource source, @Nullable Manifest manifest) {}
+     // LightCone end - 執行中加入的函式庫也要改寫
+ 
++    // LightCone start - Canvas 的外掛 API
++    /** 父載入器實作這個介面時，找不到類別的訊息由它決定，才能說明類別是被設定關掉的。 */
++    @org.jetbrains.annotations.ApiStatus.Internal
++    public interface MissingClassMessage {
++        @NotNull String missingMessage(@NotNull String name);
++    }
++    // LightCone end - Canvas 的外掛 API
++
+     static {
+         ClassLoader.registerAsParallelCapable();
+     }
+@@ -226,7 +234,7 @@ public final class PluginClassLoader extends URLClassLoader implements io.paperm
+             }
+         }
+ 
+-        throw new ClassNotFoundException(name);
++        throw new ClassNotFoundException(this.getParent() instanceof final MissingClassMessage parent ? parent.missingMessage(name) : name); // LightCone - Canvas 的外掛 API
+     }
+ 
+     @Override

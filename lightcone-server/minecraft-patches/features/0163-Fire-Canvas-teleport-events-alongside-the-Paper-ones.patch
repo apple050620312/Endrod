@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:16:16 +0800
+Subject: [PATCH] Fire Canvas teleport events alongside the Paper ones
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛、指令、終界珍珠、終界折躍門、旁觀、寵物跟隨、移動事件被取消等傳送，現在會觸發 EntityTeleportAsyncEvent 與
+EntityPostTeleportAsyncEvent；隨機傳送只有後者，和 Canvas 相同。先觸發 Canvas 的事件，再用它選的目的地觸發 Paper 的事件，
+任何一方取消都算。
+
+同一個外掛監聽了兩種時，只收到 Canvas 的事件，不會重複通知；只懂 Paper 的外掛照常收到。上床、坐上載具這類 Canvas 上也只有
+Paper 事件的路徑不受影響。沒有外掛監聽時不建立事件。
+
+和 Canvas 不同：抵達事件的出發朝向是傳送前的朝向；事件讓對象不能再傳送時，只有外掛當場呼叫的才丟出例外，其他路徑當成傳送失敗。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index ea23b5cae71c82f4ab9db68e76cdaaef5ba353c0..115902edf21881439c25de813ad63c264bc03ca3 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -3482,12 +3482,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                         }
+                 );
+             }, null, 1L);
+-        } else if (lightcone.event.TravelEvents.wanted(this, teleportFlags)) { // LightCone start - 傳送事件
++        } else if (lightcone.event.TravelEvents.wanted(this, teleportFlags | TELEPORT_FLAG_NO_CANVAS_EVENT)) { // LightCone start - 傳送事件
+             this.getBukkitEntity().taskScheduler.schedule((final ServerPlayer player) -> {
+                 if (player.camera == player) {
+                     player.teleportAsync(
+                         player.level(), player.position(), null, null, Vec3.ZERO,
+-                        org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.SPECTATE, TELEPORT_FLAG_LOAD_CHUNK, null
++                        org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.SPECTATE, TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAG_NO_CANVAS_EVENT, null
+                     );
+                 }
+             }, null, 1L);
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 83eb68f5863fdaea4a4305741a90f4038499ff17..fa23001de95dcca19c390d42af9d7cf231cc1320 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4649,6 +4649,14 @@ public abstract class Entity
+     public static final long TELEPORT_FLAG_DISMOUNT = 1L << 51;
+     /** 經由終界門進入終界，放下之前先重建平台。 */
+     public static final long TELEPORT_FLAG_END_PLATFORM = 1L << 52;
++    /** 只觸發 Canvas 的傳送事件。 */
++    public static final long TELEPORT_FLAG_NO_PAPER_EVENT = 1L << 53;
++    /** Canvas 在這條路徑上沒有傳送事件。 */
++    public static final long TELEPORT_FLAG_NO_CANVAS_EVENT = 1L << 54;
++    /** 穿過傳送門。Canvas 用另一組事件通知。 */
++    public static final long TELEPORT_FLAG_PORTAL = 1L << 55;
++    /** 外掛當場呼叫的傳送：事件讓對象變成不能傳送時丟出例外，和 Canvas 相同。 */
++    public static final long TELEPORT_FLAG_STRICT = 1L << 56;
+     // LightCone end - 傳送與重生事件
+ 
+     // LightCone start - 實體正在加入或移出區塊時，等這次操作做完再傳送
+@@ -4753,7 +4761,7 @@ public abstract class Entity
+ 
+                     // LightCone start - 換世界事件
+                     if (originWorld != destination) {
+-                        lightcone.event.TravelEvents.changedWorld(fullTree, originWorld);
++                        lightcone.event.TravelEvents.changedWorld(fullTree, originWorld, teleportFlags);
+                     }
+                     if (teleportComplete != null) {
+                         lightcone.event.TravelEvents.complete(Entity.this, teleportComplete);
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index ba04a44e2c73e429160c2775517455ee4de05372..5a9755a8f949386b0c01c39191505b1d867440f6 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -4732,15 +4732,16 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             }
+ 
+             if (this.canRandomlyTeleportTo(xx, y, zz)) {
++                final org.bukkit.Location lightcone$departure = lightcone.event.CanvasEvents.departure(this); // LightCone - Canvas 的外掛 API
+                 // Paper start - teleport event
+                 if (this instanceof net.minecraft.server.level.ServerPlayer player) {
+                     // player teleport event is called in the underlining code
+-                    if (!player.connection.teleport(xx, y, zz, this.getYRot(), this.getXRot(), cause)) {
++                    if (!lightcone.event.CanvasEvents.expect(org.bukkit.event.player.PlayerTeleportEvent.class, lightcone.event.CanvasEvents.TELEPORT, () -> player.connection.teleport(xx, y, zz, this.getYRot(), this.getXRot(), cause))) { // LightCone - Canvas 的外掛 API
+                         return net.minecraft.world.entity.LivingEntity.RandomTeleportResult.EVENT_CANCELLED;
+                     }
+                 } else {
+                     org.bukkit.event.entity.EntityTeleportEvent teleport = new org.bukkit.event.entity.EntityTeleportEvent(this.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(this.oldPosition(), this.level()), new org.bukkit.Location(this.level().getWorld(), xx, y, zz));
+-                    this.level().getCraftServer().getPluginManager().callEvent(teleport);
++                    lightcone.event.CanvasEvents.call(teleport, lightcone.event.CanvasEvents.TELEPORT); // LightCone - Canvas 的外掛 API
+                     if (!teleport.isCancelled() && teleport.getTo() != null) { // Paper
+                         org.bukkit.Location to = teleport.getTo();
+                         this.teleportTo(to.getX(), to.getY(), to.getZ());
+@@ -4749,6 +4750,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                     }
+                 }
+                 // Paper end - teleport event
++                if (!lightcone.event.CanvasEvents.arrivedRandomly(this, lightcone$departure, cause)) return RandomTeleportResult.SUCCESS; // LightCone - Canvas 的外掛 API - 處理函式把它傳走了
+                 if (showParticles) {
+                     level.broadcastEntityEvent(this, EntityEvent.TELEPORT);
+                 }
+diff --git a/net/minecraft/world/entity/TamableAnimal.java b/net/minecraft/world/entity/TamableAnimal.java
+index 35d90185f1e1e29e059bf63d0ca582db6d451bcd..86784489edd96e0f33d01a348f517476f581d7dd 100644
+--- a/net/minecraft/world/entity/TamableAnimal.java
++++ b/net/minecraft/world/entity/TamableAnimal.java
+@@ -296,7 +296,7 @@ public abstract class TamableAnimal extends Animal implements OwnableEntity {
+         org.bukkit.Location finalTo = to;
+         Level sourceWorld = this.level();
+         // LightCone start - 同一區域內當場傳送
+-        if (sourceWorld.lightcone$settings.instantPets && lightcone.world.InstantTravel.isPossible(this, (net.minecraft.server.level.ServerLevel)sourceWorld, new net.minecraft.world.phys.Vec3(to.getX(), to.getY(), to.getZ()))) {
++        if (sourceWorld.lightcone$settings.instantPets && !lightcone.event.CanvasEvents.wantsTeleports() && lightcone.world.InstantTravel.isPossible(this, (net.minecraft.server.level.ServerLevel)sourceWorld, new net.minecraft.world.phys.Vec3(to.getX(), to.getY(), to.getZ()))) {
+             this.snapTo(to.getX(), to.getY(), to.getZ(), to.getYaw(), to.getPitch());
+             this.navigation.stop();
+             return true;
+@@ -308,7 +308,7 @@ public abstract class TamableAnimal extends Animal implements OwnableEntity {
+                         (net.minecraft.server.level.ServerLevel)nmsEntity.level(),
+                         new net.minecraft.world.phys.Vec3(finalTo.getX(), finalTo.getY(), finalTo.getZ()),
+                         Float.valueOf(finalTo.getYaw()), Float.valueOf(finalTo.getPitch()),
+-                        net.minecraft.world.phys.Vec3.ZERO, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_NO_EVENT, // LightCone - 傳送事件
++                        net.minecraft.world.phys.Vec3.ZERO, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_NO_PAPER_EVENT, // LightCone - 傳送事件
+                         null
+                 );
+             }

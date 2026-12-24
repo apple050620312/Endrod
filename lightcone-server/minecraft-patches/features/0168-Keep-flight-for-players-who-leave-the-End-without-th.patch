@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 04:10:56 +0800
+Subject: [PATCH] Keep flight for players who leave the End without the credits
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+看完片尾回到主世界時會收回外掛給的飛行等能力，和 Paper 相同。有外掛監聽 Canvas 的重生事件時，不播片尾的玩家也會
+先離開世界再放到重生點，借用了同一個狀態，因此被當成看過片尾。改成只有畫面上真的播過片尾才收回。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index fddabf832092a5293d338b5720bdad8f19637d7f..560a79ba6dd2046a8b44b97bbde820c88219b748 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1922,7 +1922,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (!credits) origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION); // LightCone - 播放片尾時已經離開世界
+         // must be manually removed from connections, delay until after reset() so that we do not trip any thread checks
+         this.level().getCurrentWorldData().removeConnection(this);
+-        this.lightcone$endCredits(); // LightCone - 恢復終界片尾
++        this.lightcone$endCredits(credits); // LightCone - 恢復終界片尾
+ 
+         ca.spottedleaf.concurrentutil.completable.CallbackCompletable<org.bukkit.Location> spawnPosComplete =
+             new ca.spottedleaf.concurrentutil.completable.CallbackCompletable<>();
+@@ -2049,9 +2049,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         this.reset();
+     }
+ 
+-    /** 看完片尾回到主世界時，外掛給的飛行等能力和死亡後一樣不保留。 */
+-    private void lightcone$endCredits() {
+-        if (this.lightcone$creditsPos != null && lightcone.config.LightConeConfig.get().travel.paperRespawn()) {
++    /** 看完片尾回到主世界時，外掛給的飛行等能力和死亡後一樣不保留。@param watched 真的播過片尾 */
++    private void lightcone$endCredits(final boolean watched) {
++        if (watched && lightcone.config.LightConeConfig.get().travel.paperRespawn()) {
+             this.gameMode.lightcone$resetAbilities();
+         }
+         lightcone.world.EndCredits.end(this);
+@@ -2069,6 +2069,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public boolean lightcone$respawnAt(org.bukkit.Location to, boolean missingBlock, long teleportFlags,
+                                     java.util.function.@Nullable UnaryOperator<org.bukkit.Location> canvas, java.util.function.Consumer<Entity> complete) {
+         final boolean credits = this.lightcone$creditsPos != null; // 播放片尾時已經離開世界，也不重設狀態
++        final boolean watched = lightcone.world.EndCredits.isWatching(this); // Canvas 的外掛 API - 不播片尾直接離開終界時，在 Paper 上只是傳送
+         if (!credits) {
+             this.lightcone$endEffects();
+             if (!lightcone.event.TravelEvents.intact(this)) {
+@@ -2099,7 +2100,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         lightcone.event.RespawnTurn.use(this.lightcone$respawning); // 已經補滿血，不會再重複要求重生
+         // reset() 會檢查執行緒，所以之後才能從連線清單移除
+         origin.getCurrentWorldData().removeConnection(this);
+-        this.lightcone$endCredits();
++        this.lightcone$endCredits(watched);
+         // LightCone start - Canvas 的外掛 API
+         if (canvas != null) {
+             lightcone.event.RespawnEvents.ask(this, tree, origin, to, teleportFlags, canvas,

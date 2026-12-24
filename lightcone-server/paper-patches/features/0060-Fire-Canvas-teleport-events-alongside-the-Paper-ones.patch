@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:16:16 +0800
+Subject: [PATCH] Fire Canvas teleport events alongside the Paper ones
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛、指令、終界珍珠、終界折躍門、旁觀、寵物跟隨、移動事件被取消等傳送，現在會觸發 EntityTeleportAsyncEvent 與
+EntityPostTeleportAsyncEvent；隨機傳送只有後者，和 Canvas 相同。先觸發 Canvas 的事件，再用它選的目的地觸發 Paper 的事件，
+任何一方取消都算。
+
+同一個外掛監聽了兩種時，只收到 Canvas 的事件，不會重複通知；只懂 Paper 的外掛照常收到。上床、坐上載具這類 Canvas 上也只有
+Paper 事件的路徑不受影響。沒有外掛監聽時不建立事件。
+
+和 Canvas 不同：抵達事件的出發朝向是傳送前的朝向；事件讓對象不能再傳送時，只有外掛當場呼叫的才丟出例外，其他路徑當成傳送失敗。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+index 1dd33d0e57869bba5ce37a8f725cfe1476aafbb8..9059c1fbca368cbb79e6596865b8df3b48e9b4c0 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+@@ -41,7 +41,7 @@ class PaperEventManager {
+         }
+ 
+         HandlerList handlers = event.getHandlers();
+-        RegisteredListener[] listeners = lightcone.plugin.TickEvents.select(event, handlers.getRegisteredListeners()); // LightCone - 排隊的外掛每 tick 只收到一次 tick 事件
++        RegisteredListener[] listeners = lightcone.event.CanvasEvents.select(event, lightcone.plugin.TickEvents.select(event, handlers.getRegisteredListeners())); // LightCone - 排隊的外掛每 tick 只收到一次 tick 事件；Canvas 的外掛 API
+         if (listeners.length != 0) lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 平行計算實體追蹤
+ 
+         // LightCone start - 排隊執行的外掛
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index db163770e12f173b14c928503e5a2ab1c34e1f5a..9396fe1b999d8e501c8dfef16c5cfa727bb57751 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -1269,13 +1269,14 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         // Folia start - region threading
+         java.util.concurrent.CompletableFuture<Boolean> ret = new java.util.concurrent.CompletableFuture<>();
+         final java.util.function.Consumer<Boolean> complete = lightcone.plugin.PluginCalls.callback(ret::complete); // LightCone - 排隊執行的外掛
++        final long[] strict = {0L}; // LightCone - Canvas 的外掛 API
+         java.util.function.Consumer<Entity> run = (Entity nmsEntity) -> {
+             boolean success = nmsEntity.teleportAsync(
+                 ((CraftWorld)locationClone.getWorld()).getHandle(),
+                 new net.minecraft.world.phys.Vec3(locationClone.getX(), locationClone.getY(), locationClone.getZ()),
+                 locationClone.getYaw(), locationClone.getPitch(), lightcone.event.TravelEvents.velocity(nmsEntity, locationClone, kept), // LightCone - 傳送時保留速度
+                 cause == null ? TeleportCause.UNKNOWN : cause,
+-                Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | lightcone.event.TravelEvents.keepVelocity(kept), // LightCone - 傳送時保留速度 // preserve behavior with old API: dismount the entity so it can teleport
++                Entity.TELEPORT_FLAG_LOAD_CHUNK | Entity.TELEPORT_FLAG_TELEPORT_PASSENGERS | lightcone.event.TravelEvents.keepVelocity(kept) | strict[0], // LightCone - 傳送時保留速度 // preserve behavior with old API: dismount the entity so it can teleport
+                 // LightCone start - 延後執行的傳送失敗時也要通知
+                 new lightcone.event.TravelEvents.Completion() {
+                     @Override
+@@ -1308,6 +1309,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         }
+         // LightCone end - 排隊執行的外掛
+         if (org.bukkit.Bukkit.isOwnedByCurrentRegion(this)) {
++            strict[0] = Entity.TELEPORT_FLAG_STRICT; // LightCone - Canvas 的外掛 API
+             run.accept(this.getHandle());
+             return ret;
+         }

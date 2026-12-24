@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 22:15:00 +0800
+Subject: [PATCH] Read the canvas-supported flag from plugin files
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+plugin.yml 沒寫 folia-supported 或寫 false 時，canvas-supported: true 也算標示支援；paper-plugin.yml 寫了其中一個就算。
+plugin.yml 的部分在 API 模組的 PluginDescriptionFile。
+
+關閉方式：config/lightcone.yml 的 plugins.canvas-api 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/provider/configuration/PaperPluginMeta.java b/src/main/java/io/papermc/paper/plugin/provider/configuration/PaperPluginMeta.java
+index fb7c6621e2805f4339c255f6c2e02c55ff4c502e..3df923bc29b6434faded28d489dcc85a502c9369 100644
+--- a/src/main/java/io/papermc/paper/plugin/provider/configuration/PaperPluginMeta.java
++++ b/src/main/java/io/papermc/paper/plugin/provider/configuration/PaperPluginMeta.java
+@@ -65,6 +65,7 @@ public class PaperPluginMeta implements PluginMeta {
+     @Required
+     private ApiVersion apiVersion;
+     private boolean foliaSupported = false; // Folia
++    private boolean canvasSupported = false; // LightCone - canvas-supported 標示
+ 
+     private Map<PluginDependencyLifeCycle, Map<String, DependencyConfiguration>> dependencies = new EnumMap<>(PluginDependencyLifeCycle.class);
+ 
+@@ -255,8 +256,15 @@ public class PaperPluginMeta implements PluginMeta {
+     // Folia start
+     @Override
+     public boolean isFoliaSupported() {
+-        return this.foliaSupported;
++        return this.foliaSupported || this.canvasSupported; // LightCone - canvas-supported 標示
+     }
++
++    // LightCone start - canvas-supported 標示
++    /** 設定關閉時，載入外掛之前呼叫，之後的結果和沒有寫這個標示相同。 */
++    public void lightcone$ignoreCanvasSupported() {
++        this.canvasSupported = false;
++    }
++    // LightCone end - canvas-supported 標示
+     // Folia end
+ 
+     @Override
