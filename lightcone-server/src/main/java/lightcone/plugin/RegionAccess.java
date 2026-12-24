@@ -35,7 +35,7 @@ import net.minecraft.world.level.block.entity.BlockEntity;
  * <p>核心大量使用「目前區域」的資料，所以寫入時必須真的換過去；只讀取區塊時不換。離開外掛程式碼時換回來，標記則保留到
  * 工作單位結束，因為核心可能還拿著其他區域的物件。
  *
- * <p>沒有任何排隊的外掛時，這裡的每個入口都只讀一個欄位就返回。
+ * <p>沒有任何排隊的外掛時，這裡的每個入口都只讀一個欄位就結束。
  */
 public final class RegionAccess {
 
@@ -137,7 +137,7 @@ public final class RegionAccess {
         }
     }
 
-    /** 停服。必須在等待區域執行緒結束之前呼叫。 */
+    /** 關閉伺服器。必須在等待區域執行緒結束之前呼叫。 */
     public static void close() {
         closing = true;
         PluginCalls.GATE.close();

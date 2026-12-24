@@ -62,7 +62,7 @@ class StopPatienceTest {
         final Thread busy = new Thread("busy");
         final StopPatience patience = new StopPatience(thread -> null);
         assertFalse(patience.isOver(StopPatience.LIMIT_NANOS - 1L, running(busy)));
-        assertInstanceOf(CrossRegionConflictException.class, patience.failure("caller"), "沒有放棄卻沒取得，只會是停服");
+        assertInstanceOf(CrossRegionConflictException.class, patience.failure("caller"), "沒有放棄卻沒取得，只會是關閉伺服器");
         assertTrue(patience.isOver(StopPatience.LIMIT_NANOS + TimeUnit.SECONDS.toNanos(1L), running(busy)));
         assertInstanceOf(StuckRegionsException.class, patience.failure("caller"));
     }

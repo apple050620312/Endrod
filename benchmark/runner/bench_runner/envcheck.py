@@ -69,7 +69,7 @@ def _frequency_drift(samples) -> float | None:
 
 
 def evaluate(samples, windows, logical_cores, moves, disconnects, canary_drift) -> dict:
-    """samples 是 os.ndjson 的行；windows 是每個量測窗口的 (起, 迄)。"""
+    """samples 是 os.ndjson 的行；windows 是每個量測時段的 (起, 迄)。"""
     per_window = [[s for s in samples if start <= s["t"] < end] for start, end in windows]
     inside = [s for window in per_window for s in window]
     background = [v for v in (background_cpu(s, logical_cores) for s in inside) if v is not None]

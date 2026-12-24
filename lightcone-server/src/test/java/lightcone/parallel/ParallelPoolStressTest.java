@@ -295,7 +295,7 @@ class ParallelPoolStressTest {
                 }
             }
 
-            // 刻意使用一般陣列：返回後看得到所有寫入，必須由工作池自己保證。
+            // 刻意使用一般陣列：呼叫結束後看得到所有寫入，必須由工作池自己保證。
             long[] results = new long[count];
             int[] hits = new int[count];
             int thrown = count;
@@ -323,7 +323,7 @@ class ParallelPoolStressTest {
                 thrown = e.index;
             }
 
-            assertEquals(firstFailure, thrown, "拋出的不是索引最小的例外");
+            assertEquals(firstFailure, thrown, "丟出的不是索引最小的例外");
             assertNull(ParallelRegion.current());
             for (int i = 0; i < count; i++) {
                 if (i < firstFailure) {

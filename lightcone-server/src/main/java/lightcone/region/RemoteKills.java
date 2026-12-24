@@ -80,7 +80,7 @@ public final class RemoteKills {
             final Entity copy = entity.getType().create(entity.level(), EntitySpawnReason.LOAD);
             if (copy != null) {
                 final CompoundTag data = output.buildResult();
-                data.remove("RaidId"); // 載入時會取代襲擊名單裡的本尊，那一波就永遠打不完
+                data.remove("RaidId"); // 載入時會取代突襲名單裡的本尊，那一波就永遠打不完
                 copy.load(TagValueInput.create(ProblemReporter.DISCARDING, entity.registryAccess(), data));
             }
             return copy;

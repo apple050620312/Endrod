@@ -8,7 +8,7 @@ Content-Transfer-Encoding: 8bit
 
 事件之後漏掉檢查的地方，原本會讓目的地的區域停止運作，或把玩家踢下線。加上兩道保險，讓漏掉的後果只剩一行警告：
 
-- 離開時記下玩家的座標，放進目的地之前核對。座標或載具被改掉就改回來並記錄，停服時完成的傳送也一樣。
+- 離開時記下玩家的座標，放進目的地之前核對。座標或載具被改掉就改回來並記錄，關閉伺服器時完成的傳送也一樣。
 - 玩家離開後，原本的 tick 或封包流程才丟出的例外只記錄，不停止區域也不斷線。玩家還在原區域時維持原本的處理。
 
 兩種警告合計五秒最多一次，並附上略過的次數。
@@ -33,7 +33,7 @@ index 10fa576838c726d026df078eef6c693d14c2cbda..a8dcdbbb0fefd6ad2140e78da0ebcda8
                  }
              } else {
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 863c74185f04e4bce7506b12e6a37db657db229d..b851a03af9769302b0671309afb9196346a6877c 100644
+index fea94edeaf1a661c88802847659bcb018d10b07d..3479f0cf83f8c01eee975e9eed087267ee62fa86 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -759,6 +759,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -108,7 +108,7 @@ index e6bb889fc0129b0f28393f3131b456f2b136f0bb..e20373e14cf0077b5981ba6dd1df1cbe
      /** 途中不能動玩家的物品與效果，等他抵達後，在新的區域做完剩下的部分。 */
      public void lightcone$finishUsingOnArrival(
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index a4b117673fe8cfa7f3480e4164fe871508a619e6..d0196a7bcbafe2cbad4abebdd04fe61750cfa339 100644
+index 429bd2145505c0bbf6fc788b06c6a44a3f07760f..efc7232ba0a174ff9ac0e39cc91783be70cabdd6 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4367,6 +4367,7 @@ public abstract class Entity

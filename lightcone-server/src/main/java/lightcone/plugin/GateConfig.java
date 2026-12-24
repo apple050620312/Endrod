@@ -8,7 +8,7 @@ package lightcone.plugin;
  * @param maxPatienceNanos 主機很忙、喚醒執行緒很慢時，上面的時間最多放寬到多久；相同就是不放寬
  * @param probeNanos      多久查一次對方是否卡在鎖上。查一次約一微秒，只在一直沒有進展時才做
  * @param reportNanos     單次等待超過這個時間就輸出一次診斷。查不到擁有者的等待無法自動解開
- * @param closeGraceNanos 停服後單次等待的上限，從停服與開始等待兩者較晚的時間算起；超過就放棄，不讓卡住的外掛擋住關機
+ * @param closeGraceNanos 關閉伺服器後單次等待的上限，從關閉伺服器與開始等待兩者較晚的時間算起；超過就放棄，不讓卡住的外掛擋住關機
  */
 public record GateConfig(long spinNanos, long patienceNanos, long maxPatienceNanos, long probeNanos, long reportNanos, long closeGraceNanos) {
 

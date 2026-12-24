@@ -23,7 +23,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 9724c4f7928837581abbeb1cd8b1b61311014a6b..96c251b682f1a60585e47127577ce421f18e20bf 100644
+index fe5b55340065b73829e5b32fca0f1a8ae2ba5113..5ad4e8302035b8da24a0d19d517207de3e7dd595 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -1407,10 +1407,27 @@ public final class ChunkHolderManager {
@@ -130,7 +130,7 @@ index e8260c54bce1ebd04383307c7e9274c036f1e7a2..95fcd4e3d43f9819f349608afa0746ed
                  }
              }
 diff --git a/io/papermc/paper/world/MapDataCache.java b/io/papermc/paper/world/MapDataCache.java
-index e721bae44bc871eea9a154c8d7427fd9d6f9bccc..433fe8dab0c779fd39174c5fe840fc06831e402c 100644
+index e721bae44bc871eea9a154c8d7427fd9d6f9bccc..69c5f5165e6838fb2dee89443114d9401758ac56 100644
 --- a/io/papermc/paper/world/MapDataCache.java
 +++ b/io/papermc/paper/world/MapDataCache.java
 @@ -1,6 +1,5 @@
@@ -171,7 +171,7 @@ index e721bae44bc871eea9a154c8d7427fd9d6f9bccc..433fe8dab0c779fd39174c5fe840fc06
 +        // LightCone start - 等外掛時狀態不可以被改掉
 +        final UnloadedMap unloadedMap = this.unloaded.get(id.id());
 +        if ((unloadedMap == null || unloadedMap.get() == null) && lightcone.plugin.ActionHold.beforeAction(INITIALIZE_EVENTS)) { // 還留在記憶體裡的不會重新初始化
-+            // 等待期間可能已經有人載入。停服時可能沒有取得就回報等待過，所以只重查一次
++            // 等待期間可能已經有人載入。關閉伺服器時可能沒有取得就回報等待過，所以只重查一次
 +            final LoadedMap loadedMeanwhile = this.loaded.get(id.id());
 +            if (loadedMeanwhile != null) {
 +                return loadedMeanwhile;
@@ -311,7 +311,7 @@ index a8dcdbbb0fefd6ad2140e78da0ebcda8f61b8ebc..6dca0d377e00cca98812e7c2e1802729
          return Thread.currentThread() == this.runningThread;
      }
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 5c88d7728680c1f5fb02f21cf3f21019356e2037..88b5504590e5040351a5daa2c46232a0c1b98f59 100644
+index 7c46ff2088b2ab601dbbe9f7101f65bb512121e4..0856f084cd87e4be99b93de67fb9591057d4f237 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1719,7 +1719,8 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -325,7 +325,7 @@ index 5c88d7728680c1f5fb02f21cf3f21019356e2037..88b5504590e5040351a5daa2c46232a0
              lightcone.world.EndCredits.handlePackets(region.world.getCurrentWorldData()); // LightCone - 恢復終界片尾
              } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.PLAYER_PACKET_PROCESSING); } // Folia - profiler
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 59545a828208f1c1b7f0a5383844048c24e9f1c6..5fda9c9b54d6d0b8abb911be1e85a62f2a93863f 100644
+index b332dbd644b506158684ade2674e5ed389d80113..e0cf5a6b1046638c79ab0a49afbbfcb3c3162533 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -634,7 +634,20 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -396,7 +396,7 @@ index 59545a828208f1c1b7f0a5383844048c24e9f1c6..5fda9c9b54d6d0b8abb911be1e85a62f
      public void completeUsingItem() {
          if (!this.useItem.isEmpty() && this.isUsingItem()) {
 +            // LightCone start - 等外掛時狀態不可以被改掉
-+            // 處理函式之後會扣掉手上的物品，再放回剩下的容器。確定會完成才通知客戶端
++            // 處理函式之後會扣掉手上的物品，再放回剩下的容器。確定會完成才通知用戶端
 +            if (this.lightcone$useMoves < 5 && lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY)) { // 換區太多次就不先取得，直接完成
 +                if (this.lightcone$alreadyDied() || this.useItem.isEmpty() || !this.isUsingItem()) {
 +                    return;
@@ -478,7 +478,7 @@ index dc9f19904c4c8e1962a742e42ebaf3a70b060609..8454f4c4f121fc01003b11204dc2d37d
          // CraftBukkit start
          List<net.minecraft.world.entity.item.ItemEntity> itemsToDrop = worldData.captureDrops; // Paper - capture all item additions to the world // Folia - region threading
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 5f206ad393941255acb319f27a40c7fe08204412..54c58eac56a719d4dfc303cb558cc4e4c227922d 100644
+index a1b529b64dccccd58b3f0fddcd01d2e8c6bdb811..609b49454073c3931e487411cc0675549d301a28 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -3041,6 +3041,13 @@ public class ServerGamePacketListenerImpl
@@ -486,7 +486,7 @@ index 5f206ad393941255acb319f27a40c7fe08204412..54c58eac56a719d4dfc303cb558cc4e4
          }
          // Folia end - rewrite login process
 +        // LightCone start - 等外掛時狀態不可以被改掉
-+        // 客戶端已經在等切換，不能放棄；等待期間離線的由離線流程收尾
++        // 用戶端已經在等切換，不能放棄；等待期間離線的由離線流程收尾
 +        if (lightcone.plugin.ActionHold.beforeAction(lightcone.plugin.ActionHold.ANY)) {
 +            if (this.player.isRemoved()) return;
 +            ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(this.player, "Cannot switch config off-main");
@@ -523,7 +523,7 @@ index ce14ac316c6428f0bb9b5748f80e099efe65b040..bea6bf4a36fa9f4a4243f8bdcdc24d50
              try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(player.problemPath(), PrepareSpawnTask.LOGGER)) {
                  Optional<ValueInput> input = PrepareSpawnTask.this.server
 diff --git a/net/minecraft/server/players/CachedUserNameToIdResolver.java b/net/minecraft/server/players/CachedUserNameToIdResolver.java
-index 7443744e3f256983e52a1cefcaf66082e4a46a7b..ba3dc657398dde233c6b7bb9c8795cfc72670a42 100644
+index 7443744e3f256983e52a1cefcaf66082e4a46a7b..cecaead95a3e808cfa5f8cb7477504ce3d470362 100644
 --- a/net/minecraft/server/players/CachedUserNameToIdResolver.java
 +++ b/net/minecraft/server/players/CachedUserNameToIdResolver.java
 @@ -57,6 +57,9 @@ public class CachedUserNameToIdResolver implements UserNameToIdResolver {
@@ -544,7 +544,7 @@ index 7443744e3f256983e52a1cefcaf66082e4a46a7b..ba3dc657398dde233c6b7bb9c8795cfc
 +        return this.get(name, true);
 +    }
 +
-+    /** @param hold 查詢之前是否先取得權杖。停服時可能沒有取得就回報等待過，所以最多重查一次 */
++    /** @param hold 查詢之前是否先取得權杖。關閉伺服器時可能沒有取得就回報等待過，所以最多重查一次 */
 +    private Optional<NameAndId> get(final String name, final boolean hold) {
 +    // LightCone end - 等外掛時狀態不可以被改掉
          String userName = name.toLowerCase(Locale.ROOT);
@@ -590,7 +590,7 @@ index c5a212e73c2efeb1f440778cb3f1fa6ee8165e63..96835227a5deffb8e51344024cbc82a1
                                                  effect.getEffect()
                                                      .value()
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 68c68bd9c21629c7331f816fa4bffa323d5a6490..57b76652ea2804169b20ffe88f6405af9cc9b94f 100644
+index ac749bc23bc0127461008c02ddad8b201a223329..b87862973eeaa49b5a5b0aff5dd73b30d7fbfee8 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4706,7 +4706,10 @@ public abstract class Entity

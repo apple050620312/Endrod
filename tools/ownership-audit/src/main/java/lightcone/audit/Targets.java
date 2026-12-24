@@ -10,7 +10,7 @@ final class Targets {
 
     enum Position {
         ENTER,
-        /** 只在正常返回時呼叫。 */
+        /** 只在正常結束時呼叫。 */
         RETURN,
         /** 丟出例外時也呼叫。 */
         FINALLY

@@ -14,20 +14,20 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 5289bd4580c45e9ba126d90bf18813995d4d168d..03a3342eb14481be42aa5ca1707ea92fd5b5680b 100644
+index acdab88e36d589a63e95115deaee6399ad900c44..25bce4a683e8017e891c3ab0480f6774e86dc991 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -915,7 +915,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
                  zChunkOffset += dZChunk;
              }
  
--            if (spawnBonusChest) level.moonrise$loadChunksAsync(levelData.getRespawnData().pos(), 16, ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunks -> { // LightCone - 區塊載入後由出生點的區域放置
-+            if (spawnBonusChest && level.lightcone$settings.bonusChest) level.moonrise$loadChunksAsync(levelData.getRespawnData().pos(), 16, ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunks -> { // LightCone - 區塊載入後由出生點的區域放置
+-            if (spawnBonusChest) level.moonrise$loadChunksAsync(levelData.getRespawnData().pos(), 16, ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunks -> { // LightCone - 區塊載入後由世界重生點的區域放置
++            if (spawnBonusChest && level.lightcone$settings.bonusChest) level.moonrise$loadChunksAsync(levelData.getRespawnData().pos(), 16, ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunks -> { // LightCone - 區塊載入後由世界重生點的區域放置
                  level.registryAccess()
                      .lookup(Registries.FEATURE)
                      .flatMap(registry -> registry.get(MiscOverworldFeatures.BONUS_CHEST))
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index e7efae2eb652d7ffb85ff856eda9d6e440fc0dba..824850505a8c30b6a6ab91ce8747969a021b260a 100644
+index e9da5651a907f5a80841d41166ed0e694671fcb9..95f22ebdaf689d4ed632c9c404097e027bb3340b 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -633,7 +633,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -89,7 +89,7 @@ index 42ce803cbd49940d8dc3765ae5ef216a7fe9a1ad..7c79bb41454c3401fc1f59a92af112e3
  
      /** 實體加入世界。這時還沒有標記成 {@code valid}。 */
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index b6694605f11d5ce4e3868a99d90c9ca37a9f55e8..f90d8216e9df1e4b83630c9b3471a6cdd779ee4c 100644
+index 0d2cf493c1352e9a93fecaad2cbc3a121470427b..1fd4ac7d42ff42d4ae4e9fa381d575fb27f7adbe 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -5187,7 +5187,13 @@ public abstract class Entity

@@ -6,7 +6,7 @@ Subject: [PATCH] Only mark the credits as seen when they are turned off
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 6a7170a9c2c553f08f176f39f5bd456ef04f42cb..a07933d6386fab5ac5d14ae8bf1be60dee11d32f 100644
+index 0a16b7ba1ce2ae35a766d060a0a44dd5ae4d5887..c718e6ff2469d2f5d9957743bb2f6240ae655b0e 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -2210,7 +2210,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

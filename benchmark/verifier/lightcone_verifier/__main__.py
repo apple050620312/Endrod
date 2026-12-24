@@ -137,7 +137,7 @@ def write_json(path: Path, document: dict) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lightcone_verifier", description="離線檢查存檔與計數裝置，產生 correctness.json")
     parser.add_argument("--run-dir", type=Path, required=True)
-    parser.add_argument("--world", type=Path, help="停服後的世界資料夾（裡面有 level.dat），S8 必填")
+    parser.add_argument("--world", type=Path, help="關閉伺服器後的世界資料夾（裡面有 level.dat），S8 必填")
     parser.add_argument("--details", type=Path, help="另存完整的問題清單與物品分布")
     args = parser.parse_args(argv)
     outputs = [args.run_dir / "correctness.json"] + ([args.details] if args.details else [])

@@ -62,7 +62,7 @@ public final class AsyncUnload {
         }
     }
 
-    /** 停服時，全域 tick 已經結束、外掛還沒停用時呼叫：排定的工作不會再執行，外掛可能在等結果。 */
+    /** 關閉伺服器時，全域 tick 已經結束、外掛還沒停用時呼叫：排定的工作不會再執行，外掛可能在等結果。 */
     static void refuseForShutdown() {
         for (final AsyncUnload unload : PENDING) {
             unload.finishPending(WorldUnloadResult.FAIL_IS_SHUTDOWN);
@@ -114,7 +114,7 @@ public final class AsyncUnload {
 
     private void run() {
         if (!PENDING.contains(this)) {
-            return; // 停服時已經回報了
+            return; // 關閉伺服器時已經回報了
         }
         WorldUnloadResult result = WorldUnloadResult.FAIL_UNKNOWN;
         PluginCalls.Scope scope = null;

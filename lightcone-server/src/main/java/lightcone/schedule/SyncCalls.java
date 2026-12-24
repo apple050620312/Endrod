@@ -13,14 +13,14 @@ import org.slf4j.Logger;
 /**
  * 登入、聊天執行緒等待舊的同步事件。沒有主執行緒，改由全域 tick 或玩家所在的區域觸發。
  *
- * <p>停服時一定要放行，否則等待的執行緒會永遠等下去。
+ * <p>關閉伺服器時一定要放行，否則等待的執行緒會永遠等下去。
  */
 public final class SyncCalls {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
     private static final Queue<Call> GLOBAL = new ConcurrentLinkedQueue<>();
-    /** 有執行緒正在等待的工作，停服時逐一取消。 */
+    /** 有執行緒正在等待的工作，關閉伺服器時逐一取消。 */
     private static final Set<Call> CALLS = ConcurrentHashMap.newKeySet();
     private static volatile boolean closed;
 
@@ -29,7 +29,7 @@ public final class SyncCalls {
     /**
      * 在全域 tick 執行並等待完成，只能從不負責任何區域的執行緒呼叫。
      *
-     * @return false 代表停服中或等待被中斷，{@code work} 沒有執行而且之後也不會執行
+     * @return false 代表正在關閉伺服器或等待被中斷，{@code work} 沒有執行而且之後也不會執行
      */
     public static boolean call(final Runnable work) {
         final Call call = new Call(work);
@@ -67,7 +67,7 @@ public final class SyncCalls {
         }
     }
 
-    /** 停服。必須在等待區域執行緒結束之前呼叫；已經開始的工作會做完，還沒開始的取消。 */
+    /** 關閉伺服器。必須在等待區域執行緒結束之前呼叫；已經開始的工作會做完，還沒開始的取消。 */
     public static void close() {
         closed = true;
         for (final Call call : CALLS) {
@@ -75,7 +75,7 @@ public final class SyncCalls {
         }
     }
 
-    /** 停服後不會再有區域或全域 tick 執行工作。 */
+    /** 關閉伺服器後不會再有區域或全域 tick 執行工作。 */
     public static boolean isClosed() {
         return closed;
     }

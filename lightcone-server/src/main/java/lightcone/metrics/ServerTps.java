@@ -21,7 +21,7 @@ public final class ServerTps {
     /** 全域區域每個 tick 呼叫一次。 */
     public synchronized void tick(final long now, final List<TickMeter> players) {
         if (this.global == null) {
-            // 從第一個 tick 開始計算：外掛在啟動途中就可能查詢，啟動花的時間不算卡頓
+            // 從第一個 tick 開始計算：外掛在啟動途中就可能查詢，啟動花的時間不算落後
             this.global = new TickMeter(now);
             this.lastSample = now;
         }

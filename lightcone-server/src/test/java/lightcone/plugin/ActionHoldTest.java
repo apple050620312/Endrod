@@ -218,7 +218,7 @@ class ActionHoldTest {
         assertEquals(List.of("函式", "別的外掛"), order);
     }
 
-    /** 最後一個安全點之後才留下的函式，要交給全域區域；留在執行緒上的話，停服時會漏掉。 */
+    /** 最後一個安全點之後才留下的函式，要交給全域區域；留在執行緒上的話，關閉伺服器時會漏掉。 */
     @Test
     void passesOnWhatIsLeftWhenTheRegionEnds() throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
@@ -228,7 +228,7 @@ class ActionHoldTest {
         final var deferred = (lightcone.command.DeferredRuns)field.get(null);
         final var scheduler = io.papermc.paper.threadedregions.TickRegions.class.getDeclaredField("scheduler");
         scheduler.setAccessible(true);
-        scheduler.set(null, new TickRegionScheduler(TickRegionScheduler.SchedulerType.EDF, 1)); // 沒有啟動，所以要由停服的步驟做完
+        scheduler.set(null, new TickRegionScheduler(TickRegionScheduler.SchedulerType.EDF, 1)); // 沒有啟動，所以要由關閉伺服器的步驟做完
         final List<String> order = Collections.synchronizedList(new ArrayList<>());
         try {
             start(() -> {

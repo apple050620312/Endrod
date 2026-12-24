@@ -40,7 +40,7 @@ public final class Metrics {
         if (TickRegionScheduler.getCurrentTickingTask() instanceof RegionScheduleHandle handle) {
             return handle.region == null ? null : handle;
         }
-        // 停服執行緒沒有正在執行的 tick，但可能正在處理某個區域
+        // 關閉伺服器的執行緒沒有正在執行的 tick，但可能正在處理某個區域
         final ThreadedRegion<TickRegionData, TickRegionSectionData> region = TickRegionScheduler.getCurrentRegion();
         return region == null ? null : region.getData().getRegionSchedulingHandle();
     }

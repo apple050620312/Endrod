@@ -327,8 +327,8 @@ class Synthetic(unittest.TestCase):
         page = (directory / "report" / "report.html").read_text(encoding="utf-8")
         self.assertIsNone(re.search(r"https?://|<script|<link|<img|@import|url\(", page))
         self.assertIn("合成資料，不是量測結果", page)
-        self.assertLess(page.index("<h2>結論</h2>"), page.index("<h2>數據</h2>"))
-        self.assertLess(page.index("<h2>數據</h2>"), page.index("<h2>限制</h2>"))
+        self.assertLess(page.index("<h2>結論</h2>"), page.index("<h2>數值</h2>"))
+        self.assertLess(page.index("<h2>數值</h2>"), page.index("<h2>限制</h2>"))
         self.assertIn("default-src 'none'", page)
 
     def test_text_from_input_files_cannot_inject_html(self):

@@ -43,7 +43,7 @@ public final class PluginContext {
     int unit;
     /** 是否在協調器登記為正在執行區域。 */
     boolean inUnit;
-    /** 登記時的區域；全域區域、啟動與停服執行緒是 null。 */
+    /** 登記時的區域；全域區域、啟動與關閉伺服器的執行緒是 null。 */
     ThreadedRegion<TickRegionData, TickRegionSectionData> home;
 
     /** 這個工作單位內取得過別的區域，獨占會保留到工作單位結束。 */
@@ -74,7 +74,7 @@ public final class PluginContext {
     final ArrayDeque<TrackingEvents.Untracked> untracked = new ArrayDeque<>();
     final ArrayDeque<ChunkMap.TrackedEntity> unpaired = new ArrayDeque<>();
 
-    /** 啟動與停服執行緒沒有自己的區域欄位，切換後的區域放在這裡。 */
+    /** 啟動與關閉伺服器的執行緒沒有自己的區域欄位，切換後的區域放在這裡。 */
     public ThreadedRegion<TickRegionData, TickRegionSectionData> region;
     public RegionizedWorldData worldData;
 

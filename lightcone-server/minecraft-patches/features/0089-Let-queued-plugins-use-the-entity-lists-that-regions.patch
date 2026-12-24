@@ -98,7 +98,7 @@ index dd85def40b06ddff92606c1b67732cb841debc70..6e325d31758676b7696c74644f04f485
          return this.entityTickList.contains(entity);
      }
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 9d446b1069161b7e6ac59f0552a52bb2aa3fce78..ecf384c30399fd2d81fa6f183d6bf37b56dd7fc5 100644
+index a2ab7d9d4b40211b9f36130f821c74fda68d6e93..63c0c5eb9cf3e415e4c1a7546c187088324f7a0a 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -314,7 +314,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -255,7 +255,7 @@ index 3c413e40bc8e24f8ea076f5ee8fcdc1ad0fa5ffa..31d3302270afc3ee872d71c4d0ede87e
  
          @Override
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 5df624c6db64ac6ab2fff9a8aec0a0b33e7ca6f7..24cc2e678507a104b04cbeacb83d966ae7516a29 100644
+index 27504c9d5a4589d331b8d12d1a9d9652e8575206..b4a99ef74b08ea58fc7d65d8a1ae15c04b4e05e6 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -197,7 +197,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -286,7 +286,7 @@ index 5df624c6db64ac6ab2fff9a8aec0a0b33e7ca6f7..24cc2e678507a104b04cbeacb83d966a
              if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity)) {
                  // removed from region while ticking
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 101452c30f307958e66a17c8a9d5f082d5f81f58..41cb1281e049da82186d1c216ac815a7e577bbcf 100644
+index b68923d2a008f2da52a97b877b5a0db69138b2f9..39aabffa4534c24afb17090be4c464c7a230da14 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -757,7 +757,7 @@ public abstract class Entity

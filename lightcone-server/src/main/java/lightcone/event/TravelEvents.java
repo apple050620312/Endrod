@@ -41,7 +41,7 @@ import org.bukkit.util.Vector;
  */
 public final class TravelEvents {
 
-    /** 傳送旗標中，從這個位元開始放客戶端要自己保留的速度。 */
+    /** 傳送旗標中，從這個位元開始放用戶端要自己保留的速度。 */
     private static final int VELOCITY_SHIFT = 42;
     private static final long VELOCITY_MASK = (long)Relative.pack(Relative.DELTA) << VELOCITY_SHIFT;
 
@@ -94,7 +94,7 @@ public final class TravelEvents {
     // ───── 保留速度 ─────
 
     /**
-     * 伺服器不知道玩家實際的速度，所以要保留時必須告訴客戶端自己保留。
+     * 伺服器不知道玩家實際的速度，所以要保留時必須告訴用戶端自己保留。
      *
      * <p>只取速度的部分。指令的 {@code ~ ~ ~} 還會帶著相對的座標與朝向，那些在傳送之前就算成絕對值了；留著的話，
      * {@link #sendPosition} 會再加一次，玩家剛放進目的地就被移到兩倍座標的地方，可能已經是別的區域。
@@ -121,7 +121,7 @@ public final class TravelEvents {
     }
 
     /**
-     * 指令要求的相對傳送。客戶端的位置與視角通常比伺服器新，改送絕對值會把畫面拉回去，所以封包照指令原本的寫法送；
+     * 指令要求的相對傳送。用戶端的位置與視角通常比伺服器新，改送絕對值會把畫面拉回去，所以封包照指令原本的寫法送；
      * 伺服器這邊一律用已經算好的 {@code to}。
      */
     public record Request(PositionMoveRotation to, PositionMoveRotation change, Set<Relative> relatives) {
@@ -131,7 +131,7 @@ public final class TravelEvents {
         }
     }
 
-    /** 把已經設定好的位置、方向與速度送給客戶端。 */
+    /** 把已經設定好的位置、方向與速度送給用戶端。 */
     public static void sendPosition(final ServerPlayer player, final Vec3 pos, final long teleportFlags) {
         final Vec3 velocity = player.getDeltaMovement();
         final Request request = player.lightcone$teleportRequest;

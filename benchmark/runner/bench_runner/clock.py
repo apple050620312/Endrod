@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 
 class Clock:
-    # speed 只給測試用：t 走得比實際時間快，逾時與量測窗口就跟著縮短
+    # speed 只給測試用：t 走得比實際時間快，逾時與量測時段就跟著縮短
     def __init__(self, speed: float = 1.0):
         self.speed = speed
         self.t0_unix_ms = time.time_ns() // 1_000_000

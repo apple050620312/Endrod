@@ -340,7 +340,7 @@ final class SharedCases {
             t.put("total", total);
         });
 
-        c.heavy("shared.scoreboard-score", "多個地點同時把同一個記分板分數加一", t -> {
+        c.heavy("shared.scoreboard-score", "多個地點同時把同一個計分板分數加一", t -> {
             Score score = t.main(() -> {
                 Scoreboard board = Bukkit.getScoreboardManager().getNewScoreboard();
                 Objective objective = board.registerNewObjective("kills", Criteria.DUMMY, net.kyori.adventure.text.Component.text("kills"));

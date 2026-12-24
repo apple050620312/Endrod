@@ -91,7 +91,7 @@ def judge(entries: list, level: str, incomplete: bool, noise: dict, s8: dict, fa
         elif _all_zero(entry):
             count = sum(len(v) for v in entry["values"].values())
             entry["verdict"] = "no_lag"
-            entry["verdictText"] = f"兩邊都沒有出現卡頓（0／{count} 次），檢定沒有意義"
+            entry["verdictText"] = f"兩邊都沒有 TPS 過低的情況（0／{count} 次），檢定沒有意義"
         elif level not in ("full", "aa"):
             entry["verdict"], entry["verdictText"] = "direction_only", f"不能下結論：{level} 級只看方向"
         elif entry["n"] < MIN_PAIRS:

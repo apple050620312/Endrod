@@ -6,10 +6,10 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-停用外掛時由停服執行緒執行，所有區域都已經停止，但標示支援的外掛問 isGlobalTickThread 仍得到「否」，
+停用外掛時由關閉伺服器的執行緒執行，所有區域都已經停止，但標示支援的外掛問 isGlobalTickThread 仍得到「否」，
 於是改排工作；停用中的外掛不能排工作，後面的存檔就沒有做。PvPManager 因此大約一半的機會沒有存玩家資料。
 
-- 停服執行緒停用外掛時，isGlobalTickThread 與 isOwnedByCurrentRegion 對外掛回答「是」，和 Paper 相同。
+- 關閉伺服器的執行緒停用外掛時，isGlobalTickThread 與 isOwnedByCurrentRegion 對外掛回答「是」，和 Paper 相同。
   核心自己的判斷不變，啟動時也不變。接在排隊外掛的回答後面，兩者用同一個方法。
 - 停用中的外掛要求下一個 tick 執行的工作當場做完。有些外掛認為全域執行緒不能碰實體，只改回答仍會去排工作。
   例外由外掛的紀錄器記下，巢狀超過 16 層照一般情況拒絕。
@@ -20,7 +20,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
-index c915d2712cbd2be05894945f8f528a598cf1df58..233edff5009f2861224064054645308798245364 100644
+index c915d2712cbd2be05894945f8f528a598cf1df58..8e22b2283f573de37f7d48a204d357b1812577ff 100644
 --- a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
 +++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
 @@ -247,7 +247,7 @@ class PaperPluginInstanceManager {
@@ -28,19 +28,19 @@ index c915d2712cbd2be05894945f8f528a598cf1df58..233edff5009f28612240640546453087
  
              this.server.getPluginManager().callEvent(new PluginDisableEvent(plugin));
 -            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛
-+            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.StoppingServer.ownsEverything() ? lightcone.plugin.PluginCalls.enterTask(plugin, false) : lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛 - 停服時標示支援的外掛也可以存取所有區域
++            final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.StoppingServer.ownsEverything() ? lightcone.plugin.PluginCalls.enterTask(plugin, false) : lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛 - 關閉伺服器時標示支援的外掛也可以存取所有區域
              try {
                  javaPlugin.setEnabled(false);
              } catch (Throwable ex) {
 diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
-index 60caed078d28a790ede4f2ebc0ae50303c24adb9..6b36dc46c845f3f8c36daa63306c9ad722991927 100644
+index 60caed078d28a790ede4f2ebc0ae50303c24adb9..05101044b7c257fef27605f5b80cd4b1e9b23c34 100644
 --- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
 +++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
 @@ -42,6 +42,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
      @Override
      public boolean execute(final Plugin plugin, final Runnable run, final Runnable retired,
                             final long delay) {
-+        if (delay <= 1L && !this.entity.taskScheduler.isRetired() && lightcone.plugin.StoppingServer.runNow(plugin, task -> run.run()) != null) return true; // LightCone - 停服時外掛的執行緒判斷
++        if (delay <= 1L && !this.entity.taskScheduler.isRetired() && lightcone.plugin.StoppingServer.runNow(plugin, task -> run.run()) != null) return true; // LightCone - 關閉伺服器時外掛的執行緒判斷
          final Consumer<? extends Entity> runNMS = wrap(plugin, run, retired); // LightCone
          final Consumer<? extends Entity> runRetired = retired == null ? null : wrap(plugin, retired, retired); // LightCone
  
@@ -48,19 +48,19 @@ index 60caed078d28a790ede4f2ebc0ae50303c24adb9..6b36dc46c845f3f8c36daa63306c9ad7
  
      @Override
      public @Nullable ScheduledTask run(final Plugin plugin, final Consumer<ScheduledTask> task, final Runnable retired) {
-+        final ScheduledTask done = this.entity.taskScheduler.isRetired() ? null : lightcone.plugin.StoppingServer.runNow(plugin, task); if (done != null) return done; // LightCone - 停服時外掛的執行緒判斷
++        final ScheduledTask done = this.entity.taskScheduler.isRetired() ? null : lightcone.plugin.StoppingServer.runNow(plugin, task); if (done != null) return done; // LightCone - 關閉伺服器時外掛的執行緒判斷
          return this.runDelayed(plugin, task, retired, 1);
      }
  
 diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
-index 2905f0d69502e7b9c56e139aaeeab3384e546601..fcd3e0bff6aecbe33cc239d464e22542fcf65e17 100644
+index 2905f0d69502e7b9c56e139aaeeab3384e546601..ceb3c30bc95fd1de1850f2585fe374e707735e9b 100644
 --- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
 +++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
 @@ -49,6 +49,7 @@ public class FoliaGlobalRegionScheduler implements GlobalRegionScheduler {
  
      @Override
      public ScheduledTask run(final Plugin plugin, final Consumer<ScheduledTask> task) {
-+        final ScheduledTask done = lightcone.plugin.StoppingServer.runNow(plugin, task); if (done != null) return done; // LightCone - 停服時外掛的執行緒判斷
++        final ScheduledTask done = lightcone.plugin.StoppingServer.runNow(plugin, task); if (done != null) return done; // LightCone - 關閉伺服器時外掛的執行緒判斷
          return this.runDelayed(plugin, task, 1);
      }
  

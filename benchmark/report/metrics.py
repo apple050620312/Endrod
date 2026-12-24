@@ -67,7 +67,7 @@ def _merge_samples(rows):
 
 
 def _player_series(by_bucket, names=None):
-    """回傳 (各格平均 TPS, 各格卡頓比例)，只含有合格玩家的格。"""
+    """回傳 (各格平均 TPS, 各格過低比例)，只含有合格玩家的格。"""
     perceived, lagged = [], []
     for bucket in sorted(by_bucket):
         values = [tps(r) for r in by_bucket[bucket] if qualified(r) and (names is None or r["player"] in names)]

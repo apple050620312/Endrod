@@ -18,7 +18,7 @@ interface WorldModel {
     /** 目前執行緒的「目前區域」。 */
     ThreadState.Access currentRegion();
 
-    /** 停服執行緒在所有區域停止後接手，可以寫入任何資料。 */
+    /** 關閉伺服器的執行緒在所有區域停止後接手，可以寫入任何資料。 */
     boolean ownsEverything(Thread thread);
 
     String describe(Object root);

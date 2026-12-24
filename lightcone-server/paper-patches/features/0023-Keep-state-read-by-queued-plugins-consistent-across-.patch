@@ -9,8 +9,8 @@ Content-Transfer-Encoding: 8bit
 外掛先讀出狀態再修改時，其他區域如果仍繼續執行，手上的答案會過期，物品就會多出或消失。
 
 - 讀取世界清單，或別的區域的實體、區塊與方塊之前，先停住其他區域。線上玩家名單與數量仍直接讀取。
-- 留著別的區域的襲擊，或實體、區塊、方塊實體、襲擊與結構的資料容器時，每次讀寫、複製與序列化都先停住擁有它的區域。
-- 尋找附近的襲擊時也包含別的區域的襲擊，結果和 Paper 相同。
+- 留著別的區域的突襲，或實體、區塊、方塊實體、突襲與結構的資料容器時，每次讀寫、複製與序列化都先停住擁有它的區域。
+- 尋找附近的突襲時也包含別的區域的突襲，結果和 Paper 相同。
 - 外掛建立的物品欄可以由不同區域的玩家同時打開，每個加一把鎖，透過 InventoryView 寫入時也一樣。這對所有外掛都有效，沒有開關。
 - 自訂生物 AI、聊天點擊、對話框與資源包的回呼和事件一樣排隊。
 - 排隊執行的外掛可以在非同步執行緒讀取方塊、實體、屬性與裝備，修改仍然丟出例外。
@@ -963,7 +963,7 @@ index c9ef1d36d8c1ea7307ccf58636b1c9ce7ee38dfe..bfd19fcdc4cd482bb5fe68c8a5074849
      }
  
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
-index c2335f365569356a2550d9601ff751f8b395ee10..3eec71bd6e8d567cafccf41572577309596b5bdd 100644
+index 03dfdc21b6d0a267588025daff760c7c455b67e6..49f082e0c49b6a58036a65fb45342410a6a39879 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
 @@ -2349,7 +2349,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa

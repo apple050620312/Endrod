@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 7152019bb798b3436b46b4d11efa2a77c4400174..4a133462c175b01b0e91bafdc97c1699f1b12b09 100644
+index 485dbf5e9145185159b7d269367d9c3ea7bb6d95..cc360948c3d23e6f4854aa1c82441d5975743be9 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -71,7 +71,7 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
@@ -57,7 +57,7 @@ index 08b7d67cf054bbc19ff0f68cb6cc2c3006f825ce..4296471256e2a2b411762664d0550fd8
          this.parallelGenExecutor = MoonriseCommon.SERVER_GROUP.createExecutor();
          this.loadExecutor = MoonriseCommon.SERVER_GROUP.createExecutor();
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index e164e11916f472102522a08189f20e9b756218ef..2314099e99995c168544db92f98ef2c562df1f62 100644
+index 78d970bc1a8d06508a5d8c8c0ed717e8a7a1ea65..007c51fe403d3027547a0cefd9f39a3c6b1c9312 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -732,8 +732,8 @@ public final class TickRegionScheduler {

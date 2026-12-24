@@ -7,7 +7,7 @@ Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 世界時間由另一條執行緒推進，區域看到的值可能停留或跳過，和自己的 tick 不同步。
-振動改用所在區塊的時間，幽匿感測器不再晚 1 個 tick。硫磺類方塊、鸚鵡螺、悅靈、寶庫展示與試煉生怪磚偵測玩家的週期也一併改用。
+振動改用所在區塊的時間，伏聆振測器不再晚 1 個 tick。硫磺類方塊、鸚鵡螺、悅靈、寶庫展示與試煉生怪磚偵測玩家的週期也一併改用。
 試煉生怪磚吐獎勵的時間會存檔，仍以世界時間為準，但改成判斷是否經過週期，區域較慢時不會因為剛好跳過而停住。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

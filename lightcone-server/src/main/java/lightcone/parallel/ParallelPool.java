@@ -57,10 +57,10 @@ public final class ParallelPool {
     }
 
     /**
-     * 對 {@code 0} 到 {@code count - 1} 各執行一次 {@code task}，全部完成才返回。
+     * 對 {@code 0} 到 {@code count - 1} 各執行一次 {@code task}，全部完成才結束。
      *
-     * <p>返回後，呼叫者看得到所有項目的寫入。項目拋出例外時，尚未開始的小包會取消，等已開始的小包結束後
-     * 原樣拋出索引最小的例外；此時索引較大的項目可能已經執行，也可能沒有。
+     * <p>呼叫結束後，呼叫者看得到所有項目的寫入。項目丟出例外時，尚未開始的小包會取消，等已開始的小包結束後
+     * 原樣丟出索引最小的例外；此時索引較大的項目可能已經執行，也可能沒有。
      *
      * <p>在計算期間再次呼叫時，會直接在目前執行緒依序執行。
      */
@@ -104,7 +104,7 @@ public final class ParallelPool {
     }
 
     /**
-     * 增減同時幫忙的工作者總數上限。可由任何執行緒呼叫，不加鎖。
+     * 增減同時幫忙的工作者總數上限。可由任何執行緒呼叫，不上鎖。
      *
      * <p>例如 tick 執行緒開始執行區域時減一，結束時加一；兩者必須成對，否則上限會一直偏掉。刻意不提供
      * 直接設定的方法，因為多條執行緒各自算好再寫入時，舊值可能蓋掉新值。
@@ -138,7 +138,7 @@ public final class ParallelPool {
         return stats.snapshot();
     }
 
-    /** 要求工作者在做完手上的小包後結束，立即返回。之後的呼叫會依序執行。 */
+    /** 要求工作者在做完手上的小包後結束，這個方法本身不等待。之後的呼叫會依序執行。 */
     public void shutdown() {
         shutdown = true;
         for (Worker worker : workers) {
@@ -205,7 +205,7 @@ public final class ParallelPool {
         } finally {
             phase.region = null;
             waitStart = System.nanoTime();
-            // 不論如何離開，都不能在工作者仍讀取區域狀態時返回。
+            // 不論如何離開，都不能在工作者仍讀取區域狀態時離開。
             batch.cancelUnclaimed();
             if (slot >= 0) {
                 slots.set(slot, null);

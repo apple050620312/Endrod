@@ -6,7 +6,7 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-外掛傳送時可以要求保留速度。伺服器不知道玩家實際的速度，必須請客戶端自己保留，
+外掛傳送時可以要求保留速度。伺服器不知道玩家實際的速度，必須請用戶端自己保留，
 否則玩家到達之後會停下來。
 
 這是修正，沒有開關。沒有要求保留時，送出的內容和原本相同。
@@ -69,7 +69,7 @@ index 8881a162c1075cf2349c1db42534632b97672439..12a8840857cec67dc44c7fcbd43a8434
              this.stopUsingItem();
  
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index ce3b15af0ddaf2a390ec8ccb4de0b00735fbd80c..16095c861b2cefe25e701a75d304c045a2937f21 100644
+index 933989fbcbcadb968115b4bbf208362c9ade6b96..26732c376368340eb93f0a1e1517e9b18a8f296f 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4627,7 +4627,7 @@ public abstract class Entity

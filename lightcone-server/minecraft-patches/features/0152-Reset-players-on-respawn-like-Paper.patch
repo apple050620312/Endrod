@@ -18,7 +18,7 @@ Paper 死亡重生時以死亡為由移出世界，再照遊戲模式恢復能�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index afeebceeaabdb9973e53734a513ce35def7a1bf5..cbf501e268754e80bb136c5bbaabac833970ed10 100644
+index e8927a3a074c10bbdc9bd48cbc0215139873a4df..76e67abcb296f0c197d2f50f6fff59a820275e05 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1917,11 +1917,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

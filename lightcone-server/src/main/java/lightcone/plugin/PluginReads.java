@@ -69,7 +69,7 @@ public final class PluginReads {
         return PluginTiers.isActive() && PluginContext.inPluginCode() || AsyncReads.isQueuedCaller();
     }
 
-    /** 讀寫襲擊之前呼叫。襲擊由中心所在的區域執行，中心移動時可能暫時沒有區域。 */
+    /** 讀寫突襲之前呼叫。突襲由中心所在的區域執行，中心移動時可能暫時沒有區域。 */
     public static void beforeRaid(final Level level, final Raid raid) {
         if (PluginTiers.isActive() && PluginContext.inPluginCode() && level instanceof final ServerLevel world && !raid.ownsRaid(world)) {
             RegionAccess.claimShared();

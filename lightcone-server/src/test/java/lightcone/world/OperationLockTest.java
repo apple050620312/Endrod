@@ -31,10 +31,10 @@ class OperationLockTest {
         this.lock.stop(1L, TimeUnit.SECONDS);
         assertTrue(this.lock.begin(true));
         assertTrue(this.lock.begin(true), "事件處理函式可以再建立或卸載");
-        assertTrue(this.lock.commit(true, () -> this.steps.add("停服")));
+        assertTrue(this.lock.commit(true, () -> this.steps.add("關閉伺服器")));
         this.lock.end();
         this.lock.end();
-        assertEquals(List.of("停服"), this.steps);
+        assertEquals(List.of("關閉伺服器"), this.steps);
     }
 
     @Test
@@ -53,9 +53,9 @@ class OperationLockTest {
     void timeoutBeforeCommit() throws Exception {
         assertTrue(this.lock.begin(false));
         assertFalse(CompletableFuture.supplyAsync(() -> this.lock.stop(50L, TimeUnit.MILLISECONDS)).get());
-        assertFalse(this.lock.commit(false, () -> this.steps.add("關閉")), "停服已經開始存這個世界");
+        assertFalse(this.lock.commit(false, () -> this.steps.add("關閉")), "關閉伺服器時已經開始存這個世界");
         assertFalse(this.lock.begin(false), "事件處理函式也不可以再開始");
-        assertFalse(CompletableFuture.supplyAsync(() -> this.lock.begin(true)).get(), "停服執行緒不可以一直等");
+        assertFalse(CompletableFuture.supplyAsync(() -> this.lock.begin(true)).get(), "關閉伺服器的執行緒不可以一直等");
         this.lock.end();
         assertTrue(CompletableFuture.supplyAsync(() -> this.lock.begin(true)).get());
         assertEquals(List.of(), this.steps);

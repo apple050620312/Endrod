@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index fddabf832092a5293d338b5720bdad8f19637d7f..560a79ba6dd2046a8b44b97bbde820c88219b748 100644
+index 090eae93b7e153b51d1cb80c36434290bcdb6f20..59daf67f36d1f988ed0c0e6805a8e1867567d4bd 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1922,7 +1922,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

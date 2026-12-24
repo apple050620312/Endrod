@@ -6,11 +6,11 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-天氣、時鐘、世界邊界、亂數序列、襲擊、龍戰與記分板等整個世界共用的資料，
+天氣、時鐘、世界邊界、亂數序列、突襲、龍戰與計分板等整個世界共用的資料，
 原本只在正常關機時寫入。伺服器當掉或被強制結束時，會退回上次關機時的狀態。
 
 現在由全域 tick 依 bukkit.yml 的 ticks-per.autosave 定期儲存，週期和 Paper 相同，
-設為 0 就會關閉。襲擊與龍戰由所在的區域編碼，亂數序列編碼時持有同一個鎖，
+設為 0 就會關閉。突襲與龍戰由所在的區域編碼，亂數序列編碼時持有同一個鎖，
 其他區域不必停下來。編碼失敗時保留需要存檔的標記，下一個週期再試。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
@@ -73,14 +73,14 @@ index 3c1d3c873e857a16ed33dcd77ab937017256776c..93508c26a2767b9757c296cd81117abc
          if (this.dirty) {
              this.dirty = false;
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 06725a78df55629b60254abe5deb9604dbfb9860..863c74185f04e4bce7506b12e6a37db657db229d 100644
+index 06725a78df55629b60254abe5deb9604dbfb9860..fea94edeaf1a661c88802847659bcb018d10b07d 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -1613,6 +1613,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
          if (doFull) {
              org.bukkit.Bukkit.getPluginManager().callEvent(new org.bukkit.event.world.WorldSaveEvent(this.getWorld()));
              this.saveLevelData(false);
-+            lightcone.world.SharedDataSaver.saveRegionOwned(this); // LightCone - 襲擊與龍戰由所在的區域編碼
++            lightcone.world.SharedDataSaver.saveRegionOwned(this); // LightCone - 突襲與龍戰由所在的區域編碼
          }
          // chunk autosave is already called by the ChunkSystem during unload processing (ChunkMap#processUnloads)
      }
@@ -88,7 +88,7 @@ index 06725a78df55629b60254abe5deb9604dbfb9860..863c74185f04e4bce7506b12e6a37db6
              }
  
              this.saveLevelData(flush);
-+            if (!close) lightcone.world.SharedDataSaver.saveRegionOwned(this); // LightCone - 襲擊與龍戰由所在的區域編碼
++            if (!close) lightcone.world.SharedDataSaver.saveRegionOwned(this); // LightCone - 突襲與龍戰由所在的區域編碼
              if (progressListener != null) {
                  progressListener.progressStage(Component.translatable("menu.savingChunks"));
              }
@@ -106,7 +106,7 @@ index 1233e44878e878e5b5b8ad3b3b23011c305a895f..caad9b1e8dbefae797a2fe1b8581735f
              .apply(i, RandomSequences::new)
      );
 diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
-index 8adacae6942da486e6858abfb02f933891ab64b4..3ba1336584b7fb455462615406deec4da3985577 100644
+index 8adacae6942da486e6858abfb02f933891ab64b4..a7d8bbf6fc2530fbbdbe7dbd2b69fc3a668cd868 100644
 --- a/net/minecraft/world/entity/raid/Raids.java
 +++ b/net/minecraft/world/entity/raid/Raids.java
 @@ -178,6 +178,25 @@ public class Raids extends SavedData {
@@ -114,7 +114,7 @@ index 8adacae6942da486e6858abfb02f933891ab64b4..3ba1336584b7fb455462615406deec4d
      }
  
 +    // LightCone start - 定期儲存共用資料
-+    /** 只由襲擊所在的區域呼叫。已經結束的襲擊回傳 null。 */
++    /** 只由突襲所在的區域呼叫。已經結束的突襲回傳 null。 */
 +    public net.minecraft.nbt.@Nullable Tag lightcone$pack(final Raid raid, final net.minecraft.resources.RegistryOps<net.minecraft.nbt.Tag> ops) {
 +        final OptionalInt id = this.getId(raid);
 +        return id.isEmpty() ? null : Raids.RaidWithId.CODEC.encodeStart(ops, new Raids.RaidWithId(id.getAsInt(), raid)).getOrThrow();

@@ -38,7 +38,7 @@ public final class WaypointReceiver {
         /** 接收者直接或間接騎在這個實體上。 */
         boolean isRiding(UUID source);
 
-        /** 客戶端已經收到這個區塊。 */
+        /** 用戶端已經收到這個區塊。 */
         boolean hasChunk(ChunkPos chunk);
 
         void send(Packet<?> packet);
@@ -94,7 +94,7 @@ public final class WaypointReceiver {
         this.dirty = true;
     }
 
-    /** @param notify 是否通知客戶端；正在離線時不需要 */
+    /** @param notify 是否通知用戶端；正在離線時不需要 */
     public void leave(final boolean notify) {
         this.clear(notify);
         this.board = null;
@@ -154,7 +154,7 @@ public final class WaypointReceiver {
         this.viewer.sent();
     }
 
-    /** 名單改變後，依 UUID 保留原本的連線。玩家重新登入時是另一個實體，客戶端仍視為同一個。 */
+    /** 名單改變後，依 UUID 保留原本的連線。玩家重新登入時是另一個實體，用戶端仍視為同一個。 */
     private void realign(final WaypointSource[] next) {
         final Map<UUID, Link> previous = new HashMap<>(this.linked * 2);
         if (this.linked != 0) {

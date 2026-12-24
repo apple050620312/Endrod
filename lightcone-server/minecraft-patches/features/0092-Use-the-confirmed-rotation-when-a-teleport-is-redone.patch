@@ -7,14 +7,14 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-等待客戶端確認傳送時，如果區域分割了，會改用跨區傳送送到同一個位置。這時玩家目前的朝向可能來自更早送出的移動，指令要求的角度會被蓋掉。現在改用確認時回報的朝向。
+等待用戶端確認傳送時，如果區域分割了，會改用跨區傳送送到同一個位置。這時玩家目前的朝向可能來自更早送出的移動，指令要求的角度會被蓋掉。現在改用確認時回報的朝向。
 
 這是修正，目前沒有開關。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index b484b0ab46f64e49261f6cdcbbae1d87bf21df9b..d2eea983739969a226169fa69817058c7b90c675 100644
+index 439c2cea747d5d7064b3867e40d18f932328c884..a548bc9025ea36c1cbc18e78e3741b000c3d7b83 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -861,7 +861,8 @@ public class ServerGamePacketListenerImpl
@@ -22,7 +22,7 @@ index b484b0ab46f64e49261f6cdcbbae1d87bf21df9b..d2eea983739969a226169fa69817058c
                  final Vec3 destination = this.awaitingPositionFromClient;
                  this.awaitingPositionFromClient = null;
 -                if (!this.player.teleportAsync(this.player.level(), destination, this.player.getYRot(), this.player.getXRot(), null, PlayerTeleportEvent.TeleportCause.UNKNOWN,
-+                // 目前的朝向可能來自客戶端收到傳送之前送出的移動，以確認時回報的為準
++                // 目前的朝向可能來自用戶端收到傳送之前送出的移動，以確認時回報的為準
 +                if (!this.player.teleportAsync(this.player.level(), destination, Mth.wrapDegrees(packet.yRot()), Mth.wrapDegrees(packet.xRot()), null, PlayerTeleportEvent.TeleportCause.UNKNOWN,
                      net.minecraft.world.entity.Entity.TELEPORT_FLAG_LOAD_CHUNK | net.minecraft.world.entity.Entity.TELEPORT_FLAG_UNMOUNT
                          | net.minecraft.world.entity.Entity.TELEPORT_FLAG_NO_EVENT, null)) {

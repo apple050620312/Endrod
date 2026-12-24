@@ -25,7 +25,7 @@ import org.slf4j.Logger;
 /**
  * 定期儲存整個世界共用的資料，當機時才不會退回上次正常關機的狀態。
  *
- * <p>多數共用資料只由全域執行緒寫入，直接在全域 tick 編碼。襲擊與龍戰由所在的區域寫入，
+ * <p>多數共用資料只由全域執行緒寫入，直接在全域 tick 編碼。突襲與龍戰由所在的區域寫入，
  * 要送到那個區域，在兩個工作單位之間編碼，其他區域不必停下來。寫入磁碟都在背景執行。
  */
 public final class SharedDataSaver {
@@ -47,14 +47,14 @@ public final class SharedDataSaver {
 
     /** 只由全域執行緒呼叫。 */
     public static void save(final MinecraftServer server) {
-        // 這裡拋出例外會讓整台伺服器停止，存檔失敗時留到下一個週期再試
+        // 這裡丟出例外會讓整台伺服器停止，存檔失敗時留到下一個週期再試
         for (int attempt = 1; ; ++attempt) {
             try {
                 server.saveGlobalData(false);
                 break;
             } catch (final RuntimeException ex) {
                 server.getScoreboard().lightcone$retrySave();
-                // 記分板還沒有鎖，整理分數時可能剛好遇到其他區域加分
+                // 計分板還沒有鎖，整理分數時可能剛好遇到其他區域加分
                 if (attempt == MAX_ATTEMPTS || !(ex instanceof ConcurrentModificationException)) {
                     LOGGER.error("無法儲存全伺服器共用的資料，下一個週期會再試", ex);
                     break;
@@ -77,7 +77,7 @@ public final class SharedDataSaver {
         return data instanceof Raids || data instanceof EnderDragonFight;
     }
 
-    /** 把 {@link #isRegionOwned} 的資料送到所在區域編碼。停服後沒有區域在執行，由一般流程直接編碼。 */
+    /** 把 {@link #isRegionOwned} 的資料送到所在區域編碼。關閉伺服器後沒有區域在執行，由一般流程直接編碼。 */
     public static void saveRegionOwned(final ServerLevel level) {
         if (TickThread.isShutdownThread()) {
             return;
@@ -94,9 +94,9 @@ public final class SharedDataSaver {
     }
 
     /**
-     * 各場襲擊可能在不同區域，分別編碼後再合成一份。
+     * 各場突襲可能在不同區域，分別編碼後再合成一份。
      *
-     * <p>不清除「需要存檔」的旗標：途中停服時，這份合成不會完成，要靠停服流程完整地再存一次。
+     * <p>不清除「需要存檔」的旗標：途中關閉伺服器時，這份合成不會完成，要靠關閉流程完整地再存一次。
      */
     private static void saveRaids(final ServerLevel level, final Raids raids, final SavedDataStorage storage) {
         final List<Raid> all = new ArrayList<>();
@@ -126,17 +126,17 @@ public final class SharedDataSaver {
                                  final int moves, final java.util.function.Consumer<Tag> done) {
         final BlockPos center = raid.getCenter();
         run(level, center, () -> {
-            // 襲擊中心會跟著村莊移動，送達時可能已經換了區域
+            // 突襲中心會跟著村莊移動，送達時可能已經換了區域
             if (moves < MAX_MOVES && !TickThread.isTickThreadFor(level, raid.getCenter())) {
                 packRaid(level, raids, raid, ops, moves + 1, done);
                 return;
             }
             final Tag tag;
             try {
-                tag = raids.lightcone$pack(raid, ops); // 途中結束的襲擊回傳 null
+                tag = raids.lightcone$pack(raid, ops); // 途中結束的突襲回傳 null
             } catch (final RuntimeException ex) {
                 // 不呼叫 done，整份就不會寫入，磁碟上仍是上一次完整的內容
-                LOGGER.error("無法儲存位於 {} 的襲擊，下一個週期會再試", center, ex);
+                LOGGER.error("無法儲存位於 {} 的突襲，下一個週期會再試", center, ex);
                 return;
             }
             done.accept(tag);

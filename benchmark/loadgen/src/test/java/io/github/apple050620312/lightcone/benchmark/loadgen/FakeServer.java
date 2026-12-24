@@ -26,7 +26,7 @@ import java.util.zip.InflaterInputStream;
 
 /**
  * 協定 777 的假伺服器。封包編號刻意寫成數字，不引用 {@link Packets}，兩邊寫錯時才會對不起來。
- * 客戶端送來的每個封包都檢查長度與內容，問題記在 {@link #errors}。
+ * 用戶端送來的每個封包都檢查長度與內容，問題記在 {@link #errors}。
  */
 final class FakeServer implements AutoCloseable {
     enum Delivery { NORMAL, SPLIT, MERGED }
@@ -183,7 +183,7 @@ final class FakeServer implements AutoCloseable {
                     }
                 }
             } catch (EOFException e) {
-                // 客戶端正常關閉
+                // 用戶端正常關閉
             } catch (IOException e) {
                 if (!closed && !socket.isClosed()) {
                     errors.add(name + " " + e);

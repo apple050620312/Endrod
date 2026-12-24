@@ -6,7 +6,7 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-龍死在別的區域時，要等祭壇周圍載入才產生出口與通道，原本連「已經擊殺」也等到那時才記下。等待期間停服或卸載世界，
+龍死在別的區域時，要等祭壇周圍載入才產生出口與通道，原本連「已經擊殺」也等到那時才記下。等待期間關閉伺服器或卸載世界，
 重新開啟之後會再生一隻龍。改成立刻記下擊殺並存檔，另外存下還沒做完的部分，祭壇載入後由戰鬥的 tick 接著做完；
 做完之前不能重新召喚。
 
@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/level/dimension/end/EnderDragonFight.java b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
-index 4c2a39de9e41c7a60ffc4a8c821726ce040f1a70..8449e1f500c84fad8658a8af7f38cb11ff5bdc62 100644
+index 4c2a39de9e41c7a60ffc4a8c821726ce040f1a70..b7a7b9a6c0272b7356abe5cdeb32e8eb2e64622c 100644
 --- a/net/minecraft/world/level/dimension/end/EnderDragonFight.java
 +++ b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
 @@ -92,6 +92,7 @@ public class EnderDragonFight extends SavedData {
@@ -49,7 +49,7 @@ index 4c2a39de9e41c7a60ffc4a8c821726ce040f1a70..8449e1f500c84fad8658a8af7f38cb11
                  return;
              }
  
-+            // LightCone start - 龍死在別的區域時，回到祭壇所在的區域產生出口與通道 - 上次沒有做完，例如停服或一直等不到載入
++            // LightCone start - 龍死在別的區域時，回到祭壇所在的區域產生出口與通道 - 上次沒有做完，例如關閉伺服器或一直等不到載入
 +            if (this.lightcone$finishing) {
 +                if (lightcone.region.BoundaryUpdates.canRun(this.level, this.origin, this.lightcone$finishReach())) this.lightcone$finishKill();
 +                return;
@@ -69,7 +69,7 @@ index 4c2a39de9e41c7a60ffc4a8c821726ce040f1a70..8449e1f500c84fad8658a8af7f38cb11
 +            final int reach = this.lightcone$finishReach();
              if (this.level.lightcone$settings.remoteDragonFight && !lightcone.region.BoundaryUpdates.canRun(this.level, this.origin, reach)) {
 -                if (loadArena) { // 緩衝可能比需要的範圍小，要載入周圍才會全部屬於同一個區域
-+                // 先記成已經擊殺。等待載入時停服或卸載世界的話，重新開啟之後才不會再生一隻，並由 tick() 接著做完
++                // 先記成已經擊殺。等待載入時關閉伺服器或卸載世界的話，重新開啟之後才不會再生一隻，並由 tick() 接著做完
 +                this.dragonKilled = true;
 +                this.lightcone$finishing = true;
 +                this.setDirty();

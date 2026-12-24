@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 處理函式把玩家傳到別的區域之後，封包剩下的步驟仍在原本的區域執行，會同時改到目的地區域正在使用的玩家。物品可能消失，方塊仍被放下，實體仍然扣血，也可能因為世界與座標不符而丟出例外。
 
 - 每個會通知外掛的事件之後，先確認玩家還屬於目前的區域；已經離開就停止，抵達後重新傳送使用中的物品與背包內容。
-- 已經取出、還沒放好的物品（丟出、配方書、背包滿時裝的水桶）在抵達後丟出；圖騰的效果與釣魚的經驗也等抵達後才給。
+- 已經取出、還沒放好的物品（丟出、配方手冊、背包滿時裝的水桶）在抵達後丟出；圖騰的效果與釣魚的經驗也等抵達後才給。
 - 只改變方塊的動作（按鈕、拉桿、門等）照常完成。
 - 以座標讀取方塊的進度觸發器，在玩家已經離開時略過。
 
@@ -54,7 +54,7 @@ index ac0c12a80e4203540a451b1423c496e0c7b1edd2..c018f22e745e03cffb74ae9631207f58
          BlockState state = level.getBlockState(pos);
          BlockEntity blockEntity = level.getBlockEntity(pos);
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 88829c79ae9c3ba2ca3f232c6c763b34c6768d29..3e537ab8bb41295b0e2f27896b491a80482c7609 100644
+index 88829c79ae9c3ba2ca3f232c6c763b34c6768d29..15a35f621ead2229adce32aa1060433d985623e4 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -2830,6 +2830,20 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -62,7 +62,7 @@ index 88829c79ae9c3ba2ca3f232c6c763b34c6768d29..3e537ab8bb41295b0e2f27896b491a80
      // LightCone end - 還有漏掉的地方時，不可以停止區域或踢掉玩家
  
 +    // LightCone start - 處理函式把玩家傳走後就不可以再動他
-+    /** 封包處理到一半玩家被傳走時回傳 true。客戶端已經先顯示做完的樣子，所以抵達後重送一次物品。 */
++    /** 封包處理到一半玩家被傳走時回傳 true。用戶端已經先顯示做完的樣子，所以抵達後重送一次物品。 */
 +    public boolean lightcone$stopLeft() {
 +        if (!this.lightcone$leftRegion()) {
 +            return false;

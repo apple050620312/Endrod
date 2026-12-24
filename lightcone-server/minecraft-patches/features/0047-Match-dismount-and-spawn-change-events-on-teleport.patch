@@ -27,7 +27,7 @@ index 12a8840857cec67dc44c7fcbd43a8434183128aa..dcdd7e4bb5c9203d654691f48ba5210b
          this.placeInAsync(origin, destination, TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAGS_PLAYER_RESPAWN, tree, complete);
          return true;
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 16095c861b2cefe25e701a75d304c045a2937f21..22f9112de1f2b34a727236fad5319459845a26a7 100644
+index 26732c376368340eb93f0a1e1517e9b18a8f296f..ba8bc00c6e2dd64af97665ce259630d73a7c6c58 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4748,7 +4748,7 @@ public abstract class Entity

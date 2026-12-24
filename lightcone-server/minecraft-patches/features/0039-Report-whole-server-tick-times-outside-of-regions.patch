@@ -62,7 +62,7 @@ index 274d0f3cfb43d12af083c5d9af58438c766253a7..7fb94e43e45db245e9e98e4dc9548189
          public final double getAverageTPS5m(final long currTime) {
              synchronized (this) {
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index f2587a3420571fe82179e9a6a340d107932b92f9..6ecf616947a35b3dba908c59b444462d257fbd06 100644
+index 0b02badb98d82bf11a3b211da07dc316c4b72f0e..278774054dc2912fc87acda2a822d310ee77078b 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -378,6 +378,24 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa

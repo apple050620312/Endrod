@@ -27,7 +27,7 @@ index b0a817c04cf0475e6ed29b5b7f2b57611910a098..9cf53341cdbdaabc4c94b91812fa891a
          }
      }
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index d41d36be2d3810615fe3693c5d915585ec0e7103..09f2733340a7e6fe9c5506b5b8f45e40be784aee 100644
+index e13bb736bf7dd356a30ff269dede1d084c3563fc..e2b6668e72aea92d80cb61ac26cd18d062c03bbf 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -2064,6 +2064,13 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -67,7 +67,7 @@ index d41d36be2d3810615fe3693c5d915585ec0e7103..09f2733340a7e6fe9c5506b5b8f45e40
      }
  
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 92c537af47172c040850fcdf3b5b56aaf3d3f4cb..e2288dfd36e12e06ed6fde4efc595a29fc9f0f31 100644
+index 3fb621bbef5afa700b5e009f3cd7befc044c9f90..bf32ce0e260eb3cd16137af939da8841e78996a8 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -3536,6 +3536,7 @@ public abstract class Entity

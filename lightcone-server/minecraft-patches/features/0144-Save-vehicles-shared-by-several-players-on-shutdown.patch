@@ -11,14 +11,14 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 9ec340fafdce35c841983f10b13d887ee0a71e0c..74363eca77d4d87e9778345c3b0373e52e31f0ab 100644
+index 1c389e25c780b223a5d713f804b33c323fafe9ed..8baa3a26ea67b8459f1c443d38220735f494e1fe 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -216,6 +216,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
          }
          LOGGER.info("Finished pending teleports");
          for (final ServerPlayer player : MinecraftServer.getServer().getPlayerList().getPlayers()) player.enderPearls.takeAll(); // LightCone - 珍珠只存在玩家的存檔
-+        attempt("settle the vehicles of players", () -> lightcone.world.ShutdownRiding.settle(List.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers()))); // LightCone - 停服時多人共乘的載具與坐在玩家身上的實體也要存檔
++        attempt("settle the vehicles of players", () -> lightcone.world.ShutdownRiding.settle(List.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers()))); // LightCone - 關閉伺服器時多人共乘的載具與坐在玩家身上的實體也要存檔
  
          LOGGER.info("Saving all worlds");
          for (final ServerLevel world : worlds) { // LightCone - 執行中建立與卸載世界

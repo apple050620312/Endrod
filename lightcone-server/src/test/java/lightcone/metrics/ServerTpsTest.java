@@ -30,7 +30,7 @@ class ServerTpsTest {
     }
 
     @Test
-    void 啟動花的時間不算卡頓() {
+    void 啟動花的時間不算落後() {
         final ServerTps server = new ServerTps();
         run(server, 160 * SECOND, 20 * 5, List.of());
         assertEquals(20.0, server.average(60), 1.0E-6);

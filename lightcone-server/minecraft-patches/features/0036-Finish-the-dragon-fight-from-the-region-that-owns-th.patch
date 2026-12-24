@@ -7,12 +7,12 @@ Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 - 龍死在別的區域時，原本產生出口會丟例外。現在交給祭壇所在的區域處理。
-- 緩衝調小時，襲擊要求的範圍永遠湊不齊，因此不會進行。現在依緩衝大小調整要求。
+- 緩衝調小時，突襲要求的範圍永遠湊不齊，因此不會進行。現在依緩衝大小調整要求。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/entity/raid/Raid.java b/net/minecraft/world/entity/raid/Raid.java
-index 32e20979b9343efa6b5903c7b6baf351205654a0..4fa9ef73aadbed3105765d70aab17382aa1aa9a4 100644
+index 32e20979b9343efa6b5903c7b6baf351205654a0..369de1d7d92dd091fef4005d343da4d99f9a0fa6 100644
 --- a/net/minecraft/world/entity/raid/Raid.java
 +++ b/net/minecraft/world/entity/raid/Raid.java
 @@ -136,7 +136,7 @@ public class Raid {
@@ -20,12 +20,12 @@ index 32e20979b9343efa6b5903c7b6baf351205654a0..4fa9ef73aadbed3105765d70aab17382
      public boolean ownsRaid(ServerLevel world) {
          BlockPos center = this.getCenter();
 -        return center != null && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, center.getX() >> 4, center.getZ() >> 4, 8);
-+        return center != null && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, center.getX() >> 4, center.getZ() >> 4, lightcone.region.BoundaryUpdates.reachableChunks(world, 8)); // LightCone - 緩衝調小時襲擊仍要進行
++        return center != null && ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(world, center.getX() >> 4, center.getZ() >> 4, lightcone.region.BoundaryUpdates.reachableChunks(world, 8)); // LightCone - 緩衝調小時突襲仍要進行
      }
      // Folia end - make raids thread-safe
  
 diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
-index 3ba1336584b7fb455462615406deec4da3985577..eb5ce87777a5a4e151015ac691bdb97d92b8efa9 100644
+index a7d8bbf6fc2530fbbdbe7dbd2b69fc3a668cd868..8c9857648702285e154d4ef89b8f8e4b4c633714 100644
 --- a/net/minecraft/world/entity/raid/Raids.java
 +++ b/net/minecraft/world/entity/raid/Raids.java
 @@ -118,7 +118,7 @@ public class Raids extends SavedData {
@@ -33,7 +33,7 @@ index 3ba1336584b7fb455462615406deec4da3985577..eb5ce87777a5a4e151015ac691bdb97d
  
          ServerLevel level = player.level();
 -        if (!level.getGameRules().get(GameRules.RAIDS) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, raidPosition.getX() >> 4, raidPosition.getZ() >> 4, 8) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, player.chunkPosition().x(), player.chunkPosition().z(), 8)) { // Folia - region threading
-+        if (!level.getGameRules().get(GameRules.RAIDS) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, raidPosition.getX() >> 4, raidPosition.getZ() >> 4, lightcone.region.BoundaryUpdates.reachableChunks(level, 8)) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, player.chunkPosition().x(), player.chunkPosition().z(), lightcone.region.BoundaryUpdates.reachableChunks(level, 8))) { // Folia - region threading // LightCone - 緩衝調小時襲擊仍要進行
++        if (!level.getGameRules().get(GameRules.RAIDS) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, raidPosition.getX() >> 4, raidPosition.getZ() >> 4, lightcone.region.BoundaryUpdates.reachableChunks(level, 8)) || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, player.chunkPosition().x(), player.chunkPosition().z(), lightcone.region.BoundaryUpdates.reachableChunks(level, 8))) { // Folia - region threading // LightCone - 緩衝調小時突襲仍要進行
              return null;
          }
  

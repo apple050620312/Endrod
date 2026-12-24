@@ -78,7 +78,7 @@ index f12e574cf2cdb79e116fd693dac988cca9eb8ba5..61502070a997549db963f4c3017bd078
          final List<List<ThreadedRegionSection<R, S>>> newRegions = new ArrayList<>();
          while (!recalculateSections.isEmpty()) {
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 2c6cec61a1020a5a5d8c0ff69bf16d1f5b2c2235..1a5f41e4ff6af96703f352e520131b469ec07222 100644
+index 8782e73a073ef44a2b93ea52dc12b31e69beb264..dbc202d61f64013b939a8e398619fd00bc929286 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -715,7 +715,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -91,7 +91,7 @@ index 2c6cec61a1020a5a5d8c0ff69bf16d1f5b2c2235..1a5f41e4ff6af96703f352e520131b46
          // LightCone end - 縮小區域
                  (int)Math.max(1L, (8L * 16L * 16L) / (1L << (2 * (io.papermc.paper.threadedregions.TickRegions.getRegionChunkShift())))),
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index babe29e4f1ade6f92eaf2fc6aafa99e7253904d2..b00b30315e7214099e528284e10a152a991f6ebd 100644
+index 14d11c12b968622ee4ab2da4ca5ebc1f529bd8b6..3a7369b779d908c066423aa09882cf641f0a3bca 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4884,7 +4884,7 @@ public abstract class Entity

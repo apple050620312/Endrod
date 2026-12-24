@@ -192,7 +192,7 @@ class SaveStepsTest {
     }
 
     @Test
-    void 停服時立刻放行() throws Exception {
+    void 關閉伺服器時立刻放行() throws Exception {
         final Server server = new Server();
         server.region(1L);
         final CompletableFuture<List<String>> result = server.start(5000L);

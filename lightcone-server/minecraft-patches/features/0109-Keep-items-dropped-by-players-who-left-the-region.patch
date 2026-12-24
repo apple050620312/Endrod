@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 外掛可以在事件裡把玩家傳到別的區域，這時丟出的物品要等他抵達後才放下。原本排進玩家自己的
 排程，但離線時會直接捨棄那裡的工作：外掛在離開事件裡同步傳送玩家，游標上的物品就不見了。
 
-改放進玩家的收件匣。離線時在存檔之前處理完，停服時也是；離開事件結束後先換到玩家現在的
+改放進玩家的收件匣。離線時在存檔之前處理完，關閉伺服器時也是；離開事件結束後先換到玩家現在的
 區域，剩下的步驟和加入時一樣在那裡做完。已經離線的玩家不會再有 tick，直接把物品放在他最後
 的位置。
 
@@ -19,13 +19,13 @@ IllegalPluginAccessException，已經排進去的不再執行。
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index b6ebb51445e133f17f3dbae20548d12f1cff848a..9ec340fafdce35c841983f10b13d887ee0a71e0c 100644
+index b5bbc2418a377ddbf914c8fe887fdd0cf5f099d4..1c389e25c780b223a5d713f804b33c323fafe9ed 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -147,6 +147,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
                          player.drop(carried, false, net.minecraft.util.Prediction.SERVER_ONLY);
                      }
-                     player.inventoryMenu.removed(player); // LightCone - 背包的合成格不會存檔，停服時也要放回背包或丟在地上
+                     player.inventoryMenu.removed(player); // LightCone - 背包的合成格不會存檔，關閉伺服器時也要放回背包或丟在地上
 +                    player.lightcone$inbox.close(player); // LightCone - 主人與擊殺者在別的區域 - 還沒輪到他的 tick 處理的結果與物品
                  } catch (final Throwable thr) {
                      LOGGER.error("Failed to close player inventory for player: " + player, thr);
@@ -50,7 +50,7 @@ index 154803e8494dde8535e92fc96e6e5b01b4aee14a..f44ffe5adfa12c1a38832680d882566f
              try {
                  run.run();
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index bf6373f9bdcbf893b49d62e184b92bbf048dd3bd..b0a280b4d143d3c42b7b8c43c4e38a4a9a1cd375 100644
+index 81728beed819abfd52e3d0f000896cc999bd629e..58157b7ed7e2bb3d98ef768055495e0ea011078c 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1027,7 +1027,26 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

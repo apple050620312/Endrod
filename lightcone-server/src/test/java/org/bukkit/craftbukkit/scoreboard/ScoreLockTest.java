@@ -20,12 +20,12 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /**
- * 外掛改分數時，從寫入到送出都要持有記分板的鎖。沒有的話，兩個區域同時更新時，後寫入的值可能先送出，
- * 客戶端就停在舊的分數。
+ * 外掛改分數時，從寫入到送出都要持有計分板的鎖。沒有的話，兩個區域同時更新時，後寫入的值可能先送出，
+ * 用戶端就停在舊的分數。
  */
 class ScoreLockTest {
 
-    /** 記錄每次通知時有沒有持有鎖；真正的伺服器在這裡把分數送給客戶端。 */
+    /** 記錄每次通知時有沒有持有鎖；真正的伺服器在這裡把分數送給用戶端。 */
     private static final class Board extends Scoreboard {
         private final List<Boolean> locked = new ArrayList<>();
 

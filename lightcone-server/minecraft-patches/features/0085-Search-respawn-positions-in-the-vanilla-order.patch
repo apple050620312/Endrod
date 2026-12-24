@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/PlayerSpawnFinder.java b/net/minecraft/server/level/PlayerSpawnFinder.java
-index 7628ef6291434dde824201a9f65533a7ade74ec9..e2bd257acc7d491796f1dc590789533bb3f69233 100644
+index 7628ef6291434dde824201a9f65533a7ade74ec9..fa39ce73386291f07e1860a8652421c07e9a3331 100644
 --- a/net/minecraft/server/level/PlayerSpawnFinder.java
 +++ b/net/minecraft/server/level/PlayerSpawnFinder.java
 @@ -53,7 +53,17 @@ public class PlayerSpawnFinder {
@@ -23,7 +23,7 @@ index 7628ef6291434dde824201a9f65533a7ade74ec9..e2bd257acc7d491796f1dc590789533b
      public static CompletableFuture<Vec3> findSpawn(final ServerLevel level, final BlockPos spawnSuggestion) {
          if (level.serverLevelData.getGameType() == GameType.ADVENTURE) { // CraftBukkit
 -            return CompletableFuture.completedFuture(fixupSpawnHeight(level, spawnSuggestion));
-+            // LightCone start - 重生點搜尋順序；呼叫者不一定在出生點的區域
++            // LightCone start - 重生點搜尋順序；呼叫者不一定在世界重生點的區域
 +            CompletableFuture<Vec3> adjusted = new CompletableFuture<>();
 +            level.loadChunksForMoveAsync(PLAYER_DIMENSIONS.makeBoundingBox(Vec3.atBottomCenterOf(spawnSuggestion)), ca.spottedleaf.concurrentutil.util.Priority.HIGHER, chunks -> {
 +                try {
@@ -149,7 +149,7 @@ index 7628ef6291434dde824201a9f65533a7ade74ec9..e2bd257acc7d491796f1dc590789533b
      public static @Nullable BlockPos getLevelRespawnPos(final ServerLevel level, final int x, final int z) { // Folia - public
          boolean caveWorld = level.dimensionType().hasCeiling();
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 0eb9cd329a2fab450ebf563ab72a63204439b715..50baeee8dbf357e7317f6c2b1861fe92d43c1907 100644
+index ec5f8a88e83c12f388a52e2cd1065a7df14f3cc6..68bec2fdd50e6cba6d78507780ed2961b95a37a0 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -625,6 +625,25 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -166,7 +166,7 @@ index 0eb9cd329a2fab450ebf563ab72a63204439b715..50baeee8dbf357e7317f6c2b1861fe92
 +            PlayerSpawnFinder.findSpawn(world, suggestion).whenComplete((position, failure) -> {
 +                if (failure != null) {
 +                    // 沒有結果的話玩家會永遠停在重生畫面
-+                    LOGGER.error("搜尋重生點失敗，改用出生點 {}", suggestion, failure);
++                    LOGGER.error("搜尋重生點失敗，改用世界重生點 {}", suggestion, failure);
 +                    position = Vec3.atBottomCenterOf(suggestion);
 +                }
 +                net.minecraft.world.level.storage.LevelData.RespawnData data = world.getRespawnData();

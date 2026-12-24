@@ -27,7 +27,7 @@ index c9f6d5cc4c1367dc324d4f692ff984f27fd99fcc..9c0f00d24dcbc38729a356ac9998933b
  
      @Override
 diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
-index b377b3402fd8db5bfe0c3e0722832b4650006d09..be4cbe5e52ddba27c51c246b3af45176d753f723 100644
+index cfca5b9b88c1265d5e9e199291820a161df06aa0..1b0ebcf1c270bd158cf71a24c78be3457ab17d84 100644
 --- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 +++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 @@ -60,6 +60,7 @@ public final class ChatProcessor {
@@ -46,7 +46,7 @@ index b377b3402fd8db5bfe0c3e0722832b4650006d09..be4cbe5e52ddba27c51c246b3af45176
 +            if (SYNC_EVENTS && listenersOnSyncEvent) { // LightCone - 在玩家所在的區域觸發
                  final PlayerChatEvent chatEvent = new PlayerChatEvent(player, asyncChatEvent.getMessage(), asyncChatEvent.getFormat(), asyncChatEvent.getRecipients());
                  chatEvent.setCancelled(asyncChatEvent.isCancelled()); // propagate cancelled state
-                 if (!this.queueIfAsyncOrRunImmediately(new Waitable<>() { // LightCone - 停服中沒有執行就丟棄訊息
+                 if (!this.queueIfAsyncOrRunImmediately(new Waitable<>() { // LightCone - 關閉伺服器時沒有執行就丟棄訊息
 @@ -150,7 +151,7 @@ public final class ChatProcessor {
          ae.setCancelled(cancelled); // propagate cancelled state
          this.post(ae);
@@ -57,7 +57,7 @@ index b377b3402fd8db5bfe0c3e0722832b4650006d09..be4cbe5e52ddba27c51c246b3af45176
                  @Override
                  protected Void evaluate() {
 diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
-index 891372fc79dbaaddb02d6d8ad438d86e79bb6e88..ca41983433119a4a5bae6fb158d5acf9dc907e29 100644
+index b52509857ab24834a179808ca788278081740e94..cc7c1de767c33490c676337f531821f5d4edc752 100644
 --- a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
 +++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
 @@ -112,6 +112,7 @@ abstract class PaperPermissionManager implements PermissionManager {
@@ -65,7 +65,7 @@ index 891372fc79dbaaddb02d6d8ad438d86e79bb6e88..ca41983433119a4a5bae6fb158d5acf9
              this.defaultPerms().get(true).add(perm);
              if (dirty) {
 +                if (!DEFAULTS_FOR_EVERYONE) return true; // LightCone - 預設為 true 的權限兩種玩家都要登記
-                 dirtied = true; // LightCone - 不可以提早返回，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
+                 dirtied = true; // LightCone - 不可以提早結束，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
              }
          }
 @@ -125,6 +126,8 @@ abstract class PaperPermissionManager implements PermissionManager {
@@ -121,7 +121,7 @@ index 955017de6025ec1d0b0855183d116841bd84d517..538645002a350b405e6f938a8e13d57f
          // LightCone end - 方塊與代理發送者要在擁有它的執行緒上；其他自訂的發送者和 Paper 一樣由 getListener 拒絕
          // Folia end - region threading
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
-index 1b0233f770e21705349db610cdedf6ba9b960d95..e6eac93da629c722e1cdab94b9d2cb195a0693c6 100644
+index 48e746e19a051507f5dff9339cda87cc21ebcf1c..3953b4a667b5dc2a57c342fd8a4d3c0c956d5b31 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 @@ -242,6 +242,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
@@ -169,11 +169,11 @@ index 1b0233f770e21705349db610cdedf6ba9b960d95..e6eac93da629c722e1cdab94b9d2cb19
      }
  
 diff --git a/src/main/java/org/spigotmc/RestartCommand.java b/src/main/java/org/spigotmc/RestartCommand.java
-index dcf84c3a7fd8cb51c38895c85c4cf616c357b6e2..9a9c2cad8439d3565d3ca5d4e6259dfa03bbc2d0 100644
+index 8bf6835e59027770b7edefb4a1cb6966a36912c0..d542b2cb12a33df92e107b27c9ed44d868043040 100644
 --- a/src/main/java/org/spigotmc/RestartCommand.java
 +++ b/src/main/java/org/spigotmc/RestartCommand.java
 @@ -30,7 +30,7 @@ public class RestartCommand extends Command {
-     private static final java.util.concurrent.atomic.AtomicBoolean RESTARTING = new java.util.concurrent.atomic.AtomicBoolean(); // LightCone - 呼叫後會返回，外掛可能重複呼叫
+     private static final java.util.concurrent.atomic.AtomicBoolean RESTARTING = new java.util.concurrent.atomic.AtomicBoolean(); // LightCone - 呼叫後會繼續執行，外掛可能重複呼叫
  
      private static void restart(final String restartScript) {
 -        if (RESTARTING.getAndSet(true)) return; // LightCone - 重複登記會啟動兩個伺服器
@@ -184,19 +184,19 @@ index dcf84c3a7fd8cb51c38895c85c4cf616c357b6e2..9a9c2cad8439d3565d3ca5d4e6259dfa
 @@ -53,6 +53,10 @@ public class RestartCommand extends Command {
      private static void shutdownServer(boolean isRestarting) {
          if (MinecraftServer.getServer().isSameThread()) {
-             // LightCone start - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
+             // LightCone start - 關閉伺服器的工作在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
 +            if (!lightcone.config.LightConeConfig.get().commands.restart()) {
 +                shutdownHere();
 +                return;
 +            }
-             // 玩家由停服流程以 messages.restart 踢出，socket 也由它關閉
+             // 玩家由關閉流程以 messages.restart 踢出，socket 也由它關閉
              MinecraftServer.getServer().halt(false, isRestarting);
-             // LightCone end - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
+             // LightCone end - 關閉伺服器的工作在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
 @@ -76,6 +80,23 @@ public class RestartCommand extends Command {
      }
      // Paper end
  
-+    // LightCone start - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
++    // LightCone start - 關閉伺服器的工作在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
 +    /** 關閉 commands.restart 時使用，在呼叫的執行緒直接結束程序。 */
 +    private static void shutdownHere() {
 +        for (final net.minecraft.server.level.ServerPlayer player : com.google.common.collect.ImmutableList.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers())) {
@@ -211,7 +211,7 @@ index dcf84c3a7fd8cb51c38895c85c4cf616c357b6e2..9a9c2cad8439d3565d3ca5d4e6259dfa
 +        } catch (final Throwable ignored) {}
 +        System.exit(0);
 +    }
-+    // LightCone end - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
++    // LightCone end - 關閉伺服器的工作在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
 +
      // Paper - Split from moved code
      private static void closeSocket() {

@@ -233,7 +233,7 @@
           "$ref": "common.schema.json#/$defs/step"
         },
         "buckets": {
-          "description": "expected 是窗口應有的格數，其餘是有合格資料的格數。",
+          "description": "expected 是量測時段應有的格數，其餘是有合格資料的格數。",
           "type": "object",
           "additionalProperties": false,
           "required": [

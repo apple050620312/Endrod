@@ -21,7 +21,7 @@ record Command(Type type, int seq, int step, int scenarioStep, String structureS
         PREPARE(EnumSet.of(State.READY), State.PREPARING, "prepared", State.PREPARED, 285),
         STEP(EnumSet.of(State.PREPARED, State.STEP_READY, State.CHECKED, State.STEP_DONE), State.STEPPING, "step_ready", State.STEP_READY, 285),
         CHECK(EnumSet.of(State.STEP_READY, State.CHECKED), State.CHECKING, "checked", State.CHECKED, 50),
-        /** 從窗口結束起算。 */
+        /** 從量測時段結束起算。 */
         MEASURE(EnumSet.of(State.CHECKED), State.ARMING, "measured", State.STEP_DONE, 50),
         FINISH(EnumSet.of(State.PREPARED, State.STEP_READY, State.CHECKED, State.STEP_DONE), State.FINISHING, "finished", State.FINISHED, 110),
         ABORT(EnumSet.complementOf(EnumSet.of(State.BOOT, State.BUILT, State.FINISHED, State.ABORTED, State.ABORTING)), State.ABORTING, "aborted", State.ABORTED, 50);

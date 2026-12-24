@@ -227,7 +227,7 @@ class Run:
         return self._write_run(failed_checks, drift)
 
     def build_world(self) -> str | None:
-        """製作黃金世界：啟動、build、metrics.close、停服。成功回傳 structureSha256。"""
+        """製作黃金世界：啟動、build、metrics.close、關閉伺服器。成功回傳 structureSha256。"""
         session = self.session
         write_json(self.spec.run_dir / "scenario.json", self.spec.scenario, session.sanitizer)
         structure = None

@@ -12,10 +12,10 @@ Content-Transfer-Encoding: 8bit
 - 實體跨區傳送時會換成新的物件，指令來源、乘坐與轉向都改用新的物件。途中的實體在選取之前先抵達目的地。
 - 每次執行有自己的結果物件，同步載入區塊時順便執行到的其他指令不會混進來。
 - 指令方塊依區域的 tick 判斷是否執行過，不會漏掉重複型與連鎖型；沒有真的執行就不更新時間，之後補做。
-- 進度獎勵與附魔的函式只在已經持有外掛權杖時當場執行，否則留到這個操作結束後的安全點。停服時，在玩家離線存檔之前做完。
+- 進度獎勵與附魔的函式只在已經持有外掛權杖時當場執行，否則留到這個操作結束後的安全點。關閉伺服器時，在玩家離線存檔之前做完。
 - 延後執行的 schedule 依自己的到期時間移除，每個項目只執行一次。
 - tick rate 改變時，已經排定的 tick 用原本的間隔計算落後多少，遊戲時間不會跳動。
-- tick 結束事件裡執行的指令在同一個 tick 做完；最後一個安全點之後才留下的交給全域區域，停服時也不會漏掉。
+- tick 結束事件裡執行的指令在同一個 tick 做完；最後一個安全點之後才留下的交給全域區域，關閉伺服器時也不會漏掉。
 - 指令途中觸發的函式與巢狀的指令，輪到執行時仍然停住其他區域，後面的指令看得到做完的狀態。
 - 有區域還在單步時，tick step stop 與 tick freeze 也會讓它停下。
 - ride mount 被外掛取消時乘客留在原地；clone move 先取得整個目的地才清除來源。
@@ -29,7 +29,7 @@ trigger 只改自己的分數，不停住其他區域。
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 8e7c9d9321ac9d1a6a100d2a44919d5ad81111ff..af99c020d90801735290cc741991be5209aad10a 100644
+index e73682fc052499674b19b6773d0144a7765cb96c..4013700a35ddea3b41b2e1d12991cd8bd93c1784 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -1551,7 +1551,7 @@ public final class ChunkHolderManager {
@@ -51,7 +51,7 @@ index 8e7c9d9321ac9d1a6a100d2a44919d5ad81111ff..af99c020d90801735290cc741991be52
      }
  
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 286c1ab1bd94854fdcc8f2057915ea48d999cccf..41d751076e1a8b6d62adf9e299b1644e52efebdc 100644
+index 074a0024c9a2450c6a59af630e95242e992b721f..22f0eb6f6d412a1f02c8022f0cdb7b0b05010526 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -175,6 +175,8 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -107,7 +107,7 @@ index 7aae704e6db17e001bf0ce714543cf86a9323cc2..dd85def40b06ddff92606c1b67732cb8
              if (!this.connections.contains(conn)) {
                  continue; // 停在安全點時被外掛傳送到別的區域
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index f7b6cc1bab45e1f2a8dcd0230c7539cf7dd06a64..ca4f395d3a89ce4c6ef59bb7940069c4b780c064 100644
+index 2b374f1d253f7df508a65889cec513421e2b7cdc..71036789a67b0385a7806f28dd43889cb771ba4d 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -368,6 +368,7 @@ public final class TickRegionScheduler {
@@ -348,7 +348,7 @@ index d78935546eb15a1788ed12bfa37e652333c4a556..3b7bcf8ffe5478f89d6321990c32c34d
              this.tracer.close();
          }
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index d65483712de0098cc8004f0c072096f09a27537d..051173a1585147e2bde829887ce315141839dd58 100644
+index fd52f8fc0fe0356f59f6c1348760dbc310820f67..3b0c11548b92a02bab84a80b822e25f6ae445e63 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1725,7 +1725,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -1607,7 +1607,7 @@ index a3667c571f278c488e34df1286a4c78f7d8177bd..ec55a9dccab91b29de55e231acdfedb7
                  throw ERROR_NOT_A_BLOCK_ENTITY.create();
              } else {
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 36541e323b9ca0c4128cb45412a4f477b4606e67..5d849c4a7f9398617459912a28890afaaca33829 100644
+index 1283dce8ab6d670c8a7ba8924652fa9d46dd3978..2ec96ac3c22b9ec7f12fc4e7a83602da54100f50 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -746,6 +746,15 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -1635,7 +1635,7 @@ index 36541e323b9ca0c4128cb45412a4f477b4606e67..5d849c4a7f9398617459912a28890afa
                                  }
                              }
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 064897d0f9ddf6040aa630dea578b2f144e4722a..eba807101eccd26e3cae8e06474587a046e53961 100644
+index 5c0f8acba05a94f369a0314d32f8bbfc7a20d51b..5f88da2259e656238d79f5da689f71f1e37508f3 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -2149,7 +2149,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -1693,7 +1693,7 @@ index f0dc99e16fc8b3a8239287d7938393587892646c..3e1393abd402134aded57b9342ac88c4
          Set<Objective> objectives = Sets.newHashSet();
  
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index c0a12efda5411d2105909d2fb4af63f65a00225c..8b54b6a382b57d6cc70a3cf618a934bb84d9d517 100644
+index 3f932f927f80fd959926371bcf6ae58621de50bc..1b66c84d62f9b056058a10c0adfc5dfa00b95850 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -5421,7 +5421,7 @@ public abstract class Entity

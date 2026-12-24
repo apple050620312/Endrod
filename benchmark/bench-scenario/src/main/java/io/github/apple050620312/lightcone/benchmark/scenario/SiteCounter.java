@@ -80,7 +80,7 @@ public final class SiteCounter {
         return this.endCounts != null;
     }
 
-    /** 窗口內的結果。region 停住、等不到窗口結束的 tick 時，以目前的計數為準。 */
+    /** 量測時段內的結果。region 停住、等不到量測時段結束的 tick 時，以目前的計數為準。 */
     synchronized List<Reading> readings() {
         final long[] end = this.endCounts != null ? this.endCounts : this.counts;
         final long[] start = this.startCounts != null ? this.startCounts : end;

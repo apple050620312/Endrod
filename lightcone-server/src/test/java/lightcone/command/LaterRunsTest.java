@@ -40,12 +40,12 @@ class LaterRunsTest {
     }
 
     @Test
-    void 停服時全域區域沒做完的都會補做一次() {
+    void 關閉伺服器時全域區域沒做完的都會補做一次() {
         this.add("甲", "乙", "丙");
         this.global.poll().run();
         this.closing = true;
         this.free = false;
-        this.global.poll().run(); // 停服途中遇到衝突
+        this.global.poll().run(); // 關閉伺服器途中遇到衝突
         assertEquals(1, this.global.size());
         this.free = true;
         assertEquals(0, this.later.finish());

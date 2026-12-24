@@ -6,10 +6,10 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-停用外掛時由停服執行緒執行，所有區域都已經停止，但標示支援的外掛問 isGlobalTickThread 仍得到「否」，
+停用外掛時由關閉伺服器的執行緒執行，所有區域都已經停止，但標示支援的外掛問 isGlobalTickThread 仍得到「否」，
 於是改排工作；停用中的外掛不能排工作，後面的存檔就沒有做。PvPManager 因此大約一半的機會沒有存玩家資料。
 
-- 停服執行緒停用外掛時，isGlobalTickThread 與 isOwnedByCurrentRegion 對外掛回答「是」，和 Paper 相同。
+- 關閉伺服器的執行緒停用外掛時，isGlobalTickThread 與 isOwnedByCurrentRegion 對外掛回答「是」，和 Paper 相同。
   核心自己的判斷不變，啟動時也不變。接在排隊外掛的回答後面，兩者用同一個方法。
 - 停用中的外掛要求下一個 tick 執行的工作當場做完。有些外掛認為全域執行緒不能碰實體，只改回答仍會去排工作。
   例外由外掛的紀錄器記下，巢狀超過 16 層照一般情況拒絕。
@@ -20,14 +20,14 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
-index b5fc15fe5cf1fe83d7860c32542931d8b69c35c5..b5d0643d939323d208179659877d0ea201465956 100644
+index b5fc15fe5cf1fe83d7860c32542931d8b69c35c5..c39b3f791f1d36073fac20e43f43dfdb25eab750 100644
 --- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
 @@ -77,6 +77,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
          Objects.requireNonNull(world, "World may not be null");
          Objects.requireNonNull(run, "Runnable may not be null");
  
-+        if (lightcone.plugin.StoppingServer.runNow(plugin, task -> run.run()) != null) return; // LightCone - 停服時外掛的執行緒判斷
++        if (lightcone.plugin.StoppingServer.runNow(plugin, task -> run.run()) != null) return; // LightCone - 關閉伺服器時外掛的執行緒判斷
          RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
              ((CraftWorld) world).getHandle(), chunkX, chunkZ, wrap(plugin, world, chunkX, chunkZ, run)
          );
@@ -35,7 +35,7 @@ index b5fc15fe5cf1fe83d7860c32542931d8b69c35c5..b5d0643d939323d208179659877d0ea2
  
      @Override
      public ScheduledTask run(final Plugin plugin, final World world, final int chunkX, final int chunkZ, final Consumer<ScheduledTask> task) {
-+        final ScheduledTask done = lightcone.plugin.StoppingServer.runNow(plugin, task); if (done != null) return done; // LightCone - 停服時外掛的執行緒判斷
++        final ScheduledTask done = lightcone.plugin.StoppingServer.runNow(plugin, task); if (done != null) return done; // LightCone - 關閉伺服器時外掛的執行緒判斷
          return this.runDelayed(plugin, world, chunkX, chunkZ, task, 1);
      }
  
@@ -44,7 +44,7 @@ index b5fc15fe5cf1fe83d7860c32542931d8b69c35c5..b5d0643d939323d208179659877d0ea2
          final LocationScheduledTask ret = new LocationScheduledTask(plugin, world, chunkX, chunkZ, -1, task);
  
 -        if (Bukkit.isOwnedByCurrentRegion(world, chunkX, chunkZ)) {
-+        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld)world).getHandle(), chunkX, chunkZ)) { // LightCone - 停服時外掛的執行緒判斷
++        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld)world).getHandle(), chunkX, chunkZ)) { // LightCone - 關閉伺服器時外掛的執行緒判斷
              scheduleInternalOnRegion(ret, delayTicks);
          } else {
              scheduleInternalOffRegion(ret, delayTicks);
@@ -53,7 +53,7 @@ index b5fc15fe5cf1fe83d7860c32542931d8b69c35c5..b5d0643d939323d208179659877d0ea2
          final LocationScheduledTask ret = new LocationScheduledTask(plugin, world, chunkX, chunkZ, periodTicks, task);
  
 -        if (Bukkit.isOwnedByCurrentRegion(world, chunkX, chunkZ)) {
-+        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld)world).getHandle(), chunkX, chunkZ)) { // LightCone - 停服時外掛的執行緒判斷
++        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld)world).getHandle(), chunkX, chunkZ)) { // LightCone - 關閉伺服器時外掛的執行緒判斷
              scheduleInternalOnRegion(ret, initialDelayTicks);
          } else {
              scheduleInternalOffRegion(ret, initialDelayTicks);

@@ -15,7 +15,7 @@ plugins.partial-searches 設為 false 時，和 Folia 一樣拒絕跨區的查�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
-index 83a80fde0ff7e13ff626e643306ae3c5bbac161a..92d43af14df6988ad245b4a1e1519274e3b7d2d2 100644
+index af57dfec61d1ebc749981bf36572a2b21bb7750f..7761a28124dad0658e3533957b8f9089d2456c27 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 @@ -1065,7 +1065,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {

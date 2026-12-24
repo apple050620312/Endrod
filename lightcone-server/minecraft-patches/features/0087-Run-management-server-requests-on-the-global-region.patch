@@ -6,7 +6,7 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-伺服器管理協定的請求原本要送到主執行緒，而區域化之後沒有主執行緒，幾乎所有方法都會失敗。改成在全域執行緒執行，沒有玩家而暫停時也會處理，停服時會放行還在等待的連線，停服的通知只送一次。
+伺服器管理協定的請求原本要送到主執行緒，而區域化之後沒有主執行緒，幾乎所有方法都會失敗。改成在全域執行緒執行，沒有玩家而暫停時也會處理，關閉伺服器時會放行還在等待的連線，關閉伺服器的通知只送一次。
 
 server/save 會等每個區域存完玩家與區塊。正在傳送或換了區域的玩家，由他所在的區域補存；等 10 秒仍沒有進入任何區域時，回傳失敗並寫進記錄。
 
@@ -37,7 +37,7 @@ index 4a44919047f3472edfd8d53d05464cfb3fe4b846..04afc10dfacd2fe1938aa524e3c9c924
          // commands
          ((DedicatedServer)MinecraftServer.getServer()).handleConsoleInputs();
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 34d82879d79ef2be550788da124a3a6e7f7d4c9e..9d446b1069161b7e6ac59f0552a52bb2aa3fce78 100644
+index 4a334d57dd576c5a2fd3b86af3dc1e7d099f5faf..a2ab7d9d4b40211b9f36130f821c74fda68d6e93 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1364,6 +1364,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa

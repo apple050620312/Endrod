@@ -14,7 +14,7 @@ getChunksAtAsync 一次要一整片區塊時，整片一起登記，載入完成
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
-index 01469ff4216f8fa618a8bcdbb2f8e0dac16b44fc..85877c16a15503a8e1a2e5f73325d1168237ce2c 100644
+index cf4f6a1b247b41273733b91eb3dff0489f187be5..063d15e8488ebfdefa27fb9e21435ce6bcbb710d 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 @@ -2183,10 +2183,16 @@ public class CraftWorld extends CraftRegionAccessor implements World {

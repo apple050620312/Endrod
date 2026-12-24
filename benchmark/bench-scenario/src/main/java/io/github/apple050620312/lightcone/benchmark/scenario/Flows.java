@@ -35,7 +35,7 @@ public final class Flows {
     private static final double POSITION_TOLERANCE = 2.0;
     /** 目前位置周圍多少區塊內的布置要在每次檢查時重新掃描。 */
     private static final int RESCAN_CHUNKS = 6;
-    /** region 停住時，最多等多久窗口結束後的那個 tick。 */
+    /** region 停住時，最多等多久量測時段結束後的那個 tick。 */
     private static final long CLOSE_GRACE_MS = 15_000L;
 
     /** 一位玩家與目前應在的位置。 */
@@ -88,7 +88,7 @@ public final class Flows {
         this.ops.cancelAll();
     }
 
-    /** 在回覆 {@code measuring} 之前排定計數窗口。 */
+    /** 在回覆 {@code measuring} 之前排定計數時段。 */
     void arm(final Command command) {
         for (final SiteCounter site : this.activeSites()) {
             site.arm(command.measureStartT(), command.measureEndT());

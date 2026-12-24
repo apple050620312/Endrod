@@ -18,7 +18,7 @@ class Metric:
 
 METRICS = {m.key: m for m in (
     Metric("perceivedTps", "體感 TPS", 1, "TPS", ("metrics", "perceivedTps")),
-    Metric("laggedPlayerRatio", "卡頓玩家比例", -1, "ratio", ("metrics", "laggedPlayerRatio")),
+    Metric("laggedPlayerRatio", "TPS 過低的玩家比例", -1, "ratio", ("metrics", "laggedPlayerRatio")),
     Metric("worstRegionTps.withPlayers.rank.1", "最差 region TPS（有玩家，第 1 名）", 1, "TPS",
            ("metrics", "worstRegionTps", "withPlayers", "rank", "1")),
     Metric("derived.separation.approach.minSeparatedChunks", "最短分離距離（靠近方向）", -1, "區塊",

@@ -67,7 +67,7 @@ class EarlyChunkTasksTest {
         assertTrue(tasks.join(10_000L));
     }
 
-    /** 停服要等手上的工作做完，之後不可以再有工作碰到世界。 */
+    /** 關閉伺服器要等手上的工作做完，之後不可以再有工作碰到世界。 */
     @Test
     void stopsAfterTheCurrentWork() throws Exception {
         final EarlyChunkTasks tasks = new EarlyChunkTasks(16, Thread::new);

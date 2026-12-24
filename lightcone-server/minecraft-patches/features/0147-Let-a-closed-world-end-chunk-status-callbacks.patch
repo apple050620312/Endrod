@@ -11,7 +11,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
-index ce85d8f361b2923fca51a304efe3a304031c22cd..295af6b07a305f357243bcb7c1250c17231829eb 100644
+index 1d0f72a970a9aa67f5eb76c86d505727523ce701..f3603d15a5d58309fb603aa1700d6cde016614b1 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 @@ -1544,6 +1544,7 @@ public final class NewChunkHolder {

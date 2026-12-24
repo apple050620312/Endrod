@@ -14,7 +14,7 @@ teleportAsync 的結果永遠不會完成。改成回報失敗。
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 1df32301c90bf248b3443d228eb27f8b2faa4953..63798ff58e63237d216deb75cb156f01e9b0474d 100644
+index 4df89296eb776d878c56087cfa57f452824c79b6..5b0dc9f7d308c3571acf0ecdfad98ba2b1cf67db 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4800,9 +4800,11 @@ public abstract class Entity

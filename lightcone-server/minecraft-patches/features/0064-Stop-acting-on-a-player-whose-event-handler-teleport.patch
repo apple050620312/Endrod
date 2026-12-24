@@ -398,7 +398,7 @@ index 74f2db4ea95ad17eda0a6a6f312e4b2e55d20eb8..d555965d657be2b6e7688db29f2b308f
              if (this.server.isDebugging()) io.papermc.paper.util.TraceUtil.dumpTraceForThread("Attempt to teleport removed player");
              return;
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 34a706224daca0a03d78d5d4fb17a0d69721086e..a4b117673fe8cfa7f3480e4164fe871508a619e6 100644
+index 3824a61336c21060cfb14fbb8c0c03afeff3beb4..429bd2145505c0bbf6fc788b06c6a44a3f07760f 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -983,6 +983,7 @@ public abstract class Entity
@@ -1027,7 +1027,7 @@ index 325ab14130d838be8bd96f272b689162feb3af28..404baa5b8d4f85944601c5e80ac21ce1
              float vol = this.experienceLevel > 30 ? 1.0F : this.experienceLevel / 30.0F;
              Player.sendSoundEffect(this, this.getX(), this.getY(), this.getZ(), SoundEvents.PLAYER_LEVELUP, this.getSoundSource(), vol * 0.75F, 1.0F); // Paper - send while respecting visibility
 diff --git a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
-index 29a8ea77b87b98fccec7580e5335f4cf0b44206a..d39a567e99d9edfb2388475013b9b0368d7ad016 100644
+index 1874fd927a9d809ca8147c65da643139902b69db..98befe68121ebe07448a7102e3e541b4002293f2 100644
 --- a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
 +++ b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
 @@ -734,7 +734,7 @@ public abstract class AbstractArrow extends Projectile {

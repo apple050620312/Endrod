@@ -40,7 +40,7 @@ index 9394f797585f9c2e2f152f599b8e10b910f933e3..195256b501dfdda734570c351c3fd6ac
          for (final Connection conn : connections) {
              // LightCone start - 排隊執行的外掛
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 03a3342eb14481be42aa5ca1707ea92fd5b5680b..07fedf34a32c6d7b084016878772ba0a3b472d27 100644
+index 25bce4a683e8017e891c3ab0480f6774e86dc991..35af15b2df1ebfcdc1519b8bfe6f98534e17e85c 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1365,7 +1365,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -111,7 +111,7 @@ index f5101039fa948d32d9f0eed9de522e703950b910..51e3d1a846a7fa741c7713c3f0b63795
      }
  
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index c34580060b468dc8a8f540c0375060dab1a4db86..192e3651c2ef1e0487fbd64b51652a7379f3eafe 100644
+index f1383c3d178d7cfc28ea75893f23f59a91deb248..1bd3ed50fc0502e77e2ab9ebe30537ce732aed98 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -2862,6 +2862,7 @@ public class ServerGamePacketListenerImpl
@@ -123,7 +123,7 @@ index c34580060b468dc8a8f540c0375060dab1a4db86..192e3651c2ef1e0487fbd64b51652a73
              lightcone.schedule.SyncCalls.post(this.player, () -> ServerGamePacketListenerImpl.this.getCraftPlayer().acceptConversationInput(conversationInput)); // Folia - region threading // LightCone - 在玩家所在的區域處理對話
          } else if (this.player.getChatVisibility() == ChatVisiblity.SYSTEM) { // Re-add "Command Only" flag check
 diff --git a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
-index 58159b286769f8bef1c2a8414a7d672633431dff..8792641912ebada42b3a36d4719dc1d480fe4e15 100644
+index 867bbdbd0b7e20ef94c4ee4026560320dbc8ac79..b78d21014367e9d16719e889fa1e301c0efddae1 100644
 --- a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
 @@ -347,7 +347,7 @@ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener,

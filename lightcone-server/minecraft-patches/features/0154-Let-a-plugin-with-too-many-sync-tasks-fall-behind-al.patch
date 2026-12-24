@@ -22,14 +22,14 @@ Content-Transfer-Encoding: 8bit
 時間用滿的 tick 計時器最多少輪到一次；送件忽多忽少、常常單獨超過上限時會一直少。新增的工作平均低於上限時一定追
 得上，長期超過時延後的件數會一直增加，主控台會提示。Bukkit.getCurrentTick() 仍是伺服器的 tick。
 
-停服時把落後的 tick 做完，最多 30 秒。全域 tick 等了 60 秒還沒停下來時不補做，否則兩條執行緒會同時使用佇列。
+關閉伺服器時把落後的 tick 做完，最多 30 秒。全域 tick 等了 60 秒還沒停下來時不補做，否則兩條執行緒會同時使用佇列。
 
 plugins.sync-task-limit-millis 設成 0 就和 Paper 一樣當場做完。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index f5f7360b670bff5fefab23d26c1c4394745e638b..3f0e8e85aa342e3a129f24a528bb24dd9e2c9d7a 100644
+index 16fc26f0c240bf1ed18d92f18d4f64574844bda8..e50b3abcb52c359a82b32fe3e2a79fc013b210a9 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -184,7 +184,8 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u

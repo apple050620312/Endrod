@@ -7,20 +7,20 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-停服後不會再有 tick，排到之後的傳送永遠不會執行。外掛在 onDisable 傳送玩家並等待結果時，停服會停在那裡，後面的存檔
+關閉伺服器後不會再有 tick，排到之後的傳送永遠不會執行。外掛在 onDisable 傳送玩家並等待結果時，關閉伺服器會停在那裡，後面的存檔
 也不會執行。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
-index c26c64526a8e02ffb00a26d8f8a7058ca0b21383..db163770e12f173b14c928503e5a2ab1c34e1f5a 100644
+index c26c64526a8e02ffb00a26d8f8a7058ca0b21383..459e44be3a8d0d6b1898167b6e9be33d032db260 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 @@ -1264,6 +1264,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
          location.checkFinite();
          Location locationClone = location.clone(); // clone so we don't need to worry about mutations after this call.
  
-+        final CompletableFuture<Boolean> stopping = lightcone.plugin.StoppingServer.teleportNow(() -> this.teleport0(locationClone, cause, teleportFlags)); if (stopping != null) return stopping; // LightCone - 停服時外掛的執行緒判斷
++        final CompletableFuture<Boolean> stopping = lightcone.plugin.StoppingServer.teleportNow(() -> this.teleport0(locationClone, cause, teleportFlags)); if (stopping != null) return stopping; // LightCone - 關閉伺服器時外掛的執行緒判斷
          final Set<net.minecraft.world.entity.Relative> kept = lightcone.event.TravelEvents.relatives(teleportFlags); // LightCone - 傳送時保留速度
          // Folia start - region threading
          java.util.concurrent.CompletableFuture<Boolean> ret = new java.util.concurrent.CompletableFuture<>();

@@ -64,7 +64,7 @@ public final class TaskBacklogs {
          * 又疊在一起，永遠追不上。其他工作等伺服器的下一個 tick：外掛常用延遲 1 tick 等世界處理完，兩個 tick 不可以在同一次做完。
          */
         boolean early;
-        /** 停服時已經把收件匣接到後面。 */
+        /** 關閉伺服器時已經把收件匣接到後面。 */
         boolean emptied;
         /** 落後以來用掉的時間。每個 tick 重新算的話，單件很久的外掛每次都會拿走大部分時間。 */
         long used;
@@ -224,7 +224,7 @@ public final class TaskBacklogs {
                 return backlog.tasks;
             }
             if (!backlog.emptied) {
-                // 停服不會再有下一個 tick，已經排好的在這裡接著做，之後才排的不做
+                // 關閉伺服器後不會再有下一個 tick，已經排好的在這裡接著做，之後才排的不做
                 backlog.emptied = true;
                 backlog.emptyInbox();
                 if (this.isReady(backlog.tasks, backlog.tick)) {
@@ -353,7 +353,7 @@ public final class TaskBacklogs {
         }
     }
 
-    /** 停服：把落後的那個 tick 做完，再做這段期間從別處排、已經到期的，最多 {@code nanos}。其他工作和平常停服一樣不做。 */
+    /** 關閉伺服器：把落後的那個 tick 做完，再做這段期間從別處排、已經到期的，最多 {@code nanos}。其他工作和平常關閉伺服器一樣不做。 */
     public void startFinishing(final long nanos) {
         this.finishing = true;
         this.finishUntil = this.clock.getAsLong() + nanos;
@@ -367,11 +367,11 @@ public final class TaskBacklogs {
         for (final Map.Entry<Plugin, Backlog> entry : this.backlogs.entrySet()) {
             final Backlog backlog = entry.getValue();
             final long left = Stream.concat(backlog.tasks.stream(), backlog.inbox.stream()).filter(task -> this.nextRun.applyAsLong(task) <= backlog.tick).count();
-            LOGGER.warn("停服時間到了，外掛 {} 延後的工作還有 {} 件沒有執行", entry.getKey().getName(), left);
+            LOGGER.warn("關閉伺服器的時限到了，外掛 {} 延後的工作還有 {} 件沒有執行", entry.getKey().getName(), left);
         }
     }
 
-    /** 停服時執行 tick 的執行緒沒有停下來：它醒來後會繼續使用佇列，不可以同時補做。 */
+    /** 關閉伺服器時執行 tick 的執行緒沒有停下來：它醒來後會繼續使用佇列，不可以同時補做。 */
     public void skipFinishing() {
         if (this.waiting != 0) {
             LOGGER.warn("全域 tick 沒有停下來，外掛延後的同步工作約有 {} 件不會補做", this.waiting);

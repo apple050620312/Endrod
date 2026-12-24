@@ -20,7 +20,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 115902edf21881439c25de813ad63c264bc03ca3..5916c21d5e6897d0393c65234bd464ff75b447f6 100644
+index be873c4dfd1ae4db34161c01676d422a1eaa4788..57c633dbb9d679ed2813e9d29e456dd3605295d3 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -977,7 +977,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -33,7 +33,7 @@ index 115902edf21881439c25de813ad63c264bc03ca3..5916c21d5e6897d0393c65234bd464ff
                      // LightCone end - 旁觀者跟隨
                  }
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 192e3651c2ef1e0487fbd64b51652a7379f3eafe..36ed0c3ad70e98e403318d041b4f899c99f05b41 100644
+index 1bd3ed50fc0502e77e2ab9ebe30537ce732aed98..d4811e09cbdf83e5da1fcfcba22afadbb141891f 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -773,7 +773,7 @@ public class ServerGamePacketListenerImpl
@@ -55,7 +55,7 @@ index 192e3651c2ef1e0487fbd64b51652a7379f3eafe..36ed0c3ad70e98e403318d041b4f899c
                          }
  
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index fa23001de95dcca19c390d42af9d7cf231cc1320..e1e323f6c0949dcd1cbc98afd6ded291ed00c012 100644
+index 7fa8402869bfeef1cb50225eb2d9e43fad47a49e..c750394f3f1f9dec3b24fcbf2d03c6c809732add 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -5077,7 +5077,7 @@ public abstract class Entity

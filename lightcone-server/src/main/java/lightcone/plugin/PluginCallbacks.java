@@ -29,7 +29,7 @@ public final class PluginCallbacks {
         return PluginTiers.isQueued(owner) ? owner : null;
     }
 
-    /** 外掛繼承核心類別的物件，由核心反覆呼叫。核心自己的類別立刻返回，可以在每次建立物件時呼叫。 */
+    /** 外掛繼承核心類別的物件，由核心反覆呼叫。核心自己的類別立刻結束，可以在每次建立物件時呼叫。 */
     public static PluginMeta subclassOwner(final Object object) {
         if (!PluginTiers.hasQueued() || !PluginTiers.isForeign(object)) {
             return null;

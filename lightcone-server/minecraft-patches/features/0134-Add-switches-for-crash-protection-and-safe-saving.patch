@@ -131,7 +131,7 @@ index 32c0263841ecaed0b7589e56218860f8926c1ec8..f5f2b912a28a5790e8c389ef9b28cafe
                          if (this.seenBy.size() == 1) {
                              ChunkMap.this.level.debugSynchronizers().registerEntity(this.entity);
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 3579b4576cd18b49b6fa8013e3e62d5d056fbf62..a70a7f7c1ac2659c395451a9706788f07cb44a89 100644
+index c1631d2f2f27caa0232ff9a1af6113725a7298bb..51df30b8a3b4fa1d3d9663d9bea67f1d53c4b457 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1179,7 +1179,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -180,7 +180,7 @@ index 83f473fd7492fb3635a42159b2b6c7701c8c3a47..18f7cac1146916252ee903adbd2ee2e9
                  GSON.toJson(this.toJson(), GSON.newJsonWriter(writer));
              }
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index d79b00c9e078bed7e2d52ce2f0e56ed737835eed..006707c1c6ad9990ae97a5d0f63619b841fb5833 100644
+index 634b39cdf3f7710d57f648d2813123e2383232e5..759b608cf8ba86032fe0b4fefdd360f5aeac7951 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4464,7 +4464,7 @@ public abstract class Entity
@@ -215,7 +215,7 @@ index d2f7874a05e511094a6a2833f318077f6bac57b8..db29af8b7f0565bd519869bd2b1651f7
              // Paper start - Prevent block entity and entity crashes
              final String msg = String.format("Entity threw exception at %s:%s,%s,%s", io.papermc.paper.util.MCUtil.getLevelName(entity.level()), entity.getX(), entity.getY(), entity.getZ());
 diff --git a/net/minecraft/world/level/storage/PlayerDataStorage.java b/net/minecraft/world/level/storage/PlayerDataStorage.java
-index 6d26f5dfe9859e342efbd394504a30dd7bf23ec9..8bfb9eeaf79f0f0f8118cd481c0de912078fb7eb 100644
+index 7f5a0000dd1fd4889c21db8ea7d3d7221bc96a05..e6beaa191955e7f9d506b750a17320da0af8a8da 100644
 --- a/net/minecraft/world/level/storage/PlayerDataStorage.java
 +++ b/net/minecraft/world/level/storage/PlayerDataStorage.java
 @@ -85,7 +85,7 @@ public class PlayerDataStorage {
@@ -229,7 +229,7 @@ index 6d26f5dfe9859e342efbd394504a30dd7bf23ec9..8bfb9eeaf79f0f0f8118cd481c0de912
                  return optional;
 @@ -101,6 +101,9 @@ public class PlayerDataStorage {
      // LightCone start - 讀不出來的玩家資料不可以蓋掉
-     /** 登入時使用。有內容卻讀不出來時拋出例外，當成新玩家的話，離線存檔會蓋掉原本的資料。 */
+     /** 登入時使用。有內容卻讀不出來時丟出例外，當成新玩家的話，離線存檔會蓋掉原本的資料。 */
      public Optional<CompoundTag> lightcone$loadForLogin(final NameAndId nameAndId) throws lightcone.world.UnreadablePlayerDataException {
 +        if (!lightcone.world.SafeFiles.PROTECT_PLAYERS) {
 +            return this.load(nameAndId);

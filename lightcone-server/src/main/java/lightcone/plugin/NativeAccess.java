@@ -74,7 +74,7 @@ public final class NativeAccess {
     private static final Set<String> BRAINS = ConcurrentHashMap.newKeySet();
     /** 有任何生物的行為存取過別的區域。為 false 時每隻生物都不必多查。 */
     private static volatile boolean mobsBorrow;
-    /** 有任何外掛用過。為 false 時其他入口都直接返回。 */
+    /** 有任何外掛用過。為 false 時其他入口都直接結束。 */
     private static volatile boolean used;
 
     private NativeAccess() {}

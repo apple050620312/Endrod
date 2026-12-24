@@ -217,7 +217,7 @@ public final class LoadFailures {
         return new Status(chunks.size(), list(chunks.entrySet().stream().map(entry -> entry.getKey() + " 的" + entry.getValue()).toList()), BLOCKED.sum());
     }
 
-    /** 停服時所有內容都存檔之後呼叫。 */
+    /** 關閉伺服器時所有內容都存檔之後呼叫。 */
     public static void logSummary() {
         final Status status = status();
         if (status.chunks != 0) {

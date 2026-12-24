@@ -6,7 +6,7 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-- 重新啟動改走一般的停服流程，全部存檔後才啟動 restart-script。原本會在呼叫的執行緒直接結束程序，
+- 重新啟動改走一般的關閉流程，全部存檔後才啟動 restart-script。原本會在呼叫的執行緒直接結束程序，
   區域執行緒上呼叫時來不及存檔。重複呼叫只會執行一次。
 - 內建的 spark 只會取樣建立它的執行緒，也會在別的執行緒走訪世界，所以維持不啟用，並在紀錄中說明。
 
@@ -29,7 +29,7 @@ index b332645ed65928100f580221d8a9948bc77e362e..eb79067d296d353f6a35814993766263
                      this.disabledInConfigurationWarningLogged = true;
                  }
 diff --git a/src/main/java/org/spigotmc/RestartCommand.java b/src/main/java/org/spigotmc/RestartCommand.java
-index f2be113d9032215b824e8189e137d3959ad37127..dcf84c3a7fd8cb51c38895c85c4cf616c357b6e2 100644
+index f2be113d9032215b824e8189e137d3959ad37127..8bf6835e59027770b7edefb4a1cb6966a36912c0 100644
 --- a/src/main/java/org/spigotmc/RestartCommand.java
 +++ b/src/main/java/org/spigotmc/RestartCommand.java
 @@ -3,10 +3,8 @@ package org.spigotmc;
@@ -48,7 +48,7 @@ index f2be113d9032215b824e8189e137d3959ad37127..dcf84c3a7fd8cb51c38895c85c4cf616
      public boolean execute(CommandSender sender, String currentAlias, String[] args) {
          if (this.testPermission(sender)) {
 -            MinecraftServer.getServer().processQueue.add(RestartCommand::restart);
-+            restart(); // LightCone - 只會啟動停服執行緒，任何區域都可以呼叫
++            restart(); // LightCone - 只會啟動關閉伺服器的執行緒，任何區域都可以呼叫
          }
          return true;
      }
@@ -56,7 +56,7 @@ index f2be113d9032215b824e8189e137d3959ad37127..dcf84c3a7fd8cb51c38895c85c4cf616
          RestartCommand.restart(SpigotConfig.restartScript);
      }
  
-+    private static final java.util.concurrent.atomic.AtomicBoolean RESTARTING = new java.util.concurrent.atomic.AtomicBoolean(); // LightCone - 呼叫後會返回，外掛可能重複呼叫
++    private static final java.util.concurrent.atomic.AtomicBoolean RESTARTING = new java.util.concurrent.atomic.AtomicBoolean(); // LightCone - 呼叫後會繼續執行，外掛可能重複呼叫
 +
      private static void restart(final String restartScript) {
 +        if (RESTARTING.getAndSet(true)) return; // LightCone - 重複登記會啟動兩個伺服器
@@ -87,10 +87,10 @@ index f2be113d9032215b824e8189e137d3959ad37127..dcf84c3a7fd8cb51c38895c85c4cf616
 -
 -            // Actually stop the JVM
 -            System.exit(0);
-+            // LightCone start - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
-+            // 玩家由停服流程以 messages.restart 踢出，socket 也由它關閉
++            // LightCone start - 關閉伺服器的工作在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
++            // 玩家由關閉流程以 messages.restart 踢出，socket 也由它關閉
 +            MinecraftServer.getServer().halt(false, isRestarting);
-+            // LightCone end - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
++            // LightCone end - 關閉伺服器的工作在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
          } else {
              // Mark the server to shutdown at the end of the tick
              MinecraftServer.getServer().halt(false, isRestarting);

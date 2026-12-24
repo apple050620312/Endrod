@@ -37,7 +37,7 @@
     "seconds": {
       "type": "number",
       "minimum": 0,
-      "description": "這一格內觀測到玩家在線的實際秒數。"
+      "description": "這一格內觀測到玩家在線上的實際秒數。"
     },
     "regionId": {
       "$ref": "common.schema.json#/$defs/regionId",

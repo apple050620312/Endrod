@@ -13,14 +13,14 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index d7ee869335ee81585ce573a24093f96007b6c007..0cb44832850b368b5af294723e50cfe60ee75637 100644
+index b420d4d541e3b1aaf4577e018d596a940008c8b5..344e3cbd31ae7ec8c7ba74040ee517102991b8f8 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -289,6 +289,15 @@ public final class ChunkHolderManager {
          }
  
          // kill regionfile cache
-+        // LightCone start - 停服時加快存檔
++        // LightCone start - 關閉伺服器時加快存檔
 +        if (lightcone.world.ShutdownSaving.active()) {
 +            try {
 +                lightcone.world.ShutdownSaving.close(java.util.Arrays.stream(MoonriseRegionFileIO.RegionFileType.values()).map(type -> MoonriseRegionFileIO.getControllerFor(this.world, type).getCache()).toList());
@@ -28,7 +28,7 @@ index d7ee869335ee81585ce573a24093f96007b6c007..0cb44832850b368b5af294723e50cfe6
 +                LOGGER.error("Failed to close regionfile caches for world '" + WorldUtil.getWorldName(this.world) + "'", ex);
 +            }
 +        } else
-+        // LightCone end - 停服時加快存檔
++        // LightCone end - 關閉伺服器時加快存檔
          for (final MoonriseRegionFileIO.RegionFileType type : MoonriseRegionFileIO.RegionFileType.values()) {
              try {
                  MoonriseRegionFileIO.getControllerFor(this.world, type).getCache().close();
@@ -37,7 +37,7 @@ index d7ee869335ee81585ce573a24093f96007b6c007..0cb44832850b368b5af294723e50cfe6
          long start = System.nanoTime();
          long lastLog = start;
 -        final int flushInterval = 200;
-+        final int flushInterval = shutdown ? 2 * lightcone.world.ShutdownSaving.pending() : 200; // LightCone - 停服時加快存檔
++        final int flushInterval = shutdown ? 2 * lightcone.world.ShutdownSaving.pending() : 200; // LightCone - 關閉伺服器時加快存檔
          int lastFlush = 0;
  
          int savedChunk = 0;
@@ -45,7 +45,7 @@ index d7ee869335ee81585ce573a24093f96007b6c007..0cb44832850b368b5af294723e50cfe6
          }
          if (last && flush) { // Folia - region threading
              MoonriseRegionFileIO.flush(this.world);
-+            if (!shutdown || !lightcone.world.ShutdownSaving.active()) // LightCone - 停服時加快存檔 - 接著就會關閉全部的檔案，那時再等硬碟寫入
++            if (!shutdown || !lightcone.world.ShutdownSaving.active()) // LightCone - 關閉伺服器時加快存檔 - 接著就會關閉全部的檔案，那時再等硬碟寫入
              try {
                  MoonriseRegionFileIO.flushRegionStorages(this.world);
              } catch (final IOException ex) {
@@ -61,29 +61,29 @@ index d7ee869335ee81585ce573a24093f96007b6c007..0cb44832850b368b5af294723e50cfe6
              } catch (final Throwable thr) {
                  LOGGER.error("Failed to save chunk (" + holder.chunkX + "," + holder.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 74363eca77d4d87e9778345c3b0373e52e31f0ab..f5f7360b670bff5fefab23d26c1c4394745e638b 100644
+index 8baa3a26ea67b8459f1c443d38220735f494e1fe..16fc26f0c240bf1ed18d92f18d4f64574844bda8 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -169,6 +169,14 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
      }
      // LightCone end - 其中一步失敗，後面的資料仍要存檔，程序也要結束
  
-+    // LightCone start - 停服時加快存檔
++    // LightCone start - 關閉伺服器時加快存檔
 +    private void savePlayers() {
 +        LOGGER.info("Saving all player data...");
 +        attempt("save player data", () -> MinecraftServer.getServer().getPlayerList().saveAll()); // 其中一步失敗，後面的資料仍要存檔，程序也要結束
 +        LOGGER.info("Saved all player data");
 +    }
-+    // LightCone end - 停服時加快存檔
++    // LightCone end - 關閉伺服器時加快存檔
 +
      @Override
      public final void run() {
          // await scheduler termination
 @@ -218,6 +226,20 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
          for (final ServerPlayer player : MinecraftServer.getServer().getPlayerList().getPlayers()) player.enderPearls.takeAll(); // LightCone - 珍珠只存在玩家的存檔
-         attempt("settle the vehicles of players", () -> lightcone.world.ShutdownRiding.settle(List.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers()))); // LightCone - 停服時多人共乘的載具與坐在玩家身上的實體也要存檔
+         attempt("settle the vehicles of players", () -> lightcone.world.ShutdownRiding.settle(List.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers()))); // LightCone - 關閉伺服器時多人共乘的載具與坐在玩家身上的實體也要存檔
  
-+        // LightCone start - 停服時加快存檔
++        // LightCone start - 關閉伺服器時加快存檔
 +        attempt("speed up saving", lightcone.world.ShutdownSaving::begin);
 +        final boolean playersFirst = lightcone.config.LightConeConfig.get().saving.playersFirst();
 +        if (playersFirst) {
@@ -95,7 +95,7 @@ index 74363eca77d4d87e9778345c3b0373e52e31f0ab..f5f7360b670bff5fefab23d26c1c4394
 +            LOGGER.info("Closed player inventories");
 +            this.savePlayers();
 +        }
-+        // LightCone end - 停服時加快存檔
++        // LightCone end - 關閉伺服器時加快存檔
 +
          LOGGER.info("Saving all worlds");
          for (final ServerLevel world : worlds) { // LightCone - 執行中建立與卸載世界
@@ -104,13 +104,13 @@ index 74363eca77d4d87e9778345c3b0373e52e31f0ab..f5f7360b670bff5fefab23d26c1c4394
                  regions = new ArrayList<>();
              world.regioniser.computeForAllRegionsUnsynchronised(regions::add);
  
-+            if (!playersFirst) { // LightCone - 停服時加快存檔
++            if (!playersFirst) { // LightCone - 關閉伺服器時加快存檔
              LOGGER.info("Closing player inventories...");
              for (int i = 0, len = regions.size(); i < len; ++i) {
                  this.closePlayerInventories(regions.get(i));
              }
              LOGGER.info("Closed player inventories");
-+            } // LightCone - 停服時加快存檔
++            } // LightCone - 關閉伺服器時加快存檔
  
              LOGGER.info("Saving chunks...");
              world.moonrise$getChunkTaskScheduler().chunkHolderManager.saveUnownedHoldersForShutdown(regions.isEmpty()); // LightCone - 沒有區域的區塊也要存檔
@@ -121,19 +121,19 @@ index 74363eca77d4d87e9778345c3b0373e52e31f0ab..f5f7360b670bff5fefab23d26c1c4394
 -        LOGGER.info("Saving all player data...");
 -        attempt("save player data", () -> MinecraftServer.getServer().getPlayerList().saveAll()); // LightCone - 其中一步失敗，後面的資料仍要存檔，程序也要結束
 -        LOGGER.info("Saved all player data");
-+        if (!playersFirst) this.savePlayers(); // LightCone - 停服時加快存檔
++        if (!playersFirst) this.savePlayers(); // LightCone - 關閉伺服器時加快存檔
          lightcone.world.LoadFailures.logSummary(); // LightCone - 載入失敗的內容不可以寫回硬碟
  
          lightcone.world.WorldOperations.finishForShutdown(); // LightCone - 執行中建立與卸載世界
 diff --git a/net/minecraft/world/level/chunk/storage/RegionFile.java b/net/minecraft/world/level/chunk/storage/RegionFile.java
-index ccea799dba7ddbf1dbc7e0e7b1e6114ae5c05d01..a0f1e0b92d8ba3cdfe8fdf30ac61b608274a2594 100644
+index a35e0a8c972d67a900321721a5ae18a9ddb2974b..50dd6c4b11106659c0191d84f22b79fb86892636 100644
 --- a/net/minecraft/world/level/chunk/storage/RegionFile.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFile.java
 @@ -1021,11 +1021,25 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
  
      @Override
      public synchronized void close() throws IOException { // Paper - rewrite chunk system; prevent closing the file during recalculation
-+        // LightCone start - 停服時加快存檔
++        // LightCone start - 關閉伺服器時加快存檔
 +        this.lightcone$close(true);
 +    }
 +
@@ -146,18 +146,18 @@ index ccea799dba7ddbf1dbc7e0e7b1e6114ae5c05d01..a0f1e0b92d8ba3cdfe8fdf30ac61b608
 +    /** @param sync 是否等硬碟寫入。不等的話，呼叫的人之後要自己等 */
 +    public final synchronized void lightcone$close(final boolean sync) throws IOException {
 +        this.lightcone$closed = true;
-+        // LightCone end - 停服時加快存檔
++        // LightCone end - 關閉伺服器時加快存檔
          try {
              this.padToFullSector();
          } finally {
              try {
 -                this.file.force(true);
-+                if (sync) this.file.force(true); // LightCone - 停服時加快存檔
++                if (sync) this.file.force(true); // LightCone - 關閉伺服器時加快存檔
              } finally {
                  this.file.close();
              }
 diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
-index 187bf1fa7562956f98651ac9dd52b922e1a376f9..3811cdaef4ac8135a9cf790dd5ad1d30051f82a3 100644
+index 187bf1fa7562956f98651ac9dd52b922e1a376f9..73cc496db595d4ca25f894d6bed21dc4175c06b8 100644
 --- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
 @@ -123,40 +123,78 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
@@ -210,11 +210,11 @@ index 187bf1fa7562956f98651ac9dd52b922e1a376f9..3811cdaef4ac8135a9cf790dd5ad1d30
 +    }
 +    // LightCone end - 檔案可能剛好被關閉
 +
-+    // LightCone start - 停服時加快存檔
++    // LightCone start - 關閉伺服器時加快存檔
 +    public final synchronized java.util.List<RegionFile> lightcone$openFiles() {
 +        return this.regionCache.values().stream().flatMap(Optional::stream).toList();
      }
-+    // LightCone end - 停服時加快存檔
++    // LightCone end - 關閉伺服器時加快存檔
  
      @Override
      public final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData moonrise$readData(
@@ -263,7 +263,7 @@ index 187bf1fa7562956f98651ac9dd52b922e1a376f9..3811cdaef4ac8135a9cf790dd5ad1d30
                  final Optional<RegionFile> evicted = this.regionCache.removeLast();
                  if (evicted.isPresent()) {
 -                    evicted.get().close();
-+                    lightcone.world.ShutdownSaving.evict(evicted.get()); // LightCone - 停服時加快存檔
++                    lightcone.world.ShutdownSaving.evict(evicted.get()); // LightCone - 關閉伺服器時加快存檔
                  }
              }
  

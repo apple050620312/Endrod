@@ -11,11 +11,11 @@ Content-Transfer-Encoding: 8bit
 
 - 離線時，後面的步驟沒有執行，`disconnectPos` 仍是 null，下一步丟出
   NullPointerException，區域執行失敗，伺服器停機。
-- 停服時，存檔流程中斷，其他玩家與全域資料沒有存檔，程序也不會結束。
+- 關閉伺服器時，存檔流程中斷，其他玩家與全域資料沒有存檔，程序也不會結束。
 - 自動存檔時，區域執行失敗，伺服器停機。
 
 改成每一步各自處理例外並記錄是哪位玩家的哪一步，其他資料照常存檔，玩家照常
-移出世界。停服的每個階段也一樣，最後一定會結束程序。
+移出世界。關閉伺服器的每個階段也一樣，最後一定會結束程序。
 
 確認玩家已經離開世界與名單之後，才釋放名稱讓他重新登入。真的移不出去時，名稱
 會保留到伺服器重新啟動，避免世界裡同時有兩個相同的玩家。
@@ -123,7 +123,7 @@ index 29fb554630b3b3795d087a3b2e2c0aeb041111ab..93bc13f6369228cc6538a20839d2d1e0
                      net.minecraft.server.MinecraftServer.getServer().getPlayerList().removeConnection(
                              commonPacketListener.getOwner().name(),
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 6ecf616947a35b3dba908c59b444462d257fbd06..ebad89e2f79b6f4ccefe8928c02287bd28f5f72f 100644
+index 278774054dc2912fc87acda2a822d310ee77078b..c5424ca76027c5b5746104f66dcb00687a6a513c 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1146,8 +1146,10 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa

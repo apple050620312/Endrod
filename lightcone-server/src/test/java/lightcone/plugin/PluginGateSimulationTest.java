@@ -7,7 +7,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 
-/** 用隨機情境核對物品守恆、擁有權、停住與死鎖。大量測試直接執行 {@link #main}。 */
+/** 用隨機情境核對物品守恆、擁有權、停住與死結。大量測試直接執行 {@link #main}。 */
 class PluginGateSimulationTest {
 
     /** 會卡死的版本每個種子都要等逾時，找到幾個就夠了。 */

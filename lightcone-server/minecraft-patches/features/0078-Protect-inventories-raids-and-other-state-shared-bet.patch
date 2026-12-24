@@ -7,7 +7,7 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-外掛建立的物品欄不屬於任何區域，不同區域的玩家同時操作時物品會多出或消失。每個物品欄加一把鎖，點擊、配方書、選單按鈕、合成器的格子開關與收納袋選取，整次操作都拿著。這對所有外掛都有效，沒有開關。
+外掛建立的物品欄不屬於任何區域，不同區域的玩家同時操作時物品會多出或消失。每個物品欄加一把鎖，點擊、配方手冊、選單按鈕、合成器的格子開關與收納袋選取，整次操作都拿著。這對所有外掛都有效，沒有開關。
 
 排隊執行的外掛可以讓玩家打開別的區域的背包、終界箱、箱子或礦車。只要選單裡有一個容器不屬於目前的區域，就先停住其他區域再處理這次操作，不會和主人或漏斗同時改同一格。
 
@@ -15,9 +15,9 @@ Content-Transfer-Encoding: 8bit
 
 一直等不到容器的主人時，放棄這次操作並重送畫面。主人同時在改內容而沒辦法同步畫面時，下個 tick 再送，不會讓玩家斷線。關閉交易畫面只結束同一位玩家的交易，不影響之後開始交易的人。
 
-排隊執行的外掛可以留著襲擊、方塊實體或結構的資料容器，之後在別的區域才讀寫，所以每次存取都先停住擁有它的區域。
+排隊執行的外掛可以留著突襲、方塊實體或結構的資料容器，之後在別的區域才讀寫，所以每次存取都先停住擁有它的區域。
 
-襲擊勝利時，和襲擊在同一個區域的英雄在 RaidFinishEvent 之前就得到效果與統計，和 Paper 的順序相同；在別的區域時交給他的區域。
+突襲勝利時，和突襲在同一個區域的英雄在 RaidFinishEvent 之前就得到效果與統計，和 Paper 的順序相同；在別的區域時交給他的區域。
 
 玩家登記的外掛頻道改用可以同時讀寫的集合。
 
@@ -26,7 +26,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 4741a4b26032bace959c8f0713b78d65f8947297..0cb60956c7fa73fd291c54a5047145495a28884f 100644
+index ed375e99a27f4401f6722bc27419176e0589dece..139d15e472fa77b08f1807238cce51d8c62273aa 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -237,7 +237,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -60,7 +60,7 @@ index 4741a4b26032bace959c8f0713b78d65f8947297..0cb60956c7fa73fd291c54a504714549
                  }
              }
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 5fda9c9b54d6d0b8abb911be1e85a62f2a93863f..b277ef98ec6d4b55791b1a78f9713e0e8765dfb8 100644
+index e0cf5a6b1046638c79ab0a49afbbfcb3c3162533..878c80d735da48e227015432bc6790179814f999 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -896,9 +896,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -93,7 +93,7 @@ index da63706a8199ecfa9cd9de87bef20c8d1898a950..b5e5110f147e8f708ab1eafd2053b6e4
      }
  }
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 54c58eac56a719d4dfc303cb558cc4e4c227922d..25e07ec59573bd0b634fcd774c8d2a344ce6e088 100644
+index 609b49454073c3931e487411cc0675549d301a28..3c9667d585eea0b3074117f8e0d6b3214a155c08 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -905,6 +905,14 @@ public class ServerGamePacketListenerImpl
@@ -172,7 +172,7 @@ index 54c58eac56a719d4dfc303cb558cc4e4c227922d..25e07ec59573bd0b634fcd774c8d2a34
          this.player.resetLastActionTime();
          if (this.player.containerMenu.containerId == packet.containerId() && !this.player.isSpectator()) {
 diff --git a/net/minecraft/world/entity/raid/Raid.java b/net/minecraft/world/entity/raid/Raid.java
-index 4fa9ef73aadbed3105765d70aab17382aa1aa9a4..a19f6f33ad2a106a96fc4914e5d756a763925efc 100644
+index 369de1d7d92dd091fef4005d343da4d99f9a0fa6..c779fbd96bdff72264945a24121b9ca4df95fdb2 100644
 --- a/net/minecraft/world/entity/raid/Raid.java
 +++ b/net/minecraft/world/entity/raid/Raid.java
 @@ -67,7 +67,7 @@ public class Raid {
@@ -229,7 +229,7 @@ index 4fa9ef73aadbed3105765d70aab17382aa1aa9a4..a19f6f33ad2a106a96fc4914e5d756a7
                              }
                          }
 diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
-index eb5ce87777a5a4e151015ac691bdb97d92b8efa9..4c94a79f5e5f866bb2589afba2783e886e9e3056 100644
+index 8c9857648702285e154d4ef89b8f8e4b4c633714..67e2df737f20fda0aa93337bfdcf9717def4bafd 100644
 --- a/net/minecraft/world/entity/raid/Raids.java
 +++ b/net/minecraft/world/entity/raid/Raids.java
 @@ -202,12 +202,19 @@ public class Raids extends SavedData {
@@ -240,7 +240,7 @@ index eb5ce87777a5a4e151015ac691bdb97d92b8efa9..4c94a79f5e5f866bb2589afba2783e88
 +        return this.lightcone$getNearbyRaid(world, pos, maxDistSqr, false);
 +    }
 +
-+    /** @param everyRegion 包含別的區域的襲擊，只有外掛的查詢可以使用；核心只處理自己區域的襲擊 */
++    /** @param everyRegion 包含別的區域的突襲，只有外掛的查詢可以使用；核心只處理自己區域的突襲 */
 +    public @Nullable Raid lightcone$getNearbyRaid(final ServerLevel world, final BlockPos pos, final int maxDistSqr, final boolean everyRegion) {
 +        // LightCone end - 排隊執行的外掛
          Raid closest = null;

@@ -17,7 +17,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 051173a1585147e2bde829887ce315141839dd58..34d82879d79ef2be550788da124a3a6e7f7d4c9e 100644
+index 3b0c11548b92a02bab84a80b822e25f6ae445e63..4a334d57dd576c5a2fd3b86af3dc1e7d099f5faf 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -3102,12 +3102,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -35,7 +35,7 @@ index 051173a1585147e2bde829887ce315141839dd58..34d82879d79ef2be550788da124a3a6e
          } else if (rule == GameRules.SPAWN_MONSTERS) {
              level.setSpawnSettings(level.isSpawningMonsters()); // Paper - per-world game rules
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 5d849c4a7f9398617459912a28890afaaca33829..5df624c6db64ac6ab2fff9a8aec0a0b33e7ca6f7 100644
+index 2ec96ac3c22b9ec7f12fc4e7a83602da54100f50..27504c9d5a4589d331b8d12d1a9d9652e8575206 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -3316,9 +3316,6 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -67,7 +67,7 @@ index 5d849c4a7f9398617459912a28890afaaca33829..5df624c6db64ac6ab2fff9a8aec0a0b3
              if (entity instanceof Mob mob) {
                  if (false && ServerLevel.this.isUpdatingNavigations) { // Paper - Remove unnecessary onTrackingStart during navigation warning
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index eba807101eccd26e3cae8e06474587a046e53961..0eb9cd329a2fab450ebf563ab72a63204439b715 100644
+index 5f88da2259e656238d79f5da689f71f1e37508f3..ec5f8a88e83c12f388a52e2cd1065a7df14f3cc6 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -994,6 +994,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -93,7 +93,7 @@ index eba807101eccd26e3cae8e06474587a046e53961..0eb9cd329a2fab450ebf563ab72a6320
          this.setServerLevel(destination);
          this.transform(pos, yaw, pitch, velocity);
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 25e07ec59573bd0b634fcd774c8d2a344ce6e088..b484b0ab46f64e49261f6cdcbbae1d87bf21df9b 100644
+index 3c9667d585eea0b3074117f8e0d6b3214a155c08..439c2cea747d5d7064b3867e40d18f932328c884 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -418,6 +418,7 @@ public class ServerGamePacketListenerImpl
@@ -289,7 +289,7 @@ index b455050c16946f54fc1d9893173777e39baf4290..42ce803cbd49940d8dc3765ae5ef216a
  }
 +// LightCone end - 定位列
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 8b54b6a382b57d6cc70a3cf618a934bb84d9d517..dd1f3ef381350bd611ad25b0a39d42304fd72138 100644
+index 1b66c84d62f9b056058a10c0adfc5dfa00b95850..74e026e5592eba9de5732e05b04998ece3f26ebd 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -309,6 +309,7 @@ public abstract class Entity

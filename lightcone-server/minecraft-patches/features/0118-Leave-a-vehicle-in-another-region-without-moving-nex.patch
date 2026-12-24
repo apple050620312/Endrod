@@ -11,7 +11,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 141b8bc88edb90556096caf4031b24523afd63ea..f78547838834b14589d4f29754d1ab91d22b48bd 100644
+index bcf9f5a5856d770100e404291c7674f4c8479f33..6739a69ec45c5b6ebb0094faf6906ade1890f281 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -3662,8 +3662,17 @@ public abstract class Entity

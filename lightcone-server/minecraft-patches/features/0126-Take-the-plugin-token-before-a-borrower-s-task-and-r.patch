@@ -90,7 +90,7 @@ index df059f689952bc66b3058a1fec98c1c317a64c39..004db488cf127809c5fc43a9b195c7fa
              LOGGER.error("Couldn't handle custom payload on channel {}", identifier, e);
              this.disconnect(Component.literal("Invalid custom payload payload!"), io.papermc.paper.connection.DisconnectionReason.INVALID_PAYLOAD); // Paper - kick event cause
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index b2dd4a075c72c5063ff6aadc6c904d6d75ea216b..35376631576dc2ddf239a73132c58c68a4523257 100644
+index 7f8ac84fe3509163dabd958ec155a71f159ea0fe..e5c15fa2f5c02def92b317ce1f3b9821288ac355 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -3500,7 +3500,7 @@ public abstract class Entity

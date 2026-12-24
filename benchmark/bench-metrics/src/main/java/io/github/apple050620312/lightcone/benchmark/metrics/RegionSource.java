@@ -12,7 +12,7 @@ public interface RegionSource {
 
     /**
      * 目前執行緒正在 tick 的 region，不在 region 內時為 {@link RegionKeys#NONE}。
-     * 每位玩家每個 tick 都會呼叫，不可以配置物件或加鎖。
+     * 每位玩家每個 tick 都會呼叫，不可以配置物件或上鎖。
      */
     long currentRegionKey();
 

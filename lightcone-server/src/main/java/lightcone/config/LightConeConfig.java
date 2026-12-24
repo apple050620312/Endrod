@@ -55,7 +55,7 @@ public final class LightConeConfig {
      * @param borrowRegions 標示支援區域執行緒的外掛在錯誤的執行緒存取世界時，暫時停住其他區域讓它做完
      * @param paperTeleports 排隊的外掛傳送對象時，騎乘、乘客與離線的處理和 Paper 相同
      * @param paperOwnership 排隊的外掛詢問某個位置或實體歸不歸目前的執行緒管時，和 Paper 的主執行緒一樣都回答是
-     * @param stoppingAccess 停服時停用的外掛可以存取所有區域與全域的資料，要求下一個 tick 執行的工作當場做完
+     * @param stoppingAccess 關閉伺服器時停用的外掛可以存取所有區域與全域的資料，要求下一個 tick 執行的工作當場做完
      * @param asyncAccess 排隊的外掛可以在自己的執行緒上讀寫
      * @param adaptiveQueue 主機很忙、執行緒醒得慢時，延後指定下一個輪到誰
      * @param foliaBrand 外掛查詢品牌相容時承認 Folia
@@ -165,8 +165,8 @@ public final class LightConeConfig {
      * @param protectSharedData 讀不出來的共用資料先備份再寫入，寫入失敗時下次再試
      * @param protectPlayerData 玩家資料讀不出來時拒絕登入，進度與統計先備份再寫入
      * @param loadWithoutLock 讀取共用資料時不持有快取的鎖
-     * @param fastShutdown 停服時用全部的核心壓縮區塊，並同時等待全部的檔案寫入硬碟
-     * @param playersFirst 停服時先存玩家再存區塊
+     * @param fastShutdown 關閉伺服器時用全部的核心壓縮區塊，並同時等待全部的檔案寫入硬碟
+     * @param playersFirst 關閉伺服器時先存玩家再存區塊
      */
     public record Saving(boolean autosaveSharedData, boolean protectSharedData, boolean protectPlayerData, boolean loadWithoutLock,
                          boolean fastShutdown, boolean playersFirst) {}
@@ -255,7 +255,7 @@ public final class LightConeConfig {
             bool(yaml, "plugins.default-permissions", true, "外掛宣告為所有人都有的權限，也登記給一般玩家。關閉時與 Folia 相同，執行中才加入的這類權限只登記給管理員，一般玩家收不到它的子權限。"),
             bool(yaml, "plugins.block-entity-count", true, "外掛可以查詢世界裡會執行的方塊實體（熔爐、漏斗等）數量，結果是接近的數字。關閉時與 Folia 相同，查詢會丟出例外。"),
             bool(yaml, "plugins.owned-chunk-callbacks", true, "外掛在別的執行緒用 getChunkAtAsync 要區塊時，接在後面的動作（thenAccept、thenApply、whenComplete 等）在擁有那個區塊的執行緒執行。關閉時與 Folia 相同，區塊剛好先載入完成時，動作會在外掛自己的執行緒執行，讀取方塊會失敗。"),
-            integer(yaml, "plugins.sync-task-limit-millis", 250, 0, 60_000, "所有外掛在同一個 tick 裡的同步工作（BukkitScheduler）合計最多做幾毫秒。超過時，這個 tick 有 100 件以上的外掛開始落後：剩下的延後到之後的 tick，用剩餘的時間分批做，好幾個外掛落後時輪流，並在主控台記錄。不到 100 件的外掛照樣當場做完，所以只有幾件很久的工作時仍會超過。做的時候其他區域仍要停住。落後的外掛做完一個 tick 才前進，它的延遲工作也跟著晚，計時器在每個時間用滿的 tick 最多少輪到一次；自己的工作順序不變，一般工作的件數也不變；不同外掛之間的先後可能改變。每個 tick 新增的工作長期比這個時間多時追不上，延後的件數會一直增加，沒有上限，要調高這個數字或設成 0。停服時會先做完，最多 30 秒。0 代表不限制，和 Paper 一樣當場做完，工作太多時所有玩家都會停住。"),
+            integer(yaml, "plugins.sync-task-limit-millis", 250, 0, 60_000, "所有外掛在同一個 tick 裡的同步工作（BukkitScheduler）合計最多做幾毫秒。超過時，這個 tick 有 100 件以上的外掛開始落後：剩下的延後到之後的 tick，用剩餘的時間分批做，好幾個外掛落後時輪流，並在主控台記錄。不到 100 件的外掛照樣當場做完，所以只有幾件很久的工作時仍會超過。做的時候其他區域仍要停住。落後的外掛做完一個 tick 才前進，它的延遲工作也跟著晚，計時器在每個時間用滿的 tick 最多少輪到一次；自己的工作順序不變，一般工作的件數也不變；不同外掛之間的先後可能改變。每個 tick 新增的工作長期比這個時間多時追不上，延後的件數會一直增加，沒有上限，要調高這個數字或設成 0。停止伺服器時會先做完，最多 30 秒。0 代表不限制，和 Paper 一樣當場做完，工作太多時所有玩家都會停住。"),
             bool(yaml, "plugins.region-turns", true, "外掛的同步工作停住所有區域之後，先讓每個區域各走完一個 tick，再開始下一個全域 tick。讓出的時間不會比停住的久，最多 1 秒。平常停住的時間很短，不會多等。關閉時全域 tick 照自己的時間表開始，外掛很重時區域可能一直走不完一個 tick，玩家會一直停住。"),
             bool(yaml, "plugins.canvas-api", true, "提供 CanvasMC 的外掛 API，plugin.yml 或 paper-plugin.yml 寫了 canvas-supported: true 的外掛也算標示支援區域執行緒。排隊執行的外掛看不到這些類別。關閉時和 Folia 相同，標示不算數，所有外掛都找不到這些類別。")
         );
@@ -309,15 +309,15 @@ public final class LightConeConfig {
             bool(yaml, "crash-protection.verify-arrivals", true, "玩家傳送抵達時核對座標與載具，被改掉就改回來；玩家離開後，原本的區域才發生的錯誤只留下紀錄。關閉時與 Folia 相同，這些情況會讓整台伺服器停止，或把玩家踢下線。")
         );
         this.saving = new Saving(
-            bool(yaml, "saving.autosave-shared-data", true, "依 bukkit.yml 的 ticks-per.autosave，定期儲存計分板、天氣、時間、襲擊、龍戰這類整個世界共用的資料。關閉時與 Folia 相同，只定期儲存地圖，其他等到正常關機才存；伺服器當機會退回上次開機時的內容。"),
+            bool(yaml, "saving.autosave-shared-data", true, "依 bukkit.yml 的 ticks-per.autosave，定期儲存計分板、天氣、時間、突襲、龍戰這類整個世界共用的資料。關閉時與 Folia 相同，只定期儲存地圖，其他等到正常關機才存；伺服器當機會退回上次開機時的內容。"),
             bool(yaml, "saving.protect-shared-data", true, "共用資料的檔案讀不出來時，先備份再寫入新的內容；寫入失敗時下次再試。關閉時與 Folia 相同，讀不出來的檔案會直接被蓋掉，資料找不回來；某次寫入失敗後可能不再存檔。"),
             bool(yaml, "saving.protect-player-data", true, "玩家的資料檔讀不出來時拒絕登入，檔案保持原樣；進度與統計讀不出來時先備份。關閉時與 Folia 相同，會當成新玩家登入，離線時用空的背包蓋掉原本的資料。"),
             bool(yaml, "saving.load-without-lock", true, "第一次讀取共用資料時，外掛可以同時讀取別的資料。關閉時與 Folia 相同，這種外掛會遇到 Recursive update 例外，或讓伺服器卡住。"),
-            bool(yaml, "saving.fast-shutdown", true, "停服時所有區域都停住之後，用全部的核心壓縮區塊，並同時等待全部的檔案寫入硬碟。存檔內容與關閉時相同。關閉時與 Folia 相同，依 paper-global.yml 的執行緒數壓縮，檔案一次等一個，玩家很分散時會停很久。"),
-            bool(yaml, "saving.players-first-on-shutdown", true, "停服時先存玩家再存區塊，和 Paper 相同。區塊還沒存完就被面板強制結束時，玩家的背包與位置已經存好。關閉時與 Folia 相同，玩家最後才存。")
+            bool(yaml, "saving.fast-shutdown", true, "停止伺服器時，等所有區域都停住，就用全部的核心壓縮區塊，並同時等待全部的檔案寫入硬碟。存檔內容不受影響。停用這項設定時與 Folia 相同，依 paper-global.yml 的執行緒數壓縮，檔案一次等一個，玩家很分散時會停很久。"),
+            bool(yaml, "saving.players-first-on-shutdown", true, "停止伺服器時先存玩家再存區塊，和 Paper 相同。區塊還沒存完就被面板強制結束時，玩家的背包與位置已經存好。停用這項設定時與 Folia 相同，玩家最後才存。")
         );
         this.threads = new Threads(
-            bool(yaml, "threads.use-more-cores", true, "paper-global.yml 的 threaded-regions.threads 是自動（-1）時，用四分之三的核心執行區域。關閉時照 Folia 的算法，16 個邏輯核心只開 2 條。"),
+            bool(yaml, "threads.use-more-cores", true, "paper-global.yml 的 threaded-regions.threads 是自動（-1）時，用四分之三的核心執行區域。關閉時照 Folia 的方式計算，16 個邏輯核心只開 2 條。"),
             bool(yaml, "threads.honor-catchup-ticks", true, "paper-global.yml 的 misc.catchup-ticks 有作用：有設定時，落後的區域會補跑 tick。關閉時與 Folia 相同，那個設定沒有作用，落後的時間一次算完。")
         );
         this.connections = new Connections(

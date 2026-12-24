@@ -16,7 +16,7 @@ import org.slf4j.Logger;
 public final class PlayerInbox {
 
     private static final Logger LOGGER = LogUtils.getLogger();
-    /** 登出時最多處理幾輪。處理的過程可能又放入新的，不可以因此沒完沒了，擋住登出與停服。 */
+    /** 登出時最多處理幾輪。處理的過程可能又放入新的，不可以因此沒完沒了，擋住登出與關閉伺服器。 */
     private static final int MAX_ROUNDS = 64;
 
     private ArrayDeque<Consumer<ServerPlayer>> queue = new ArrayDeque<>();

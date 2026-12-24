@@ -13,7 +13,7 @@ plugins.allow-unsupported 設為 false 時不提供這個指令。
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index fc1d2dcea4566ff525f34978485de4b160455739..7be0e6413222e80174e54efc724602f2c1345f92 100644
+index fa618d73c70a33ab58514f25ee7ed22332594bb8..5de3466e35ec0bfea026118b3982cbc86b6a7dba 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -3416,6 +3416,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

@@ -6,13 +6,13 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-建立世界時的獎勵箱原本被停用。現在等出生點周圍的區塊載入後，由出生點的區域
+建立世界時的獎勵箱原本被停用。現在等出生點周圍的區塊載入後，由世界重生點的區域
 放置。只有使用 --bonusChest 時才會產生。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 05f5336c6577cefc2fc07dacc04edecd4976c72d..8a212fad9b8c4d278e49ca1e0db22f4bd3a1f605 100644
+index 05f5336c6577cefc2fc07dacc04edecd4976c72d..e2dc308f420b79962e12fff022d8d10ac0eacc80 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -889,12 +889,12 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -20,13 +20,13 @@ index 05f5336c6577cefc2fc07dacc04edecd4976c72d..8a212fad9b8c4d278e49ca1e0db22f4b
              }
  
 -            if (false && spawnBonusChest) { // Folia - region threading - too lazy to hack around this one
-+            if (spawnBonusChest) level.moonrise$loadChunksAsync(levelData.getRespawnData().pos(), 16, ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunks -> { // LightCone - 區塊載入後由出生點的區域放置
++            if (spawnBonusChest) level.moonrise$loadChunksAsync(levelData.getRespawnData().pos(), 16, ca.spottedleaf.concurrentutil.util.Priority.NORMAL, chunks -> { // LightCone - 區塊載入後由世界重生點的區域放置
                  level.registryAccess()
                      .lookup(Registries.FEATURE)
                      .flatMap(registry -> registry.get(MiscOverworldFeatures.BONUS_CHEST))
                      .ifPresent(feature -> feature.value().place(level, chunkSource.getGenerator(), level.getRandom(), levelData.getRespawnData().pos()));
 -            }
-+            }); // LightCone - 區塊載入後由出生點的區域放置
++            }); // LightCone - 區塊載入後由世界重生點的區域放置
  
              levelLoadListener.finish(LevelLoadListener.Stage.PREPARE_GLOBAL_SPAWN);
          }

@@ -11,14 +11,14 @@ Content-Transfer-Encoding: 8bit
 
 - 關閉畫面的事件把玩家傳到別的區域時，在他能處理下一個封包之前就關完，避免物品被多拿一份。
 - 沒關完的狀態記在選單上。每個 tick，以及鐵砧改名、烽火台與選擇交易之前，先把觸發過關閉事件的畫面關完。
-- 停服時，剛完成傳送的玩家交給目的地的區域一起關閉畫面。背包自己的合成格原本也沒有處理，一併放回。
+- 關閉伺服器時，剛完成傳送的玩家交給目的地的區域一起關閉畫面。背包自己的合成格原本也沒有處理，一併放回。
 
-關閉：travel.keep-open-screens。停服時放回背包合成格屬於避免遺失資料，沒有開關。
+關閉：travel.keep-open-screens。關閉伺服器時放回背包合成格屬於避免遺失資料，沒有開關。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index ae9adc3c85bde37ed858d603089d838a0b54b5c7..b6ebb51445e133f17f3dbae20548d12f1cff848a 100644
+index 728e1348ffa82cf4d727ec5c023686ad894788cb..b5bbc2418a377ddbf914c8fe887fdd0cf5f099d4 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -79,6 +79,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -48,12 +48,12 @@ index ae9adc3c85bde37ed858d603089d838a0b54b5c7..b6ebb51445e133f17f3dbae20548d12f
                          player.containerMenu.setCarried(ItemStack.EMPTY);
                          player.drop(carried, false, net.minecraft.util.Prediction.SERVER_ONLY);
                      }
-+                    player.inventoryMenu.removed(player); // LightCone - 背包的合成格不會存檔，停服時也要放回背包或丟在地上
++                    player.inventoryMenu.removed(player); // LightCone - 背包的合成格不會存檔，關閉伺服器時也要放回背包或丟在地上
                  } catch (final Throwable thr) {
                      LOGGER.error("Failed to close player inventory for player: " + player, thr);
                  }
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index f3e1f7a34973a6c5b43600e8f0b91f8b7d3fee4d..d30c9e3fbf72191cb34f0468c0848a641aace91b 100644
+index 9dfc8ef990cd21beeb73502df30a84ec7afce86c..7edf8b38350f559c71e3491c05aef480a6189e6e 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -3414,8 +3414,9 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -68,7 +68,7 @@ index f3e1f7a34973a6c5b43600e8f0b91f8b7d3fee4d..d30c9e3fbf72191cb34f0468c0848a64
              }
              // Spigot end
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 8cffe36f698b358440e43f10c1698c27e93ebba5..af22d88075375ada7da051151567d73ea2fa62a5 100644
+index 6e22762d7c5f336e2155fb9f7456f3d59b417ac7..1a20395fe51a41c4d9a9857e31ad274edb58812d 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -917,7 +917,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -128,7 +128,7 @@ index 8cffe36f698b358440e43f10c1698c27e93ebba5..af22d88075375ada7da051151567d73e
          this.connection.send(new ClientboundContainerClosePacket(this.containerMenu.containerId));
          this.containerMenu = this.inventoryMenu;
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 43308ed4a666137333abd33d173e3c823ac205c1..78d5c35d8a1172aded211f6f1a9aad20ca70c76d 100644
+index 248b064e97a9804d083a26fe6e12ebe3c6a2e9f8..0883f624b12e2acc6378b52ed8072d2c7ea6a5d6 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -1202,6 +1202,7 @@ public class ServerGamePacketListenerImpl

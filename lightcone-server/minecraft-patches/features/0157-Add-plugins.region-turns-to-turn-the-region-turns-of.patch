@@ -14,7 +14,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index f28f33f349eba428ac639ee27312ea842f89b0f8..bedfd45019fef9595bb299b6ff306ca6608d5c48 100644
+index 5dcf94699c97c92e23217d6bf1b8fe8148bb493f..a688890c989c7b98b2ea836ab32c2eef67fd5112 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -50,7 +50,7 @@ public final class TickRegionScheduler {

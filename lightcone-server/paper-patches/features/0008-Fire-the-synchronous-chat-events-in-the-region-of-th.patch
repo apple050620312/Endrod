@@ -7,7 +7,7 @@ Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 PlayerChatEvent 與 ChatEvent 原本不會觸發，只監聽舊事件的聊天外掛（過濾、改格式）完全沒有作用。
-改在玩家所在的區域觸發，聊天執行緒等它的結果；停服中沒有機會執行時丟棄訊息，不讓沒有過濾過的訊息送出。
+改在玩家所在的區域觸發，聊天執行緒等它的結果；關閉伺服器時沒有機會執行時丟棄訊息，不讓沒有過濾過的訊息送出。
 沒有外掛監聽時不會多做任何事，所以沒有另外的開關。
 
 需要核心提供的 lightcone.schedule.SyncCalls。
@@ -15,7 +15,7 @@ PlayerChatEvent 與 ChatEvent 原本不會觸發，只監聽舊事件的聊天�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
-index 8295af85c3b393a7c18de630d1c3427302a22d3a..fd537b6fef55b0bc9c47f20c1f68386e31e24187 100644
+index 8295af85c3b393a7c18de630d1c3427302a22d3a..68ac3ace7f7976cba44839c98a6e193dbe296568 100644
 --- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 +++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 @@ -83,16 +83,16 @@ public final class ChatProcessor {
@@ -27,14 +27,14 @@ index 8295af85c3b393a7c18de630d1c3427302a22d3a..fd537b6fef55b0bc9c47f20c1f68386e
                  final PlayerChatEvent chatEvent = new PlayerChatEvent(player, asyncChatEvent.getMessage(), asyncChatEvent.getFormat(), asyncChatEvent.getRecipients());
                  chatEvent.setCancelled(asyncChatEvent.isCancelled()); // propagate cancelled state
 -                this.queueIfAsyncOrRunImmediately(new Waitable<>() {
-+                if (!this.queueIfAsyncOrRunImmediately(new Waitable<>() { // LightCone - 停服中沒有執行就丟棄訊息
++                if (!this.queueIfAsyncOrRunImmediately(new Waitable<>() { // LightCone - 關閉伺服器時沒有執行就丟棄訊息
                      @Override
                      protected Void evaluate() {
                          ChatProcessor.this.post(chatEvent);
                          return null;
                      }
 -                });
-+                })) return; // LightCone - 停服中沒有執行就丟棄訊息
++                })) return; // LightCone - 關閉伺服器時沒有執行就丟棄訊息
                  this.readLegacyModifications(chatEvent.getMessage(), chatEvent.getFormat(), chatEvent.getPlayer());
                  this.processModern(
                      this.modernRenderer(chatEvent.getFormat()),

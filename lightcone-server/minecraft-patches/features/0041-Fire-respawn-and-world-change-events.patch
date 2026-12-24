@@ -82,7 +82,7 @@ index f82a7e2c38714f5deab6cc60444aa6ea7a5ec167..def4f5fb19542bbd2f0dd06ac7db3fed
      protected void teleportSyncSameRegion(Vec3 pos, Float yaw, Float pitch, Vec3 velocity) {
          if (yaw != null) {
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index baa114dccf98939acb16164618ba82e3829f8edb..c2dedad86fde9a98b27fae19a10156b1acfcf2eb 100644
+index 517c923af3baa8435b83b76c004492fb4a0e2e04..86a67180ad275c93abb8c2a87f0e17bce0e64917 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -333,6 +333,7 @@ public abstract class Entity

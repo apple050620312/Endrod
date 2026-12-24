@@ -27,7 +27,7 @@ class TravelFlagsTest {
         }
     }
 
-    /** 座標與朝向在傳送之前就算好了；一起帶著的話，送給客戶端時會再加一次。 */
+    /** 座標與朝向在傳送之前就算好了；一起帶著的話，送給用戶端時會再加一次。 */
     @Test
     void 相對的座標與朝向不算速度() {
         for (final Relative relative : Relative.values()) {

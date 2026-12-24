@@ -178,7 +178,7 @@ index f5beb001b938072e78c0ead7e0ad0499784ed1cf..83f473fd7492fb3635a42159b2b6c770
              );
      }
 diff --git a/net/minecraft/world/level/storage/PlayerDataStorage.java b/net/minecraft/world/level/storage/PlayerDataStorage.java
-index e4e7869d558c54f34d2d602b288eb023adf784c2..6d26f5dfe9859e342efbd394504a30dd7bf23ec9 100644
+index e4e7869d558c54f34d2d602b288eb023adf784c2..7f5a0000dd1fd4889c21db8ea7d3d7221bc96a05 100644
 --- a/net/minecraft/world/level/storage/PlayerDataStorage.java
 +++ b/net/minecraft/world/level/storage/PlayerDataStorage.java
 @@ -85,7 +85,7 @@ public class PlayerDataStorage {
@@ -195,7 +195,7 @@ index e4e7869d558c54f34d2d602b288eb023adf784c2..6d26f5dfe9859e342efbd394504a30dd
      }
  
 +    // LightCone start - 讀不出來的玩家資料不可以蓋掉
-+    /** 登入時使用。有內容卻讀不出來時拋出例外，當成新玩家的話，離線存檔會蓋掉原本的資料。 */
++    /** 登入時使用。有內容卻讀不出來時丟出例外，當成新玩家的話，離線存檔會蓋掉原本的資料。 */
 +    public Optional<CompoundTag> lightcone$loadForLogin(final NameAndId nameAndId) throws lightcone.world.UnreadablePlayerDataException {
 +        try {
 +            return lightcone.world.PlayerFiles.load(this.playerDir.toPath(), nameAndId, org.bukkit.Bukkit.getOnlineMode()).map(this::lightcone$upgrade);

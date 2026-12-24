@@ -59,7 +59,7 @@ index aa53138b3670a8337b639472a6ab5ce46702ff76..e88d57eae9cb40a6a95879b03119c572
  
      @Override
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 70aa6457fe11ce54233dc19c2f4457b773c21f74..e7a94b9d3e0f08d87724650ce2db542c0f6ee0d7 100644
+index b6933404260ed1ff9cc28e39df41818bf571e1d1..e255d4314bfee93810fefa160dafb960451e3578 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -1174,6 +1174,7 @@ public final class ChunkHolderManager {
@@ -71,7 +71,7 @@ index 70aa6457fe11ce54233dc19c2f4457b773c21f74..e7a94b9d3e0f08d87724650ce2db542c
              final ReentrantAreaLock.Node schedulingLock = this.taskScheduler.schedulingLockArea.lock(chunkX, chunkZ);
              try {
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
-index de99ce8057b91a6ec846c5b625bfe93601f79f48..9ad1f0335218dbb16a3e5a3e1cfd0a430f04a463 100644
+index 21429fa2a83cca98665241a5558adc6859b25de4..571e0a03e5ef941e0a14d75ea811260ebe6fe0aa 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 @@ -781,6 +781,7 @@ public final class NewChunkHolder {
@@ -135,7 +135,7 @@ index 1626591f71f51c50839c93cb30809e0b9d528dd6..0cebfcd13de736fc9378abf708cc0e16
              this.playerCount.setRelease(data == null ? 0 : data.getPlayerCount());
              this.chunkCount.setRelease(data == null ? 0 : data.getChunkCount());
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index d2eea983739969a226169fa69817058c7b90c675..43308ed4a666137333abd33d173e3c823ac205c1 100644
+index a548bc9025ea36c1cbc18e78e3741b000c3d7b83..248b064e97a9804d083a26fe6e12ebe3c6a2e9f8 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -2092,6 +2092,7 @@ public class ServerGamePacketListenerImpl
@@ -147,7 +147,7 @@ index d2eea983739969a226169fa69817058c7b90c675..43308ed4a666137333abd33d173e3c82
          this.justTeleported = true;
          // CraftBukkit end
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index b00b30315e7214099e528284e10a152a991f6ebd..17f26a12c891077f54651b0274f499483c0b67ad 100644
+index 3a7369b779d908c066423aa09882cf641f0a3bca..17e82afd450f91e5ba40959692417c078dc4e212 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4681,6 +4681,7 @@ public abstract class Entity

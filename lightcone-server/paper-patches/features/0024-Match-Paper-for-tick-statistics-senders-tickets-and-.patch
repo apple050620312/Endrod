@@ -95,14 +95,14 @@ index 668ba15e4f7ab6c63eee913802683460c78f3411..66f8f28d342eb1fcc0e07bc44fb8f4a8
              return lightcone.metrics.Metrics.serverTps();
          }
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
-index f310f116325b63ba5e249c625544029dcec6d5b1..83a80fde0ff7e13ff626e643306ae3c5bbac161a 100644
+index f310f116325b63ba5e249c625544029dcec6d5b1..af57dfec61d1ebc749981bf36572a2b21bb7750f 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 @@ -601,6 +601,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
          final DistanceManager distanceManager = this.world.getChunkSource().chunkMap.getDistanceManager();
          if (distanceManager.ticketStorage.addPluginRegionTicket(new ChunkPos(x, z), plugin)) {
              //this.getChunkAt(x, z); // ensure it's loaded // Folia - region threading - do not load chunks for tickets anymore to make this mt-safe
-+            if (lightcone.plugin.PluginContext.inPluginCode()) this.getChunkAt(x, z); // LightCone - 排隊執行的外掛預期返回時已經載入
++            if (lightcone.plugin.PluginContext.inPluginCode()) this.getChunkAt(x, z); // LightCone - 排隊執行的外掛預期呼叫結束時已經載入
              return true;
          }
  
@@ -111,7 +111,7 @@ index f310f116325b63ba5e249c625544029dcec6d5b1..83a80fde0ff7e13ff626e643306ae3c5
          io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Cannot modify force-loaded chunks off global region"); // Folia - region threading
          warnUnsafeChunk("forceloading a faraway chunk", x, z); // Paper
 -        this.getHandle().setChunkForced(x, z, forced);
-+        if (this.getHandle().setChunkForced(x, z, forced) && forced && lightcone.plugin.PluginContext.inPluginCode()) this.getChunkAt(x, z); // LightCone - 排隊執行的外掛預期返回時已經載入
++        if (this.getHandle().setChunkForced(x, z, forced) && forced && lightcone.plugin.PluginContext.inPluginCode()) this.getChunkAt(x, z); // LightCone - 排隊執行的外掛預期呼叫結束時已經載入
      }
  
      @Override

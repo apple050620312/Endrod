@@ -294,7 +294,7 @@ index 55c188a5b4e30110cdc328d5938ca0ba69b8895c..3c413e40bc8e24f8ea076f5ee8fcdc1a
                          // Paper end - entity tracking events
                          this.serverEntity.onPlayerAdd(); // Paper - fix desync when a player is added to the tracker
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 9c2c4c183dbfb21549d66602aadf427652ff7cf0..4741a4b26032bace959c8f0713b78d65f8947297 100644
+index a8c65b4f1f010a9a31ae0a35d143a445fac81f6e..ed375e99a27f4401f6722bc27419176e0589dece 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -1468,7 +1468,20 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -361,7 +361,7 @@ index 9c2c4c183dbfb21549d66602aadf427652ff7cf0..4741a4b26032bace959c8f0713b78d65
          return this.getChunkSource().getPoiManager();
      }
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 75695182d99130ec2ae96bb0469ec71a776f4b0a..68c68bd9c21629c7331f816fa4bffa323d5a6490 100644
+index ae6ef1032bf034ff59b798c548141e9daef86f75..ac749bc23bc0127461008c02ddad8b201a223329 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -6004,7 +6004,7 @@ public abstract class Entity
@@ -682,18 +682,18 @@ index 979b537bb459898a501af86280fa313ac58510b2..3ba21b817d291b788e0a2d2f7f312118
                  target.eatAndDigestFood();
                  this.tryToGiveBirth(level, body, target);
 diff --git a/net/minecraft/world/entity/ai/behavior/WorkAtComposter.java b/net/minecraft/world/entity/ai/behavior/WorkAtComposter.java
-index 3af1a7ed0454c6e4754a94fb57133b65526d6a4b..ec0ea93dd025b2280e0a3b6e67c010e82c99130a 100644
+index 3af1a7ed0454c6e4754a94fb57133b65526d6a4b..1e9410d49822b6521105fc224fa58dcbe86a1429 100644
 --- a/net/minecraft/world/entity/ai/behavior/WorkAtComposter.java
 +++ b/net/minecraft/world/entity/ai/behavior/WorkAtComposter.java
 @@ -27,6 +27,11 @@ public class WorkAtComposter extends WorkAtPoi {
              GlobalPos jobSitePos = jobSiteMemory.get();
              BlockState blockState = level.getBlockState(jobSitePos.pos());
              if (blockState.is(Blocks.COMPOSTER)) {
-+                // LightCone start - 使用堆肥桶之前先取得外掛權杖
++                // LightCone start - 使用堆肥箱之前先取得外掛權杖
 +                if (org.bukkit.craftbukkit.event.CraftEventFactory.lostWhileHolding(ComposterBlock.COMPOST_EVENTS, level, jobSitePos.pos(), blockState) || body.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(body)) {
 +                    return;
 +                }
-+                // LightCone end - 使用堆肥桶之前先取得外掛權杖
++                // LightCone end - 使用堆肥箱之前先取得外掛權杖
                  this.makeBread(level, body);
                  this.compostItems(level, body, jobSitePos, blockState);
              }
@@ -1350,7 +1350,7 @@ index cc7f946b1c128ffe3bf6898b02614d0f124a3af2..6f4680c557fcd54f1c7d3f3416b35e5f
                  this.discard(this.surviveAfterDeath ? org.bukkit.event.entity.EntityRemoveEvent.Cause.DROP : org.bukkit.event.entity.EntityRemoveEvent.Cause.DESPAWN); // CraftBukkit - add Bukkit remove cause
                  if (this.surviveAfterDeath) {
 diff --git a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
-index d39a567e99d9edfb2388475013b9b0368d7ad016..c03f79649dd9d66eb22f21ac95fa3550ee98dc2c 100644
+index 98befe68121ebe07448a7102e3e541b4002293f2..c5f4a3b58c804836e5d43f46e39b206301d0df13 100644
 --- a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
 +++ b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
 @@ -581,6 +581,11 @@ public abstract class AbstractArrow extends Projectile {
@@ -1946,7 +1946,7 @@ index 4b2f1868ebd07b97a4900ea55aa31226a2d2e263..c20e915352a5184f14c3c549011c98c3
                  boolean pillarOnSupportBlock = false;
                  BlockState belowState = level.getBlockState(pos.below());
 diff --git a/net/minecraft/world/level/block/ComposterBlock.java b/net/minecraft/world/level/block/ComposterBlock.java
-index c89b85391ab2b982b7a6f0f11f74599d5acbb0fa..39704ae8a77154656c0f98645db569e3304db184 100644
+index c89b85391ab2b982b7a6f0f11f74599d5acbb0fa..a9159516d50f29b0825e305628814dad7bd5d13d 100644
 --- a/net/minecraft/world/level/block/ComposterBlock.java
 +++ b/net/minecraft/world/level/block/ComposterBlock.java
 @@ -157,6 +157,12 @@ public class ComposterBlock extends Block implements WorldlyContainerHolder {
@@ -1957,7 +1957,7 @@ index c89b85391ab2b982b7a6f0f11f74599d5acbb0fa..39704ae8a77154656c0f98645db569e3
 +        io.papermc.paper.event.block.CompostItemEvent.getHandlerList(),
 +        io.papermc.paper.event.entity.EntityCompostItemEvent.getHandlerList(),
 +        org.bukkit.event.entity.EntityChangeBlockEvent.getHandlerList()
-+    ); // LightCone - 放入或取出之前先取得外掛權杖；等待期間堆肥桶變了就放棄
++    ); // LightCone - 放入或取出之前先取得外掛權杖；等待期間堆肥箱變了就放棄
 +
      public static BlockState insertItem(
          final Entity sourceEntity, final BlockState state, final ServerLevel level, final ItemStack itemStack, final BlockPos pos
@@ -1966,11 +1966,11 @@ index c89b85391ab2b982b7a6f0f11f74599d5acbb0fa..39704ae8a77154656c0f98645db569e3
          Compostable compostable = itemStack.get(DataComponents.COMPOSTABLE);
          if (fillLevel < 7 && compostable != null) {
              // Paper start - call compost events
-+            // LightCone start - 放入或取出之前先取得外掛權杖；等待期間堆肥桶變了就放棄
++            // LightCone start - 放入或取出之前先取得外掛權杖；等待期間堆肥箱變了就放棄
 +            if (org.bukkit.craftbukkit.event.CraftEventFactory.lostWhileHolding(COMPOST_EVENTS, level, pos, state) || itemStack.isEmpty()) {
 +                return state;
 +            }
-+            // LightCone end - 放入或取出之前先取得外掛權杖；等待期間堆肥桶變了就放棄
++            // LightCone end - 放入或取出之前先取得外掛權杖；等待期間堆肥箱變了就放棄
              BlockState newState = addLayer(sourceEntity, state, level, pos, compostable, itemStack);
              if (newState == null) return state;
              // Paper end - call compost events
@@ -1978,11 +1978,11 @@ index c89b85391ab2b982b7a6f0f11f74599d5acbb0fa..39704ae8a77154656c0f98645db569e3
      }
  
      public static BlockState extractProduce(final Entity sourceEntity, final BlockState state, final Level level, final BlockPos pos) {
-+        // LightCone start - 放入或取出之前先取得外掛權杖；等待期間堆肥桶變了就放棄
++        // LightCone start - 放入或取出之前先取得外掛權杖；等待期間堆肥箱變了就放棄
 +        if (org.bukkit.craftbukkit.event.CraftEventFactory.lostWhileHolding(COMPOST_EVENTS, level, pos, state)) {
 +            return state;
 +        }
-+        // LightCone end - 放入或取出之前先取得外掛權杖；等待期間堆肥桶變了就放棄
++        // LightCone end - 放入或取出之前先取得外掛權杖；等待期間堆肥箱變了就放棄
          // CraftBukkit start
          if (!(sourceEntity instanceof Player)) {
              BlockState emptyState = ComposterBlock.empty(sourceEntity, state, org.bukkit.craftbukkit.util.DummyLevelAccessor.INSTANCE, pos);
@@ -3297,7 +3297,7 @@ index 3bd910ae83694a6d19f53dcc4b74598ec0b62b17..2382b5dbd6839722c81d42f194308e47
                  changed = true;
                  if (!entity.stopCooking[slot]) { // Paper - Add more Campfire API
 diff --git a/net/minecraft/world/level/block/entity/HopperBlockEntity.java b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
-index bdfce5533041d609f6ee94c888a6298a138a4e92..042652f0edbd3db0e6d609dd59af6450a28ed038 100644
+index bdfce5533041d609f6ee94c888a6298a138a4e92..e5789092ae28243badefae0eceb61d7320d5bc32 100644
 --- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 @@ -152,6 +152,74 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen
@@ -3320,7 +3320,7 @@ index bdfce5533041d609f6ee94c888a6298a138a4e92..042652f0edbd3db0e6d609dd59af6450
 +        org.bukkit.event.inventory.InventoryMoveItemEvent.getHandlerList(),
 +        org.bukkit.event.block.BlockPhysicsEvent.getHandlerList()
 +    );
-+    // 堆肥桶、唱片機、浮雕書櫃等，放進或取出物品時會改變方塊
++    // 堆肥箱、唱片機、浮雕書櫃等，放進或取出物品時會改變方塊
 +    private static final lightcone.plugin.ActionHold.Events BLOCK_CHANGING_MOVE_EVENTS = lightcone.plugin.ActionHold.events(
 +        org.bukkit.event.inventory.InventoryMoveItemEvent.getHandlerList(),
 +        io.papermc.paper.event.block.CompostItemEvent.getHandlerList(),

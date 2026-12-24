@@ -7,7 +7,7 @@ Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 補上 Canvas 加在 Server、World、OfflinePlayer 等類別的方法（unloadWorldAsync 另外提交）：區域清單與切區數值、各區域的
-耗時與負載、單獨暫停或衝刺一個區域、區域資料、儲存一個區域、不佔用呼叫者的重生點查詢、停服時站在指定的區域。
+耗時與負載、單獨暫停或衝刺一個區域、區域資料、儲存一個區域、不佔用呼叫者的重生點查詢、關閉伺服器時站在指定的區域。
 切區數值是我們實際使用的，不是 Canvas 的。標示支援的外掛詢問是否和 Canvas 相容時回答是，伺服器名稱不變。
 
 
@@ -19,7 +19,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 3f0e8e85aa342e3a129f24a528bb24dd9e2c9d7a..12db122eef15ac9c9093469cf4245ecf39e56013 100644
+index e50b3abcb52c359a82b32fe3e2a79fc013b210a9..0295d5cda5c7eddf971d730ca641df14d4afa27c 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -36,6 +36,43 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -27,7 +27,7 @@ index 3f0e8e85aa342e3a129f24a528bb24dd9e2c9d7a..12db122eef15ac9c9093469cf4245ecf
  
  
 +    // LightCone start - Canvas 的外掛 API
-+    /** 外掛在停服執行緒上停用時，用來暫時站在指定的區域。@return 不是停服執行緒時是 {@code null} */
++    /** 外掛在關閉伺服器的執行緒上停用時，用來暫時站在指定的區域。@return 不是關閉伺服器的執行緒時是 {@code null} */
 +    public static io.canvasmc.canvas.@org.jspecify.annotations.Nullable ServerShutdownHandler lightcone$handler() {
 +        return Thread.currentThread() instanceof RegionShutdownThread thread ? thread.new Handler() : null;
 +    }
@@ -172,7 +172,7 @@ index 61502070a997549db963f4c3017bd078ba4042e6..132dff4ae108854320bb2151b768239e
          }
  
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index 9b5dd02901e0ee0cf2a85d818aa01e6d8575eff0..a231146bc4d5a8f264436662e9832b2d84ee9dd9 100644
+index f2afc3b9f9764981421b2a1d860bfd6671a10ccd..2984bc8274b8399de67904d3d308e627b5070ce1 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -403,6 +403,13 @@ public final class TickRegionScheduler {
@@ -198,7 +198,7 @@ index 9b5dd02901e0ee0cf2a85d818aa01e6d8575eff0..a231146bc4d5a8f264436662e9832b2d
 +            final long tickCount = lightcone$sprinting ? 1L : lightcone.schedule.CatchUp.ticksToConsume(this.tickSchedule.getPeriodsAhead(interval, tickStart)); // LightCone - misc.catchup-ticks、tick rate
  
              if (!this.tryMarkTicking()) {
-                 if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
+                 if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 關閉伺服器時可能還被外掛借用
 @@ -694,9 +702,14 @@ public final class TickRegionScheduler {
                  // in order to ensure all regions get their chance at scheduling, we have to ensure that regions
                  // that exceed the max tick time are not always prioritised over everything else. Thus, we use the greatest
@@ -340,7 +340,7 @@ index dc1b3ecaa61199e5b94031fbb58b5d404b885cdb..30af1a15d871dc18b186788d31af1520
              if (from.getScheduledStart() == TimeUtil.DEADLINE_NOT_SET) {
                  return;
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 07fedf34a32c6d7b084016878772ba0a3b472d27..db268bfab96a3be20ef1a9fd88aab89f0700e07b 100644
+index 35af15b2df1ebfcdc1519b8bfe6f98534e17e85c..b9b3e25f0a90913e01fa6388c542d3026f04193a 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1968,7 +1968,8 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -375,7 +375,7 @@ index 5e7a7cdad438494cc07f09e8700d78dcaef05193..36d889542432c4c46a5d19512a4bac17
  
      private void updateStepTicks() {
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 663a8da034e704c221bcd8e50600dae7911f9377..fddabf832092a5293d338b5720bdad8f19637d7f 100644
+index 46636c77d420b14dc03e2fbda3c1cfb7bf850452..090eae93b7e153b51d1cb80c36434290bcdb6f20 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -210,7 +210,8 @@ import net.minecraft.world.scores.criteria.ObjectiveCriteria;
@@ -383,7 +383,7 @@ index 663a8da034e704c221bcd8e50600dae7911f9377..fddabf832092a5293d338b5720bdad8f
  import org.slf4j.Logger;
  
 -public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer { // Paper - rewrite chunk system
-+public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer {     public volatile boolean lightcone$seesPause; // LightCone - Canvas 的外掛 API - 已經告訴客戶端所在的區域暫停
++public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer {     public volatile boolean lightcone$seesPause; // LightCone - Canvas 的外掛 API - 已經告訴用戶端所在的區域暫停
 +// Paper - rewrite chunk system
      private static final Logger LOGGER = LogUtils.getLogger();
      public long lastSave = System.nanoTime(); // Paper // Folia - threaded regions - changed to nanoTime

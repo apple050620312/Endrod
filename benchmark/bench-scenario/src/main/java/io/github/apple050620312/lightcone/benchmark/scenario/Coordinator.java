@@ -9,7 +9,7 @@ import java.util.function.Consumer;
 /**
  * 控制協定的狀態機。
  *
- * <p>指令從 console 執行緒進來後立刻返回；每個指令的流程在自己的執行緒上進行，
+ * <p>指令從 console 執行緒進來後立刻回到呼叫端；每個指令的流程在自己的執行緒上進行，
  * 伺服器卡住時仍然能回報逾時。所有狀態變更與事件輸出都在同一把鎖內，順序就是 runner 看到的順序。
  */
 public final class Coordinator {

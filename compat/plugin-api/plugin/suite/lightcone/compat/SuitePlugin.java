@@ -399,8 +399,8 @@ public final class SuitePlugin extends JavaPlugin implements Listener {
     private volatile Nudge nudge;
 
     /**
-     * 讓站著不動的客戶端產生一次真正的 PlayerMoveEvent：伺服器先轉動玩家，再用保留角度的相對傳送同步位置。
-     * 客戶端不知道自己被轉過，下一個位置封包帶著原本的角度，伺服器就會判定玩家轉身。
+     * 讓站著不動的用戶端產生一次真正的 PlayerMoveEvent：伺服器先轉動玩家，再用保留角度的相對傳送同步位置。
+     * 用戶端不知道自己被轉過，下一個位置封包帶著原本的角度，伺服器就會判定玩家轉身。
      */
     void nudge(Player player) {
         if (nudge == null) {

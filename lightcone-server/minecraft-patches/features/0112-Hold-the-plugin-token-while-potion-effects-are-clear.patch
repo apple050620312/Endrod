@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index b20d6cdf7e41df71614c3c16f69ddff25270c453..d41d36be2d3810615fe3693c5d915585ec0e7103 100644
+index d793c774e0def0a47edac4b2caa6f4f0be799e9b..e13bb736bf7dd356a30ff269dede1d084c3563fc 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -949,9 +949,18 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet

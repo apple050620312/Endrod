@@ -148,7 +148,7 @@ def answers(loaded: dict) -> list:
 SECONDARY = [
     ("體感 TPS", ("metrics", "perceivedTps"), "TPS"),
     ("體感 TPS（依 region）", ("metrics", "perceivedTpsByRegion"), "TPS"),
-    ("卡頓玩家比例", ("metrics", "laggedPlayerRatio"), "ratio"),
+    ("TPS 過低的玩家比例", ("metrics", "laggedPlayerRatio"), "ratio"),
     ("最差 region TPS（有玩家，第 1 名）", ("metrics", "worstRegionTps", "withPlayers", "rank", "1"), "TPS"),
     ("MSPT P95（忙碌 region）", ("aux", "msptP95"), "ms"),
     ("MSPT P99（忙碌 region）", ("aux", "msptP99"), "ms"),

@@ -7,7 +7,7 @@ Subject: [PATCH] Return home after chat renderers and allied rules run by a
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
-index be4cbe5e52ddba27c51c246b3af45176d753f723..ec5588d2e743e1675e557b261ddb45056ece4b72 100644
+index 1b0ebcf1c270bd158cf71a24c78be3457ab17d84..d4eac48ca1a5fa906d3712f6cda6afe4e920655d 100644
 --- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 +++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 @@ -164,7 +164,7 @@ public final class ChatProcessor {

@@ -74,7 +74,7 @@ index 679320e0dc64f6f4edb844c1078be9785050d498..c2d80deea9f2cf98c9e419f85690c498
      public void tick() {
          this.keepConnectionAlive();
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index 78d5c35d8a1172aded211f6f1a9aad20ca70c76d..d5ad3ad2d5896f0dfdd692256f7e4e294e476486 100644
+index 0883f624b12e2acc6378b52ed8072d2c7ea6a5d6..fcb2c686622d2ff29c124a9acee56cf689184ca9 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -1282,6 +1282,8 @@ public class ServerGamePacketListenerImpl
@@ -106,7 +106,7 @@ index 78d5c35d8a1172aded211f6f1a9aad20ca70c76d..d5ad3ad2d5896f0dfdd692256f7e4e29
          }
      }
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 35376631576dc2ddf239a73132c58c68a4523257..b6694605f11d5ce4e3868a99d90c9ca37a9f55e8 100644
+index e5c15fa2f5c02def92b317ce1f3b9821288ac355..0d2cf493c1352e9a93fecaad2cbc3a121470427b 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4771,7 +4771,7 @@ public abstract class Entity

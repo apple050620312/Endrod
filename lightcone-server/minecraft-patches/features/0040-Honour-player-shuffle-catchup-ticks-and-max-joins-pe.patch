@@ -9,7 +9,7 @@ Content-Transfer-Encoding: 8bit
 
 - settings.player-shuffle：依設定的間隔打亂連線順序。原本每 tick 都打亂，設成 0 也關不掉。
 - misc.catchup-ticks：有明確設定時才補跑落後的 tick。預設維持一次消化，因為所有區域共用執行緒，
-  卡頓後一起補跑會讓落後拖得更久。
+  停頓後一起補跑會讓落後拖得更久。
 - misc.max-joins-per-tick：恢復成每 tick 允許的人數。原本是同時登入中的人數上限，停在資源包畫面的
   玩家會擋住其他人。
 - 重新啟動時以 messages.restart 踢出玩家。

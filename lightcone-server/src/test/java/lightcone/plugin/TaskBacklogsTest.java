@@ -260,7 +260,7 @@ class TaskBacklogsTest {
     }
 
     @Test
-    void 停服時把那個tick做完() throws Exception {
+    void 關閉伺服器時把那個tick做完() throws Exception {
         assertEquals(300, this.saved(0));
         assertEquals(300, this.saved(20));
     }
@@ -277,7 +277,7 @@ class TaskBacklogsTest {
         assertTrue(spent >= 200L && spent < 10_000L, spent + " ms");
     }
 
-    /** 全域 tick 卡在一件工作時停服不再等它。它醒來後會繼續做，所以不可以同時補做。 */
+    /** 全域 tick 卡在一件工作時關閉伺服器不再等它。它醒來後會繼續做，所以不可以同時補做。 */
     @Test
     void 全域tick沒有停下來時不補做() throws Exception {
         this.limit(20);
@@ -674,7 +674,7 @@ class TaskBacklogsTest {
     }
 
     @Test
-    void 停服時也做從別處排的工作() throws Exception {
+    void 關閉伺服器時也做從別處排的工作() throws Exception {
         this.limit(20);
         final List<String> seen = new ArrayList<>();
         this.busy(this.a, 300);

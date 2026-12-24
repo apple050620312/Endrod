@@ -47,7 +47,7 @@ public final class WorldOperations {
 
     private static final Logger LOGGER = LogUtils.getLogger();
 
-    /** 關閉世界時會等硬碟，這段期間可能開始停服；停服流程要等它做完，才不會同時存同一個世界。 */
+    /** 關閉世界時會等硬碟，這段期間可能開始關閉伺服器；關閉流程要等它做完，才不會同時存同一個世界。 */
     private static final OperationLock RUNNING = new OperationLock();
     private static final long SHUTDOWN_WAIT_MINUTES = 5L;
 
@@ -120,15 +120,15 @@ public final class WorldOperations {
         RegionAccess.claimShared();
     }
 
-    /** 停服時，在停用外掛與存檔之前呼叫。外掛的工作可能比等待區域執行緒的時間還久，之後不再讓它建立或卸載世界。 */
+    /** 關閉伺服器時，在停用外掛與存檔之前呼叫。外掛的工作可能比等待區域執行緒的時間還久，之後不再讓它建立或卸載世界。 */
     public static void awaitForShutdown() {
         if (!RUNNING.stop(SHUTDOWN_WAIT_MINUTES, TimeUnit.MINUTES)) {
-            LOGGER.error("等不到進行中的世界建立或卸載完成，直接繼續停服");
+            LOGGER.error("等不到進行中的世界建立或卸載完成，直接繼續關閉伺服器");
         }
         AsyncUnload.refuseForShutdown();
     }
 
-    /** 停服要存檔的世界。已經關閉的由卸載的一方存檔。 */
+    /** 關閉伺服器時要存檔的世界。已經關閉的由卸載的一方存檔。 */
     public static List<ServerLevel> worldsForShutdown() {
         final List<ServerLevel> ret = new ArrayList<>();
         for (final ServerLevel world : MinecraftServer.getServer().getAllLevels()) {
@@ -141,7 +141,7 @@ public final class WorldOperations {
         return ret;
     }
 
-    /** 停服時，其他資料都存檔之後、結束程序之前呼叫：再等一次先前沒等到的卸載。 */
+    /** 關閉伺服器時，其他資料都存檔之後、結束程序之前呼叫：再等一次先前沒等到的卸載。 */
     public static void finishForShutdown() {
         for (final ServerLevel world : MinecraftServer.getServer().getAllLevels()) {
             if (world.lightcone$state.isClosed()) {
@@ -158,7 +158,7 @@ public final class WorldOperations {
     /**
      * 停住其他區域並確認可以卸載。
      *
-     * @return 世界內有玩家，或有玩家、實體正要前往又不能先放好時回傳 false；停服已經開始存檔時也是
+     * @return 世界內有玩家，或有玩家、實體正要前往又不能先放好時回傳 false；關閉伺服器並已經開始存檔時也是
      */
     public static boolean beginUnload(final ServerLevel world) {
         stopOthers("卸載世界");
@@ -176,12 +176,12 @@ public final class WorldOperations {
     private static boolean begin(final ServerLevel world) {
         final boolean ret = RUNNING.begin(TickThread.isShutdownThread());
         if (!ret) {
-            LOGGER.warn("伺服器正在關閉，不卸載世界 {}，由停服流程存檔", world.getWorld().getName());
+            LOGGER.warn("伺服器正在關閉，不卸載世界 {}，由關閉流程存檔", world.getWorld().getName());
         }
         return ret;
     }
 
-    /** 單一主執行緒的伺服器沒有「途中」，所以先放到目的地，再看裡面有沒有玩家。離開這個世界的也要，否則停服時沒有地方放回。 */
+    /** 單一主執行緒的伺服器沒有「途中」，所以先放到目的地，再看裡面有沒有玩家。離開這個世界的也要，否則關閉伺服器時沒有地方放回。 */
     private static void finishTeleports(final ServerLevel world) {
         for (final ServerLevel holder : MinecraftServer.getServer().getAllLevels()) {
             for (final ServerLevel.PendingTeleport teleport : holder.lightcone$pendingTeleports()) {
@@ -201,7 +201,7 @@ public final class WorldOperations {
      *
      * @param quiet 監聽這些 Canvas 事件組的外掛已經知道了，不再收到 {@code WorldSaveEvent}；{@link CanvasEvents#NONE} 代表都要通知
      * @param remove 從世界清單移除
-     * @return 事件處理函式又讓玩家進入這個世界，或停服已經開始存檔時回傳 false，世界維持原狀
+     * @return 事件處理函式又讓玩家進入這個世界，或關閉伺服器並已經開始存檔時回傳 false，世界維持原狀
      */
     public static boolean unload(final ServerLevel world, final boolean save, final int quiet, final Runnable remove) {
         if (save && !world.lightcone$state.isClosed()) {
@@ -227,7 +227,7 @@ public final class WorldOperations {
                 return false;
             }
             if (!RUNNING.commit(TickThread.isShutdownThread(), () -> stopRegions(world))) {
-                LOGGER.warn("伺服器正在關閉，不卸載世界 {}，由停服流程存檔", world.getWorld().getName());
+                LOGGER.warn("伺服器正在關閉，不卸載世界 {}，由關閉流程存檔", world.getWorld().getName());
                 return false;
             }
             write(world, save);

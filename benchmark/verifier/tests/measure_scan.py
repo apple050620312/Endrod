@@ -1,6 +1,6 @@
 """量測掃描 1,000 個區塊的時間：python tests/measure_scan.py [壓縮方式 1～4]
 
-每個區塊有 24 個 section，方塊與生物群系使用隨機索引，大小接近實際世界；另有相同數量的 entities 區塊。
+每個區塊有 24 個 section，方塊與生態域使用隨機索引，大小接近實際世界；另有相同數量的 entities 區塊。
 """
 
 import copy

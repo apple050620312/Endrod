@@ -91,7 +91,7 @@ def _limitations(loaded: dict, noise_given: bool, s8_given: bool) -> list:
     sid = comparison["scenario"]["id"]
     out = [
         "結果只代表同一台機器、這組合成負載下的相對差異，TPS 絕對值不能推論到正式環境。",
-        "負載由 bot 與固定布置的生物組成，走 loopback 網路，不含真實客戶端行為、延遲與掉包。",
+        "負載由 bot 與固定布置的生物組成，走 loopback 網路，不含真實用戶端行為、延遲與掉包。",
         "一次伺服器啟動算一個樣本；信賴區間以「對」為單位重抽，對數少時區間仍可能過窄。",
     ]
     if comparison["scenario"]["params"].get("machineCalibrated") is False:

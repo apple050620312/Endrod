@@ -58,7 +58,7 @@ import org.bukkit.event.world.PortalCreateEvent;
  * 有外掛監聽時的傳送門流程。
  *
  * <p>原本的流程先把對象移出世界，再到目的地找門，途中沒有地方可以取消。這裡在對象離開之前觸發事件，取消時不需要
- * 還原任何狀態。地獄門要先在目的地找到門才知道座標，這段期間對象留在原地。進入終界與通過閘道的座標不必找，
+ * 還原任何狀態。地獄門要先在目的地找到門才知道座標，這段期間對象留在原地。進入終界與通過折躍門的座標不必找，
  * 當下就離開：等待期間對象會繼續移動，掉進終界門下方的岩漿，或讓投射物先撞上別的東西。
  *
  * <p>回傳值都是「對象已經離開目前區域」，tick 迴圈用它決定要不要繼續。
@@ -283,7 +283,7 @@ public final class PortalTravel {
     /**
      * 已經離開原本的世界，放進終界之前先重建平台。{@code next} 在終界的區域執行。
      *
-     * <p>平台建好之前仍登記在原本的位置。這段期間停服會放回原本的世界，不會存在還沒有平台的虛空。
+     * <p>平台建好之前仍登記在原本的位置。這段期間關閉伺服器會放回原本的世界，不會存在還沒有平台的虛空。
      */
     public static void buildPlatform(
         final Entity.EntityTreeNode travelers, final ServerLevel origin, final Vec3 from, final ServerLevel end, final Runnable next
@@ -295,7 +295,7 @@ public final class PortalTravel {
     /**
      * 已經離開原本的世界，放進目的地之前先到那裡做一件事。{@code work} 與 {@code next} 都在目的地的區域執行。
      *
-     * @param work 停服時對象已經放回原本的世界，仍會執行
+     * @param work 關閉伺服器時對象已經放回原本的世界，仍會執行
      */
     static void visit(
         final Entity.EntityTreeNode travelers, final ServerLevel origin, final Vec3 from, final ServerLevel destination, final BlockPos center,
@@ -304,7 +304,7 @@ public final class PortalTravel {
         final ChunkPos chunk = new ChunkPos(CoordinateUtils.getChunkX(from), CoordinateUtils.getChunkZ(from));
         final ChunkHolderManager holders = origin.moonrise$getChunkTaskScheduler().chunkHolderManager;
         final Long ticket = TICKET_ID.decrementAndGet();
-        // 停服時由原本的區域放回，所以等待期間要留住它
+        // 關閉伺服器時由原本的區域放回，所以等待期間要留住它
         holders.addTicketAtLevel(TicketType.TELEPORT_HOLD_TICKET, chunk, ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
         final ServerLevel.PendingTeleport waiting = new ServerLevel.PendingTeleport(travelers, from);
         origin.pushPendingTeleport(waiting);
@@ -317,7 +317,7 @@ public final class PortalTravel {
             }
             work.run();
             if (!origin.removePendingTeleport(waiting)) {
-                return; // 停服時已經放回原本的世界
+                return; // 關閉伺服器時已經放回原本的世界
             }
             holders.removeTicketAtLevel(TicketType.TELEPORT_HOLD_TICKET, chunk, ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
             PluginTeleports.arrived(travelers.getFullTree());

@@ -50,7 +50,7 @@ index 7316c756f1c228eef710219a659c79684d155183..f74b1c777fe095808e1428a1e800c85e
                  foundPlayers.add(player);
              }
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 1a5f41e4ff6af96703f352e520131b469ec07222..f3e1f7a34973a6c5b43600e8f0b91f8b7d3fee4d 100644
+index dbc202d61f64013b939a8e398619fd00bc929286..9dfc8ef990cd21beeb73502df30a84ec7afce86c 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -2043,6 +2043,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -79,7 +79,7 @@ index 1a5f41e4ff6af96703f352e520131b469ec07222..f3e1f7a34973a6c5b43600e8f0b91f8b
  
      public <T extends ParticleOptions> int sendParticlesSource(
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 79dc969554feda94c94516ae96ae91abc23f5d38..8cffe36f698b358440e43f10c1698c27e93ebba5 100644
+index 9ab6c7310830ed7c1e4289758044bd1450625283..6e22762d7c5f336e2155fb9f7456f3d59b417ac7 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1025,6 +1025,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -99,7 +99,7 @@ index 79dc969554feda94c94516ae96ae91abc23f5d38..8cffe36f698b358440e43f10c1698c27
          this.setServerLevel(destination);
          this.transform(pos, yaw, pitch, velocity);
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 17f26a12c891077f54651b0274f499483c0b67ad..3121e72fa1ab627d72a1edfb4c13db4c703194d7 100644
+index 17e82afd450f91e5ba40959692417c078dc4e212..cd50fa33c048532765e918e6023e9c03230c0d72 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -3525,7 +3525,8 @@ public abstract class Entity

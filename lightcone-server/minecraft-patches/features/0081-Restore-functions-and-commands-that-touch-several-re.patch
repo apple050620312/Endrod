@@ -19,7 +19,7 @@ plugins.allow-unsupported 設為 false 時不提供這些指令，函式也不�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 96c251b682f1a60585e47127577ce421f18e20bf..8e7c9d9321ac9d1a6a100d2a44919d5ad81111ff 100644
+index 5ad4e8302035b8da24a0d19d517207de3e7dd595..e73682fc052499674b19b6773d0144a7765cb96c 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -348,6 +348,7 @@ public final class ChunkHolderManager {
@@ -122,7 +122,7 @@ index 2ddb7c3def56baf9b1e321da7239703921a1bc5a..7aae704e6db17e001bf0ce714543cf86
              for (final Connection conn : from.connections) {
                  final ServerPlayer player = conn.getPlayer();
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index b0879e4638c4023410b9a9bea6c4e3371c3c6102..f7b6cc1bab45e1f2a8dcd0230c7539cf7dd06a64 100644
+index 6a6354b4ec5a4b94807a0b3b6730b5cff6191a17..2b374f1d253f7df508a65889cec513421e2b7cdc 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -42,6 +42,7 @@ public final class TickRegionScheduler {
@@ -160,7 +160,7 @@ index b0879e4638c4023410b9a9bea6c4e3371c3c6102..f7b6cc1bab45e1f2a8dcd0230c7539cf
 +            final long tickCount = lightcone.schedule.CatchUp.ticksToConsume(this.tickSchedule.getPeriodsAhead(interval, tickStart)); // LightCone - misc.catchup-ticks、tick rate
  
              if (!this.tryMarkTicking()) {
-                 if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
+                 if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 關閉伺服器時可能還被外掛借用
 @@ -537,7 +539,7 @@ public final class TickRegionScheduler {
              this.lastTickStart = tickStart;
  
@@ -305,7 +305,7 @@ index 4cf814f327e27b4858f87ddda448e5026199247a..92bbff1c6671f2b5d9c20cf0e4cc9bbe
              SaveOnCommand.register(this.dispatcher);
              SetPlayerIdleTimeoutCommand.register(this.dispatcher);
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 928fff0b445ebf153d7658c1034902b6fb99ce19..d65483712de0098cc8004f0c072096f09a27537d 100644
+index a3e403ba96b09cb6df49c026cdc9e0ba3151e16a..fd52f8fc0fe0356f59f6c1348760dbc310820f67 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1962,6 +1962,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -1777,7 +1777,7 @@ index 83494b342ecda35134a8e8e2c2a9c30e336a0d2f..6cbc54d6e77ac57ed0f7395a6f2d2de8
              int updatedSlots = function.apply(entity, targetSlots);
              if (updatedSlots > 0 && entity instanceof ServerPlayer serverPlayer) {
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 3ce302f6ac104a8a16a5a0f53a55296a0c7073d8..36541e323b9ca0c4128cb45412a4f477b4606e67 100644
+index 65b4c36c41eb08db54d6e528b262009593c1650c..1283dce8ab6d670c8a7ba8924652fa9d46dd3978 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -2846,7 +2846,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -1790,7 +1790,7 @@ index 3ce302f6ac104a8a16a5a0f53a55296a0c7073d8..36541e323b9ca0c4128cb45412a4f477
  
          return updated;
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index b277ef98ec6d4b55791b1a78f9713e0e8765dfb8..064897d0f9ddf6040aa630dea578b2f144e4722a 100644
+index 878c80d735da48e227015432bc6790179814f999..5c0f8acba05a94f369a0314d32f8bbfc7a20d51b 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -2149,6 +2149,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -1830,7 +1830,7 @@ index fbd04bd1e21fe5930ad02b7527a72281b5784b3a..3c90902ccb33c608f27ec936a3c68917
      public void setTickRate(final float rate) {
          this.tickrate = Math.max(rate, 1.0F);
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 0a28cf8a0aa1327d1ff565ea4e41b13f72320b45..c0a12efda5411d2105909d2fb4af63f65a00225c 100644
+index e7bb0c8ec48a75aa533abfffe823b0898931b933..3f932f927f80fd959926371bcf6ae58621de50bc 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -5421,6 +5421,7 @@ public abstract class Entity

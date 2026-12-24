@@ -141,7 +141,7 @@ def run_rules(run: dict) -> list[str]:
         if step["step"] != index:
             errors.append("C14 steps[].step 必須從 0 連續遞增")
         if step["status"] == "measured" and step["measureEndT"] - step["measureStartT"] != window:
-            errors.append(f"C14 step {index} 的窗口長度不等於 measureSeconds")
+            errors.append(f"C14 step {index} 的量測時段長度不等於 measureSeconds")
     if run["validity"]["status"] == "valid":
         if any(s["status"] != "measured" for s in run["steps"]):
             errors.append("C15 valid 的 run 不可以有沒量完的 step")

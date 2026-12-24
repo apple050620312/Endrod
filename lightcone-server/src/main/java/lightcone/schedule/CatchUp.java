@@ -11,7 +11,7 @@ public final class CatchUp {
     /**
      * 這次 tick 要算作經過幾個 tick 的時間。
      *
-     * <p>沒有設定時一次消化全部落後的時間：所有區域共用執行緒，卡頓後一起補跑會讓落後拖得更久。
+     * <p>沒有設定時一次消化全部落後的時間：所有區域共用執行緒，停頓後一起補跑會讓落後拖得更久。
      */
     public static long ticksToConsume(final long behind) {
         if (behind <= 1L) {

@@ -119,7 +119,7 @@ public final class TickRateWindow {
     /**
      * 視窗內執行 tick 的時間佔全部時間的比例；沒有任何 tick 時是 0。
      *
-     * <p>算法和 {@link TickData} 相同：tick 之間的工作不算，區域出現的時間比視窗短時仍然除以整個視窗。
+     * <p>計算方式和 {@link TickData} 相同：tick 之間的工作不算，區域出現的時間比視窗短時仍然除以整個視窗。
      */
     public double busyShare(final long now) {
         return this.busyShare(this.totals(now), now);

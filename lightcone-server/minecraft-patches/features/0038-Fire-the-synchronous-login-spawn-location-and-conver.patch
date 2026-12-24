@@ -10,10 +10,10 @@ Content-Transfer-Encoding: 8bit
 這些事件原本不會觸發。只在 PlayerPreLoginEvent 拒絕玩家的外掛（封鎖名單、白名單）會完全失效，
 玩家可以直接進入。
 
-- PlayerPreLoginEvent 由全域 tick 觸發，登入執行緒等它的結果。停服中無法詢問外掛，一律拒絕登入。
+- PlayerPreLoginEvent 由全域 tick 觸發，登入執行緒等它的結果。關閉伺服器時無法詢問外掛，一律拒絕登入。
 - PlayerSpawnLocationEvent 在處理設定階段連線的全域區域直接觸發。
 - 對話輸入改在玩家所在的區域處理，順序和輸入順序相同。
-- 停服時先取消還沒開始的等待，登入與聊天執行緒不會卡住。
+- 關閉伺服器時先取消還沒開始的等待，登入與聊天執行緒不會卡住。
 
 沒有外掛監聽時不會多做任何事，所以沒有另外的開關。
 
@@ -67,7 +67,7 @@ index d4fdd53f76a52a11038ef9bd68372f75db7cc661..7cdbd0231bd692674e4b9ac4445c9f64
              this.send(new ClientboundSystemChatPacket(Component.translatable("chat.cannotSend").withStyle(ChatFormatting.RED), false));
          } else {
 diff --git a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
-index eae5096f5ce28aa4bbe1cde689cb6de93fe53038..58159b286769f8bef1c2a8414a7d672633431dff 100644
+index eae5096f5ce28aa4bbe1cde689cb6de93fe53038..867bbdbd0b7e20ef94c4ee4026560320dbc8ac79 100644
 --- a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
 @@ -347,7 +347,7 @@ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener,
@@ -84,12 +84,12 @@ index eae5096f5ce28aa4bbe1cde689cb6de93fe53038..58159b286769f8bef1c2a8414a7d6726
              };
  
 -            ServerLoginPacketListenerImpl.this.server.processQueue.add(waitable);
-+            // LightCone start - 由全域 tick 觸發；停服中無法詢問外掛，一律拒絕
++            // LightCone start - 由全域 tick 觸發；關閉伺服器時無法詢問外掛，一律拒絕
 +            if (!lightcone.schedule.SyncCalls.call(waitable)) {
 +                this.disconnect(io.papermc.paper.adventure.PaperAdventure.asVanilla(server.shutdownMessage()));
 +                return gameprofile;
 +            }
-+            // LightCone end - 由全域 tick 觸發；停服中無法詢問外掛，一律拒絕
++            // LightCone end - 由全域 tick 觸發；關閉伺服器時無法詢問外掛，一律拒絕
              if (waitable.get() != PlayerPreLoginEvent.Result.ALLOWED) {
                  this.disconnect(io.papermc.paper.adventure.PaperAdventure.asVanilla(event.kickMessage())); // Paper - Adventure
              }

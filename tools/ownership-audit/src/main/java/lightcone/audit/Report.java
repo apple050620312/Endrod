@@ -240,7 +240,7 @@ final class Report {
         print(this.summary() + (this.file == null ? "" : "，報告 " + this.file.toAbsolutePath()));
     }
 
-    /** 停服後 {@code System.out} 可能已經接到關閉的記錄器，所以直接寫到標準輸出。 */
+    /** 關閉伺服器後 {@code System.out} 可能已經接到關閉的記錄器，所以直接寫到標準輸出。 */
     static void print(final String line) {
         final PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
         out.println(line);

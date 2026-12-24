@@ -10,7 +10,7 @@ Content-Transfer-Encoding: 8bit
 世界從存檔重新開啟之後，那個區塊不一定有載入，縮小區域之後也不一定屬於目前的區域。同步讀取會丟出例外，整台伺服器停止。
 改成先找已經載入的區塊；沒有載入又不屬於自己時，只載入到「建築起點」這個階段，這個階段不需要任何區域的執行緒。
 
-世界 tick 的自然生怪、隨機更新、排程的方塊與流體、方塊事件、襲擊和終界龍，碰到別的區域時只略過那一步並記錄，不再停止整個區域。
+世界 tick 的自然生怪、隨機更新、排程的方塊與流體、方塊事件、突襲和終界龍，碰到別的區域時只略過那一步並記錄，不再停止整個區域。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
@@ -41,7 +41,7 @@ index adb68be13ad9fb9a7bfe870356af08c4f0cd49bf..e2ac130f4a942f518c22e3c5ebb87cc3
              } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.SPAWN_TICK); } // Folia - profiler
          } finally {
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 8317db35f0ac8bd9614aa0693873e5e04028f7c2..b20d6cdf7e41df71614c3c16f69ddff25270c453 100644
+index aed5c57c25b3ff6e6a29f6fab6acb5302a772e96..d793c774e0def0a47edac4b2caa6f4f0be799e9b 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -813,6 +813,8 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -97,7 +97,7 @@ index 8317db35f0ac8bd9614aa0693873e5e04028f7c2..b20d6cdf7e41df71614c3c16f69ddff2
                          .getPlayerList()
                          .broadcast(
 diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
-index 4c94a79f5e5f866bb2589afba2783e886e9e3056..4811c9436b678c8cb6d88b8c2b04242861bbc606 100644
+index 67e2df737f20fda0aa93337bfdcf9717def4bafd..824e94f8484b20df9c4d7dcb61b8173fdef528ad 100644
 --- a/net/minecraft/world/entity/raid/Raids.java
 +++ b/net/minecraft/world/entity/raid/Raids.java
 @@ -101,7 +101,9 @@ public class Raids extends SavedData {
@@ -106,7 +106,7 @@ index 4c94a79f5e5f866bb2589afba2783e886e9e3056..4811c9436b678c8cb6d88b8c2b042428
              } else {
 +                try { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
                  raid.tick(level);
-+                } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("襲擊", level, raid.getCenter(), t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
++                } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("突襲", level, raid.getCenter(), t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
              }
          }
  

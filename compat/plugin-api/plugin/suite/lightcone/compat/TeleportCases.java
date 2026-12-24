@@ -149,7 +149,7 @@ final class TeleportCases {
             t.put("place", t.main(() -> near(player, Ctx.home(6, 1))));
         });
 
-        c.add("tp.death-and-respawn", "死亡後由客戶端要求重生，重生事件把位置改到遠方", t -> {
+        c.add("tp.death-and-respawn", "死亡後由用戶端要求重生，重生事件把位置改到遠方", t -> {
             Player player = Ctx.bot(7, 1);
             Location to = t.remote(0);
             List<String> log = t.trace();

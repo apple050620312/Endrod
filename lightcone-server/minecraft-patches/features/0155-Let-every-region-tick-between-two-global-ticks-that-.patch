@@ -19,7 +19,7 @@ Folia 沒有對應的情況，所以沒有另外的開關。
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index 8e1aa750913b78fc9d9650fe003df36f36710ddf..75fda151045d0588c14f8a8d8c0f497d1aa1d248 100644
+index 65b3b08ec985d642ec1b8c9681270004392f39a3..d506ad2571cd0cc21cc996d970d674fa81196b33 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -50,6 +50,7 @@ public final class TickRegionScheduler {

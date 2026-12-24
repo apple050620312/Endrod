@@ -129,7 +129,7 @@ public final class Functions {
             }
         };
         if (TickRegionScheduler.getCurrentRegion() == null) {
-            later(checked); // 全域區域與啟動、停服期間沒有這種安全點
+            later(checked); // 全域區域與啟動、關閉伺服器期間沒有這種安全點
         } else {
             DEFERRED.add(checked);
         }
@@ -175,7 +175,7 @@ public final class Functions {
         return true;
     }
 
-    /** 把這條執行緒剩下的工作交給全域區域。最後一個安全點之後才留下的，要等它再執行區域才會做，停服時會漏掉。 */
+    /** 把這條執行緒剩下的工作交給全域區域。最後一個安全點之後才留下的，要等它再執行區域才會做，關閉伺服器時會漏掉。 */
     public static void passOn() {
         while (DEFERRED.isPending()) {
             later(DEFERRED.poll());
@@ -193,7 +193,7 @@ public final class Functions {
         }
     }
 
-    /** 停服時，所有區域都停止之後、玩家離線之前呼叫。 */
+    /** 關閉伺服器時，所有區域都停止之後、玩家離線之前呼叫。 */
     public static void finishLater() {
         if (!ExclusiveCommands.isEnabled()) {
             return;
@@ -238,7 +238,7 @@ public final class Functions {
             }
         }
 
-        /** 停服時不補做：伺服器即將關閉，不需要換上新的資料包。 */
+        /** 關閉伺服器時不補做：伺服器即將關閉，不需要換上新的資料包。 */
         private void global(final Runnable run) {
             RegionizedServer.getInstance().addTask(() -> {
                 if (!exclusive(run) && !RegionAccess.isClosing()) {

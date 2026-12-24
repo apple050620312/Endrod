@@ -157,7 +157,7 @@ class Scanner:
         return version == DATA_VERSION
 
     def other_data(self, name: str) -> None:
-        """地圖、記分板等資料不應該有追蹤物品；出現就代表有我們不認得的存放位置。"""
+        """地圖、計分板等資料不應該有追蹤物品；出現就代表有我們不認得的存放位置。"""
         try:
             data = self.read_gzip(name)
         except ChunkError as exc:

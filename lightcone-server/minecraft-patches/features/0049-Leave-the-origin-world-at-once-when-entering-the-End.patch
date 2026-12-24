@@ -30,7 +30,7 @@ index dcdd7e4bb5c9203d654691f48ba5210b5a82ec4c..823515e8a5fb9c485f36b118fe8a9a6b
              // LightCone - 還沒看過片尾的玩家在 EndPortalBlock 就已經處理，到這裡的都看過了
              this.exitEndCredits();
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 22f9112de1f2b34a727236fad5319459845a26a7..909e9b85f6b7fbb8a3569f55e6f198dd08d8e728 100644
+index ba8bc00c6e2dd64af97665ce259630d73a7c6c58..02db8d465184b0a67f3e16759cd4d8713e3f5436 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4554,7 +4554,7 @@ public abstract class Entity

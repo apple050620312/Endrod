@@ -51,7 +51,7 @@ index e8ca4de27a1af2d8699670a186235ab3aed4f932..fd140833ab066ca56f6cc8642bd8a86c
              // LightCone end - 排隊執行的外掛
          }
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index fad4d1888932386734aa616a9c64d22bac2837bd..48631b712f91051bde8d58df3108a600583b7b22 100644
+index b427af88497a54174850385d387e953c713ebef7..b88375cc6c689f36173480fd01e47542dda0c264 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -939,7 +939,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

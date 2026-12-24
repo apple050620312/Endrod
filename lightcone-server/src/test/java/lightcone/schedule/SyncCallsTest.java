@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 停服之後不能再恢復，所以整個流程放在同一個測試裡。 */
+/** 關閉伺服器之後不能再恢復，所以整個流程放在同一個測試裡。 */
 @Timeout(30)
 class SyncCallsTest {
 
@@ -61,7 +61,7 @@ class SyncCallsTest {
     }
 
     @Test
-    void 等待中的事件在停服時一定放行() throws Exception {
+    void 等待中的事件在關閉伺服器時一定放行() throws Exception {
         // 平常：由 tick 執行，等待者得到結果；丟出例外也要放行
         final AtomicBoolean ran = new AtomicBoolean();
         final CompletableFuture<Boolean> normal = call(() -> ran.set(true));
@@ -80,7 +80,7 @@ class SyncCallsTest {
         assertEquals("結果", value.get(5, TimeUnit.SECONDS));
         assertInstanceOf(InvalidParameterJsonRpcException.class, failure(invalid));
 
-        // 停服：還沒開始的取消，之後的呼叫立刻返回，而且都不會執行
+        // 關閉伺服器：還沒開始的取消，之後的呼叫立刻結束，而且都不會執行
         final AtomicBoolean late = new AtomicBoolean();
         final CompletableFuture<Boolean> waiting = call(() -> late.set(true));
         final CompletableFuture<Boolean> managed = manage(() -> late.getAndSet(true));

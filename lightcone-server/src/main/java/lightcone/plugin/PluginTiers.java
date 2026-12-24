@@ -32,7 +32,7 @@ public final class PluginTiers {
     private static final Set<String> SUGGESTED = ConcurrentHashMap.newKeySet();
     private static volatile HandlerPolicy handlerPolicy;
 
-    /** 是否載入了任何排隊的外掛。為 false 時其他入口都直接返回。 */
+    /** 是否載入了任何排隊的外掛。為 false 時其他入口都直接結束。 */
     private static volatile boolean active;
     /** 協調器只為了原版指令啟用，還沒有載入排隊的外掛。 */
     private static volatile boolean commandsOnly;

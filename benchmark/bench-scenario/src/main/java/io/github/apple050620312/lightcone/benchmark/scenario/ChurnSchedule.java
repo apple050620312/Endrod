@@ -4,7 +4,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** S8 在量測窗口內的動作時間表。 */
+/** S8 在量測時段內的動作時間表。 */
 final class ChurnSchedule {
 
     enum Action { APART, BRIDGE, DROP }

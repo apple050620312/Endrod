@@ -103,7 +103,7 @@ public final class PlayerFiles {
         return Optional.of(result.tag);
     }
 
-    /** 讀不到內容時拋出例外；讀到了但是解不開，才算壞掉。 */
+    /** 讀不到內容時丟出例外；讀到了但是解不開，才算壞掉。 */
     private static Result read(final Path file) throws IOException {
         if (Files.notExists(file)) {
             return new Result(State.MISSING, null);

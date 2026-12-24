@@ -12,14 +12,14 @@ Content-Transfer-Encoding: 8bit
 - 有玩家或實體正要抵達時不卸載。登入途中目的地被卸載時，改到主世界的重生點。
 - 區域停在讓路點時，世界可能被別的外掛卸載。恢復後先檢查世界是否已關閉，已關閉就結束這次 tick，否則已經存檔的物品會變成兩份。正在執行外掛程式碼時不中斷，由最外層結束。
 - 傳送到已卸載的世界一律拒絕。
-- 停服前先等進行中的卸載做完；開始存檔後，外掛不能再建立或卸載世界，兩條執行緒才不會同時存同一個世界。等到逾時還沒做完的世界，由卸載的執行緒存檔，停服跳過它。
+- 關閉伺服器前先等進行中的卸載做完；開始存檔後，外掛不能再建立或卸載世界，兩條執行緒才不會同時存同一個世界。等到逾時還沒做完的世界，由卸載的執行緒存檔，關閉伺服器跳過它。
 
 worlds.runtime-changes 設為 false 時和 Folia 相同，建立與卸載都丟出 UnsupportedOperationException。標示支援區域執行緒的外掛沒有停住其他區域的權利，一律丟出例外並說明原因。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index af99c020d90801735290cc741991be5209aad10a..70aa6457fe11ce54233dc19c2f4457b773c21f74 100644
+index 4013700a35ddea3b41b2e1d12991cd8bd93c1784..b6933404260ed1ff9cc28e39df41818bf571e1d1 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -1434,6 +1434,7 @@ public final class ChunkHolderManager {
@@ -34,8 +34,8 @@ index af99c020d90801735290cc741991be5209aad10a..70aa6457fe11ce54233dc19c2f4457b7
          }
      }
  
--    /** 停服時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
-+    /** 停服或卸載世界時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
+-    /** 關閉伺服器時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
++    /** 關閉伺服器或卸載世界時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
      public void saveUnownedHoldersForShutdown(final boolean noRegions) {
          if (!lightcone.region.CompactRegions.enabled()) {
              return;
@@ -49,7 +49,7 @@ index af99c020d90801735290cc741991be5209aad10a..70aa6457fe11ce54233dc19c2f4457b7
                  }
              } catch (final Throwable thr) {
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
-index d0be1a61176269c506c0a493d1a35eeab8c1b2d5..de99ce8057b91a6ec846c5b625bfe93601f79f48 100644
+index d0be1a61176269c506c0a493d1a35eeab8c1b2d5..21429fa2a83cca98665241a5558adc6859b25de4 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 @@ -1797,6 +1797,13 @@ public final class NewChunkHolder {
@@ -60,14 +60,14 @@ index d0be1a61176269c506c0a493d1a35eeab8c1b2d5..de99ce8057b91a6ec846c5b625bfe936
 +        return this.lightcone$saveUnowned(shutdown);
 +    }
 +
-+    /** 不檢查擁有權。只能用在停服或卸載世界時不屬於任何區域的區塊，而且區塊載入已經停止。 */
++    /** 不檢查擁有權。只能用在關閉伺服器或卸載世界時不屬於任何區域的區塊，而且區塊載入已經停止。 */
 +    SaveStat lightcone$saveUnowned(final boolean shutdown) {
 +        // LightCone end - 執行中建立與卸載世界
          final ca.spottedleaf.leafprofiler.RegionizedProfiler.Handle profiler = io.papermc.paper.threadedregions.TickRegionScheduler.getProfiler(); // Folia - profiler
          profiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.CHUNK_SAVE); try { // Folia - profiler
  
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 41d751076e1a8b6d62adf9e299b1644e52efebdc..ae9adc3c85bde37ed858d603089d838a0b54b5c7 100644
+index 22f0eb6f6d412a1f02c8022f0cdb7b0b05010526..728e1348ffa82cf4d727ec5c023686ad894788cb 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -174,26 +174,28 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
@@ -199,7 +199,7 @@ index 6e325d31758676b7696c74644f04f485ef5206c8..bc2cacdc05105ca443fa150055b3df01
                  if (conn.isMemoryConnection()) {
                      throw new ReportedException(CrashReport.forThrowable(exception, "Ticking memory connection"));
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index ca4f395d3a89ce4c6ef59bb7940069c4b780c064..dc31588eb0f39bff6f6596b6ab99138332784bc2 100644
+index 71036789a67b0385a7806f28dd43889cb771ba4d..d3bd93863c79a47226be41b00386486a435531f8 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -481,9 +481,11 @@ public final class TickRegionScheduler {
@@ -283,7 +283,7 @@ index 6dca0d377e00cca98812e7c2e1802729575bb343..3e8119235765b6f410a873a91efd0a4f
                          throw PacketUtils.makeReportedException(e, this.packet, this.listener);
                      }
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index ecf384c30399fd2d81fa6f183d6bf37b56dd7fc5..02aa7c74daa88e2c8c80299a372336801b35530c 100644
+index 63c0c5eb9cf3e415e4c1a7546c187088324f7a0a..6b1b8027a8c7e55a51954df107a1091474995b4d 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -1972,6 +1972,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -295,7 +295,7 @@ index ecf384c30399fd2d81fa6f183d6bf37b56dd7fc5..02aa7c74daa88e2c8c80299a37233680
                  level.fillReportDetails(report);
                  throw new ReportedException(report);
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 24cc2e678507a104b04cbeacb83d966ae7516a29..2c6cec61a1020a5a5d8c0ff69bf16d1f5b2c2235 100644
+index b4a99ef74b08ea58fc7d65d8a1ae15c04b4e05e6..8782e73a073ef44a2b93ea52dc12b31e69beb264 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -755,6 +755,8 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -308,7 +308,7 @@ index 24cc2e678507a104b04cbeacb83d966ae7516a29..2c6cec61a1020a5a5d8c0ff69bf16d1f
          final List<PendingTeleport> ret = new ArrayList<>();
  
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 7be0e6413222e80174e54efc724602f2c1345f92..79dc969554feda94c94516ae96ae91abc23f5d38 100644
+index 5de3466e35ec0bfea026118b3982cbc86b6a7dba..9ab6c7310830ed7c1e4289758044bd1450625283 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1935,7 +1935,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -413,7 +413,7 @@ index 983aa60142abe8b65e16021a5a517714d710242f..0fac1c9c38d304411649fe8d81c56f26
              ready.keepAlive();
          }
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 41cb1281e049da82186d1c216ac815a7e577bbcf..babe29e4f1ade6f92eaf2fc6aafa99e7253904d2 100644
+index 39aabffa4534c24afb17090be4c464c7a230da14..14d11c12b968622ee4ab2da4ca5ebc1f529bd8b6 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4842,6 +4842,7 @@ public abstract class Entity

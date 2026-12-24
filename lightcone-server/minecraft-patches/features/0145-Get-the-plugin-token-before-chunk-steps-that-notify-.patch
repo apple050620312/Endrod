@@ -47,7 +47,7 @@ index f5334219c7a17fa0f0f62f3ea3d5c82ab977448b..fba85cca3a7025b20357dec76a054f05
              lightcone.region.BoundaryUpdates.defer(this.world, pos, 0, () -> this.addEntity(entity, fromDisk, event));
              return true;
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index e7a94b9d3e0f08d87724650ce2db542c0f6ee0d7..d7ee869335ee81585ce573a24093f96007b6c007 100644
+index e255d4314bfee93810fefa160dafb960451e3578..b420d4d541e3b1aaf4577e018d596a940008c8b5 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -1517,6 +1517,7 @@ public final class ChunkHolderManager {
@@ -122,7 +122,7 @@ index e7a94b9d3e0f08d87724650ce2db542c0f6ee0d7..d7ee869335ee81585ce573a24093f960
  
          return ret;
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
-index 9ad1f0335218dbb16a3e5a3e1cfd0a430f04a463..ce85d8f361b2923fca51a304efe3a304031c22cd 100644
+index 571e0a03e5ef941e0a14d75ea811260ebe6fe0aa..1d0f72a970a9aa67f5eb76c86d505727523ce701 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
 @@ -1340,6 +1340,33 @@ public final class NewChunkHolder {

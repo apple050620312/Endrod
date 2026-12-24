@@ -44,7 +44,7 @@ index 6e29ceafc6ee98f1919ec12cfd31d40a4402b156..27209a954ef8caebfb0a4fb1bf6a59ac
              if (lookAt != null) {
                  lookAt.perform(source, lightcone$moved);
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index a70a7f7c1ac2659c395451a9706788f07cb44a89..6a7170a9c2c553f08f176f39f5bd456ef04f42cb 100644
+index 51df30b8a3b4fa1d3d9663d9bea67f1d53c4b457..0a16b7ba1ce2ae35a766d060a0a44dd5ae4d5887 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -2210,7 +2210,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc

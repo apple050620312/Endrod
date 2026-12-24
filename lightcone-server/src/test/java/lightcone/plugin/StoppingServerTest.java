@@ -41,7 +41,7 @@ class StoppingServerTest {
         assertFalse(LightConeConfig.get().plugins.stoppingAccess());
     }
 
-    /** 只有停服執行緒可以；區域執行緒與外掛自己的執行緒照原本的方式判斷。 */
+    /** 只有關閉伺服器的執行緒可以；區域執行緒與外掛自己的執行緒照原本的方式判斷。 */
     @Test
     void otherThreadsAreNotAffected() throws Exception {
         assertFalse(StoppingServer.ownsEverything());

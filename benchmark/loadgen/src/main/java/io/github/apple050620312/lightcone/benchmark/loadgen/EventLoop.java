@@ -75,7 +75,7 @@ final class EventLoop implements Runnable {
 
     /** 可調整的等待時間，測試會縮短。 */
     record Timeouts(long joinMs, long idleMs) {
-        /** 契約給最後一個 bot 60 秒，留 5 秒讓錯誤能在期限內送出。30 秒沒有資料就斷線是原版客戶端的行為。 */
+        /** 契約給最後一個 bot 60 秒，留 5 秒讓錯誤能在期限內送出。30 秒沒有資料就斷線是原版用戶端的行為。 */
         static final Timeouts DEFAULT = new Timeouts(55_000, 30_000);
     }
 

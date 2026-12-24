@@ -286,7 +286,7 @@ final class Coordinator implements EventLoop.Listener {
         flushLog();
     }
 
-    /** 整個窗口都不在線的 bot 沒有送出頻率可言，不列入。全部都不在線時是 0。 */
+    /** 整個量測時段都不在線上的 bot 沒有送出頻率可言，不列入。全部都不在線上時是 0。 */
     private double minMovesPerSecond() {
         double min = Double.MAX_VALUE;
         for (int i = 0; i < botCount; i++) {

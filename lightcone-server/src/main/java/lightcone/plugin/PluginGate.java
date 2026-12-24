@@ -106,7 +106,7 @@ public final class PluginGate<R> {
         long limit;
         /** 見 {@link PluginGate#reserve}；沒有在用時是 null。 */
         Patience<R> patience;
-        /** 停服後才使用：上次取得權利、歸還或離開等待的時間，以及之後是否讓人等到逾時。 */
+        /** 關閉伺服器後才使用：上次取得權利、歸還或離開等待的時間，以及之後是否讓人等到逾時。 */
         long progressAt;
         boolean hung;
         /** 要不要計算用獨占停住其他人多久，以及累計時間和最後一次結束的時刻。 */
@@ -229,7 +229,7 @@ public final class PluginGate<R> {
     /** 要計時的人目前這次獨占，以及開始的時刻；不必計時的時候是 null。只在持有 mutex 時使用。 */
     private Slot<R> stopper;
     private long stopStart;
-    /** 有人要求或持有獨占、權利還沒歸還，或停服後有人卡死。為 false 時 checkOwned 不必做任何事。 */
+    /** 有人要求或持有獨占、權利還沒歸還，或關閉伺服器後有人卡死。為 false 時 checkOwned 不必做任何事。 */
     private volatile boolean busy;
     /** 沒有獨占、只把權杖留到工作單位結束的人。不併入 busy，否則別人每個安全點都要搶 mutex。 */
     private volatile Slot<R> keeper;
@@ -359,7 +359,7 @@ public final class PluginGate<R> {
      * 中途呼叫，那時要用 {@link #keepToken}。在外掛程式碼內呼叫時已經持有權杖，不會另外保留。沒有在執行區域的執行緒
      * 沒有單位結束的時機可以歸還，所以什麼都不做。
      *
-     * @return 是否等待過；等過就要重新確認對象還在、仍由目前的區域處理。停服時可能放棄等待，沒有取得就回來
+     * @return 是否等待過；等過就要重新確認對象還在、仍由目前的區域處理。關閉伺服器時可能放棄等待，沒有取得就回來
      */
     public boolean holdToken(String plugin) {
         return holdToken(plugin, 0L);
@@ -410,10 +410,10 @@ public final class PluginGate<R> {
      * 從讀取到寫回之間不會有別的外掛程式碼執行。
      *
      * <p>和 {@link #holdToken} 不同，不會結束前一段操作，也不歸還已經保留的權利；等待時和 {@link #enter} 一樣算停在
-     * 通知外掛之前，別人可以存取目前的區域，對象被移到別的區域時也會接著取得獨占。已經持有權杖時立刻返回，在外掛
+     * 通知外掛之前，別人可以存取目前的區域，對象被移到別的區域時也會接著取得獨占。已經持有權杖時立刻結束，在外掛
      * 程式碼內不會另外保留。沒有在執行區域的執行緒同樣什麼都不做，之後的事件會各自取得權杖。
      *
-     * @return 是否等待過，或因為自己卡在鎖上而讓別人前進過；是的話要重新確認呼叫之前讀到的狀態。停服時可能放棄
+     * @return 是否等待過，或因為自己卡在鎖上而讓別人前進過；是的話要重新確認呼叫之前讀到的狀態。關閉伺服器時可能放棄
      *     等待，沒有取得就回來
      */
     public boolean keepToken(String plugin) {
@@ -617,7 +617,7 @@ public final class PluginGate<R> {
      *
      * <p>別人已經取得獨占時不會放棄：他可能正在存取這條執行緒的區域。
      *
-     * @return 是否取得；放棄或正在停服時是 false，和沒有呼叫過相同
+     * @return 是否取得；放棄或正在關閉伺服器時是 false，和沒有呼叫過相同
      */
     boolean reserve(String plugin, Patience<R> patience) {
         Slot<R> me = slots.get();
@@ -912,7 +912,7 @@ public final class PluginGate<R> {
             }
             me.abroad = true;
             declare(me, target);
-            // 沒有等待就成功時也算有進展，否則停服時別人仍當它卡死而不等它
+            // 沒有等待就成功時也算有進展，否則關閉伺服器時別人仍當它卡死而不等它
             progress(me);
             settle();
             return overtakenBeforeTouch(me);
@@ -956,7 +956,7 @@ public final class PluginGate<R> {
 
     /**
      * 核心檢查擁有權時呼叫：別人持有獨占時等歸還。可以在操作中途呼叫，不會丟出例外。沒有在執行區域或外掛程式碼的
-     * 執行緒直接返回：它本來就不擁有任何區域，而獨占者可能正在等它做完工作。
+     * 執行緒直接略過：它本來就不擁有任何區域，而獨占者可能正在等它做完工作。
      */
     public void checkOwned() {
         if (busy) {
@@ -1030,7 +1030,7 @@ public final class PluginGate<R> {
     }
 
     /**
-     * 停服。照常排隊，但之後每次等待最多持續一段寬限時間，超過就放棄，而且不再等那條卡住的執行緒：
+     * 關閉伺服器。照常排隊，但之後每次等待最多持續一段寬限時間，超過就放棄，而且不再等那條卡住的執行緒：
      * {@code enter} 不保證拿到權杖，{@code touchForeign} 拿不到獨占就丟出例外。
      */
     public void close() {
@@ -1137,7 +1137,7 @@ public final class PluginGate<R> {
     private void handDown() {
         for (Loan<R> loan; (loan = loans.poll()) != null; ) {
             token = loan.from;
-            // 停服時可能中途失去獨占，這時其他人已經在執行，不能再還給出借者
+            // 關閉伺服器時可能中途失去獨占，這時其他人已經在執行，不能再還給出借者
             if (loan.withExclusive && exclusive != null) {
                 exclusive = loan.from;
             } else {
@@ -1158,7 +1158,7 @@ public final class PluginGate<R> {
         return limitNanos != 0L && me.missedAt == releases && me.state == State.RUNNING && token != null && token != me;
     }
 
-    /** 等待結束後呼叫；拿到了，或停服時放棄的也一樣，不影響下一次持有。 */
+    /** 等待結束後呼叫；拿到了，或關閉伺服器時放棄的也一樣，不影響下一次持有。 */
     private void rememberMiss(Slot<R> me) {
         me.missedAt = token == me ? -1L : releases;
     }
@@ -1412,8 +1412,8 @@ public final class PluginGate<R> {
     }
 
     /**
-     * 停服後是否放棄等待。每次等待最多持續一段寬限時間；已經讓人等到逾時的執行緒，在它有進展之前不再等第二次，
-     * 否則卡死的外掛會讓停服時間隨著呼叫次數一直累加。
+     * 關閉伺服器後是否放棄等待。每次等待最多持續一段寬限時間；已經讓人等到逾時的執行緒，在它有進展之前不再等第二次，
+     * 否則卡死的外掛會讓關閉伺服器的時間隨著呼叫次數一直累加。
      */
     private boolean giveUp(Slot<R> me, long start, long now) {
         boolean expired = now - (start - closedAt > 0 ? start : closedAt) >= config.closeGraceNanos();

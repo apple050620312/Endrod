@@ -6,7 +6,7 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-預設為 true 的權限在登記給管理員之後就提早返回，沒有登記給一般玩家。結果是：
+預設為 true 的權限在登記給管理員之後就提早結束，沒有登記給一般玩家。結果是：
 - 這類權限的子權限對一般玩家沒有作用。
 - 一般玩家沒有訂閱 bukkit.broadcast.user，broadcastMessage 不會送給他們，回傳的人數也不對。
 
@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
-index 9ddbb2d72e11c6abbbdb866f3010f276efceda41..bbf90a42db35fa51c37d156e07f67e1c3ec685f0 100644
+index 9ddbb2d72e11c6abbbdb866f3010f276efceda41..ab3d7f2414d63dde3c2260b2ca0f13d57d0e9180 100644
 --- a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
 +++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
 @@ -54,7 +54,7 @@ abstract class PaperPermissionManager implements PermissionManager {
@@ -73,14 +73,14 @@ index 9ddbb2d72e11c6abbbdb866f3010f276efceda41..bbf90a42db35fa51c37d156e07f67e1c
              this.defaultPerms().get(true).add(perm);
              if (dirty) {
 -                return Boolean.TRUE; // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
-+                dirtied = true; // LightCone - 不可以提早返回，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
++                dirtied = true; // LightCone - 不可以提早結束，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
              }
          }
          if ((perm.getDefault() == PermissionDefault.NOT_OP) || (perm.getDefault() == PermissionDefault.TRUE)) {
              this.defaultPerms().get(false).add(perm);
              if (dirty) {
 -                return Boolean.FALSE; // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
-+                dirtied = true; // LightCone - 不可以提早返回，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
++                dirtied = true; // LightCone - 不可以提早結束，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
              }
          }
 -        return null; // Folia - synchronize this class

@@ -1363,7 +1363,7 @@ class PluginGateTest {
         assertFree();
     }
 
-    /** 停服時乙放棄等待而失去借來的獨占，其他區域已經在執行；歸還給甲時不可以再當成獨占。 */
+    /** 關閉伺服器時乙放棄等待而失去借來的獨占，其他區域已經在執行；歸還給甲時不可以再當成獨占。 */
     @Test
     void anExclusiveLostDuringShutdownIsNotReturned() throws Exception {
         ReentrantLock wanted = new ReentrantLock();
@@ -1412,7 +1412,7 @@ class PluginGateTest {
         assertFree();
     }
 
-    /** 停服時放棄等待，流程仍要能做完，也不可以把沒拿到的權杖當成自己的。 */
+    /** 關閉伺服器時放棄等待，流程仍要能做完，也不可以把沒拿到的權杖當成自己的。 */
     @Test
     void takingTheTokenEarlyGivesUpAfterClose() throws Exception {
         CountDownLatch never = new CountDownLatch(1);
@@ -2208,7 +2208,7 @@ class PluginGateTest {
             gate.exitExclusive();
         }
         long millis = (System.nanoTime() - start) / 1_000_000;
-        assertTrue(millis >= 90 && millis < 1000, "停服等了 " + millis + " ms");
+        assertTrue(millis >= 90 && millis < 1000, "關閉伺服器時等了 " + millis + " ms");
         finish.countDown();
         again.await();
         gate.enter("停用");
@@ -2282,7 +2282,7 @@ class PluginGateTest {
             gate.exitExclusive();
         }
         long millis = (System.nanoTime() - start) / 1_000_000;
-        assertTrue(millis >= 90 && millis < 1000, "停服等了 " + millis + " ms");
+        assertTrue(millis >= 90 && millis < 1000, "關閉伺服器時等了 " + millis + " ms");
         finish.countDown();
         recovered.await();
         gate.enterExclusive("停用");
@@ -2502,7 +2502,7 @@ class PluginGateTest {
         token.join();
         reserve.join();
         safe.join();
-        gate.enter("停服後");
+        gate.enter("關閉伺服器後");
         gate.exit();
         never.countDown();
         hung.join();

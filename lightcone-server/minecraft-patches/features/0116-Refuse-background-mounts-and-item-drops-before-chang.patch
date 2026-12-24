@@ -29,7 +29,7 @@ index e9e2ef680cfc72cd47fa13d72c03619d2f1ca5fc..dce0019b47803ff8576dbad1bf78ede5
              ItemEntity entity = new ItemEntity(level, xo, yo, zo, itemStack.split(random.nextInt(21) + 10));
              float pow = 0.05F;
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index e2288dfd36e12e06ed6fde4efc595a29fc9f0f31..141b8bc88edb90556096caf4031b24523afd63ea 100644
+index bf32ce0e260eb3cd16137af939da8841e78996a8..bcf9f5a5856d770100e404291c7674f4c8479f33 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -2821,7 +2821,7 @@ public abstract class Entity

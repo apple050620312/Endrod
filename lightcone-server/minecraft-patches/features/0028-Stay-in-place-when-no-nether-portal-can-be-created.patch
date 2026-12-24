@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 66d9a671af1a4d90b84f0a5dafe08121ca0bd2c4..baa114dccf98939acb16164618ba82e3829f8edb 100644
+index 66d9a671af1a4d90b84f0a5dafe08121ca0bd2c4..517c923af3baa8435b83b76c004492fb4a0e2e04 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4904,11 +4904,7 @@ public abstract class Entity
@@ -48,7 +48,7 @@ index 66d9a671af1a4d90b84f0a5dafe08121ca0bd2c4..baa114dccf98939acb16164618ba82e3
          portalInfoCompletable.addWaiter((TeleportTransition info, Throwable throwable) -> {
 +            // LightCone start - 沒有地獄門時留在原地
 +            if (info == null) {
-+                // 送回原本的區域才放回世界。這之前仍登記為傳送中，停服時不會遺失
++                // 送回原本的區域才放回世界。這之前仍登記為傳送中，關閉伺服器時不會遺失
 +                io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(originWorld, initialPositionChunk.x(), initialPositionChunk.z(), () -> {
 +                    if (!originWorld.removePendingTeleport(beforeFindDestination)) {
 +                        return;

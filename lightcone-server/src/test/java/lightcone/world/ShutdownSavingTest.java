@@ -135,7 +135,7 @@ class ShutdownSavingTest {
         assertEquals(100, ShutdownSaving.pendingFor(1));
         assertEquals(256, ShutdownSaving.pendingFor(16));
         assertEquals(1000, ShutdownSaving.pendingFor(256));
-        assertEquals(100, ShutdownSaving.pending(), "還沒開始停服");
+        assertEquals(100, ShutdownSaving.pending(), "還沒開始關閉伺服器");
     }
 
     private static RegionFileStorage open(final Path folder) {
@@ -148,7 +148,7 @@ class ShutdownSavingTest {
         }
     }
 
-    /** 和停服時相同的兩個步驟：先壓縮，再寫入。 */
+    /** 和關閉伺服器時相同的兩個步驟：先壓縮，再寫入。 */
     private static void write(final RegionFileStorage storage, final ChunkPos pos, final int value) throws IOException {
         final CompoundTag tag = new CompoundTag();
         tag.putInt("DataVersion", net.minecraft.SharedConstants.getCurrentVersion().dataVersion().version());

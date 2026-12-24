@@ -66,7 +66,7 @@ class ParallelPoolTest {
     }
 
     private static void sleepMillis(long millis) {
-        // 前一步的 latch 可能晚一點才 unpark，留下的許可會讓 parkNanos 立刻返回
+        // 前一步的 latch 可能晚一點才 unpark，留下的許可會讓 parkNanos 立刻結束
         long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
         for (long left; (left = end - System.nanoTime()) > 0L;) {
             LockSupport.parkNanos(left);
@@ -242,7 +242,7 @@ class ParallelPoolTest {
     }
 
     @Test
-    void 拋出索引最小的例外並等已開始的小包結束() throws Throwable {
+    void 丟出索引最小的例外並等已開始的小包結束() throws Throwable {
         eager(2, 2);
         Watchdog.run(TIMEOUT, () -> {
             for (int round = 0; round < 50; round++) {
@@ -274,7 +274,7 @@ class ParallelPoolTest {
 
     @ParameterizedTest
     @ValueSource(ints = {0, 2})
-    void 例外原樣拋出包含Error與受檢例外(int workers) throws Throwable {
+    void 例外原樣丟出包含Error與受檢例外(int workers) throws Throwable {
         eager(workers, 2);
         Watchdog.run(TIMEOUT, () -> {
             for (Throwable original : List.of(new IOException(), new StackOverflowError(), new RuntimeException())) {

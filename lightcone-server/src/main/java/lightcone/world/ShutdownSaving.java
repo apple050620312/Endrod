@@ -20,14 +20,14 @@ import net.minecraft.world.level.chunk.storage.RegionFile;
 import net.minecraft.world.level.chunk.storage.RegionFileStorage;
 
 /**
- * 停服時加快區塊存檔。寫進檔案的內容和順序都不變，只改變兩件事：
+ * 關閉伺服器時加快區塊存檔。寫進檔案的內容和順序都不變，只改變兩件事：
  *
  * <ul>
  *   <li>區域已經全部停止，空出來的核心都用來壓縮區塊。
  *   <li>等硬碟確實寫入（fsync）原本一次等一個檔案，玩家越分散檔案越多。改成先寫完全部的檔案，再同時等。
  * </ul>
  *
- * <p>程序在中途被強制結束時，已經寫入的檔案由作業系統保管，不會因為還沒等硬碟而遺失。所有檔案都等到之後，停服才會繼續。
+ * <p>程序在中途被強制結束時，已經寫入的檔案由作業系統保管，不會因為還沒等硬碟而遺失。所有檔案都等到之後，關閉流程才會繼續。
  */
 public final class ShutdownSaving {
 
@@ -165,7 +165,7 @@ public final class ShutdownSaving {
         }
     }
 
-    /** 停服執行緒被中斷也要等完，否則檔案可能還沒有寫入。 */
+    /** 關閉伺服器的執行緒被中斷也要等完，否則檔案可能還沒有寫入。 */
     private static void await(final Future<Void> result) throws ExecutionException {
         boolean interrupted = false;
         while (true) {

@@ -383,7 +383,7 @@ def _extra_counts(entry: dict) -> str:
     if entry["metric"] == "laggedPlayerRatio":
         for arm, values in entry["values"].items():
             lagged = sum(v["value"] > 0 for v in values)
-            notes.append(f"{arm} 出現卡頓 {lagged}／{len(values)} 次")
+            notes.append(f"{arm} 出現 TPS 過低 {lagged}／{len(values)} 次")
     return f'<p class="muted">{escape("；".join(notes))}</p>' if notes else ""
 
 
@@ -577,7 +577,7 @@ def render(report: dict) -> str:
     out.append(_answers_section(report, slots, names))
     out.append(_tests_section(report, report["tests"], "主要指標"))
     out.append(_tests_section(report, report["reference"], "情境問題的統計（參考）"))
-    out.append("<h2>數據</h2>")
+    out.append("<h2>數值</h2>")
     out.append(_ladder_section(report, slots, names))
     out.append(_charts_section(report, slots, names))
     out.append(_values_section(report, names))

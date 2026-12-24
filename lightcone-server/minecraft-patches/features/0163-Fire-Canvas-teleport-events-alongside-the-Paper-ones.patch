@@ -20,7 +20,7 @@ Paper 事件的路徑不受影響。沒有外掛監聽時不建立事件。
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index ea23b5cae71c82f4ab9db68e76cdaaef5ba353c0..115902edf21881439c25de813ad63c264bc03ca3 100644
+index d12ac68fcc27c657d51fbb3dc17d9726312dd876..be873c4dfd1ae4db34161c01676d422a1eaa4788 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -3482,12 +3482,12 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -39,7 +39,7 @@ index ea23b5cae71c82f4ab9db68e76cdaaef5ba353c0..115902edf21881439c25de813ad63c26
                  }
              }, null, 1L);
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 83eb68f5863fdaea4a4305741a90f4038499ff17..fa23001de95dcca19c390d42af9d7cf231cc1320 100644
+index 7c654bf538d59955214f09980b4165c3e24a133d..7fa8402869bfeef1cb50225eb2d9e43fad47a49e 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4649,6 +4649,14 @@ public abstract class Entity

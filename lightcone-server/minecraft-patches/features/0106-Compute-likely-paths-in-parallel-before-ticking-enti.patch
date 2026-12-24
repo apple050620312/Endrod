@@ -29,7 +29,7 @@ index c69a17385ae165b78114b52588ad60b9cf4de54e..f21a2f9f61fe11b12202c2d3186c4670
  
      public net.minecraft.world.entity.ai.sensing.@org.jspecify.annotations.Nullable Sensing lightcone$sensing; // LightCone - 省下的視線檢查，正在選擇行為而且可以省略的生物
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index d30c9e3fbf72191cb34f0468c0848a641aace91b..8317db35f0ac8bd9614aa0693873e5e04028f7c2 100644
+index 7edf8b38350f559c71e3491c05aef480a6189e6e..aed5c57c25b3ff6e6a29f6fab6acb5302a772e96 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -938,6 +938,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet

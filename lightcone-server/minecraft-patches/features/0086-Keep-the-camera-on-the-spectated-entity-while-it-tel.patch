@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 50baeee8dbf357e7317f6c2b1861fe92d43c1907..fc1d2dcea4566ff525f34978485de4b160455739 100644
+index 68bec2fdd50e6cba6d78507780ed2961b95a37a0..fa618d73c70a33ab58514f25ee7ed22332594bb8 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -256,6 +256,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -92,7 +92,7 @@ index 50baeee8dbf357e7317f6c2b1861fe92d43c1907..fc1d2dcea4566ff525f34978485de4b1
  
              // Folia - region threading - not needed
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index dd1f3ef381350bd611ad25b0a39d42304fd72138..101452c30f307958e66a17c8a9d5f082d5f81f58 100644
+index 74e026e5592eba9de5732e05b04998ece3f26ebd..b68923d2a008f2da52a97b877b5a0db69138b2f9 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -6011,12 +6011,7 @@ public abstract class Entity

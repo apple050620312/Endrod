@@ -215,7 +215,7 @@ index 1a826c3d697ab01a84a4b182d4185b1001b8d0fa..06bd99eac3e92da96281b639fb276909
          if (waypoints.isEmpty()) {
              source.sendSuccess(() -> Component.translatable("commands.waypoint.list.empty", dimension), false);
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 0cb60956c7fa73fd291c54a5047145495a28884f..3ce302f6ac104a8a16a5a0f53a55296a0c7073d8 100644
+index 139d15e472fa77b08f1807238cce51d8c62273aa..65b4c36c41eb08db54d6e528b262009593c1650c 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -3318,7 +3318,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -278,7 +278,7 @@ index fd9363dab0fd18ceb757754ff9529158a69e73fe..fba2a3a07888c9a65caaba32d531bf5f
              final PlayerTeam team = scoreboard.getPlayersTeam(this.collideRuleTeamName);
              if (team != null) scoreboard.removePlayerTeam(team);
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 57b76652ea2804169b20ffe88f6405af9cc9b94f..0a28cf8a0aa1327d1ff565ea4e41b13f72320b45 100644
+index b87862973eeaa49b5a5b0aff5dd73b30d7fbfee8..e7bb0c8ec48a75aa533abfffe823b0898931b933 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4010,11 +4010,7 @@ public abstract class Entity

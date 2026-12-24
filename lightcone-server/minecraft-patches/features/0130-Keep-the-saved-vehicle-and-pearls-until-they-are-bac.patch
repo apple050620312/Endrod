@@ -8,7 +8,7 @@ Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
 玩家離線時騎的載具與飛行中的終界珍珠存在玩家資料裡，登入的最後才放回世界。這之前只要存檔（放棄登入、外掛在加入事件裡存檔、
-自動存檔、停服），玩家身上還沒有它們，原本的內容就會被蓋掉，載具連同箱子裡的物品永久消失。
+自動存檔、關閉伺服器），玩家身上還沒有它們，原本的內容就會被蓋掉，載具連同箱子裡的物品永久消失。
 改成讀檔時記住原本的內容，還原成功之前存檔都原樣寫回。還原載具做到一半失敗時，先把已經加入世界的部分移出世界，不會變成兩份。
 加入事件裡外掛讓玩家騎上別的載具、之後登入失敗時，那個載具留在世界裡。
 這是資料保護，關掉只會遺失物品，所以沒有設定開關。
@@ -19,7 +19,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 48631b712f91051bde8d58df3108a600583b7b22..e7efae2eb652d7ffb85ff856eda9d6e440fc0dba 100644
+index b88375cc6c689f36173480fd01e47542dda0c264..e9da5651a907f5a80841d41166ed0e694671fcb9 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -213,6 +213,7 @@ import org.slf4j.Logger;
@@ -68,7 +68,7 @@ index 48631b712f91051bde8d58df3108a600583b7b22..e7efae2eb652d7ffb85ff856eda9d6e4
  
      private void loadAndSpawnEnderPearl(final ValueInput pearlInput) {
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index d5ad3ad2d5896f0dfdd692256f7e4e294e476486..c34580060b468dc8a8f540c0375060dab1a4db86 100644
+index fcb2c686622d2ff29c124a9acee56cf689184ca9..f1383c3d178d7cfc28ea75893f23f59a91deb248 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -1283,7 +1283,7 @@ public class ServerGamePacketListenerImpl

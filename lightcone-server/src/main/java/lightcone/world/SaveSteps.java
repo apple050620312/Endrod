@@ -64,7 +64,7 @@ final class SaveSteps<P> {
         this.playerLimit = playerLimit;
     }
 
-    /** @return 時間內沒有存到的玩家；停服中沒有做完時是 null */
+    /** @return 時間內沒有存到的玩家；關閉伺服器時沒有做完時是 null */
     @Nullable List<P> run(final List<? extends World> worlds) {
         final Phaser pending = new Phaser(1);
         for (final World world : worlds) {

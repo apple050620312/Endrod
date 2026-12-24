@@ -6,7 +6,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 /**
- * 流程需要伺服器做的事。每個方法都立刻返回，實際動作在擁有該資料的執行緒上進行，
+ * 流程需要伺服器做的事。每個方法都立刻結束，實際動作在擁有該資料的執行緒上進行，
  * 完成或失敗都透過 future 回報。
  */
 public interface ServerOps {

@@ -82,7 +82,7 @@ def _decompress_block(src: bytes, expected: int) -> bytes:
     except IndexError:
         raise Lz4Error("LZ4 區塊被截斷") from None
     if len(out) != expected:
-        raise Lz4Error(f"LZ4 區塊解壓後是 {len(out)} bytes，應為 {expected}")
+        raise Lz4Error(f"LZ4 區塊解壓縮後是 {len(out)} bytes，應為 {expected}")
     return bytes(out)
 
 

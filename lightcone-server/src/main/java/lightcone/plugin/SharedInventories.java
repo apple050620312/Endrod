@@ -175,7 +175,7 @@ public final class SharedInventories {
     }
 
     /**
-     * 處理玩家的點擊、配方書、選單按鈕等會搬動物品的操作之前呼叫，直到整次操作處理完。必須早於 {@code stillValid} 檢查。
+     * 處理玩家的點擊、配方手冊、選單按鈕等會搬動物品的操作之前呼叫，直到整次操作處理完。必須早於 {@code stillValid} 檢查。
      *
      * @return {@link #isRefused} 時不可以處理這次操作
      */
@@ -672,7 +672,7 @@ public final class SharedInventories {
             return;
         }
         if (closing.returns) {
-            // 目的地不一定能當場放下他，所以離開之前就要做記號。畫面和裡面的物品都留在他身上，不論接下來是停服、離線還是死亡，
+            // 目的地不一定能當場放下他，所以離開之前就要做記號。畫面和裡面的物品都留在他身上，不論接下來是關閉伺服器、離線還是死亡，
             // 都會先經過關閉畫面，物品才不會沒有人記得。關閉自己的背包也一樣：游標與合成格的物品要放回去
             if (sameWorld && LightConeConfig.get().travel.keepScreens()) {
                 player.containerMenu.lightcone$unfinished = closing;

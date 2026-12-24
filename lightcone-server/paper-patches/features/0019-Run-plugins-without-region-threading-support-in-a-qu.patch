@@ -515,7 +515,7 @@ index 0f29b7d857761c2dfbbccaad7b82a2ac447d2b36..ac2bcf1cd517913e313b6480b78bbc2f
          this.entity.setRot(location.getYaw(), location.getPitch());
          final boolean spawned = !this.entity.valid && this.entity.level().addFreshEntity(this.entity, reason);
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
-index d475aea7acf77de30383f1438f1874c27cae26cb..c2335f365569356a2550d9601ff751f8b395ee10 100644
+index d475aea7acf77de30383f1438f1874c27cae26cb..03dfdc21b6d0a267588025daff760c7c455b67e6 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftPlayer.java
 @@ -289,9 +289,17 @@ public class CraftPlayer extends CraftHumanEntity implements Player, PluginMessa
@@ -995,7 +995,7 @@ index d475aea7acf77de30383f1438f1874c27cae26cb..c2335f365569356a2550d9601ff751f8
          @Override
          public void respawn() {
              if (CraftPlayer.this.getHealth() <= 0 && CraftPlayer.this.isOnline()) {
-+                if (lightcone.event.RespawnEvents.now(CraftPlayer.this.getHandle(), org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.PLUGIN)) return; // LightCone - 排隊的外掛返回時已經重生
++                if (lightcone.event.RespawnEvents.now(CraftPlayer.this.getHandle(), org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.PLUGIN)) return; // LightCone - 回到排隊的外掛時已經重生
                  CraftPlayer.this.getHandle().respawn(null, org.bukkit.event.player.PlayerRespawnEvent.RespawnReason.PLUGIN); // Folia - region threading
              }
          }

@@ -117,7 +117,7 @@ abstract class SimulatedThreads implements ThreadControl {
 
     /** 有人等得比診斷門檻久。 */
     void stalled(String description) {
-        fail("死鎖：" + description);
+        fail("死結：" + description);
     }
 
     Abort fail(String message) {
@@ -149,7 +149,7 @@ abstract class SimulatedThreads implements ThreadControl {
 
     /**
      * 一次只讓一條執行緒前進，由種子決定順序。時間是虛擬的，只有所有人都在等時才會跳到最近的期限，
-     * 所以漏掉的喚醒會變成多出來的時間跳躍，連續跳躍都沒有人前進就是死鎖。
+     * 所以漏掉的喚醒會變成多出來的時間跳躍，連續跳躍都沒有人前進就是死結。
      */
     static final class Deterministic extends SimulatedThreads {
         private static final int MAX_JUMPS = 3000;
@@ -229,7 +229,7 @@ abstract class SimulatedThreads implements ThreadControl {
                 chosen = ready.get(random.nextInt(ready.size()));
             } else {
                 if (earliest == null || ++jumps > MAX_JUMPS) {
-                    throw fail("死鎖");
+                    throw fail("死結");
                 }
                 chosen = earliest;
                 time = Math.max(time, chosen.deadline);
@@ -349,7 +349,7 @@ abstract class SimulatedThreads implements ThreadControl {
         private final Condition changed = structure.newCondition();
         private volatile String stall = "";
 
-        /** 電腦太忙時正常的等待也會超過門檻。先記下來，最後真的結束不了才算死鎖。 */
+        /** 電腦太忙時正常的等待也會超過門檻。先記下來，最後真的結束不了才算死結。 */
         @Override
         void stalled(String description) {
             stall = "\n" + description;
@@ -382,7 +382,7 @@ abstract class SimulatedThreads implements ThreadControl {
                 if (t.thread.isAlive()) {
                     aborted = true;
                     if (failure == null) {
-                        failure = "死鎖：" + t + " 沒有結束" + stall;
+                        failure = "死結：" + t + " 沒有結束" + stall;
                     }
                 }
             }

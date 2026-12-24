@@ -22,14 +22,14 @@ Content-Transfer-Encoding: 8bit
 時間用滿的 tick 計時器最多少輪到一次；送件忽多忽少、常常單獨超過上限時會一直少。新增的工作平均低於上限時一定追
 得上，長期超過時延後的件數會一直增加，主控台會提示。Bukkit.getCurrentTick() 仍是伺服器的 tick。
 
-停服時把落後的 tick 做完，最多 30 秒。全域 tick 等了 60 秒還沒停下來時不補做，否則兩條執行緒會同時使用佇列。
+關閉伺服器時把落後的 tick 做完，最多 30 秒。全域 tick 等了 60 秒還沒停下來時不補做，否則兩條執行緒會同時使用佇列。
 
 plugins.sync-task-limit-millis 設成 0 就和 Paper 一樣當場做完。
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
-index 2f45e814ee1828bafd6af05949959aef5821ede2..0d58e589bbe45436d31b0f8a80dae525800c2f35 100644
+index 2f45e814ee1828bafd6af05949959aef5821ede2..439b072857ffebb5cc893ce0bee6080e4d4b682c 100644
 --- a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
 +++ b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
 @@ -278,7 +278,7 @@ public class CraftScheduler implements BukkitScheduler {
@@ -57,7 +57,7 @@ index 2f45e814ee1828bafd6af05949959aef5821ede2..0d58e589bbe45436d31b0f8a80dae525
 +    final lightcone.plugin.TaskBacklogs lightcone$backlogs = new lightcone.plugin.TaskBacklogs(this.pending.comparator(), CraftTask::getNextRun, (task, ticks) -> task.setNextRun(task.getNextRun() + ticks)); // 只由執行心跳的執行緒存取
 +    private volatile Thread lightcone$runner; // 正在執行同步工作的執行緒
 +
-+    /** 停服時所有區域停止之後呼叫，把落後的外掛做到一半的 tick 做完。有時間上限，否則一直送件的外掛會讓伺服器關不掉。 */
++    /** 關閉伺服器時所有區域停止之後呼叫，把落後的外掛做到一半的 tick 做完。有時間上限，否則一直送件的外掛會讓伺服器關不掉。 */
 +    public void lightcone$finishBacklogs() {
 +        this.lightcone$finishBacklogs(java.util.concurrent.TimeUnit.SECONDS.toNanos(30L));
 +    }

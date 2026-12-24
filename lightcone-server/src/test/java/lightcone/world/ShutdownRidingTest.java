@@ -17,7 +17,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import sun.misc.Unsafe;
 
-/** 停服前每個載具只能剩下一位玩家，坐在玩家身上的實體要留在世界裡。 */
+/** 關閉伺服器前每個載具只能剩下一位玩家，坐在玩家身上的實體要留在世界裡。 */
 class ShutdownRidingTest {
 
     private static Unsafe unsafe;

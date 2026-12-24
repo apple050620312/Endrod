@@ -8,7 +8,7 @@ import java.util.function.Predicate;
 import org.slf4j.Logger;
 
 /**
- * 由全域區域在獨占下依序補做的工作。停服時全域區域不再執行，剩下的要由停服執行緒呼叫 {@link #finish} 做完：
+ * 由全域區域在獨占下依序補做的工作。關閉伺服器時全域區域不再執行，剩下的要由關閉伺服器的執行緒呼叫 {@link #finish} 做完：
  * 觸發這些工作的進度已經存成完成，漏掉就再也不會執行。
  */
 public final class LaterRuns {
@@ -37,7 +37,7 @@ public final class LaterRuns {
     }
 
     private void next() {
-        // 停服期間不再重排：全域區域會一直重試同一個工作而無法結束
+        // 關閉伺服器期間不再重排：全域區域會一直重試同一個工作而無法結束
         if (!this.exclusive.test(this::runOne) && !this.closing.getAsBoolean()) {
             this.global.accept(this::next);
         }
@@ -56,7 +56,7 @@ public final class LaterRuns {
     }
 
     /**
-     * 所有區域都停止之後，由停服執行緒呼叫。
+     * 所有區域都停止之後，由關閉伺服器的執行緒呼叫。
      *
      * @return 還有幾個沒有執行；有區域停不下來時才不是 0
      */

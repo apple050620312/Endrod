@@ -41,7 +41,7 @@
     "ticks": {
       "type": "integer",
       "minimum": 0,
-      "description": "量測窗口內裝置所在 region 的 tick 數。"
+      "description": "量測時段內裝置所在 region 的 tick 數。"
     },
     "count": {
       "type": "integer",

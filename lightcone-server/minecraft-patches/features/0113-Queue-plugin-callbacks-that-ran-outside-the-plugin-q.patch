@@ -111,7 +111,7 @@ index 6d4024d74766fed8c50d68462532394651b84fde..76638c409a2bc5e5b89ad2a642cb8e30
                      }
  
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 4c71de837d8244e5df0a709babe98721ed6a4bb4..5289bd4580c45e9ba126d90bf18813995d4d168d 100644
+index 559a1acaa6c453ea87bb0141057d337dcee3bed9..acdab88e36d589a63e95115deaee6399ad900c44 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -2052,6 +2052,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -175,7 +175,7 @@ index e2ac130f4a942f518c22e3c5ebb87cc377a785ce..24e57379e05787843aabe1f896e77938
                  throw new UnsupportedOperationException();
              }
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index b0a280b4d143d3c42b7b8c43c4e38a4a9a1cd375..fad4d1888932386734aa616a9c64d22bac2837bd 100644
+index 58157b7ed7e2bb3d98ef768055495e0ea011078c..b427af88497a54174850385d387e953c713ebef7 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -922,6 +922,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -451,7 +451,7 @@ index 2382b5dbd6839722c81d42f194308e47250eb72d..dd4ce1c99b6844aa6eb8bca03a19c17f
                      return;
                  }
 diff --git a/net/minecraft/world/level/block/entity/HopperBlockEntity.java b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
-index 042652f0edbd3db0e6d609dd59af6450a28ed038..e00c45fc45b20c67647035273ae77b9a79167ddc 100644
+index e5789092ae28243badefae0eceb61d7320d5bc32..d7a9b0956d1f6ea02981c16a9c70b297593dc448 100644
 --- a/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 +++ b/net/minecraft/world/level/block/entity/HopperBlockEntity.java
 @@ -192,7 +192,8 @@ public class HopperBlockEntity extends RandomizableContainerBlockEntity implemen

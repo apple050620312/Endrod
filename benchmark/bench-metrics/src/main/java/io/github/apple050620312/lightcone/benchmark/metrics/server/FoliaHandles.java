@@ -10,7 +10,7 @@ import java.util.function.Consumer;
 /**
  * 分區伺服器內部類別的存取點，全部是 public 成員。
  *
- * <p>欄位必須是 {@code static final}，JIT 才能把呼叫內聯。只有分區伺服器會初始化這個類別；
+ * <p>欄位必須是 {@code static final}，JIT 才能把呼叫行內展開。只有分區伺服器會初始化這個類別；
  * 找不到任何一個成員時初始化失敗，由 {@link RegionSources} 回報。</p>
  */
 final class FoliaHandles {
@@ -32,7 +32,7 @@ final class FoliaHandles {
     static final MethodHandle PLAYER_COUNT;
     static final MethodHandle ENTITY_COUNT;
     static final MethodHandle CHUNK_COUNT;
-    /** {@code (ThreadedRegionizer, Consumer) -> void}，不加鎖。 */
+    /** {@code (ThreadedRegionizer, Consumer) -> void}，不上鎖。 */
     static final MethodHandle FOR_EACH_REGION;
     /** {@code (CraftWorld) -> ServerLevel} */
     static final MethodHandle WORLD_HANDLE;

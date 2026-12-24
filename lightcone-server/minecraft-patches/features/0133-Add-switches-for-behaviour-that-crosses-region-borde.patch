@@ -76,7 +76,7 @@ index bf895a4aaeba22e8a80fb05a59f1230241be68bf..5f0912c7c825cc70a427b32e8131c777
          int tickSpeed = this.level.getGameRules().get(GameRules.RANDOM_TICK_SPEED);
          List<MobCategory> spawningCategories;
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 824850505a8c30b6a6ab91ce8747969a021b260a..3579b4576cd18b49b6fa8013e3e62d5d056fbf62 100644
+index 95f22ebdaf689d4ed632c9c404097e027bb3340b..c1631d2f2f27caa0232ff9a1af6113725a7298bb 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -955,7 +955,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -123,7 +123,7 @@ index 577b24bb1662b299909c29f289b617a5e705dcef..87a2511112ba909d00993741a9e0b6d2
  
      public Component getDeathMessage() {
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index f90d8216e9df1e4b83630c9b3471a6cdd779ee4c..d79b00c9e078bed7e2d52ce2f0e56ed737835eed 100644
+index 1fd4ac7d42ff42d4ae4e9fa381d575fb27f7adbe..634b39cdf3f7710d57f648d2813123e2383232e5 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -6102,7 +6102,12 @@ public abstract class Entity
@@ -171,7 +171,7 @@ index 1de2e70df4b6e3b0c2a3371d6c842c9de79ecf15..ba04a44e2c73e429160c2775517455ee
              // LightCone end - 玩家在別的區域時不可以改算給生物，由 RemoteKills 處理
          } else {
 diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
-index 88d93030d47ba4670a7fbbf8f1aac58216eff9cf..8083a03e2bf814e037d71d982e2f9dd39549c036 100644
+index 2aaf70de45027100f278bc18e84e9946b923675f..00b0b248d7d75aa6d9733960cf6763152cc93cbb 100644
 --- a/net/minecraft/world/entity/Mob.java
 +++ b/net/minecraft/world/entity/Mob.java
 @@ -881,7 +881,7 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs

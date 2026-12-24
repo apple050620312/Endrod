@@ -21,7 +21,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/level/chunk/storage/RegionFile.java b/net/minecraft/world/level/chunk/storage/RegionFile.java
-index 20197bc162e3b0842e41cd3f8cb60606cd04696b..ccea799dba7ddbf1dbc7e0e7b1e6114ae5c05d01 100644
+index 20197bc162e3b0842e41cd3f8cb60606cd04696b..a35e0a8c972d67a900321721a5ae18a9ddb2974b 100644
 --- a/net/minecraft/world/level/chunk/storage/RegionFile.java
 +++ b/net/minecraft/world/level/chunk/storage/RegionFile.java
 @@ -86,9 +86,8 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
@@ -72,7 +72,7 @@ index 20197bc162e3b0842e41cd3f8cb60606cd04696b..ccea799dba7ddbf1dbc7e0e7b1e6114a
 +    // 重建失敗的檔案已經有的備份。檔案關閉後會重新開啟，所以不可以放在個別的物件裡
 +    private static final java.util.Map<Path, Path> lightcone$failedRepairs = new java.util.concurrent.ConcurrentHashMap<>();
 +
-+    /** 備份失敗時拋出例外，呼叫端不可以改寫標頭。 */
++    /** 備份失敗時丟出例外，呼叫端不可以改寫標頭。 */
 +    private synchronized Path backupRegionFile() throws IOException {
 +        this.file.force(true);
 +        final Path backup = lightcone.world.SafeFiles.backup(this.path, lightcone.world.SafeFiles.regionBackup(this.path));

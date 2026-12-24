@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/world/level/dimension/end/EnderDragonFight.java b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
-index 8449e1f500c84fad8658a8af7f38cb11ff5bdc62..2366cc2a2454745e6527339ea1580adc1ad3821b 100644
+index b7a7b9a6c0272b7356abe5cdeb32e8eb2e64622c..f955624a54a13b778c62a43c9b47c3fb66d1a687 100644
 --- a/net/minecraft/world/level/dimension/end/EnderDragonFight.java
 +++ b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
 @@ -535,6 +535,16 @@ public class EnderDragonFight extends SavedData {

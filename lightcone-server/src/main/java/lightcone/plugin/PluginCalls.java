@@ -191,7 +191,7 @@ public final class PluginCalls {
      * 停住其他區域，但它們一直不停時放棄。
      *
      * @throws StuckRegionsException 放棄了
-     * @throws CrossRegionConflictException 正在停服
+     * @throws CrossRegionConflictException 正在關閉伺服器
      */
     static Scope beginExclusive(final String plugin, final StopPatience patience) {
         return begin(plugin, true, null, patience);

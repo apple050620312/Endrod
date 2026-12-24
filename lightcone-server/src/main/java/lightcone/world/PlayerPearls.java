@@ -75,7 +75,7 @@ public final class PlayerPearls {
         }
     }
 
-    /** 登出或停服、寫入玩家存檔之前呼叫。珍珠從世界移到玩家的存檔。 */
+    /** 登出或關閉伺服器、寫入玩家存檔之前呼叫。珍珠從世界移到玩家的存檔。 */
     public void takeAll() {
         if (this.taken != null) {
             return;

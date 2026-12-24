@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** 停服之後不能再恢復，所以整個流程放在同一個測試裡。 */
+/** 關閉伺服器之後不能再恢復，所以整個流程放在同一個測試裡。 */
 class MainTasksTest {
 
     private static int repeats;
@@ -22,7 +22,7 @@ class MainTasksTest {
     }
 
     @Test
-    void 依提交順序執行而且停服時補做() throws Exception {
+    void 依提交順序執行而且關閉伺服器時補做() throws Exception {
         // 丟出例外不影響後面的；執行途中新增的留到下一次
         final List<Integer> order = new ArrayList<>();
         MainTasks.queue().add(() -> { order.add(1); MainTasks.queue().add(() -> order.add(3)); });
@@ -40,7 +40,7 @@ class MainTasksTest {
         MainTasks.tick();
         assertEquals(List.of(1, 2, 3, 4, 4), order);
 
-        // 停服中還有區域在執行：先留著，不在提交的執行緒上執行
+        // 關閉伺服器時還有區域在執行：先留著，不在提交的執行緒上執行
         MainTasks.close();
         MainTasks.queue().add(() -> order.add(-1));
         MainTasks.execute(() -> order.add(5));

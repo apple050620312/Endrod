@@ -110,7 +110,7 @@ final class ApiCases {
                 Bukkit.getOnlinePlayers().contains(player), player.hasPlayedBefore());
         })));
 
-        c.add("api.scoreboard-own", "自訂記分板：目標、分數、顯示位置、指派給玩家", t -> {
+        c.add("api.scoreboard-own", "自訂計分板：目標、分數、顯示位置、指派給玩家", t -> {
             Player player = Ctx.bot(0, 0);
             t.cleanup(() -> player.setScoreboard(Bukkit.getScoreboardManager().getMainScoreboard()));
             t.put("result", t.main(() -> {
@@ -131,7 +131,7 @@ final class ApiCases {
             }));
         });
 
-        c.add("api.scoreboard-team", "主記分板隊伍：成員、前綴、友軍傷害、解散", t -> t.put("result", t.main(() -> {
+        c.add("api.scoreboard-team", "主計分板隊伍：成員、前綴、同隊傷害、解散", t -> t.put("result", t.main(() -> {
             Scoreboard board = Bukkit.getScoreboardManager().getMainScoreboard();
             Team red = board.registerNewTeam("compat_red");
             Team blue = board.registerNewTeam("compat_blue");

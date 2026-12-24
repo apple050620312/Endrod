@@ -59,7 +59,7 @@ final class AuditTransformer implements ClassFileTransformer {
     /** 測試用：讓伺服器的擁有權判斷永遠回答是。 */
     private final boolean breakOwnership;
     private final Map<String, String> superClasses = new ConcurrentHashMap<>();
-    /** 已經套用的掛勾，用來在停服時指出沒有套用的。 */
+    /** 已經套用的掛勾，用來在關閉伺服器時指出沒有套用的。 */
     private final Set<Targets.Hook> applied = ConcurrentHashMap.newKeySet();
     private final Set<String> loaded = ConcurrentHashMap.newKeySet();
     /** 已經加上紀錄欄位的類別。 */

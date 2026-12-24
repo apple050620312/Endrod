@@ -239,7 +239,7 @@ index 8bb425f083f3b2872ba7906b8977ce233f740d59..c69a17385ae165b78114b52588ad60b9
      // block ticking
      private final ObjectLinkedOpenHashSet<BlockEventData> blockEvents = new ObjectLinkedOpenHashSet<>();
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index dc31588eb0f39bff6f6596b6ab99138332784bc2..bda2264857bb1d953a0deac3152e85f7ef3a1e59 100644
+index d3bd93863c79a47226be41b00386486a435531f8..1a1d5ef6b90ad72914a20763a5a9dd000a5d451d 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -159,6 +159,7 @@ public final class TickRegionScheduler {
@@ -279,7 +279,7 @@ index f74b1c777fe095808e1428a1e800c85e132f0241..2d617cf79eec3da29842e998081e45ea
                  double dist = entity.distanceToSqr(x, y, z);
                  if (best == -1.0 || dist < best) {
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 3121e72fa1ab627d72a1edfb4c13db4c703194d7..d7da6909f13e0af5a8e56975708ebc41e8fbba48 100644
+index cd50fa33c048532765e918e6023e9c03230c0d72..f41d21ec7b563bd17bedb6fbe6e3e6c04f17f334 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -284,6 +284,10 @@ public abstract class Entity

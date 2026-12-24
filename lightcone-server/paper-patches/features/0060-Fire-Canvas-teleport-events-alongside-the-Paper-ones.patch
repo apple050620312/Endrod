@@ -33,7 +33,7 @@ index 1dd33d0e57869bba5ce37a8f725cfe1476aafbb8..9059c1fbca368cbb79e6596865b8df3b
  
          // LightCone start - 排隊執行的外掛
 diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
-index db163770e12f173b14c928503e5a2ab1c34e1f5a..9396fe1b999d8e501c8dfef16c5cfa727bb57751 100644
+index 459e44be3a8d0d6b1898167b6e9be33d032db260..855ca574a0c4c3764349cbab0b0b3aa18d06ef5f 100644
 --- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 +++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
 @@ -1269,13 +1269,14 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {

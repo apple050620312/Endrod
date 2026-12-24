@@ -48,7 +48,7 @@ public final class BoundaryUpdates {
         if (!canRun(world, pos, UPDATE_REACH)) {
             return null;
         }
-        // 停服時區塊系統不再載入
+        // 關閉伺服器時區塊系統不再載入
         return TickThread.isShutdownThread() || !world.lightcone$settings.borderUpdates ? world.getBlockStateIfLoaded(pos) : world.getBlockState(pos);
     }
 

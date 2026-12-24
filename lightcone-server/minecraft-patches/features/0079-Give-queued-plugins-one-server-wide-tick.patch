@@ -8,7 +8,7 @@ Content-Transfer-Encoding: 8bit
 
 排隊執行的外掛以為只有一個主執行緒，改由全域 tick 負責原本屬於主執行緒的事。
 
-- 用 MinecraftServer 的 execute、submit、executeBlocking 等方法交付的工作，依提交順序執行，每個工作開始前先停住其他區域。停服時等區域都停止後，補做用 execute 交付的部分。
+- 用 MinecraftServer 的 execute、submit、executeBlocking 等方法交付的工作，依提交順序執行，每個工作開始前先停住其他區域。關閉伺服器時等區域都停止後，補做用 execute 交付的部分。
 - ServerTickStartEvent 與 ServerTickEndEvent 每個全域 tick 各送一次，否則外掛的計時會快好幾倍。標示支援區域執行緒的外掛維持每個區域一次。沒有玩家而暫停時不觸發。
 
 沒有排隊執行的外掛，或 plugins.allow-unsupported 是 false 時，維持原本的行為。
@@ -16,13 +16,13 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 12905c3b0e960b3416025a96505efc073353e1ba..286c1ab1bd94854fdcc8f2057915ea48d999cccf 100644
+index 6bbaea0f014b9d12cecdabe134a4f44a38879cee..074a0024c9a2450c6a59af630e95242e992b721f 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -164,6 +164,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
      public final void run() {
          // await scheduler termination
-         lightcone.plugin.RegionAccess.close(); // LightCone - 排隊執行的外掛 - 等外掛的區域執行緒才不會擋住停服
+         lightcone.plugin.RegionAccess.close(); // LightCone - 排隊執行的外掛 - 等外掛的區域執行緒才不會擋住關閉流程
 +        lightcone.plugin.MainTasks.close(); // LightCone - 外掛提交的主執行緒工作
          LOGGER.info("Awaiting scheduler termination for 60s...");
          lightcone.schedule.SyncCalls.close(); // LightCone - 登入與聊天執行緒不再等待同步事件
@@ -96,7 +96,7 @@ index e95032fa33c21754f530a632679b42f1754fff38..dd7f144f452658d2fca7f8b98534492f
  
      private void tickPlayerSample() {
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index 88b5504590e5040351a5daa2c46232a0c1b98f59..928fff0b445ebf153d7658c1034902b6fb99ce19 100644
+index 0856f084cd87e4be99b93de67fb9591057d4f237..a3e403ba96b09cb6df49c026cdc9e0ba3151e16a 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -315,7 +315,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa

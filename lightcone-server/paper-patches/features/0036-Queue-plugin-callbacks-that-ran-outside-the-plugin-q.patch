@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
-index fd537b6fef55b0bc9c47f20c1f68386e31e24187..b377b3402fd8db5bfe0c3e0722832b4650006d09 100644
+index 68ac3ace7f7976cba44839c98a6e193dbe296568..cfca5b9b88c1265d5e9e199291820a161df06aa0 100644
 --- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 +++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
 @@ -154,19 +154,45 @@ public final class ChatProcessor {

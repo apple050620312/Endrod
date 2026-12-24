@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
-index e6eac93da629c722e1cdab94b9d2cb195a0693c6..28ba37181ffcb23f4c7e88ffa87be3beec89b0b3 100644
+index 3953b4a667b5dc2a57c342fd8a4d3c0c956d5b31..50d48971271a314e033afd19f3b79ae4a36bedc9 100644
 --- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 +++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
 @@ -388,7 +388,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {

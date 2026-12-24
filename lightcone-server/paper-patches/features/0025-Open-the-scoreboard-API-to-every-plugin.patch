@@ -6,7 +6,7 @@ MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
 
-所有外掛都可以建立與使用自訂計分板。同名項目的檢查與新增在同一個鎖內完成；設定分數、顯示名稱、數字格式與觸發器時，從寫入到送出都持有計分板的鎖，客戶端不會停在舊的分數。
+所有外掛都可以建立與使用自訂計分板。同名項目的檢查與新增在同一個鎖內完成；設定分數、顯示名稱、數字格式與觸發器時，從寫入到送出都持有計分板的鎖，用戶端不會停在舊的分數。
 
 死亡次數、擊殺數、統計與觸發器的分數會由各區域隨時更新，外掛讀寫之前先停住其他區域，加分不會遺失。自訂的 dummy 分數不受影響。
 
@@ -17,7 +17,7 @@ plugins.allow-unsupported 設為 false 時，讀寫由遊戲更新的分數不�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScore.java b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScore.java
-index ec67a0e103694f284353821edb208ef8040f9099..13e2fed5e597d36bc6da14936fcd6dccc26e013a 100644
+index ec67a0e103694f284353821edb208ef8040f9099..51cb223fc9734aef08bc69047fa56c8bbce91282 100644
 --- a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScore.java
 +++ b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScore.java
 @@ -39,9 +39,19 @@ final class CraftScore implements Score {
@@ -47,7 +47,7 @@ index ec67a0e103694f284353821edb208ef8040f9099..13e2fed5e597d36bc6da14936fcd6dcc
 -        this.objective.getScoreboard().getHandle().getOrCreatePlayerScore(this.entry, this.objective.getHandle()).set(score);
 +        this.lightcone$beforeAccess(); // LightCone - 先停住其他區域
 +        final Scoreboard board = this.objective.getScoreboard().getHandle();
-+        synchronized (board) { // LightCone - 寫入與送出之間別的區域不可以改掉，否則客戶端會停在舊的分數
++        synchronized (board) { // LightCone - 寫入與送出之間別的區域不可以改掉，否則用戶端會停在舊的分數
 +        board.getOrCreatePlayerScore(this.entry, this.objective.getHandle()).set(score);
 +        } // LightCone - 寫入與送出之間別的區域不可以改掉
      }
@@ -152,7 +152,7 @@ index d84b4bf6839c4b4c33fb65cae334c3922a753cd2..321437bb5295496406d5a18cbc5b2561
          this.getHandle().setDisplayObjective(CraftScoreboardTranslations.fromBukkitSlot(slot), null);
      }
 diff --git a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboardManager.java b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboardManager.java
-index 2754efb156b6274df160abed54d8f0f8dfc00c64..6b8bae07e29efb7c6c92792f6c77775474e1e6f9 100644
+index 2754efb156b6274df160abed54d8f0f8dfc00c64..d59ae510bf87b647de53bf4f774b36b0e2b5637f 100644
 --- a/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboardManager.java
 +++ b/src/main/java/org/bukkit/craftbukkit/scoreboard/CraftScoreboardManager.java
 @@ -1,6 +1,5 @@
@@ -222,7 +222,7 @@ index 2754efb156b6274df160abed54d8f0f8dfc00c64..6b8bae07e29efb7c6c92792f6c777754
          if (oldBoard == newBoard) {
              return;
          }
-+        synchronized (this) { synchronized (oldBoard) { synchronized (newBoard) { // LightCone - 換計分板期間不可以有人更新任何一邊，否則客戶端收到的順序會錯；同時鎖兩個計分板之前一定先鎖管理員
++        synchronized (this) { synchronized (oldBoard) { synchronized (newBoard) { // LightCone - 換計分板期間不可以有人更新任何一邊，否則用戶端收到的順序會錯；同時鎖兩個計分板之前一定先鎖管理員
  
          if (scoreboard == this.mainScoreboard) {
              player.setScoreboardOverride(null);
@@ -241,7 +241,7 @@ index 2754efb156b6274df160abed54d8f0f8dfc00c64..6b8bae07e29efb7c6c92792f6c777754
          // The above is the reverse of the below method.
 -        this.server.getPlayerList().updateEntireScoreboard((ServerScoreboard) newBoard, player.getHandle());
 +        this.server.getPlayerList().updateEntireScoreboard((ServerScoreboard) newBoard, serverPlayer);
-+        }}} // LightCone - 換計分板期間不可以有人更新任何一邊，否則客戶端收到的順序會錯
++        }}} // LightCone - 換計分板期間不可以有人更新任何一邊，否則用戶端收到的順序會錯
      }
  
      // CraftBukkit method

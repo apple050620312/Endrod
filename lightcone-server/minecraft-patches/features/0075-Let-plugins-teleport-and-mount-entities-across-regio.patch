@@ -107,7 +107,7 @@ index 8a859d415a5832fb37c760574147ed7deb07d721..b371066441df41ee11e66eeff3ae1589
      // LightCone end - 移動中的實體跨過區域邊界
  
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 923a8add903af7b510edfcb4caa7a3846f0b7bb9..9724c4f7928837581abbeb1cd8b1b61311014a6b 100644
+index 49097582ee9e23b74e56e45cd4a6474d1231013b..fe5b55340065b73829e5b32fca0f1a8ae2ba5113 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -1867,6 +1867,13 @@ public final class ChunkHolderManager {
@@ -138,7 +138,7 @@ index f9c0c53e4733b2a3ed11cb438a20ea99dffcbab0..55c188a5b4e30110cdc328d5938ca0ba
  
              // Folia start - region threading
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index d418d4aa4d34ec1a76568216a78848aea6be8680..59545a828208f1c1b7f0a5383844048c24e9f1c6 100644
+index db9e6fb05b1ddfc8892fa1c4f19de6ca3ee478b8..b332dbd644b506158684ade2674e5ed389d80113 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -1902,6 +1902,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -152,7 +152,7 @@ index d418d4aa4d34ec1a76568216a78848aea6be8680..59545a828208f1c1b7f0a5383844048c
      /** 死亡處理還沒做完。這時不可以離開目前的世界，後面的步驟還會用到。 */
      public boolean lightcone$dying;
 diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
-index f7e0afff048520db0441d07c4d63e37283d942e6..5f206ad393941255acb319f27a40c7fe08204412 100644
+index f7e0afff048520db0441d07c4d63e37283d942e6..a1b529b64dccccd58b3f0fddcd01d2e8c6bdb811 100644
 --- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 +++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
 @@ -2053,6 +2053,13 @@ public class ServerGamePacketListenerImpl
@@ -163,7 +163,7 @@ index f7e0afff048520db0441d07c4d63e37283d942e6..5f206ad393941255acb319f27a40c7fe
 +        this.lightcone$internalTeleport(destination, relatives, null, relatives);
 +    }
 +
-+    /** @param sent 送給客戶端的內容，和 {@code sentRelatives} 一起解讀；{@code null} 代表和伺服器使用的相同 */
++    /** @param sent 送給用戶端的內容，和 {@code sentRelatives} 一起解讀；{@code null} 代表和伺服器使用的相同 */
 +    public void lightcone$internalTeleport(PositionMoveRotation destination, Set<Relative> relatives, final @Nullable PositionMoveRotation sent, final Set<Relative> sentRelatives) {
 +        // LightCone end - 傳送時保留速度
          org.spigotmc.AsyncCatcher.catchOp("teleport"); // Paper
@@ -191,7 +191,7 @@ index 49ed4521388c2c91c610b3ee818566c3db72191f..fd9363dab0fd18ceb757754ff9529158
          if (!player.connection.isAcceptingMessages()) {
              //return; // Folia - region threading - must still allow the player to connect, as we must add to chunk map before handling disconnect
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index 24bb421cddae6458f489b1e45bdbfc9ba0795f4b..75695182d99130ec2ae96bb0469ec71a776f4b0a 100644
+index 67c6a8d50c3590af4f937466ffaa27973c31396b..ae6ef1032bf034ff59b798c548141e9daef86f75 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -333,6 +333,12 @@ public abstract class Entity
@@ -269,7 +269,7 @@ index 24bb421cddae6458f489b1e45bdbfc9ba0795f4b..75695182d99130ec2ae96bb0469ec71a
 +        return this.lightcone$canLeaveChunk(false);
 +    }
 +
-+    /** @param sync 返回前就會放到目的地，加入流程可以接著做完 */
++    /** @param sync 呼叫結束前就會放到目的地，加入流程可以接著做完 */
 +    public final boolean lightcone$canLeaveChunk(boolean sync) {
 +        if (!sync && this instanceof ServerPlayer player && player.suppressTrackerForLogin) {
              return false; // 加入事件期間還沒登記到區塊載入器與追蹤器，移出世界會丟例外並讓伺服器停止

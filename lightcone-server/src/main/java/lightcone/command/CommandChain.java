@@ -5,7 +5,7 @@ import lightcone.plugin.PluginCalls;
 import lightcone.plugin.PluginContext;
 
 /**
- * 一次最外層的指令執行。途中觸發的函式與巢狀的指令只排進它的佇列，輪到時才執行；那時觸發它們的程式碼早就返回，
+ * 一次最外層的指令執行。途中觸發的函式與巢狀的指令只排進它的佇列，輪到時才執行；那時觸發它們的程式碼早就結束，
  * 所以獨占要由最外層保留到佇列做完，順序才會和單一主執行緒的伺服器相同。
  */
 public final class CommandChain {

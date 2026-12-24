@@ -69,7 +69,7 @@
     "bucket": {
       "type": "integer",
       "minimum": 0,
-      "description": "step 量測窗口內從 0 起算的 5 秒格編號。"
+      "description": "step 量測時段內從 0 起算的 5 秒格編號。"
     },
     "player": {
       "type": "string",

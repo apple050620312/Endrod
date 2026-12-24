@@ -28,7 +28,7 @@ public final class FullSave {
 
     private FullSave() {}
 
-    /** @return 有玩家沒存到，或停服中沒有做完時是 false。停服時剩下的由停服流程儲存 */
+    /** @return 有玩家沒存到，或關閉伺服器時沒有做完時是 false。關閉伺服器時剩下的由關閉流程儲存 */
     public static boolean run(final MinecraftServer server, final boolean silent, final boolean flush, final boolean force) {
         final List<World> worlds = new ArrayList<>();
         for (final ServerLevel level : server.getAllLevels()) {

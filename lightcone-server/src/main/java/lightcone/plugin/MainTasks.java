@@ -25,7 +25,7 @@ public final class MainTasks {
     private enum Phase {
         /** 由全域 tick 執行。 */
         OPEN,
-        /** 停服中，區域可能還在執行。先留著，等所有區域停止後才補做。 */
+        /** 關閉伺服器時，區域可能還在執行。先留著，等所有區域停止後才補做。 */
         CLOSING,
         /** 已經補做完，之後提交的立刻在提交的執行緒上執行，和停止後的伺服器相同。 */
         FINISHED
@@ -68,7 +68,7 @@ public final class MainTasks {
             return !tasks.isEmpty();
         }
 
-        /** 透過 {@code execute} 交付的工作，停服時還沒執行的要補做。 */
+        /** 透過 {@code execute} 交付的工作，關閉伺服器時還沒執行的要補做。 */
         private void execute(final Runnable run) {
             final boolean required = Thread.currentThread() != finisher;
             final Submitted submitted = new Submitted(run, owner(run), required);
@@ -157,7 +157,7 @@ public final class MainTasks {
         RegionAccess.safepoint();
     }
 
-    /** 停服時在所有區域停止之後、外掛停用之前呼叫。 */
+    /** 關閉伺服器時在所有區域停止之後、外掛停用之前呼叫。 */
     public static void finish() {
         finisher = Thread.currentThread();
         try {
@@ -252,7 +252,7 @@ public final class MainTasks {
         }).join();
     }
 
-    /** 停服，在等待區域執行緒結束之前呼叫。之後不再由全域 tick 執行，改由 {@link #finish()} 補做必要的工作。 */
+    /** 關閉伺服器，在等待區域執行緒結束之前呼叫。之後不再由全域 tick 執行，改由 {@link #finish()} 補做必要的工作。 */
     public static void close() {
         phase = Phase.CLOSING;
     }

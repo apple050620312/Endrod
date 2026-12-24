@@ -17,7 +17,7 @@ plugins.allow-unsupported 設為 false 時關閉，這類外掛和原本一樣�
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 23e2c1f139a8be2bad7675f1f24a392f7d24ec7d..923a8add903af7b510edfcb4caa7a3846f0b7bb9 100644
+index 523e2a02137f9d92db87f56eb79e0372a57c5394..49097582ee9e23b74e56e45cd4a6474d1231013b 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -83,7 +83,7 @@ public final class ChunkHolderManager {
@@ -115,14 +115,14 @@ index 4060bd23ffe0642de31107fcc5bb2e9e763158c3..610afbed6b15d444a4a4247e96261799
              }
              futures[i++] = future;
 diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
-index 9f4ed6748c1d247216086e3071c81d873df00628..12905c3b0e960b3416025a96505efc073353e1ba 100644
+index 9f4ed6748c1d247216086e3071c81d873df00628..6bbaea0f014b9d12cecdabe134a4f44a38879cee 100644
 --- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
 +++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
 @@ -163,6 +163,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
      @Override
      public final void run() {
          // await scheduler termination
-+        lightcone.plugin.RegionAccess.close(); // LightCone - 排隊執行的外掛 - 等外掛的區域執行緒才不會擋住停服
++        lightcone.plugin.RegionAccess.close(); // LightCone - 排隊執行的外掛 - 等外掛的區域執行緒才不會擋住關閉流程
          LOGGER.info("Awaiting scheduler termination for 60s...");
          lightcone.schedule.SyncCalls.close(); // LightCone - 登入與聊天執行緒不再等待同步事件
          if (TickRegions.getScheduler().halt(true, TimeUnit.SECONDS.toNanos(60L))) {
@@ -382,7 +382,7 @@ index 1462c1b6582b3dddb3356e9c7dd57a480ac6c4a4..f12e574cf2cdb79e116fd693dac988cc
              return this.reservedSections != 0 || !this.mergeIntoLater.isEmpty() || !this.expectingMergeFrom.isEmpty();
          }
 diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
-index 7195ff28908ee5a7ef4a603428380ab1fe3a64dd..b0879e4638c4023410b9a9bea6c4e3371c3c6102 100644
+index 7195ff28908ee5a7ef4a603428380ab1fe3a64dd..6a6354b4ec5a4b94807a0b3b6730b5cff6191a17 100644
 --- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
 +++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
 @@ -153,6 +153,21 @@ public final class TickRegionScheduler {
@@ -463,7 +463,7 @@ index 7195ff28908ee5a7ef4a603428380ab1fe3a64dd..b0879e4638c4023410b9a9bea6c4e337
  
              if (!this.tryMarkTicking()) {
 -                if (!this.cancelled.get()) {
-+                if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
++                if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 關閉伺服器時可能還被外掛借用
                      throw new IllegalStateException("Scheduled region should be acquirable");
                  }
                  // region was killed
@@ -490,7 +490,7 @@ index 7195ff28908ee5a7ef4a603428380ab1fe3a64dd..b0879e4638c4023410b9a9bea6c4e337
  
              if (!this.tryMarkTicking()) {
 -                if (!this.cancelled.get()) {
-+                if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
++                if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 關閉伺服器時可能還被外掛借用
                      throw new IllegalStateException("Scheduled region should be acquirable");
                  }
                  // region was killed
@@ -602,7 +602,7 @@ index cfdb2c3e6c91dc8ac1d81a95b6a9de4fa1be175c..91c6eaf63efc580569efee79e1c1a1c4
              if (tracer != null) {
                  tracer.onReturn(frame.depth(), this.commandInput, result);
 diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
-index ebad89e2f79b6f4ccefe8928c02287bd28f5f72f..5c88d7728680c1f5fb02f21cf3f21019356e2037 100644
+index c5424ca76027c5b5746104f66dcb00687a6a513c..7c46ff2088b2ab601dbbe9f7101f65bb512121e4 100644
 --- a/net/minecraft/server/MinecraftServer.java
 +++ b/net/minecraft/server/MinecraftServer.java
 @@ -460,6 +460,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
@@ -748,7 +748,7 @@ index a695ba4d3594caca43ec9aeae08714b8d0d018da..adb68be13ad9fb9a7bfe870356af08c4
          if (!ca.spottedleaf.moonrise.common.PlatformHooks.get().hasCurrentlyLoadingChunk()) {
              return ret;
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index b851a03af9769302b0671309afb9196346a6877c..9c2c4c183dbfb21549d66602aadf427652ff7cf0 100644
+index 3479f0cf83f8c01eee975e9eed087267ee62fa86..a8c65b4f1f010a9a31ae0a35d143a445fac81f6e 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -949,6 +949,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -851,7 +851,7 @@ index b851a03af9769302b0671309afb9196346a6877c..9c2c4c183dbfb21549d66602aadf4276
  
          worldRegionData.pushBlockEvents(blockEventsToReschedule); // Folia - regionised ticking
 diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
-index 3e537ab8bb41295b0e2f27896b491a80482c7609..d418d4aa4d34ec1a76568216a78848aea6be8680 100644
+index 15a35f621ead2229adce32aa1060433d985623e4..db9e6fb05b1ddfc8892fa1c4f19de6ca3ee478b8 100644
 --- a/net/minecraft/server/level/ServerPlayer.java
 +++ b/net/minecraft/server/level/ServerPlayer.java
 @@ -501,7 +501,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
@@ -1029,7 +1029,7 @@ index 438c4d169e8cdcf4c861c42460e8c8bbf17edf36..49ed4521388c2c91c610b3ee818566c3
          MutableComponent component;
          if (player.getGameProfile().name().equalsIgnoreCase(oldName)) {
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index fa3b34339d19347af41ec665cbc260512a4617e0..24bb421cddae6458f489b1e45bdbfc9ba0795f4b 100644
+index f26863c0262d7a3585bf00e5cba0ebabd3d77fdf..67c6a8d50c3590af4f937466ffaa27973c31396b 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4556,6 +4556,11 @@ public abstract class Entity
@@ -1037,7 +1037,7 @@ index fa3b34339d19347af41ec665cbc260512a4617e0..24bb421cddae6458f489b1e45bdbfc9b
       */
      public static final long TELEPORT_FLAG_UNMOUNT = 1L << 2;
 +    // LightCone start - 排隊執行的外掛可以同步傳送
-+    /** 返回前就放到目的地。只能在排隊的外掛程式碼內使用，而且目的地的區塊必須已經載入。 */
++    /** 呼叫結束前就放到目的地。只能在排隊的外掛程式碼內使用，而且目的地的區塊必須已經載入。 */
 +    public static final long TELEPORT_FLAG_SYNC = 1L << 40;
 +    // LightCone end - 排隊執行的外掛可以同步傳送
 +

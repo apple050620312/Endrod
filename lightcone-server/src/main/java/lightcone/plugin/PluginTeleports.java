@@ -29,7 +29,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.event.entity.EntityTeleportEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 
-/** 排隊的外掛使用的同步傳送：返回時對象已經在目的地。事件與載入區塊的行為和單一主執行緒的伺服器相同。 */
+/** 排隊的外掛使用的同步傳送：呼叫結束時對象已經在目的地。事件與載入區塊的行為和單一主執行緒的伺服器相同。 */
 public final class PluginTeleports {
 
     private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
@@ -501,7 +501,7 @@ public final class PluginTeleports {
     }
 
     /**
-     * 放下的途中丟出例外，不知道做到哪一步。全部清掉之後重新加入目的地；客戶端可能少收到封包，所以玩家要重新連線，
+     * 放下的途中丟出例外，不知道做到哪一步。全部清掉之後重新加入目的地；用戶端可能少收到封包，所以玩家要重新連線，
      * 位置與物品都照常儲存。
      */
     private static void settle(final ServerLevel world, final Vec3 pos, final Entity.EntityTreeNode tree) {

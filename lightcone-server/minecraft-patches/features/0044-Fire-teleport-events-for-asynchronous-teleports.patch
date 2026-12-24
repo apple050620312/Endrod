@@ -125,7 +125,7 @@ index 9d50cc89f9ef12f4b82e4ffb592c7e723da5f2cc..60c4084f3be82d6309a54454ef381648
                          }
  
 diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
-index a7b8f6b69673213b96afe622173fb9753d553d90..446676b784a8cc1d0628ec025826128bc3976a38 100644
+index b0f90bd0110de859dc2e58f764ef0160a194ea74..050a39d25cca4b361a323576b742a8f862095abd 100644
 --- a/net/minecraft/world/entity/Entity.java
 +++ b/net/minecraft/world/entity/Entity.java
 @@ -4732,7 +4732,7 @@ public abstract class Entity

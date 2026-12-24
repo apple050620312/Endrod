@@ -93,7 +93,7 @@ index 4e13aee3cd89204e1e8eb2b4bd276fec0dff5f26..ced4b49ea58be3abb9723077a64a7330
              final ConcurrentChainedLong2ReferenceHashTable.TableEntry<UnloadSection> entry = iterator.next();
              final long key = entry.getKey();
 diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
-index 68a9fda32c09c067c0bdb3436be5a33852392d46..23e2c1f139a8be2bad7675f1f24a392f7d24ec7d 100644
+index 68a9fda32c09c067c0bdb3436be5a33852392d46..523e2a02137f9d92db87f56eb79e0372a57c5394 100644
 --- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 +++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
 @@ -88,6 +88,7 @@ public final class ChunkHolderManager {
@@ -431,7 +431,7 @@ index 68a9fda32c09c067c0bdb3436be5a33852392d46..23e2c1f139a8be2bad7675f1f24a392f
 +        }
 +    }
 +
-+    /** 停服時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
++    /** 關閉伺服器時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
 +    public void saveUnownedHoldersForShutdown(final boolean noRegions) {
 +        if (!lightcone.region.CompactRegions.enabled()) {
 +            return;

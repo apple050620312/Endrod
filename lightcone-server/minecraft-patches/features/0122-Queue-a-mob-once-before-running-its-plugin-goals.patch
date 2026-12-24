@@ -14,7 +14,7 @@ Content-Transfer-Encoding: 8bit
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
-index 09f2733340a7e6fe9c5506b5b8f45e40be784aee..305635fd6cabb771092a8e871c64f909e99236ea 100644
+index e2b6668e72aea92d80cb61ac26cd18d062c03bbf..b1bf35454393806dfba111b997914743df26bb79 100644
 --- a/net/minecraft/server/level/ServerLevel.java
 +++ b/net/minecraft/server/level/ServerLevel.java
 @@ -954,6 +954,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
@@ -42,7 +42,7 @@ index 09f2733340a7e6fe9c5506b5b8f45e40be784aee..305635fd6cabb771092a8e871c64f909
              // Folia start - region threading
              if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity)) {
 diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
-index c8ec8f3740b59b8557b50f4e87585a6ebabd60a2..88d93030d47ba4670a7fbbf8f1aac58216eff9cf 100644
+index c8ec8f3740b59b8557b50f4e87585a6ebabd60a2..2aaf70de45027100f278bc18e84e9946b923675f 100644
 --- a/net/minecraft/world/entity/Mob.java
 +++ b/net/minecraft/world/entity/Mob.java
 @@ -225,12 +225,17 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
@@ -82,7 +82,7 @@ index c8ec8f3740b59b8557b50f4e87585a6ebabd60a2..88d93030d47ba4670a7fbbf8f1aac582
 +     * 決定消失之後呼叫。等待過就從頭判斷一次，這段時間外掛可能把牠設成不會消失，或把牠搬走。
 +     *
 +     * @param drawn 是抽中才決定消失的，重新判斷時不再抽一次
-+     * @param waited 已經等待過並重新判斷，直接移除。停服時等不到也會回來，再等一次會一直重來
++     * @param waited 已經等待過並重新判斷，直接移除。關閉伺服器時等不到也會回來，再等一次會一直重來
 +     * @return 等待過，已經重新判斷完，原本的判斷不可以再繼續
 +     */
 +    private boolean lightcone$despawn(final boolean drawn, final boolean waited) {
