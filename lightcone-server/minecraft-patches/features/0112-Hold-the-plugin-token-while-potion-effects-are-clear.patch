@@ -1,0 +1,183 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:38:05 +0800
+Subject: [PATCH] Hold the plugin token while potion effects are cleared
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+生物消失、死亡、受傷或喝牛奶時，藥水效果是一項接一項處理，每一項都會通知外掛。做到一半才等待外掛權杖的話，
+別的外掛會在中間改掉同一份清單；生物太遠而消失時沒有人攔例外，整台伺服器會停止。
+改成開始處理之前先取得權杖，走訪時使用複本。決定消失之後如果等待過，就重新判斷一次還要不要消失。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index b20d6cdf7e41df71614c3c16f69ddff25270c453..d41d36be2d3810615fe3693c5d915585ec0e7103 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -949,9 +949,18 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                         if (!entity.isRemoved()) {
+                             if (!tickRateManager.isEntityFrozen(entity)) {
+                                 profiler.push("checkDespawn");
+-                                entity.checkDespawn();
++                                // LightCone start - 消失與下車會通知外掛，等待期間牠可能搬到別的區域。這裡的例外沒有人攔，會停止整個區域
++                                final int lightcone$mark = lightcone.plugin.ActionHold.mark();
++                                try {
++                                    entity.checkDespawn();
++                                } catch (final Throwable t) {
++                                    if (!lightcone.region.NotOwnedException.keep(entity, t)) throw t;
++                                    return;
++                                }
++                                // LightCone end - 消失與下車會通知外掛，等待期間牠可能搬到別的區域
+                                 profiler.pop();
+-                                if (entity.isRemoved()) return; // Folia - region threading - if we despawned, DON'T TICK IT!
++                                if (entity.isRemoved()) { lightcone.plugin.RegionAccess.safepoint(); return; } // Folia - region threading - if we despawned, DON'T TICK IT! // LightCone - 排隊執行的外掛
++                                if (lightcone.plugin.ActionHold.waitedSince(lightcone$mark) && lightcone.plugin.MobHold.isLost(entity)) return; // LightCone - 消失與下車會通知外掛，等待期間牠可能搬到別的區域
+                                 if (true) { // Paper - rewrite chunk system
+                                     Entity vehicle = entity.getVehicle();
+                                     if (vehicle != null) {
+@@ -960,6 +969,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                                         }
+ 
+                                         entity.stopRiding();
++                                        if (lightcone.plugin.ActionHold.waitedSince(lightcone$mark) && lightcone.plugin.MobHold.isLost(entity)) return; // LightCone - 消失與下車會通知外掛，等待期間牠可能搬到別的區域
+                                     }
+ 
+                                     profiler.push("tick");
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 08b9284de2bb14be821274fa8fb139bd0322c6fa..94ef88342062e4658cd4f3dfc846199eef0e5633 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -639,6 +639,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     protected void tickDeath() {
+         this.deathTime++;
+         if (this.deathTime >= 20 && !this.level().isClientSide() && !this.isRemoved()) {
++            if (!(this instanceof ServerPlayer) && lightcone.plugin.MobHold.waitedBeforeRemoval(this) && (lightcone.plugin.MobHold.isLost(this) || !this.isDeadOrDying())) return; // LightCone - 等外掛時狀態不可以被改掉
+             this.level().broadcastEntityEvent(this, EntityEvent.POOF); this.broadcastedDeath = true; // Folia - region threading - death has been broadcasted
+             if (!(this instanceof ServerPlayer)) this.remove(Entity.RemovalReason.KILLED, org.bukkit.event.entity.EntityRemoveEvent.Cause.DEATH); // CraftBukkit - add Bukkit remove cause // Folia - region threading - don't remove, we want the tick scheduler to be running
+             if ((this instanceof ServerPlayer)) this.unRide(); // Folia - region threading - unmount player when dead
+@@ -809,7 +810,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     }
+ 
+     protected void triggerOnDeathMobEffects(final ServerLevel level, final Entity.RemovalReason reason) {
+-        for (MobEffectInstance effect : this.getActiveEffects()) {
++        for (MobEffectInstance effect : this.getActiveEffects().toArray(new MobEffectInstance[0])) { // LightCone - 等外掛時狀態不可以被改掉
+             effect.onMobRemoved(level, this, reason);
+         }
+ 
+@@ -1142,21 +1143,21 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             return false;
+         }
+ 
+-        if (this.activeEffects.isEmpty()) {
++        if (this.activeEffects.isEmpty() || lightcone.plugin.MobHold.lostBeforeEffects(this)) { // LightCone - 等外掛時狀態不可以被改掉
+             return false;
+         }
+ 
+         // CraftBukkit start
+         List<MobEffectInstance> toRemove = new java.util.LinkedList<>();
+-        Iterator<MobEffectInstance> iterator = this.activeEffects.values().iterator();
+-        while (iterator.hasNext()) {
+-            MobEffectInstance effect = iterator.next();
++        for (MobEffectInstance effect : this.activeEffects.values().toArray(new MobEffectInstance[0])) { // LightCone - 等外掛時狀態不可以被改掉
++            if (this.activeEffects.get(effect.getEffect()) != effect) continue; // LightCone - 等外掛時狀態不可以被改掉
+             EntityPotionEffectEvent event = CraftEventFactory.callEntityPotionEffectChangeEvent(this, effect, null, cause, EntityPotionEffectEvent.Action.CLEARED);
+             if (event.isCancelled()) {
+                 continue;
+             }
+ 
+-            iterator.remove();
++            if (this.activeEffects.get(effect.getEffect()) != effect) continue; // LightCone - 等外掛時狀態不可以被改掉
++            this.activeEffects.remove(effect.getEffect()); // LightCone - 等外掛時狀態不可以被改掉
+             toRemove.add(effect);
+         }
+ 
+@@ -1216,6 +1217,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             return false;
+         }
+ 
++        if (fireEvent && lightcone.plugin.MobHold.lostBeforeEffects(this)) return false; // LightCone - 等外掛時狀態不可以被改掉
+         MobEffectInstance effect = this.activeEffects.get(newEffect.getEffect());
+         boolean changed = false;
+         // Paper start
+@@ -1294,6 +1296,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             return null;
+         }
+ 
++        if (this.activeEffects.containsKey(effect) && lightcone.plugin.MobHold.lostBeforeEffects(this)) return null; // LightCone - 等外掛時狀態不可以被改掉
+         MobEffectInstance effectInstance = this.activeEffects.get(effect);
+         if (effectInstance == null) {
+             return null;
+@@ -1516,9 +1519,9 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+ 
+         // LightCone start - 等外掛時狀態不可以被改掉
+         // 傷害事件之後會直接扣血並死亡。那時才等的話，已經被別的外掛殺死的玩家會再死一次，多掉一份經驗值。
+-        // 玩家從扣血到死亡或觸發圖騰之間還有很多事件，列不完
++        // 玩家從扣血到死亡或觸發圖騰之間還有很多事件，列不完；蟲蝕效果會生出生物
+         if ((this.damageCooldownTime <= (float)this.invulnerableDuration / 2.0F || damage > this.lastHurt || source.is(DamageTypeTags.BYPASSES_COOLDOWN))
+-            && lightcone.plugin.ActionHold.beforeAction(this instanceof ServerPlayer ? lightcone.plugin.ActionHold.ANY : lightcone$HURT_EVENTS) && (this.lightcone$alreadyDied() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this)
++            && lightcone.plugin.ActionHold.beforeAction(this instanceof ServerPlayer || this.hasEffect(MobEffects.INFESTED) ? lightcone.plugin.ActionHold.ANY : lightcone$HURT_EVENTS) && (this.lightcone$alreadyDied() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this)
+                 || this.isDeadOrDying() || this.isInvulnerableTo(level, source) || source.is(DamageTypeTags.IS_FIRE) && this.hasEffect(MobEffects.FIRE_RESISTANCE))) {
+             return false;
+         }
+@@ -1643,7 +1646,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             this.lastDamageSource = source;
+             this.lastDamageStamp = this.level().getRedstoneGameTime(); // Folia - region threading
+ 
+-            for (MobEffectInstance effect : this.getActiveEffects()) {
++            for (MobEffectInstance effect : this.getActiveEffects().toArray(new MobEffectInstance[0])) { // LightCone - 等外掛時狀態不可以被改掉
+                 effect.onMobHurt(level, this, source, damage);
+                 if (this.lightcone$leftRegion()) return false; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             }
+diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
+index a50863d73f4d50c6e9e5f2e7308a4eb473cd4542..4f9b6950d74a73140d5161b4d9b3fabf9f12eb24 100644
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -836,10 +836,26 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+         return this.isPassenger() || this.isLeashed();
+     }
+ 
++    // LightCone start - 等外掛時狀態不可以被改掉
+     @Override
+     public void checkDespawn() {
+-        if (this.level().getDifficulty() == Difficulty.PEACEFUL && this.despawnInPeacefulOverride.toBooleanOrElse(!this.getType().isAllowedInPeaceful())) { // Paper - allow changing despawnInPeaceful
++        this.lightcone$checkDespawn(false);
++    }
++
++    /** 等待過就從頭判斷一次，這段時間外掛可能把牠設成不會消失。 */
++    private void lightcone$despawn(final boolean chosen) {
++        if (chosen || !lightcone.plugin.MobHold.waitedBeforeRemoval(this)) {
+             this.discard(EntityRemoveEvent.Cause.DESPAWN); // CraftBukkit - add Bukkit remove cause
++        } else if (!lightcone.plugin.MobHold.isLost(this)) {
++            this.lightcone$checkDespawn(true);
++        }
++    }
++
++    /** @param chosen 等待之前已經抽中，不再抽一次 */
++    private void lightcone$checkDespawn(final boolean chosen) {
++        // LightCone end - 等外掛時狀態不可以被改掉
++        if (this.level().getDifficulty() == Difficulty.PEACEFUL && this.despawnInPeacefulOverride.toBooleanOrElse(!this.getType().isAllowedInPeaceful())) { // Paper - allow changing despawnInPeaceful
++            this.lightcone$despawn(chosen); // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
+         } else {
+             boolean isPersistent = this.isPersistenceRequired() || this.requiresCustomPersistence();
+             Entity player = this.level().findNearbyPlayer(this, -1.0, EntitySelector.PLAYER_AFFECTS_SPAWNING); // Paper - Affects Spawning API
+@@ -873,15 +889,15 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+                 final double distanceSquared = dxSqr + dzSqr + dySqr;
+                 // Despawn if hard/soft limit is exceeded
+                 if (!isPersistent && despawnRangePair.hard().shouldDespawn(shape, dxSqr, dySqr, dzSqr, dy) && this.removeWhenFarAway(distanceSquared)) {
+-                    this.discard(EntityRemoveEvent.Cause.DESPAWN); // CraftBukkit - add Bukkit remove cause
++                    this.lightcone$despawn(chosen); // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
+                 }
+ 
+                 if (despawnRangePair.soft().shouldDespawn(shape, dxSqr, dySqr, dzSqr, dy)) {
+                     if (!isPersistent
+                         && this.noActionTime > 600
+-                        && this.random.nextInt(800) == 0
++                        && (chosen || this.random.nextInt(800) == 0) // LightCone - 等外掛時狀態不可以被改掉
+                         && this.removeWhenFarAway(distanceSquared)) {
+-                        this.discard(EntityRemoveEvent.Cause.DESPAWN); // CraftBukkit - add Bukkit remove cause
++                        this.lightcone$despawn(chosen); // CraftBukkit - add Bukkit remove cause // LightCone - 等外掛時狀態不可以被改掉
+                     }
+                 } else {
+                     // Paper end - Configurable despawn distances

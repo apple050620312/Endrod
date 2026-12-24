@@ -449,7 +449,7 @@ These keep terrain and player data from being lost:
 
 ## 12. Changes without a switch
 
-In principle, every change that differs from Folia has a switch. The ones below do not. Turning one off on its own would let different regions modify the same data at the same time, or make players' items disappear:
+In principle, every change that differs from Folia has a switch. The ones below do not. Turning one off on its own would let different regions modify the same data at the same time, make players' items disappear, or stop the whole server:
 
 | Change | Without it |
 | --- | --- |
@@ -459,6 +459,8 @@ In principle, every change that differs from Folia has a switch. The ones below 
 | Advancements, default permissions, boss bar viewers and plugin inventories can be accessed at the same time | Several regions modify the same data at the same time |
 | Queued plugins get the token before changing the world, and blocks and entities are checked again after waiting | A plugin interrupts an action halfway through, or overwrites a block that was just changed |
 | When a plugin searches an area as large as a whole world, the existing regions are walked instead | The server runs out of memory |
+| Finding out which structure a position belongs to does not require owning the chunk where the structure starts | After a world is reopened from disk, the server may stop when players come near a structure |
+| When one step of the world tick touches another region, only that step is skipped and logged | The whole server stops |
 
 The parts that belong to queueing plugins can be turned off together with `plugins.allow-unsupported`. Ordinary Paper plugins then cannot be loaded, which is the same as Folia.
 

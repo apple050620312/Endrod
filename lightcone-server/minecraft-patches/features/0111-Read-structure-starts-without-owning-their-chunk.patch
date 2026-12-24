@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:38:05 +0800
+Subject: [PATCH] Read structure starts without owning their chunk
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+自然生怪、玩家進度與生物變種會查詢某個位置屬於哪一座建築。區塊只記得起點在哪個區塊，最遠在 8 個區塊外；
+世界從存檔重新開啟之後，那個區塊不一定有載入，縮小區域之後也不一定屬於目前的區域。同步讀取會丟出例外，整台伺服器停止。
+改成先找已經載入的區塊；沒有載入又不屬於自己時，只載入到「建築起點」這個階段，這個階段不需要任何區域的執行緒。
+
+世界 tick 的自然生怪、隨機更新、排程的方塊與流體、方塊事件、襲擊和終界龍，碰到別的區域時只略過那一步並記錄，不再停止整個區域。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index adb68be13ad9fb9a7bfe870356af08c4f0cd49bf..e2ac130f4a942f518c22e3c5ebb87cc377a785ce 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -188,7 +188,10 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+                 raw = entityTickingChunks.getRawDataUnchecked();
+             }
+             // LightCone end - 排隊執行的外掛
+-            world.tickChunk(raw[i], randomTickSpeed);
++            final LevelChunk lightcone$chunk = raw[i]; // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
++            try { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
++            world.tickChunk(lightcone$chunk, randomTickSpeed); // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
++            } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("區塊隨機更新", world, lightcone$chunk.getPos(), t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+ 
+             // call mid-tick tasks for chunk system
+             if ((i & 7) == 0) {
+@@ -638,7 +641,9 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+             foliaProfiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.SPAWN_TICK); try { // Folia - profiler
+             foliaProfiler.addCounter(ca.spottedleaf.leafprofiler.LProfilerRegistry.SPAWN_CHUNK_COUNT, (long)spawningChunks.size()); // Folia - profiler
+             for (LevelChunk chunk : spawningChunks) {
++                try { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+                 this.tickSpawningChunk(chunk, spawningCategories, spawnCookie);
++                } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("自然生怪", this.level, chunk.getPos(), t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+             }
+             } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.SPAWN_TICK); } // Folia - profiler
+         } finally {
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 8317db35f0ac8bd9614aa0693873e5e04028f7c2..b20d6cdf7e41df71614c3c16f69ddff25270c453 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -813,6 +813,8 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         return this.uncachedBiomeResolver;
+     }
+ 
++    public final lightcone.world.StructureStarts lightcone$structureStarts = new lightcone.world.StructureStarts(this); // LightCone - 建築起點最遠在 8 個區塊外，不一定屬於目前的區域
++
+     @Override // Folia - region threading
+     public StructureManager structureManager() {
+         return this.structureManager;
+@@ -921,7 +923,9 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                 foliaProfiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.DRAGON_FIGHT_TICK); try { // Folia - profiler
+                 if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this, this.dragonFight.origin)) { // Folia - region threading
+                 profiler.push("dragonFight");
++                try { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+                 this.dragonFight.tick();
++                } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("終界龍", this, this.dragonFight.origin, t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+                 profiler.pop();
+                 } else { // Folia start - region threading
+                     // try to load dragon fight
+@@ -1471,7 +1475,9 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         BlockState blockState = this.getBlockState(pos);
+         FluidState fluidState = blockState.getFluidState();
+         if (fluidState.is(type)) {
++            try { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+             fluidState.tick(this, pos, blockState);
++            } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("流體更新", this, pos, t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+         }
+         // Paper start - rewrite chunk system
+         if ((++this.tickedBlocksOrFluids & 7L) != 0L) {
+@@ -1497,7 +1503,9 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         // LightCone end - 讀取方塊之前先取得外掛權杖
+         BlockState state = this.getBlockState(pos);
+         if (state.is(type)) {
++            try { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+             state.tick(this, pos, this.random);
++            } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("排程的方塊更新", this, pos, t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+         }
+         // Paper start - rewrite chunk system
+         if ((++this.tickedBlocksOrFluids & 7L) != 0L) {
+@@ -2283,7 +2291,11 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         while ((eventData = worldRegionData.removeFirstBlockEvent()) != null) {
+             // Folia end - regionised ticking
+             if (this.shouldTickBlocksAt(eventData.pos())) {
+-                if (this.doBlockEvent(eventData)) {
++                boolean lightcone$handled = false; // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
++                try { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
++                lightcone$handled = this.doBlockEvent(eventData); // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
++                } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("方塊事件", this, eventData.pos(), t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
++                if (lightcone$handled) { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+                     this.server
+                         .getPlayerList()
+                         .broadcast(
+diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
+index 4c94a79f5e5f866bb2589afba2783e886e9e3056..4811c9436b678c8cb6d88b8c2b04242861bbc606 100644
+--- a/net/minecraft/world/entity/raid/Raids.java
++++ b/net/minecraft/world/entity/raid/Raids.java
+@@ -101,7 +101,9 @@ public class Raids extends SavedData {
+                 raidIterator.remove();
+                 this.setDirty();
+             } else {
++                try { // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+                 raid.tick(level);
++                } catch (final Throwable t) { if (!lightcone.region.NotOwnedException.skip("襲擊", level, raid.getCenter(), t)) throw t; } // LightCone - 碰到別的區域時只略過這一步，不可以停止整個區域
+             }
+         }
+ 
+diff --git a/net/minecraft/world/level/StructureManager.java b/net/minecraft/world/level/StructureManager.java
+index 8176d86dbd2dfae5b394c7ab3bef623493c70d7a..82d168eff9c52354fd75beca5faa572ee44eed74 100644
+--- a/net/minecraft/world/level/StructureManager.java
++++ b/net/minecraft/world/level/StructureManager.java
+@@ -71,7 +71,8 @@ public class StructureManager {
+     public void fillStartsForStructure(final Structure structure, final LongSet referencesForStructure, final Consumer<StructureStart> consumer) {
+         for (long key : referencesForStructure) {
+             ChunkPos chunkPos = ChunkPos.unpack(key);
+-            StructureStart start = this.getStartForStructure(structure, this.level.getChunk(chunkPos.x(), chunkPos.z(), ChunkStatus.STRUCTURE_STARTS));
++            StructureStart start = this.level instanceof final net.minecraft.server.level.ServerLevel world ? world.lightcone$structureStarts.get(structure, chunkPos.x(), chunkPos.z()) // LightCone - 建築起點最遠在 8 個區塊外，不一定屬於目前的區域
++                : this.getStartForStructure(structure, this.level.getChunk(chunkPos.x(), chunkPos.z(), ChunkStatus.STRUCTURE_STARTS));
+             if (start != null && start.isValid()) {
+                 consumer.accept(start);
+             }

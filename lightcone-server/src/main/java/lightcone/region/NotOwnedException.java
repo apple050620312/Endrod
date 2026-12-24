@@ -81,6 +81,19 @@ public final class NotOwnedException extends IllegalStateException {
         return true;
     }
 
+    /** 世界 tick 的其中一步丟出例外後呼叫。@return 只是碰到別的區域，略過這一步，繼續處理其他的 */
+    public static boolean skip(final String step, final ServerLevel world, final Object where, final Throwable thrown) {
+        if (!causedBy(thrown)) {
+            return false;
+        }
+        final long skipped = LIMIT.acquire(step);
+        if (skipped >= 0L) {
+            LOGGER.warn("{}在 {} {} 碰到別的區域，這一步沒有做完（同類訊息先前略過 {} 次）",
+                step, world.dimension().identifier(), where, skipped, thrown);
+        }
+        return true;
+    }
+
     /** 處理玩家連線丟出例外後呼叫。@return 這次不要斷線 */
     public static boolean keepConnection(final Throwable thrown, final int consecutiveFailures, final String name) {
         if (!causedBy(thrown) || consecutiveFailures > MAX_CONNECTION_FAILURES) {
