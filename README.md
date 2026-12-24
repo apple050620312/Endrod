@@ -104,6 +104,8 @@ Before you start the server for the first time, you need to read and accept the 
 
 Our approach is not always the same as theirs. The credits page also lists what we changed after testing. As far as we know, the code of Endrod has not been published. This repository contains none of it, and it is not affiliated with or endorsed by 廢土貓大 or the 廢土 server. Any mistakes here are ours.
 
+We also asked LogoCat. They said that giving the videos to an AI as a prompt can "of course" produce it, and warned us about responsibility, demand and how hard it is to run plugins in parallel. See [what they told us](docs/credits.md#what-they-told-us).
+
 **Code:** built on Folia, Paper and their upstream projects.
 
 [docs/credits.md](docs/credits.md) lists the source of each idea, links to the videos and posts, and the papers and projects we consulted.

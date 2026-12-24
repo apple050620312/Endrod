@@ -14,6 +14,16 @@ This page lists where the ideas, the code and the reference material behind this
 
 The term "light cone" is borrowed from physics. Nothing travels faster than light, so an event can only affect what lies inside its light cone. Wikipedia explains it under [Light cone](https://en.wikipedia.org/wiki/Light_cone).
 
+### What they told us
+
+In December 2026 we asked 廢土貓大 on Discord about the ideas and the published technical details of Endrod (8). They said that giving the videos to an AI as a prompt can "of course" (當然可以) produce it, and gave us some advice:
+
+- **Responsibility**: they advise hosting companies against offering a platform like this. Whoever offers it is responsible, and it gets very troublesome when someone loses their map.
+- **Demand**: most servers do not have enough players to need several cores. It is only worth it when there is a real need for computing power, for example with more than a hundred players.
+- **Parallel plugins**: to run plugins in parallel and still accept Paper plugins as they are, every situation of every plugin has to be expanded at the first start, with something like a compiler that works out how the features affect each other. Their own plugins are fixed, so they only do this once. When ordinary users install any plugin they like, this does not converge.
+- **Cost of the analysis**: as they remember it, 3 minutes at full speed, and later 40 seconds for some projects. They noted that the numbers may be wrong. The expansion is stored on disk so that it does not use up all the memory.
+- **Safety**: someone who knows how the analysis works could write a plugin that makes it hang while its files keep growing, so it belongs in a sandbox.
+
 ### Which idea became what
 
 The numbers in the second column refer to the list of material below.
@@ -21,7 +31,7 @@ The numbers in the second column refer to the list of material below.
 | Idea from 廢土貓大 | Source | What this project does with it |
 | --- | --- | --- |
 | Start from Folia and add a compatibility layer, so that unmodified Paper plugins can run | 4, 5 | Same goal and same base. Ordinary plugins can be loaded, and some differences still have to be fixed. See [design, section 8](design.md#8-plugin-compatibility-layer) |
-| Take plugins apart at startup, run the safe parts in parallel and queue the rest | 4 | We only use the queue for now. In our tests, static analysis could not prove any of 849 event handlers safe, so nothing is made parallel automatically. We plan to experiment with this later. See [phase 3 of the plan](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
+| Take plugins apart at startup, run the safe parts in parallel and queue the rest | 4, 8 | We only use the queue for now. In our tests, static analysis could not prove any of 849 event handlers safe, so nothing is made parallel automatically. We plan to experiment with this later. See [phase 3 of the plan](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
 | The "spacetime light cone" (時空光錐): keep the area a player affects as small as possible, and let regions run on their own once they no longer affect each other | 4, 6 | Same goal, different rule. We use the fully loaded chunks plus a fixed buffer, not the speed of objects, because an object can speed up within the same tick. See [design, section 4](design.md#4-splitting-the-world-into-regions). A cone of variable size is listed in [phase 3 of the plan](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
 | Split the mob work inside one region across cores, and gather the results in order at the end so that contraptions stay reproducible | 2, 5 | Entity tracking and part of pathfinding work this way: other threads only read, and the region thread applies the results in vanilla order. Target search only avoids repeated work. A version spread over several cores was measured and was not faster, so it was not adopted. See [design, section 6](design.md#6-parallel-work-inside-one-region) |
 | Call the operating system directly to give the heaviest groups of regions their own CPU | 6 | Not implemented. In our tests, pinning made things slower when the cores had other work, so the design keeps it optional and only for Linux. See [design, section 7](design.md#7-scheduling) |
@@ -41,6 +51,7 @@ The numbers in the second column refer to the list of material below.
 | 5 | [Community post introducing EndRod](https://www.youtube.com/post/Ugkx5_-AS-NKZ1NXV27XquhRrVip4P7PAtr-) | About July 2026 |
 | 6 | Announcement to the 廢土 community about Endrod, with charts of server metrics | About November 2026 |
 | 7 | [GitHub account kuohsuanlo](https://github.com/kuohsuanlo): [LazyContainerAgent](https://github.com/kuohsuanlo/LazyContainerAgent), [BetterRecipeMemory-Datapack](https://github.com/kuohsuanlo/BetterRecipeMemory-Datapack), [ChunkGuardAgent](https://github.com/kuohsuanlo/ChunkGuardAgent) and [PlaceRevertDropFix](https://github.com/kuohsuanlo/PlaceRevertDropFix) | 2026 |
+| 8 | Reply to our question on Discord | December 2026 |
 
 The videos and posts are on the [廢土貓大 LogoCat](https://www.youtube.com/@LogoCat) channel. The website of the server is [mcfallout.net](https://www.mcfallout.net/).
 
