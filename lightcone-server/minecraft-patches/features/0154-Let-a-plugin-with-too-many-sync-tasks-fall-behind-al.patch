@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:04:53 +0800
+Subject: [PATCH] Let a plugin with too many sync tasks fall behind alone
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛用背景執行緒大量呼叫 runTask 時，新工作會排進正在執行的這個 tick。送得和做得一樣快，這個 tick 就不會
+結束，期間所有區域都停住：實測最長 75 秒，玩家因此斷線。Paper 也有同樣的停頓，實測最長 27 秒。
+
+現在所有外掛在一個 tick 裡的同步工作合計有上限，預設 250 毫秒。超過時，這個 tick 有 100 件以上的外掛開始落後，
+剩下的在之後的 tick 用剩餘的時間分批做，好幾個外掛落後時輪流。不到 100 件的照樣當場做完。
+
+落後的外掛有自己的時鐘，停在那個 tick，做完才前進：
+
+- 自己的同步工作在執行時排的，照 Paper 從自己的時鐘算起。
+- 從事件、其他執行緒或其他外掛排的，當作在那個 tick 剛結束時排的，所以每個 tick 都會結束，計時器都會輪到。
+- 做完時剩下的工作一起平移，接回伺服器的時鐘。
+
+從外掛自己的時鐘來看，工作順序與計時器間隔和 Paper 相同；不同外掛之間的先後可能改變。用伺服器的 tick 算，每個
+時間用滿的 tick 計時器最多少輪到一次；送件忽多忽少、常常單獨超過上限時會一直少。新增的工作平均低於上限時一定追
+得上，長期超過時延後的件數會一直增加，主控台會提示。Bukkit.getCurrentTick() 仍是伺服器的 tick。
+
+停服時把落後的 tick 做完，最多 30 秒。全域 tick 等了 60 秒還沒停下來時不補做，否則兩條執行緒會同時使用佇列。
+
+plugins.sync-task-limit-millis 設成 0 就和 Paper 一樣當場做完。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index f5f7360b670bff5fefab23d26c1c4394745e638b..3f0e8e85aa342e3a129f24a528bb24dd9e2c9d7a 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -184,7 +184,8 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         lightcone.plugin.MainTasks.close(); // LightCone - 外掛提交的主執行緒工作
+         LOGGER.info("Awaiting scheduler termination for 60s...");
+         lightcone.schedule.SyncCalls.close(); // LightCone - 登入與聊天執行緒不再等待同步事件
+-        if (TickRegions.getScheduler().halt(true, TimeUnit.SECONDS.toNanos(60L))) {
++        final boolean halted = TickRegions.getScheduler().halt(true, TimeUnit.SECONDS.toNanos(60L)); // LightCone - 同步工作太多的外掛只拖慢自己
++        if (halted) { // LightCone - 同步工作太多的外掛只拖慢自己
+             LOGGER.info("Scheduler halted");
+         } else {
+             LOGGER.warn("Scheduler did not terminate within 60s, proceeding with shutdown anyways");
+@@ -192,6 +193,10 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         }
+ 
+         lightcone.world.WorldOperations.awaitForShutdown(); // LightCone - 執行中建立與卸載世界
++        // LightCone start - 同步工作太多的外掛只拖慢自己
++        final org.bukkit.craftbukkit.scheduler.CraftScheduler syncTasks = (org.bukkit.craftbukkit.scheduler.CraftScheduler)org.bukkit.Bukkit.getScheduler();
++        attempt("finish scheduled tasks", halted ? syncTasks::lightcone$finishBacklogs : syncTasks::lightcone$skipBacklogs);
++        // LightCone end - 同步工作太多的外掛只拖慢自己
+         attempt("run submitted tasks", lightcone.plugin.MainTasks::finish); // LightCone - 外掛提交的主執行緒工作
+         attempt("run remaining functions", lightcone.command.Functions::finishLater); // LightCone - 進度已經記為完成，獎勵函式要在玩家離線之前做完
+ 

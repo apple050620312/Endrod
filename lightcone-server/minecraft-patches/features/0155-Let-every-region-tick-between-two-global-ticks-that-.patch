@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 19:10:21 +0800
+Subject: [PATCH] Let every region tick between two global ticks that stop them
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛的同步工作會停住所有區域。每個 tick 都做很久時，全域 tick 一結束就又到期，區域在兩次之間只來得及走到下一個安全
+點又停住：外掛每個 tick 送 300 毫秒的工作時，玩家所在的區域 20 秒只前進幾個 tick，看門狗也會出聲。Paper 的主執
+行緒做完外掛的工作，世界也會走一格。
+
+現在全域 tick 停住過區域之後，要等當時存在的每個區域都做完一個 tick，才開始下一個全域 tick。讓出的時間不會比停住的
+久，最多 1 秒，所以一個卡住的區域不會擋住全域。等待時不佔用執行緒，只把全域 tick 往後排 1 毫秒。
+
+平常全域 tick 只停住幾毫秒，到下一個 tick 早就過了，不會多等。沒有排隊執行的外掛時完全不作用。這是排隊執行的一部分，
+Folia 沒有對應的情況，所以沒有另外的開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index 8e1aa750913b78fc9d9650fe003df36f36710ddf..75fda151045d0588c14f8a8d8c0f497d1aa1d248 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -50,6 +50,7 @@ public final class TickRegionScheduler {
+     }
+     // Folia end - watchdog
+ 
++    private static final lightcone.schedule.GlobalTurns lightcone$turns = new lightcone.schedule.GlobalTurns(); // LightCone - 全域 tick 與區域輪流
+     private final Scheduler scheduler;
+ 
+     public static enum SchedulerType {
+@@ -301,6 +302,12 @@ public final class TickRegionScheduler {
+      */
+     public void scheduleRegion(final RegionScheduleHandle region) {
+         region.scheduler = this;
++        // LightCone start - 全域 tick 與區域輪流
++        if (region.region != null) {
++            lightcone$turns.add(region.lightcone$turn, System.nanoTime());
++            if (region.isMarkedAsNonSchedulable()) lightcone$turns.remove(region.lightcone$turn);
++        }
++        // LightCone end - 全域 tick 與區域輪流
+         this.scheduler.schedule(region);
+     }
+ 
+@@ -404,6 +411,7 @@ public final class TickRegionScheduler {
+         protected final Schedule tickSchedule;
+         private long lightcone$scheduledInterval = lightcone$tickInterval; // LightCone - tick rate
+ 
++        private final lightcone.schedule.GlobalTurns.Turn lightcone$turn = new lightcone.schedule.GlobalTurns.Turn(); // LightCone - 全域 tick 與區域輪流
+         private TickRegionScheduler scheduler;
+ 
+         public RegionScheduleHandle(final TickRegions.TickRegionData region, final long firstStart) {
+@@ -434,6 +442,7 @@ public final class TickRegionScheduler {
+ 
+         public final void markNonSchedulable() {
+             this.cancelled.set(true);
++            lightcone$turns.remove(this.lightcone$turn); // LightCone - 全域 tick 與區域輪流
+         }
+ 
+         public final boolean isMarkedAsNonSchedulable() {
+@@ -519,6 +528,18 @@ public final class TickRegionScheduler {
+ 
+         private boolean lightcone$runRegisteredTick() {
+             // LightCone end - tick 之間執行區塊工作
++            // LightCone start - 全域 tick 與區域輪流
++            // 不可以在這裡等：全域 tick 和區域共用執行緒
++            final boolean global = this.region == null && lightcone.plugin.PluginTiers.isActive();
++            if (global) {
++                final long now = System.nanoTime();
++                if (!this.cancelled.get() && lightcone$turns.mustYield(now)) {
++                    this.setScheduledStart(now + lightcone.schedule.GlobalTurns.RETRY_NANOS);
++                    return true;
++                }
++                lightcone.plugin.RegionAccess.globalStart();
++            }
++            // LightCone end - 全域 tick 與區域輪流
+             final boolean registered = !this.cancelled.get() && lightcone.plugin.RegionAccess.beginRegion(this.region == null ? null : this.region.region, this);
+             try {
+                 return this.lightcone$runTick();
+@@ -526,6 +547,7 @@ public final class TickRegionScheduler {
+                 if (registered) {
+                     lightcone.plugin.RegionAccess.endRegion();
+                 }
++                if (global) lightcone.plugin.RegionAccess.globalEnd(lightcone$turns); // LightCone - 全域 tick 與區域輪流
+             }
+         }
+         // LightCone end - 排隊執行的外掛
+@@ -677,6 +699,7 @@ public final class TickRegionScheduler {
+                 );
+ 
+                 this.addTickTime(time);
++                this.lightcone$turn.ended(tickEnd); // LightCone - 全域 tick 與區域輪流
+                 lightcone.plugin.RegionAccess.releaseBorrowed(); // LightCone - 排隊執行的外掛
+                 TickRegionScheduler.setTickTask(null);
+                 if (this.region != null) {

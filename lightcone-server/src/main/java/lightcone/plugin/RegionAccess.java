@@ -5,6 +5,7 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import lightcone.command.Functions;
 import lightcone.config.LightConeConfig;
 import lightcone.region.RegionReferences;
+import lightcone.schedule.GlobalTurns;
 import lightcone.world.WorldUnloadedException;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import io.papermc.paper.threadedregions.RegionizedWorldData;
@@ -72,6 +73,16 @@ public final class RegionAccess {
         } finally {
             PluginCalls.GATE.endRegion();
         }
+    }
+
+    /** 全域 tick 開始之前呼叫。 */
+    public static void globalStart() {
+        PluginCalls.GATE.startStopCount();
+    }
+
+    /** 全域 tick 結束，而且已經 {@link #endRegion} 之後呼叫。 */
+    public static void globalEnd(final GlobalTurns turns) {
+        turns.stopped(PluginCalls.GATE.endStopCount(), PluginCalls.GATE.releasedAt());
     }
 
     /**

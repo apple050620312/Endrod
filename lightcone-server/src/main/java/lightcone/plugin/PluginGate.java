@@ -97,6 +97,10 @@ public final class PluginGate<R> {
         /** 停服後才使用：上次取得權利、歸還或離開等待的時間，以及之後是否讓人等到逾時。 */
         long progressAt;
         boolean hung;
+        /** 要不要計算用獨占停住其他人多久，以及累計時間和最後一次結束的時刻。 */
+        boolean countsStops;
+        long stoppedNanos;
+        long releasedAt;
         /** 最近執行的外掛，用來歸屬別人的等待時間。 */
         GateStats blame;
         /** 最外層外掛呼叫的原因，通常是事件，只供診斷。 */
@@ -210,6 +214,9 @@ public final class PluginGate<R> {
     private long releases;
     /** 不是 null 時一定等於 token。 */
     private volatile Slot<R> exclusive;
+    /** 要計時的人目前這次獨占，以及開始的時刻；不必計時的時候是 null。只在持有 mutex 時使用。 */
+    private Slot<R> stopper;
+    private long stopStart;
     /** 有人要求或持有獨占、權利還沒歸還，或停服後有人卡死。為 false 時 checkOwned 不必做任何事。 */
     private volatile boolean busy;
     /** 沒有獨占、只把權杖留到工作單位結束的人。不併入 busy，否則別人每個安全點都要搶 mutex。 */
@@ -253,6 +260,25 @@ public final class PluginGate<R> {
         } finally {
             unlock();
         }
+    }
+
+    /** 開始計算目前的執行緒停住其他人多久。 */
+    public void startStopCount() {
+        Slot<R> me = slots.get();
+        me.stoppedNanos = 0L;
+        me.countsStops = true;
+    }
+
+    /** 不再計時。@return 從 {@link #startStopCount} 到現在，已經結束的獨占一共停住其他人多久 */
+    public long endStopCount() {
+        Slot<R> me = slots.get();
+        me.countsStops = false;
+        return me.stoppedNanos;
+    }
+
+    /** 目前的執行緒最後一次結束獨占的時刻；沒有過時沒有意義。 */
+    public long releasedAt() {
+        return slots.get().releasedAt;
     }
 
     /** 結束執行區域並歸還保留的權利，不會等待。外掛呼叫沒有成對時仍會全部歸還，然後丟出例外。 */
@@ -684,7 +710,7 @@ public final class PluginGate<R> {
             }
             me.used = false;
             me.abroad = false;
-            exclusive = null;
+            resumeOthers();
             forgetDeclared(me);
             entry.advances.increment();
             if (owner != null) {
@@ -723,7 +749,7 @@ public final class PluginGate<R> {
     /** 等其他執行緒停住後取得獨占，期間保留權杖，所以沒有別的外掛程式碼會執行。 */
     private void borrow(Slot<R> me, boolean probe) {
         long start = threads.nanoTime();
-        exclusive = null;
+        resumeOthers();
         forgetDeclared(me);
         await(me, State.BORROWING, probe);
         me.blame.borrows.increment();
@@ -1034,18 +1060,41 @@ public final class PluginGate<R> {
         }
     }
 
+    private void stopOthers(Slot<R> me) {
+        exclusive = me;
+        if (me.countsStops) {
+            stopper = me;
+            stopStart = threads.nanoTime();
+        }
+    }
+
+    /** 放棄獨占。中途轉給卡在鎖上的人時，其他人仍然停著，時間算在當初要求的人身上。 */
+    private void resumeOthers() {
+        exclusive = null;
+        if (stopper != null) {
+            long now = threads.nanoTime();
+            stopper.stoppedNanos += now - stopStart;
+            stopper.releasedAt = now;
+            stopper = null;
+        }
+    }
+
     /** 目前的持有者用完了：交給最近一個還需要的出借者，沒有就釋放。 */
     private void handDown() {
         for (Loan<R> loan; (loan = loans.poll()) != null; ) {
             token = loan.from;
             // 停服時可能中途失去獨占，這時其他人已經在執行，不能再還給出借者
-            exclusive = loan.withExclusive && exclusive != null ? loan.from : null;
+            if (loan.withExclusive && exclusive != null) {
+                exclusive = loan.from;
+            } else {
+                resumeOthers();
+            }
             // 出借者離開了，但它自己的權利也是轉來的，而且要保留到工作單位結束
             if (!loan.fromDone || !loans.isEmpty() && !loans.peek().toDone) {
                 return;
             }
         }
-        exclusive = null;
+        resumeOthers();
         token = null;
         releases++;
     }
@@ -1328,7 +1377,7 @@ public final class PluginGate<R> {
             case RESERVING -> {
                 if (token == null && othersStopped(me, probe)) {
                     token = me;
-                    exclusive = me;
+                    stopOthers(me);
                     me.used = true;
                 } else if (probe && holderNeedsMyLock(me)) {
                     takeOver(me);
@@ -1340,7 +1389,7 @@ public final class PluginGate<R> {
                 if (!othersStopped(me, probe)) {
                     return false;
                 }
-                exclusive = me;
+                stopOthers(me);
             }
             case YIELDED -> {
                 if (!probe || !holderNeedsMyLock(me)) {

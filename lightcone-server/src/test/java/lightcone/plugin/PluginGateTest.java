@@ -105,6 +105,39 @@ class PluginGateTest {
     }
 
     @Test
+    void 只計算自己用獨占停住其他人的時間() throws Exception {
+        start("全域", () -> {
+            gate.startStopCount();
+            gate.beginRegion("全域");
+            gate.enter("甲");
+            Thread.sleep(30);
+            gate.exit();
+            gate.safepoint();
+            assertEquals(0L, gate.endStopCount());
+            gate.startStopCount();
+            for (int i = 0; i < 2; i++) {
+                gate.enterExclusive("甲");
+                Thread.sleep(30);
+                gate.exitExclusive();
+                gate.safepoint();
+            }
+            long before = System.nanoTime();
+            Thread.sleep(30);
+            gate.endRegion();
+            long stopped = gate.endStopCount();
+            assertTrue(stopped >= 60_000_000L && gate.releasedAt() - before <= 0L, "停住 " + stopped);
+            // 沒有要求計時的時候不算
+            gate.beginRegion("全域");
+            gate.enterExclusive("甲");
+            gate.exitExclusive();
+            gate.endRegion();
+            assertEquals(stopped, gate.endStopCount());
+            gate.startStopCount();
+            assertEquals(0L, gate.endStopCount());
+        }).join();
+    }
+
+    @Test
     void reentrantCallsKeepTheTokenUntilTheOutermostExit() throws Exception {
         gate.beginRegion("甲");
         gate.enter("外層");

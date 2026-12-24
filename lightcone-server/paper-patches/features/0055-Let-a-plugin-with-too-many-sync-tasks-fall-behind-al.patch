@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:04:53 +0800
+Subject: [PATCH] Let a plugin with too many sync tasks fall behind alone
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛用背景執行緒大量呼叫 runTask 時，新工作會排進正在執行的這個 tick。送得和做得一樣快，這個 tick 就不會
+結束，期間所有區域都停住：實測最長 75 秒，玩家因此斷線。Paper 也有同樣的停頓，實測最長 27 秒。
+
+現在所有外掛在一個 tick 裡的同步工作合計有上限，預設 250 毫秒。超過時，這個 tick 有 100 件以上的外掛開始落後，
+剩下的在之後的 tick 用剩餘的時間分批做，好幾個外掛落後時輪流。不到 100 件的照樣當場做完。
+
+落後的外掛有自己的時鐘，停在那個 tick，做完才前進：
+
+- 自己的同步工作在執行時排的，照 Paper 從自己的時鐘算起。
+- 從事件、其他執行緒或其他外掛排的，當作在那個 tick 剛結束時排的，所以每個 tick 都會結束，計時器都會輪到。
+- 做完時剩下的工作一起平移，接回伺服器的時鐘。
+
+從外掛自己的時鐘來看，工作順序與計時器間隔和 Paper 相同；不同外掛之間的先後可能改變。用伺服器的 tick 算，每個
+時間用滿的 tick 計時器最多少輪到一次；送件忽多忽少、常常單獨超過上限時會一直少。新增的工作平均低於上限時一定追
+得上，長期超過時延後的件數會一直增加，主控台會提示。Bukkit.getCurrentTick() 仍是伺服器的 tick。
+
+停服時把落後的 tick 做完，最多 30 秒。全域 tick 等了 60 秒還沒停下來時不補做，否則兩條執行緒會同時使用佇列。
+
+plugins.sync-task-limit-millis 設成 0 就和 Paper 一樣當場做完。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
+index 2f45e814ee1828bafd6af05949959aef5821ede2..0d58e589bbe45436d31b0f8a80dae525800c2f35 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
++++ b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftScheduler.java
+@@ -278,7 +278,7 @@ public class CraftScheduler implements BukkitScheduler {
+                     @Override
+                     public void run() {
+                         if (!this.check(CraftScheduler.this.temp)) {
+-                            this.check(CraftScheduler.this.pending);
++                            if (!this.check(CraftScheduler.this.pending)) CraftScheduler.this.lightcone$backlogs.anyMatch(this::check); // LightCone - 同步工作太多的外掛只拖慢自己
+                         }
+                     }
+                     private boolean check(final Iterable<CraftTask> collection) {
+@@ -322,6 +322,7 @@ public class CraftScheduler implements BukkitScheduler {
+                     public void run() {
+                         this.check(CraftScheduler.this.pending);
+                         this.check(CraftScheduler.this.temp);
++                        CraftScheduler.this.lightcone$backlogs.forEach(this::check); // LightCone - 同步工作太多的外掛只拖慢自己
+                     }
+                     void check(final Iterable<CraftTask> collection) {
+                         final Iterator<CraftTask> tasks = collection.iterator();
+@@ -447,6 +448,36 @@ public class CraftScheduler implements BukkitScheduler {
+         return pending;
+     }
+ 
++    // LightCone start - 同步工作太多的外掛只拖慢自己
++    final lightcone.plugin.TaskBacklogs lightcone$backlogs = new lightcone.plugin.TaskBacklogs(this.pending.comparator(), CraftTask::getNextRun, (task, ticks) -> task.setNextRun(task.getNextRun() + ticks)); // 只由執行心跳的執行緒存取
++    private volatile Thread lightcone$runner; // 正在執行同步工作的執行緒
++
++    /** 停服時所有區域停止之後呼叫，把落後的外掛做到一半的 tick 做完。有時間上限，否則一直送件的外掛會讓伺服器關不掉。 */
++    public void lightcone$finishBacklogs() {
++        this.lightcone$finishBacklogs(java.util.concurrent.TimeUnit.SECONDS.toNanos(30L));
++    }
++
++    public void lightcone$finishBacklogs(final long maxNanos) {
++        if (this.lightcone$runner != null) {
++            this.lightcone$skipBacklogs();
++            return;
++        }
++        this.lightcone$runner = Thread.currentThread();
++        try {
++            this.lightcone$backlogs.startFinishing(maxNanos);
++            this.lightcone$runTasks();
++        } finally {
++            this.lightcone$runner = null;
++            this.lightcone$backlogs.endFinishing();
++        }
++    }
++
++    /** 全域 tick 還沒有停下來時代替 {@link #lightcone$finishBacklogs()}。 */
++    public void lightcone$skipBacklogs() {
++        this.lightcone$backlogs.skipFinishing();
++    }
++
++    // LightCone end - 同步工作太多的外掛只拖慢自己
+     /**
+      * This method is designed to never block or wait for locks; an immediate execution of all current tasks.
+      */
+@@ -457,6 +488,18 @@ public class CraftScheduler implements BukkitScheduler {
+             this.asyncScheduler.mainThreadHeartbeat();
+         }
+         // Paper end
++        // LightCone start - 同步工作太多的外掛只拖慢自己
++        this.lightcone$runner = Thread.currentThread();
++        try {
++            this.lightcone$backlogs.startTick(this.currentTick);
++            this.lightcone$runTasks();
++        } finally {
++            this.lightcone$runner = null;
++        }
++    }
++
++    private void lightcone$runTasks() {
++        // LightCone end - 同步工作太多的外掛只拖慢自己
+         final List<CraftTask> temp = this.temp;
+         this.parsePending();
+         // LightCone start - 恢復同步排程器
+@@ -464,15 +507,21 @@ public class CraftScheduler implements BukkitScheduler {
+         lightcone.plugin.PluginCalls.Scope batch = null;
+         boolean entered = false;
+         try {
+-        while (this.isReady(this.currentTick)) {
+-            if (!entered && this.pending.peek().getPeriod() >= CraftTask.NO_REPEATING) {
++        // LightCone start - 同步工作太多的外掛只拖慢自己
++        while (true) {
++            final java.util.Queue<CraftTask> ready = this.lightcone$backlogs.next(this.pending, this.currentTick);
++            if (ready == null) {
++                break;
++            }
++        // LightCone end - 同步工作太多的外掛只拖慢自己
++            if (!entered && ready.peek().getPeriod() >= CraftTask.NO_REPEATING) {
+                 entered = true;
+-                batch = lightcone.plugin.PluginCalls.enterTask(this.pending.peek().getOwner(), true);
++                batch = lightcone.plugin.PluginCalls.enterTask(ready.peek().getOwner(), true);
+                 this.parsePending(); // 等待期間可能有別的執行緒取消工作
+                 continue;
+             }
+         // LightCone end - 恢復同步排程器
+-            final CraftTask task = this.pending.remove();
++            final CraftTask task = ready.remove(); // LightCone - 同步工作太多的外掛只拖慢自己
+             if (task.getPeriod() < CraftTask.NO_REPEATING) {
+                 if (task.isSync()) {
+                     this.runners.remove(task.getTaskId(), task);
+@@ -482,6 +531,7 @@ public class CraftScheduler implements BukkitScheduler {
+             }
+             if (task.isSync()) {
+                 this.currentTask = task;
++                this.lightcone$backlogs.begin(); // LightCone - 同步工作太多的外掛只拖慢自己
+                 final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterTask(task.getOwner(), false); // LightCone - 恢復同步排程器
+                 try {
+                     task.run();
+@@ -502,6 +552,7 @@ public class CraftScheduler implements BukkitScheduler {
+                     lightcone.plugin.PluginCalls.exit(queued); // LightCone - 恢復同步排程器
+                     this.currentTask = null;
+                 }
++                this.lightcone$backlogs.end(task.getOwner(), this.pending, this.currentTick); // LightCone - 同步工作太多的外掛只拖慢自己
+                 this.parsePending();
+             } else {
+                 // this.debugTail = this.debugTail.setNext(new CraftAsyncDebugger(this.currentTick + CraftScheduler.RECENT_TICKS, task.getOwner(), task.getTaskClass())); // Paper
+@@ -511,15 +562,20 @@ public class CraftScheduler implements BukkitScheduler {
+             }
+             final long period = task.getPeriod(); // State consistency
+             if (period > 0) {
+-                task.setNextRun(this.currentTick + period);
++                task.setNextRun(this.lightcone$backlogs.tickOf(task.getOwner(), this.currentTick) + period); // LightCone - 同步工作太多的外掛只拖慢自己
+                 temp.add(task);
+             } else if (task.isSync()) {
+                 this.runners.remove(task.getTaskId());
+             }
+         }
+         } finally { lightcone.plugin.PluginCalls.exit(batch); } // LightCone - 恢復同步排程器
+-        this.pending.addAll(temp);
++        // LightCone start - 同步工作太多的外掛只拖慢自己
++        for (final CraftTask task : temp) {
++            this.lightcone$backlogs.repeat(task, this.pending);
++        }
+         temp.clear();
++        this.lightcone$backlogs.endTick(this.pending, this.currentTick);
++        // LightCone end - 同步工作太多的外掛只拖慢自己
+         //this.debugHead = this.debugHead.getNextHead(this.currentTick); // Paper
+     }
+ 
+@@ -540,7 +596,15 @@ public class CraftScheduler implements BukkitScheduler {
+             return task;
+         }
+         // Paper end
+-        task.setNextRun(this.currentTick + delay);
++        // LightCone start - 同步工作太多的外掛只拖慢自己
++        final int now = this.currentTick;
++        task.lightcone$submitted = now;
++        if (this.lightcone$runner == Thread.currentThread()) {
++            final CraftTask running = this.currentTask;
++            task.lightcone$own = running != null && running.getOwner().equals(task.getOwner());
++        }
++        task.setNextRun(now + delay);
++        // LightCone end - 同步工作太多的外掛只拖慢自己
+         this.addTask(task);
+         return task;
+     }
+@@ -570,7 +634,7 @@ public class CraftScheduler implements BukkitScheduler {
+             if (task.getTaskId() == -1) {
+                 task.run();
+             } else if (task.getPeriod() >= CraftTask.NO_REPEATING) {
+-                this.pending.add(task);
++                this.lightcone$backlogs.submit(task, task.lightcone$submitted, task.lightcone$own, this.pending); // LightCone - 同步工作太多的外掛只拖慢自己
+                 this.runners.put(task.getTaskId(), task);
+             }
+         }
+diff --git a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftTask.java b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftTask.java
+index 17680f112d0c7e7aee07e34477daa21ef2ddaa6f..1abfe327346afe65a4d156f156f8798ca352f378 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftTask.java
++++ b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftTask.java
+@@ -24,6 +24,8 @@ public class CraftTask implements BukkitTask, Runnable { // Spigot
+      */
+     private volatile long period;
+     private long nextRun;
++    int lightcone$submitted; // LightCone - 同步工作太多的外掛只拖慢自己 - 排的時候的伺服器 tick
++    boolean lightcone$own; // LightCone - 同步工作太多的外掛只拖慢自己 - 這個外掛自己的同步工作在執行時排的
+     public final Runnable rTask;
+     public final Consumer<BukkitTask> cTask;
+     private final Plugin plugin;
