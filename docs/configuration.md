@@ -2,7 +2,7 @@
 
 <kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](configuration.zh-TW.md)
 
-The configuration file is `config/lightcone.yml`. It is created the first time the server starts, with a comment on every setting. It is read once at startup, so restart the server after a change.
+The configuration file is `config/lightcone.yml`. It is created the first time the server starts, with a comment on every setting. The comments and the messages on the console are in Chinese only for now; this page describes the same settings in English. The file is read once at startup, so restart the server after a change.
 
 Every setting is listed here. Most of them turn off one behavior that differs from Folia; when it is off, that behavior is the same as in Folia unless the description says otherwise. The defaults are meant for normal servers.
 

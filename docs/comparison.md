@@ -36,7 +36,7 @@ Speed is ignored because an object at rest can be pushed within the same tick, a
 
 | Item | Endrod | LightCone |
 | --- | --- | --- |
-| Work spread over several cores | Collision, target search and pathfinding of mobs (2, 5) | Entity tracking, which finds out which players can see which entities, and part of pathfinding. Collision and target search avoid repeated work but are not spread over several cores yet |
+| Work spread over several cores | Collision, target search and pathfinding of mobs (2, 5) | Entity tracking, which finds out which players can see which entities, and part of pathfinding. Collision and target search only avoid repeated work. We built and measured a version that spreads them over several cores, but it was not faster, so we did not adopt it ([design, section 6.2](design.md#62-large-numbers-of-mobs)) |
 | Order of results | Collected at the end so that contraptions stay reproducible (5). Differences within 50 ms are tolerated by default (2) | Other threads only read. The region thread applies the results in vanilla order, so the outcome is the same as without parallel work |
 
 ## Plugins
@@ -44,7 +44,7 @@ Speed is ignored because an object at rest can be pushed within the same tick, a
 | Item | Endrod | LightCone |
 | --- | --- | --- |
 | Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | Can be loaded. We compared the basic actions of 502 public plugins: Paper could enable 481 of them in our test environment, of which 437 gave the same results as Paper and 44 differed. Of those that differed, 1 has a confirmed problem. Most of their features have not been tested |
-| How plugins are kept apart | Plugins are taken apart at startup. What can run in parallel does, and the rest is queued (4) | Everything is queued: only one plugin runs at a time, and other regions pause before a plugin touches them |
+| How plugins are kept apart | Plugins are taken apart at startup. What can run in parallel does, and the rest is queued (4) | Plugins that do not declare Folia support are queued: only one of them runs at a time, and other regions pause before it touches them. Plugins that declare support run directly |
 | Do plugins get faster? | The goal is to let plugins use several cores as well (4) | No. Queueing only aims for the same results as Paper. Running plugins in parallel is an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
 
 LightCone queues plugins because, in our tests, static analysis could not prove that any of 849 event handlers is safe to run in parallel. The analysis used by LogoCat is not public, so this does not mean that Endrod has the same limit.
@@ -64,8 +64,7 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 
 1. Fix the remaining differences between plugins on LightCone and on Paper.
 2. Make the light cone variable in size.
-3. Spread collision and target search of mobs over several cores as well.
-4. Assign cores by load.
-5. Run a proper performance comparison with Paper, Folia and Canvas on the same machine.
+3. Assign cores by load.
+4. Run a proper performance comparison with Paper, Folia and Canvas on the same machine.
 
 If something here is wrong, please open an issue and we will correct it.

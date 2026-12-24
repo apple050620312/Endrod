@@ -2,7 +2,7 @@
 
 [<kbd>English</kbd>](configuration.md) <kbd><b>繁體中文</b></kbd>
 
-設定檔是 `config/lightcone.yml`，伺服器第一次啟動時會建立，每一項都有註解。只在啟動時讀一次，改完要重新啟動。
+設定檔是 `config/lightcone.yml`，伺服器第一次啟動時會建立，每一項都有註解。註解與主控台的訊息目前只有中文。設定檔只在啟動時讀一次，改完要重新啟動。
 
 這裡列出所有設定。大部分是用來關閉一項和 Folia 不同的行為；除非說明另外寫明，關閉後的行為和 Folia 相同。預設值適合一般伺服器。
 
@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | `compact` | `true` | 只有完整載入的區塊才影響區域大小。關閉時與 Folia 相同。 |
 | `section-exponent` | `1` | section 邊長是 2 的幾次方個區塊。範圍 0 到 8。 |
-| `buffer-sections` | `1` | 完整載入的範圍外，保留幾個 section 當緩衝。越小越容易分開。換算後不到 2 個區塊時會自動提高；`precise-borders` 關閉時是 5 個區塊。範圍 1 到 16。 |
+| `buffer-sections` | `1` | 完整載入的範圍外，保留幾個 section 當緩衝。越小越容易分開。換算後不到 2 個區塊時會自動提高；`precise-borders` 關閉時，下限是 5 個區塊。範圍 1 到 16。 |
 | `merge-radius` | `1` | 兩個區域的 section 相距多少以內要合併。範圍 1 到 16。 |
 | `release-delay-ticks` | `60` | 區塊離開範圍後，等幾個 tick 才卸下。太短會反覆分合。範圍 0 到 12000。 |
 | `precise-borders` | `true` | 區域邊界只看區塊實際屬於誰，旁邊沒有區域的位置不會變成隱形牆，已載入的範圍內傳送都當場完成。關閉時照 Folia 的方式多留幾個區塊。 |

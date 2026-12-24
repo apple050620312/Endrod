@@ -12,9 +12,9 @@ bash tools/ownership-audit/build.sh
 
 需要先準備好（都在 `.cache/` 底下，不進版本控制）：
 
-- 伺服器 jar 與它的函式庫清單 `base.json`（欄位 `jar`、`libs`），資料夾用環境變數 `AUDIT_BASE` 指定，預設是 `.cache/devbase-next`。
+- 要檢查的伺服器 jar，與自己寫的函式庫清單 `base.json`：`jar` 是同一個資料夾裡的伺服器 jar 檔名，`libs` 是每個函式庫 jar 的絕對路徑。資料夾用環境變數 `AUDIT_BASE` 指定，預設是 `.cache/devbase-next`。
 - JDK 25，用 `AUDIT_JDK` 指定。
-- JUnit Console 的單一 jar：`.cache/parallel-lab/lib/junit.jar`。
+- JUnit Console 的單一 jar，放在 `.cache/parallel-lab/lib/junit.jar`，可以從 Maven Central 下載 `junit-platform-console-standalone`。
 - `.venv` 的 Python，只用來讀 `base.json`。
 
 腳本產生 `.cache/ownership-audit/ownership-audit.jar`。啟動伺服器的參數檔（`java.args`）第一行前面加一行：

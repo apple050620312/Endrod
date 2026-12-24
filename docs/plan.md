@@ -30,12 +30,12 @@ The design is in [design.md](design.md). This document describes the phases, whe
 | --- | --- |
 | Handoff of fast entities across regions | 1B |
 | Synchronous teleports, scoreboards, creating and unloading worlds at runtime | 1C |
-| Faster mob AI (pushing, sensing, targeting, pathfinding, line of sight): remove repeated work first, then run in parallel | 1D |
+| Faster mob AI (pushing, sensing, targeting, pathfinding, line of sight). Repeated work is removed and part of pathfinding runs in parallel. Running pushing, sensing and targeting in parallel was not faster, so that was not adopted ([design 6.2](design.md#62-large-numbers-of-mobs)) | 1D |
 | Faster handling of the other items that most often fill a tick, such as hoppers, random ticks, natural spawning and dropped items | Measure their share on Linux first |
 | Assigning threads by load | 1A |
 | Shrinking the buffer | 1B passes the long-running tests. Done; the default is 2 chunks ([design 4.5](design.md#45-buffer-and-grid)) |
 
-**Current order**: first finish what Endrod already has: the plugin compatibility layer, the light cone (smaller first, then variable in size), parallel mob computation, memory, and assigning cores by load. The other items that often fill a tick, and the remaining small differences from vanilla behaviour, come after that. Every optimisation has to give exactly the same results as upstream, only faster. We do not use approaches that change behaviour, such as checking less often or applying results later.
+**Current order**: first finish what Endrod already has: the plugin compatibility layer, a light cone of variable size, and assigning cores by load. The other items that often fill a tick, and the remaining small differences from vanilla behaviour, come after that. Every optimisation has to give exactly the same results as upstream, only faster. We do not use approaches that change behaviour, such as checking less often or applying results later.
 
 ### Phase 3: relaxing limits and long-term verification
 

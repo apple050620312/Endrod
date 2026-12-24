@@ -12,9 +12,9 @@ bash tools/ownership-audit/build.sh
 
 You need these prepared first (all under `.cache/`, not in version control):
 
-- A server jar and its library list `base.json` (fields `jar`, `libs`). The folder is given by the environment variable `AUDIT_BASE` and defaults to `.cache/devbase-next`.
+- The server jar to check, and a library list `base.json` that you write yourself: `jar` is the file name of the server jar in the same folder, and `libs` lists the absolute path of every library jar. The folder is given by the environment variable `AUDIT_BASE` and defaults to `.cache/devbase-next`.
 - JDK 25, given by `AUDIT_JDK`.
-- The single-jar JUnit Console: `.cache/parallel-lab/lib/junit.jar`.
+- The single-jar JUnit Console at `.cache/parallel-lab/lib/junit.jar`. You can download `junit-platform-console-standalone` from Maven Central.
 - The Python in `.venv`, used only to read `base.json`.
 
 The script produces `.cache/ownership-audit/ownership-audit.jar`. Add one line before the first line of the server's launch argument file (`java.args`):

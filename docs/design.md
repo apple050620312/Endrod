@@ -6,8 +6,6 @@ LightCone is a single-process, multi-core Minecraft Java Edition server. It is b
 
 The original ideas come from 廢土貓大 (LogoCat). [credits.md](credits.md) lists where each idea comes from and where this design takes a different approach.
 
-Numbers and methods marked "not yet verified" have not been measured on a real server.
-
 ## 1. Problems to solve
 
 Folia gives players who are far enough apart a thread of their own, but four problems remain:
@@ -51,7 +49,7 @@ Breaking any of these is a bug. It must not be worked around by relaxing a check
 
 **Plugins**
 
-- **T1** Code of plugins that do not declare support only runs while holding the token.
+- **T1** Synchronous code of queued plugins only runs while holding the token.
 - **T2** Only the thread that holds exclusive access can access the world outside its current region. While exclusive access is held, all other regions are stopped and make no further progress. The only exception is threads that are stuck on each other's locks.
 - **T3** When another thread has stopped where it waits to notify plugins, the holder of exclusive access can access that thread's region, because the server allows plugins to change the world at that point anyway. If the thread is halfway through something else, this is not allowed. It first has to reach a place where it can stop, while exclusive access is being acquired.
 - **T4** A thread may wait for the token while holding a lock, but mutual waiting must be detectable, and one side has to resolve it by yielding or throwing an exception. The owners of the chunk system's ticket lock and scheduling lock cannot be looked up, so a thread that holds one of them must not wait for the token or for exclusive access.
@@ -157,9 +155,9 @@ The buffer only covers mechanics whose reach has a limit. Other mechanics have t
 | --- | --- | --- |
 | Within 48 blocks, with a fixed limit | Containers, comparators, single pistons, redstone dust, ordinary explosions, sculk sensing, most targeting, villagers looking for a job site | Covered by the buffer, nothing special is needed |
 | Can travel far within one tick | Fast projectiles, entities pushed by explosions, instant chains of block updates, chains of piston events | Check before crossing and hand the remaining movement to the next region; block updates run after the two sides have merged (5.1) |
-| Fixed range that exceeds the buffer, and writes | Raids (about 104 blocks), the ender dragon arena | Only run when the whole range is owned; actively merge when there are players in range |
-| Fixed range that exceeds the buffer, and only affects players | Beacons, conduits, bells | Send a message to players in other regions; it takes effect 1 tick later |
-| Fixed range that exceeds the buffer, and only reads | Maps, the search for lightning rods, targeting beyond 48 blocks | Read a snapshot of the other region from the previous tick; once a lightning rod is found, the target region carries out the strike |
+| Fixed range that exceeds the buffer, and writes | Raids (about 104 blocks), the ender dragon arena | A raid only needs to own an area around its center that is no larger than the buffer, and a step that reaches another region is skipped. When the dragon dies in another region, the area around the altar is loaded first and the exit is created once all of it is owned (4.5) |
+| Fixed range that exceeds the buffer, and only affects players or mobs | Beacons, conduits, bells | Only affect the same region. The loaded chunks of two regions are normally at least 96 blocks apart, so players in other regions are normally out of range |
+| Fixed range that exceeds the buffer, and only reads | Maps, the search for lightning rods, targeting beyond 48 blocks | Only read their own region: a map only draws terrain there, and only lightning rods and targets there are found. Checks for whether a player is nearby, such as those of spawners, also use the position that every player publishes each tick |
 | Any distance | Ender pearls teleporting their owner, pets teleporting, loyalty tridents, portals, respawning | Load the destination first, then hand over the entity; it takes effect at least 1 tick later |
 | Must stay together | All entities riding each other, both ends of a lead, players with the same container open | Treat them as one group: release them before crossing, or move them together |
 | Shared by the whole world | Weather, time, sleeping, scoreboards, the global mob cap | Collected by the global region; other regions read snapshots or send messages |
@@ -239,8 +237,8 @@ Priorities:
 | Order | Work | Reason |
 | --- | --- | --- |
 | 1 | Entity tracking (deciding who can see whom, and producing the contents of packets) | Mostly reads, and gets heavier with more players |
-| 2 | Pathfinding | Heavy computation, and the results can be applied a little later |
-| 3 | Targeting and sensing | Many range queries |
+| 2 | Pathfinding | Heavy computation, and some paths can be computed before it is the mob's turn |
+| 3 | Targeting and sensing | Many range queries. We tried this and it was not faster, see section 6.2 |
 | 4 | Collision candidates for movement | Large gain, but results often have to be validated again |
 
 Items, containers, hoppers, damage, breeding, spawning and redstone always run in order on the region thread. The order between these mechanics matters, and running them out of order would duplicate items or change behaviour.
@@ -269,16 +267,18 @@ When many mobs are close together, most of the time goes into repeated computati
 
 The results are the same as with these settings turned off, with one exception: a mob that stops acting because no player is nearby may keep using an earlier line-of-sight result. The five settings under `entities` and `parallel.pathfinding` can be turned off separately.
 
-In a test with a flat world and one player, with everything turned on compared with everything turned off on the same build, each tick took about 30% less time with 2,000 mobs and about 34 to 37% less with 5,000. Most of the gain comes from doing less repeated work, not from using several cores. With 5,000 mobs a tick still takes more than 100 milliseconds, which is too slow for 20 TPS.
+In a test with a flat world and one player, with everything turned on compared with everything turned off on the same build, each tick took about 30% less time with 2,000 mobs and about 34 to 37% less with 5,000. Most of the gain comes from doing less repeated work, not from using several cores. With 5,000 mobs a tick still takes about 90 to 170 milliseconds, depending on the machine and how busy it is, which is too slow for 20 TPS.
+
+We also tried fixing all positions at the start of the tick and then computing pushing, sensing and target search in parallel, allowing an error of 50 milliseconds. Once the repeated work is gone, these searches take only a small part of the time, and the region thread still has to do the pushing and confirm each result. With 5,000 and 10,000 mobs, more cores were in use but ticks did not get shorter, so we did not adopt it.
 
 ## 7. Scheduling
 
 - By default, the number of threads is three quarters of the available processors. The rest is left for networking, chunk loading and garbage collection. Folia's automatic value is low (only 2 threads on 16 logical processors), so it is not used. A value set in `paper-global.yml` is respected.
-- The helper threads for parallel work inside a region share this limit with the threads that run regions. Together they never exceed it.
+- The helper threads for parallel work inside a region share this limit with the threads that run regions. They can exceed it for a moment, because a helper thread first finishes the small batch it is working on.
 - By default, the region that is due first runs first, and any thread can run any region. A heavy region does not make other regions wait in line behind it.
 - We record the CPU time that each region actually uses. Wall-clock time would include waiting and point to the wrong region as the heaviest.
-- Pinning to cores is optional, off by default and only supported on Linux. In our tests, when the cores had other work to do, pinning cut throughput to about half and increased P99 latency about 20 times. Section 2 of [plan.md](plan.md) lists what has to be verified on Linux.
-- The default scheduler and a scheduler that assigns work by load will be compared with the same set of scenarios before the default is decided.
+- Pinning to cores is not implemented. If it is added, it will be optional, off by default and only for Linux. In our tests on Windows, when the cores had other work to do, pinning cut throughput to about half and raised P99 latency from about 2 to about 34 milliseconds. Section 2 of [plan.md](plan.md) lists what has to be verified on Linux.
+- A scheduler that assigns work by load does not exist yet. Once it does, it will be compared with the current one using the same set of scenarios before the default is decided.
 
 ## 8. Plugin compatibility layer
 
@@ -286,10 +286,10 @@ In a test with a flat world and one player, with everything turned on compared w
 
 | Level | Condition | How it runs |
 | --- | --- | --- |
-| Native | The plugin declares Folia support | Runs directly. When it touches the world on the wrong thread, the server first tries to borrow that region (section 8.3) |
-| Approved | Named by an administrator after a review | Individual handlers do not need the token |
-| Queued | All other plugins | Can only run while holding the token |
-| Needs consent | Uses reflection, `Unsafe` or native code to change the inside of the server | Runs queued, after an administrator has explicitly agreed |
+| Native | The plugin declares Folia support, or is listed in `plugins.native` | Runs directly. When it touches the world on the wrong thread, the server first tries to borrow that region (section 8.3) |
+| Queued | All other plugins, and those listed in `plugins.queued` | Can only run while holding the token |
+
+The level applies to a whole plugin. Letting individual handlers skip the queue after a review is planned as an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification).
 
 A plugin marked as supporting Folia does not necessarily get everything right:
 
@@ -298,7 +298,7 @@ A plugin marked as supporting Folia does not necessarily get everything right:
 
 **Nothing is approved automatically.** We ran static analysis on 849 event handlers from 15 common plugins. It could prove that 0 of them are safe to run in parallel, and only 7 after we had completed the rules for the whole server API. When we read the source code by hand, about a third to a half looked as if they could run at the same time, but that relies on the author having chosen the right concurrent collections and locks. An order such as "check first, then write" is hard to prove from bytecode.
 
-The analyser itself also makes mistakes. Independent tests produced 13 examples that are unsafe but were judged safe, for example private methods of a parent class, default methods with the same name but different parameters, and implementations generated with `Proxy`. The analyser is therefore only used to produce reports. A person reviews them and approves handlers one by one.
+The analyser itself also makes mistakes. Independent tests produced 13 examples that are unsafe but were judged safe, for example private methods of a parent class, default methods with the same name but different parameters, and implementations generated with `Proxy`. The analyser is therefore only used to produce reports for a person to review.
 
 ### 8.2 The token
 
@@ -369,7 +369,7 @@ Region data is separate for each world. So when the core gets the region data of
 
 **Mutual waiting**: a plugin may fire an event while holding a lock of its own, while another handler is waiting for the same lock. A thread that waits for the token regularly checks whether the token holder is stuck on a lock that the waiting thread holds. If so, the token and exclusive access are transferred to the waiting thread so that it can finish first, and are then given back. In this case the code of two plugins interleaves. The coordinator cannot prevent that. It can only tell the other side afterwards that the world has changed, so that the core checks again. If this leaves the region that has to be accessed in a half-done state, the API call throws an exception and the name of the plugin is logged. This exception does not occur as long as no plugins wait for each other while holding locks. Waits whose owner cannot be looked up (for example waiting for a `Future` or a `Semaphore`) cannot be resolved automatically. After a timeout, the state of the threads is printed.
 
-The coordinator has 65 unit tests. Three simulation tests also ran 103,500 seeds with random execution orders without a failure. To check that the tests can find mistakes, 102 faults were planted in the coordinator on purpose and 98 were caught. The 4 that were not caught only make a thread wait longer or wake up later.
+The coordinator has more than 70 unit tests. Simulation tests also ran 103,500 seeds with random execution orders without a failure. To check that the tests can find mistakes, 102 faults were planted in the coordinator on purpose and 98 were caught. The 4 that were not caught only make a thread wait longer or wake up later.
 
 ### 8.4 Checking again after waiting
 
@@ -406,7 +406,7 @@ With `plugins.async-access` turned off, all of these calls throw an exception, a
 
 ### 8.6 Cost
 
-Let p be the share of the execution time of a single core that queued plugins take. The speed-up is then limited by plugins to 1/p: at most 10 times at 10%, and at most about 3.3 times at 30%. So we have to keep recording how long each plugin holds the token and makes others wait, to show administrators which one to replace or approve.
+Let p be the share of the execution time of a single core that queued plugins take. The speed-up is then limited by plugins to 1/p: at most 10 times at 10%, and at most about 3.3 times at 30%. So we have to keep recording how long each plugin holds the token and makes others wait, to show administrators which one to replace. `/lightcone plugins` lists these times.
 
 Exclusive access costs more: all other regions stop. The price is the time until the slowest unit of work finishes, plus the time the plugin takes. Synchronous scheduler tasks run together once per tick, to avoid stopping all regions again and again.
 
@@ -431,11 +431,11 @@ The effect of each item has to be confirmed with a heap dump. An item without a 
 
 ## 10. Monitoring
 
-- **Player TPS**: the number of ticks that the region of each player actually runs. This is the main metric, because a large number of empty regions would dilute the average over regions.
-- The TPS of the worst region, and the share of players below 15 TPS.
-- The CPU time, the number of entities, and the number of merges and splits of each region.
-- How long the token and exclusive access are held and waited for, and how often access is yielded because ranges overlap, separately for each plugin.
-- The speed-up of the parallel phases, the share that is computed again, and how often parallel work is abandoned.
+- **Player TPS**: the number of ticks that the region of each player actually runs. This is the main metric, because a large number of empty regions would dilute the average over regions. `/lightcone` shows the average, the lowest value and the slowest players.
+- The TPS of the worst region, and the share of players below 15 TPS. The [benchmark tools](../benchmark/contract/METRICS.md) compute these.
+- How long each queued plugin runs, makes others wait and waits for exclusive access. `/lightcone plugins` shows this.
+- The load, tick time, players, entities and chunks of the busiest regions. `/tps`, which comes from Folia, shows these.
+- The number of merges and splits, and the time spent in parallel phases. The server counts these, but no command shows them yet.
 
 ## 11. Differences from Paper
 
