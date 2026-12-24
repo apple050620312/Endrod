@@ -8,7 +8,7 @@ To check compatibility, we run the same plugin on LightCone and on Paper 26.3 an
 
 ## Six kinds of plugins
 
-The goal is to support all six kinds below.
+The goal is to support the first four kinds. We do not plan to add CanvasMC's own plugin API, because few public plugins use it: a GitHub search on 2026-12-25 found about 15 plugin projects, while 4,128 plugins on Modrinth are marked as supporting Folia.
 
 | Kind | Today | How it runs |
 | --- | --- | --- |
@@ -17,7 +17,7 @@ The goal is to support all six kinds below.
 | Plugins adapted to Folia | Work | Directly in each region, except a few that [queue by default](#plugins-that-queue-automatically) |
 | Plugins written for Folia | Folia's API is all there, but we have not tested this kind on its own yet | Directly in each region |
 | Plugins adapted to CanvasMC | Partly work. Features that only CanvasMC has do not take effect | Directly if they are also marked as supporting Folia. Those marked only `canvas-supported` take turns |
-| Plugins written for CanvasMC | Do not work yet, because CanvasMC's own plugin API is missing | |
+| Plugins written for CanvasMC | Not supported, because CanvasMC's own plugin API is not included | |
 
 The tests below compare with Paper. About a third of the public plugins we tested are marked as supporting Folia.
 
