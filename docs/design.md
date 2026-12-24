@@ -412,7 +412,7 @@ Exclusive access costs more: all other regions stop. The price is the time until
 
 When a queued plugin registers a recipe with a custom condition, every furnace and brewing stand with ingredients in it takes the token on every tick. With 204 furnaces burning all the time, the average MSPT went up in all 6 comparisons, by a factor of 1.09 on average, and the TPS did not change. Brewing stands were not measured.
 
-Measurements show that most of the time goes into taking turns, not into the plugins themselves. With 48 simulated players and an ordinary set of plugins, `PreCreatureSpawnEvent` fires about 200,000 times per second. Plugins spend only 0.8 microseconds on each one, yet it accounts for 90% of all waiting, because vanilla fires it for every position it tries when looking for a place to spawn a mob. With many heavy plugins, synchronous scheduler tasks keep every region stopped for about 60% of the time, and the result is slower than Paper. Neither problem is solved yet.
+Measurements show that most of the time goes into taking turns, not into the plugins themselves. With 48 simulated players and an ordinary set of plugins, `PreCreatureSpawnEvent` fires about 200,000 times per second. Plugins spend only 0.8 microseconds on each one, yet it accounts for 90% of all waiting, because vanilla fires it for every position it tries when looking for a place to spawn a mob. With many heavy plugins, synchronous scheduler tasks keep every region stopped for about 60% of the time, and when they pile up, the whole server stalls for longer than Paper ([numbers](benchmarks.md#with-many-heavy-plugins)). Neither problem is solved yet.
 
 ## 9. Memory
 

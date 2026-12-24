@@ -43,7 +43,7 @@ Speed is ignored because an object at rest can be pushed within the same tick, a
 
 | Item | Endrod | LightCone |
 | --- | --- | --- |
-| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | Can be loaded. We compared the basic actions of 502 public plugins: Paper could enable 481 of them in our test environment, of which 437 gave the same results as Paper and 44 differed. Of those that differed, 1 had a confirmed problem, which is fixed now. Most of their features have not been tested |
+| Unmodified Paper plugins | Can be loaded. In the July video, 21 of 33 plugins were enabled, which LogoCat put down to it being a development build (2). A screenshot in the community post shows 23 plugins, all enabled (5) | Can be loaded. We compared the basic actions of 502 public plugins. Of the 479 we could compare, 431 match Paper exactly, and the 1 confirmed problem is fixed. See [Plugin compatibility](compatibility.md). Most of their features have not been tested |
 | How plugins are kept apart | All plugins are expanded and analysed at the first start. What can run in parallel does, and the rest is queued (4, 8) | Plugins that do not declare Folia support are queued: only one of them runs at a time, and other regions pause before it touches them. Plugins that declare support run directly |
 | Do plugins get faster? | The goal is to let plugins use several cores as well (4) | No. Queueing only aims for the same results as Paper. Running plugins in parallel is an [experiment in phase 3](plan.md#phase-3-relaxing-limits-and-long-term-verification) |
 
@@ -58,7 +58,7 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 | Less memory for advancements and recipes | Yes, BetterRecipeMemory (3, 7) | Yes. Triggers are shared by all players, and a player's own progress is only created when it is needed. Together with the other memory savings, 200 players online take 185 MB less |
 | A chunk that failed to load does not overwrite good data | Yes, ChunkGuardAgent (7) | Yes, and entities, data shared by the whole world and player data are covered too |
 | Data shared between servers | Yes, such as payments between servers (4) | No. The goal is a single server process, which does not need it |
-| Player-weighted TPS and similar metrics | Yes, with published charts of the production servers (6) | The same metrics are defined, but there are no official performance numbers yet |
+| Player-weighted TPS and similar metrics | Yes, with published charts of the production servers (6) | The same metrics are defined, but so far there are only [trial numbers](benchmarks.md) |
 
 ## What comes next, in order
 
