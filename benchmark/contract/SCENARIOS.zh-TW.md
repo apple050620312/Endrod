@@ -45,7 +45,7 @@
 | --- | --- |
 | `online-mode`／監聽位址 | `false`／只綁 `127.0.0.1` |
 | `network-compression-threshold` | `-1` |
-| `sync-chunk-writes` | `false`。同步寫入會讓硬碟速度影響結果，停服也可能超過時限 |
+| `sync-chunk-writes` | `false`。同步寫入會讓硬碟速度影響結果，關閉伺服器也可能超過時限 |
 | 內建的 spark：`paper-global.yml` 的 `spark.enabled` | `false`。它會在背景取樣，各伺服器的支援程度也不同 |
 | 漏斗搬運間隔／每次數量 | 8 tick／1 個 |
 | 漏斗移動事件 | 開啟 |
@@ -114,10 +114,10 @@ region tick 執行緒數記在 `run.json` 的 `server.tickThreads`，必須明�
 
 - `siteA`、`siteB` 各 4 人，相隔 `separationChunks`，整段時間站著不動。兩地各有一套計數裝置與 `trackedMobs.perSite` 隻生物，生物用圍牆限制在 5×5 區塊內。
 - `shuttle` 的第 i 人輪流出現在兩個位置：分開階段站在 `siteA` 中心；橋接階段傳送到 `siteA` 往 `siteB` 方向 `bridgeOffsetsChunks[i]` 個區塊處，讓兩地合併。
-- 從 `measureStartT` 開始，重複「分開 `apartSeconds` 秒 → 橋接 `bridgeSeconds` 秒」，直到窗口結束。
+- 從 `measureStartT` 開始，重複「分開 `apartSeconds` 秒 → 橋接 `bridgeSeconds` 秒」，直到量測時段結束。
 - 每位 `shuttle` 一開始有 `stacksPerPlayer` 疊 `itemDrop.item`，每疊 `stackCount` 個。每 `everySeconds` 秒丟出一整疊，之後自然撿回。`shuttle` 在分開階段會和 `siteA` 的玩家站在一起，所以丟出的物品只有原主人能撿。身上沒有物品時略過。
 - 傳送由外掛執行，不靠 bot 走路。
-- 量測後停止丟物品，再正常停服。
+- 量測後停止丟物品，再正常關閉伺服器。
 
 **`manifest.json`**：在 `step_ready` 之前寫入。`trackedItems` 是外掛放進世界的總數：漏斗物品 = 裝置數 × `hopperItemsPerRig`，丟撿物品 = `shuttle` 人數 × `stacksPerPlayer` × `stackCount`。世界其他地方不可以有這兩種物品。`trackedEntities` 列出每隻生物的 UUID，不含玩家與掉落物。
 
@@ -131,7 +131,7 @@ region tick 執行緒數記在 `run.json` 的 `server.tickThreads`，必須明�
 - **時鐘**：每 `clockPeriodTicks` 個 tick 剛好產生一次上升緣。建議用中繼器迴圈。`count` 是指定輸出點由沒有訊號變成有訊號的次數。
 - **漏斗迴圈**：兩個漏斗互相面對，物品在兩者之間來回，不會搬完。開始時放入 `hopperItemsPerRig` 個 `hopperItem`；兩個漏斗共 10 格，要留 1 格空位才搬得動，所以上限是 9 疊（一疊 64 個時是 576 個）。`count` 是其中一個指定漏斗搬出的物品數，正常時每 8 tick 搬 1 個。
 - **`ticks`**：在裝置所在位置以 region 排程每 tick 加 1。region 合併或分割後必須繼續累加，不可以歸零。
-- 計數從第一個 `t ≥ measureStartT` 的 tick 開始，到第一個 `t ≥` 窗口結束的 tick 為止。
+- 計數從第一個 `t ≥ measureStartT` 的 tick 開始，到第一個 `t ≥` 量測時段結束的 tick 為止。
 - `rigId` 是 `<種類>-<組名>-<兩位數編號>`，例如 `clock-siteA-03`。每個 step 每個裝置寫一行，沒有動也要寫。
 
 情境外掛必須先在沒有 region 的伺服器上通過這些計數。那裡就不通過時，錯在裝置，不在受測伺服器。

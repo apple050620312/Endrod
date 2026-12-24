@@ -27,14 +27,14 @@
 | `instant_chain` | 14 格紅石線同時通斷；24 格藤蔓失去支撐，在同一個 tick 內全部消失 |
 | `piston_chain` | 每個活塞由前一個推出的紅石磚啟動，收回時整串在同一個 tick 內完成 |
 | `note_target` | 音階盒的音高與次數；箭射中目標方塊的訊號 |
-| `sculk`、`sculk_calibrated` | 幽匿感測器，在感測半徑（8、16 格）內、剛好、超過 1 格各觸發一次 |
+| `sculk`、`sculk_calibrated` | 伏聆振測器，在感測半徑（8、16 格）內、剛好、超過 1 格各觸發一次 |
 | `hopper_chain` | 12 節漏斗鏈，中途鎖住一節再放開，檢查總數 |
 | `hopper_minecart` | 箱子 → 漏斗礦車 → 漏斗 → 箱子，檢查總數 |
 | `dropper_dispenser` | 投擲器放進箱子；發射器放水與收水 |
 | `crafter` | 合成器連續合成 |
 | `sorter` | 過濾漏斗、比較器與紅石火把組成的物品分類機，檢查總數與有沒有分錯 |
 | `furnace_brew` | 熔爐、高爐、煙燻爐、釀造台每個 tick 的剩餘時間 |
-| `composter` | 漏斗餵堆肥桶，再用漏斗取出骨粉 |
+| `composter` | 漏斗餵堆肥箱，再用漏斗取出骨粉 |
 | `water_transport` | 水流運送三種物品進漏斗，檢查總數 |
 | `water_spread`、`lava_spread` | 擴散與移除源頭後退去 |
 | `lava_water` | 產生黑曜石、鵝卵石與石頭 |

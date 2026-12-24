@@ -15,11 +15,11 @@
 
 `bench-metrics` 為每位玩家維護一個計數器，玩家每經歷一個 tick 加 1，並記下該 tick 所在的 region。獨立執行緒在每格的邊界讀取計數器，相減得到 `ticks`；`seconds` 是兩次讀取之間單調時鐘的實際間隔。
 
-每格、每位在該格內曾經在線的玩家寫一行：
+每格、每位在該格內曾經在線上的玩家寫一行：
 
 | 情況 | 處理 |
 | --- | --- |
-| 整格在線 | `seconds` 約為 5 |
+| 整格都在線上 | `seconds` 約為 5 |
 | 格中加入 | 從第一次 tick 起算 |
 | 格中離線 | 算到離線為止，之後的格不再有這位玩家 |
 | 所在 region 停住 | 計數器不動。`ticks` 為 0，`seconds` 照算，`regionId` 是最後一次 tick 的 region |
@@ -49,13 +49,13 @@
 
 region id 在同一次啟動內不可以重複使用。玩家的 `regionId` 必須出現在同一格的 `regions.ndjson`；快照漏掉存在不到 500 毫秒的 region 時，由玩家計數器補寫一行，`seconds` 與 `ticks` 為 0，`msptSamples` 是空陣列，`isNew` 與 `isGone` 都是 `false`，不算進出現與消失的次數。
 
-`players` 是最大值，所以各 region 的 `players` 加總可能超過在線人數，不可以拿來算人數。
+`players` 是最大值，所以各 region 的 `players` 加總可能超過線上人數，不可以拿來算人數。
 
 ## 3. 基本定義
 
 - **合格**：`seconds ≥ 2.5`（半格，包含剛好 2.5）。玩家與 region 都適用，不合格的行不參與任何 TPS 計算。
 - **TPS**：`min(20, ticks ÷ seconds)`。追趕造成的超過 20 不加分；原始值可以從 `ticks` 與 `seconds` 還原。
-- **B**：窗口應有的格數，等於 `measureSeconds ÷ 5`。
+- **B**：量測時段應有的格數，等於 `measureSeconds ÷ 5`。
 
 `summary.json` 的 `buckets`：`expected` 是 B；`players`、`regionsWithPlayers`、`regionsAll` 分別是至少有一位合格玩家、一個合格且有玩家的 region、一個合格 region 的格數。
 
@@ -70,14 +70,14 @@ step 的值       = P(b) 的平均，只計有合格玩家的格
 
 `perceivedTpsByRegion` 用同樣的公式，但玩家的 TPS 換成同一格中 `regionId` 對應的 region TPS。該 region 不合格時，這位玩家不列入這一格。兩者平常相同；玩家正在跨 region 或 region 剛分割時會不同。以 `perceivedTps` 為主。
 
-### 卡頓玩家比例 `laggedPlayerRatio`
+### TPS 過低的玩家比例 `laggedPlayerRatio`
 
 ```text
 L(b)      = 該格 TPS < 15 的合格玩家數 ÷ 合格玩家數
 step 的值 = L(b) 的平均，只計有合格玩家的格
 ```
 
-剛好 15 不算卡頓。
+剛好 15 不算過低。
 
 ### 最差 region TPS `worstRegionTps`
 
@@ -112,12 +112,12 @@ min       = 所有格的 r1 中最小的
 | `msptP50`～`msptMax` | 所有合格且有玩家的 region 的 `msptSamples` 合併後計算 |
 | `regionCountMedian` | 每格合格 region 數的中位數；完全沒有資料時為 `null` |
 | `regionsCreated`、`regionsGone` | `isNew`、`isGone` 為 `true` 的行數，包含不合格的行 |
-| `serverCpuCores`、`loadgenCpuCores` | 窗口內 `os.ndjson` 非 `null` 值的平均，單位是邏輯處理器數 |
-| `gcPauseTotalMs`、`gcPauseP99Ms` | 在窗口內開始的 stop-the-world GC 暫停的總和與第 99 百分位 |
-| `allocationMbPerSec` | 窗口內配置量 ÷ 秒數，由 GC 紀錄推算 |
-| `heapAfterGcMb` | 窗口內每次 GC 後 heap 使用量的中位數 |
+| `serverCpuCores`、`loadgenCpuCores` | 量測時段內 `os.ndjson` 非 `null` 值的平均，單位是邏輯處理器數 |
+| `gcPauseTotalMs`、`gcPauseP99Ms` | 在量測時段內開始的 stop-the-world GC 暫停的總和與第 99 百分位 |
+| `allocationMbPerSec` | 量測時段內配置量 ÷ 秒數，由 GC 紀錄推算 |
+| `heapAfterGcMb` | 量測時段內每次 GC 後 heap 使用量的中位數 |
 
-要合併的行只要有一個 `msptSamples` 是 `null`，該組 MSPT 就全部是 `null`。GC 欄位沒有資料時為 `null`；窗口內沒有 GC 時，`gcPauseTotalMs` 是 0，`gcPauseP99Ms` 與 `heapAfterGcMb` 是 `null`。不可以把各格的 P95 平均當成整段的 P95。
+要合併的行只要有一個 `msptSamples` 是 `null`，該組 MSPT 就全部是 `null`。GC 欄位沒有資料時為 `null`；量測時段內沒有 GC 時，`gcPauseTotalMs` 是 0，`gcPauseP99Ms` 與 `heapAfterGcMb` 是 `null`。不可以把各格的 P95 平均當成整段的 P95。
 
 ### 分離狀態與裝置 `outcome`
 
@@ -175,7 +175,7 @@ min       = 所有格的 r1 中最小的
 
 以下只看環境，不看 TPS，避免挑選結果。`checks` 要記錄實際值，量不到時 `value` 與 `pass` 為 `null`。
 
-| `validity.checks` 欄位 | 計算範圍：所有量測窗口 | 通過條件 | 未通過的代碼 |
+| `validity.checks` 欄位 | 計算範圍：所有量測時段 | 通過條件 | 未通過的代碼 |
 | --- | --- | --- | --- |
 | `backgroundCpuMedianPct` | 其他程序 CPU 的中位數 | ≤ 10 | `background_cpu` |
 | `backgroundCpuP95Pct` | 同上，第 95 百分位（nearest-rank） | ≤ 25 | `background_cpu` |
@@ -194,7 +194,7 @@ min       = 所有格的 r1 中最小的
 比較時：
 
 - `invalid` 的 run 不列入比較，整對重跑。只在某個 arm 反覆發生的 `invalid` 要當成結果回報。
-- `failed` 的 run 不列入配對差，但要列出每個 arm 的失敗次數。中途離線會讓卡頓的玩家從分母消失，數字可能反而變好，所以失敗的 arm 不可以宣稱改善。
+- `failed` 的 run 不列入配對差，但要列出每個 arm 的失敗次數。中途離線會讓 TPS 過低的玩家從分母消失，數字可能反而變好，所以失敗的 arm 不可以宣稱改善。
 - 同一個 jar 沒有通過 S8 時，不可以宣稱效能改善。
 
 ## 8. 手算案例
@@ -211,7 +211,7 @@ min       = 所有格的 r1 中最小的
 
 三格，`groupA` 是 b0000、b0001，`groupB` 是 b0002、b0003。
 
-| 格 | 發生的事 | 玩家 TPS | 體感 TPS | 依 region | 卡頓比例 |
+| 格 | 發生的事 | 玩家 TPS | 體感 TPS | 依 region | 過低比例 |
 | --- | --- | --- | --- | --- | --- |
 | 0 | `w0:3` 沒有玩家，10 TPS | 20、20、12、12 | 16 | 16 | 2/4 |
 | 1 | `w0:2` 在 2 秒時分割成 `w0:4`、`w0:5`；`w0:3` 停住；`w0:1` 追趕到 21 | 20、20、13、16 | 17.25 | (20+20+15+20)/4 = 18.75 | 1/4 |
@@ -219,7 +219,7 @@ min       = 所有格的 r1 中最小的
 
 - 體感 TPS = (16 + 17.25 + 11) ÷ 3 = 14.75。
 - 依 region = (16 + 18.75 + 10) ÷ 3 = 14.916667。
-- 卡頓比例 = (1/2 + 1/4 + 1/3) ÷ 3 = 13/36 = 0.361111。第 2 格的 b0002 剛好 15，不算卡頓。
+- 過低比例 = (1/2 + 1/4 + 1/3) ÷ 3 = 13/36 = 0.361111。第 2 格的 b0002 剛好 15，不算過低。
 - 第 1 格的 `w0:2` 只有 2 秒，不合格；`w0:4` 是 45 ÷ 3 = 15，`w0:5` 是 60 ÷ 3 = 20。
 - 最差 region（有玩家）：各格 12、15、0，中位數 12，最小 0。
 - 最差 region（全部）：各格 10、0、0，中位數 0，最小 0。
@@ -236,7 +236,7 @@ min       = 所有格的 r1 中最小的
 - `withPlayers`：第 1 名是 2、4、5，中位數 4。第 5 名是 10、12，第 2 格沒有值，中位數 11。最差 5 名平均是 6、8，中位數 7。
 - `all`：第 1 名是 1、4、5，中位數 4。第 5 名是 5、12，中位數 8.5。最差 5 名平均是 3、8，中位數 5.5。第 10 名只有第 0 格有值，1/3 不到一半，所以是 `null`。
 - 體感 TPS = (50/6 + 60/6 + 50/4) ÷ 3 = 185/18 = 10.277778。
-- 卡頓比例 = (5/6 + 5/6 + 2/4) ÷ 3 = 13/18 = 0.722222。
+- 過低比例 = (5/6 + 5/6 + 2/4) ÷ 3 = 13/18 = 0.722222。
 
 ### 03-separation
 

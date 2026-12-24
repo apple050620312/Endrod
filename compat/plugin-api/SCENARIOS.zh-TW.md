@@ -81,7 +81,7 @@
 | `shared.single-thread-illusion` | 事件、同步工作、玩家移動、指令全部互斥，任何時刻只有一段外掛程式碼在執行 | `commands`、`enough_events`、`moves`、`tasks` |
 | `shared.atomic-across-remote-read` | 處理函式中途讀取別的地點的方塊，前後仍是同一段不可分割的操作 | `enough_events` |
 | `shared.virtual-inventory` | 多個地點同時在兩個虛擬物品欄之間搬物品，總數守恆 | `enough_events` |
-| `shared.scoreboard-score` | 多個地點同時把同一個記分板分數加一 | `enough_events` |
+| `shared.scoreboard-score` | 多個地點同時把同一個計分板分數加一 | `enough_events` |
 | `shared.config-statistics` | 多個地點同時更新同一份 YamlConfiguration 的統計值 | `enough_events` |
 
 ## 跨區存取（29）
@@ -130,7 +130,7 @@
 | `tp.event-redirect` | 傳送事件改掉目的地，呼叫後立刻在新的目的地 |  |
 | `tp.move-event-set-to` | 修改 PlayerMoveEvent 的目的地到遠方 |  |
 | `tp.move-event-cancel` | 取消 PlayerMoveEvent 後玩家回到原本的位置與角度 |  |
-| `tp.death-and-respawn` | 死亡後由客戶端要求重生，重生事件把位置改到遠方 |  |
+| `tp.death-and-respawn` | 死亡後由用戶端要求重生，重生事件把位置改到遠方 |  |
 | `tp.respawn-now` | 外掛呼叫 spigot().respawn()，下一行就已經在重生點 |  |
 | `tp.respawn-point` | setRespawnLocation 設定後重生在指定位置 |  |
 | `tp.cross-world` | 傳送到另一個世界再回來，立刻換到新世界並觸發 PlayerChangedWorldEvent |  |
@@ -188,8 +188,8 @@
 | 代號 | 說明 | 只檢查條件 |
 | --- | --- | --- |
 | `api.player-lookup` | 線上玩家的各種查詢方式 |  |
-| `api.scoreboard-own` | 自訂記分板：目標、分數、顯示位置、指派給玩家 |  |
-| `api.scoreboard-team` | 主記分板隊伍：成員、前綴、友軍傷害、解散 |  |
+| `api.scoreboard-own` | 自訂計分板：目標、分數、顯示位置、指派給玩家 |  |
+| `api.scoreboard-team` | 主計分板隊伍：成員、前綴、同隊傷害、解散 |  |
 | `api.boss-bar` | Boss Bar 顯示給全部玩家、更新進度、移除 |  |
 | `api.permission-attachment` | 附加權限立刻生效，子權限、覆寫與移除 |  |
 | `api.permission-timed` | 有期限的附加權限到期後自動移除 |  |

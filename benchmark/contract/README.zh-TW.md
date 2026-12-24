@@ -22,8 +22,8 @@
 ## 名詞
 
 - **run**：伺服器啟動一次到停止。統計時一個 run 算一個樣本。
-- **step**：run 裡的一級負載或一個距離。每個 step 有自己的安定期與量測窗口。
-- **bucket（格）**：量測窗口切成的 5 秒小段，每個 step 從 0 起算。
+- **step**：run 裡的一級負載或一個距離。每個 step 有自己的安定期與量測時段。
+- **bucket（格）**：量測時段切成的 5 秒小段，每個 step 從 0 起算。
 - **arm**：被比較的一個版本，以 `A`、`B` 等代號表示。
 - **pair（對）**：每個 arm 各跑一次、時間相鄰的一組 run。
 - **region**：伺服器平行運算的單位。沒有 region 的伺服器視為只有一個，id 固定是 `server`。
@@ -133,7 +133,7 @@ uv pip install --python .venv/Scripts/python.exe jsonschema
 | 決定 | 理由 |
 | --- | --- |
 | run 裡再分 step，`summary.json` 依 step 記錄 | 負載階梯與距離階梯都在同一次啟動內完成，一個 run 只有一組指標放不下 |
-| `t` 與量測窗口由 runner 統一指定 | 外掛、loadgen 與系統取樣是不同程序，各自起算就無法對齊同一格 |
+| `t` 與量測時段由 runner 統一指定 | 外掛、loadgen 與系統取樣是不同程序，各自起算就無法對齊同一格 |
 | 兩個外掛用不同的 console 指令 | 兩個外掛不能註冊同一個指令，也不能互相呼叫 |
 | 指令一律是帶 `seq` 的單一 JSON | 一種解析方式，而且能分辨回覆屬於哪個指令。長參數改放 `scenario.json` |
 | `regions.ndjson` 保存每個 tick 的耗時 `msptSamples` | 各格的 P95 不能合併成整段的 P95／P99 |

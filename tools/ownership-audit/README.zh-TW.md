@@ -23,7 +23,7 @@ bash tools/ownership-audit/build.sh
 -javaagent:<專案的絕對路徑>/.cache/ownership-audit/ownership-audit.jar
 ```
 
-伺服器必須用 `-cp` 啟動，不能用 `-jar`。停服時主控台會印一行摘要，完整報告在伺服器資料夾的 `logs/ownership-audit-<時間>.txt`：
+伺服器必須用 `-cp` 啟動，不能用 `-jar`。關閉伺服器時主控台會印一行摘要，完整報告在伺服器資料夾的 `logs/ownership-audit-<時間>.txt`：
 
 ```
 AUDIT 違規 3 種 128 次，已允許 2 種 40 次，報告 ...
@@ -69,7 +69,7 @@ AUDIT 違規 3 種 128 次，已允許 2 種 40 次，報告 ...
 - 沒有真的發生的錯誤。只檢查測試時執行到的程式碼。
 - 用反射、`VarHandle`、`Unsafe` 或原生程式碼寫入。
 - 把集合傳給函式庫後，由函式庫寫入。
-- 沒有列在 `Targets.java` 的類別，例如個別的 AI 目標、`AttributeInstance`、連線與封包處理器，以及整個世界共用的資料（記分板、襲擊、地圖）。
+- 沒有列在 `Targets.java` 的類別，例如個別的 AI 目標、`AttributeInstance`、連線與封包處理器，以及整個世界共用的資料（計分板、突襲、地圖）。
 - 讀到寫一半的資料。`reads=true` 只檢查讀取的執行緒有沒有擁有權。
 - 同一個工作單位內，第一次檢查之後才失去擁有權。例外是實體離開區域，之後的寫入會重新檢查。
 

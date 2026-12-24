@@ -62,7 +62,7 @@ loadgen：
 | `prepare` | `READY` | `PREPARING` | `prepared` → `PREPARED` | 300 秒 |
 | `step` | `PREPARED`、`STEP_READY`、`CHECKED`、`STEP_DONE` | `STEPPING` | `step_ready` → `STEP_READY` | 300 秒 |
 | `check` | `STEP_READY`、`CHECKED` | `CHECKING` | `checked` → `CHECKED` | 60 秒 |
-| `measure` | `CHECKED` | `ARMING` → `MEASURING` | `measured` → `STEP_DONE` | `measuring` 10 秒；`measured` 為窗口結束後 60 秒 |
+| `measure` | `CHECKED` | `ARMING` → `MEASURING` | `measured` → `STEP_DONE` | `measuring` 10 秒；`measured` 為量測時段結束後 60 秒 |
 | `finish` | `PREPARED`、`STEP_READY`、`CHECKED`、`STEP_DONE` | `FINISHING` | `finished` → `FINISHED` | 120 秒 |
 | `abort` | 除了 `BOOT` 與已結束的狀態 | `ABORTING` | `aborted` → `ABORTED` | 60 秒 |
 
@@ -70,8 +70,8 @@ loadgen：
 - `prepare`：載入相關區塊，計算結構雜湊並和指令帶的 `structureSha256` 比對，不符時回 `structure_mismatch`。完成後釋放自己加的區塊 ticket。
 - `step`：把玩家傳送到這個 step 的位置，並補足或移除生物。`step` 是執行順序，`scenarioStep` 是 `scenario.steps` 的索引。S8 在這裡寫出 `manifest.json`。
 - `check`：檢查前提。`pass` 是所有 `pass` 不為 `null` 的項目都成立。`pass` 為 `false` 仍然是成功回覆，由 runner 決定中止。
-- `measure`：在窗口內執行該情境的動作與計數；窗口結束後寫完 `rigs.ndjson` 再回 `measured`。S3、S8 以外的情境 `lines.rigs` 為 0。
-- `finish`：停止所有由外掛觸發的動作，等掉落物落地。不清除生物與物品，停服後的檢查要用；下一次 run 會還原黃金世界。
+- `measure`：在量測時段內執行該情境的動作與計數；量測時段結束後寫完 `rigs.ndjson` 再回 `measured`。S3、S8 以外的情境 `lines.rigs` 為 0。
+- `finish`：停止所有由外掛觸發的動作，等掉落物落地。不清除生物與物品，關閉伺服器後的檢查要用；下一次 run 會還原黃金世界。
 - `abort`：盡快停止，不保證留下可用的資料。
 
 ### `metrics`
@@ -79,7 +79,7 @@ loadgen：
 | 指令 | 可用狀態 | 進行中 | 成功事件 → 新狀態 | 逾時 |
 | --- | --- | --- | --- | --- |
 | `watch` | `READY`、`WATCHING`、`IDLE` | `WATCH_PENDING` | `watching` → `WATCHING` | 30 秒 |
-| `measure` | `WATCHING` | `ARMING` → `MEASURING` | `measured` → `IDLE` | `measuring` 10 秒；`measured` 為窗口結束後 30 秒 |
+| `measure` | `WATCHING` | `ARMING` → `MEASURING` | `measured` → `IDLE` | `measuring` 10 秒；`measured` 為量測時段結束後 30 秒 |
 | `close` | 除了 `BOOT` 與 `CLOSED` | `CLOSING` | `closed` → `CLOSED` | 30 秒 |
 
 - `watch`：從回覆 `watching` 起，每 `windowSeconds` 秒送一個 `sample`，`window` 從 0 遞增。送出 `measuring` 之後就不再送 `sample`。
@@ -94,16 +94,16 @@ loadgen：
 | --- | --- | --- | --- | --- |
 | `join` | `READY` | `JOINING` | `bots_ready` → `JOINED` | 最後一個 bot 預定連線後 60 秒 |
 | `path` | `JOINED` | `PATH_PENDING` | `path_set` → `JOINED` | 10 秒 |
-| `measure` | `JOINED` | `ARMING` → `MEASURING` | `measured` → `JOINED` | `measuring` 10 秒；`measured` 為窗口結束後 30 秒 |
+| `measure` | `JOINED` | `ARMING` → `MEASURING` | `measured` → `JOINED` | `measuring` 10 秒；`measured` 為量測時段結束後 30 秒 |
 | `leave` | `JOINED` | `LEAVING` | `left` → `LEFT` | 30 秒 |
 | `quit` | 除了 `BOOT` 與 `EXITED` | `QUITTING` | `bye` → `EXITED` | 30 秒 |
 
 - `join`：從編號 0 開始，每 `intervalMs` 毫秒連線一個，共 `count` 個。全部進入遊戲並回覆過第一次位置同步後送 `bots_ready`。任何一個 bot 連不上就回 `error`（`join_failed`，`recoverable` 為 `false`）；單一 bot 超過 55 秒沒有進入遊戲就算連不上。進入遊戲前斷線只回 `join_failed`，不另外送 `player_left`。
 - `path`：設定所有 bot 的移動方式。錨點是伺服器最近一次同步給該 bot 的位置，所以傳送之後會自動以新位置為準。`square` 從錨點開始，依 +X、+Z、−X、−Z 各走 `sideBlocks` 格，每 50 毫秒前進 `blocksPerTick` 格，位置只由步數決定，沒有亂數，所以不需要種子。沒有收到 `path` 時為 `stand`。
 - 每個 bot 每 50 毫秒送一次位置，站著不動也要送。`loadgen.ndjson` 的 `moves` 是該格內送出的位置封包數。
-- `measured.minMovesPerSec` 是每個 bot 在整個窗口的 `moves` 總和除以 `seconds` 總和，取最小值。
-- 不自動重連。非預期斷線時送 `player_left`，並在 `loadgen.ndjson` 寫一行 `leave`。`measure` 仍繼續到窗口結束。
-- `loadgen.ndjson` 的 `rate` 每格、每個 bot 一行，只在量測窗口內寫。bot 離線後仍然每格寫一行，`seconds` 只算在線的時間。
+- `measured.minMovesPerSec` 是每個 bot 在整個量測時段的 `moves` 總和除以 `seconds` 總和，取最小值。
+- 不自動重連。非預期斷線時送 `player_left`，並在 `loadgen.ndjson` 寫一行 `leave`。`measure` 仍繼續到量測時段結束。
+- `loadgen.ndjson` 的 `rate` 每格、每個 bot 一行，只在量測時段內寫。bot 離線後仍然每格寫一行，`seconds` 只算在線上的時間。
 
 ## 4. `measure` 的時間對齊
 
