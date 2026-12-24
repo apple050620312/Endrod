@@ -793,7 +793,9 @@ final class Scenes {
                 s.notes.add("留下的物品：" + Stage.text(((Item) left).getItemStack()) + "，存在 " + left.getTicksLived() + " 個 tick，傳送冷卻 "
                     + left.getPortalCooldown() + (s.plugin.hasArrived(left) ? "，曾經抵達另一個世界" : "，從未抵達另一個世界"));
             }
-            s.result("left_behind", count(s, Item.class));
+            // 只算自己丟的：新開的傳送門會壓到地獄的植物，那些掉落物可能穿過門來到這裡
+            s.result("left_behind", s.world.getNearbyEntities(s.at(6, 0, 6), 24, 24, 24,
+                e -> e instanceof Item item && java.util.Arrays.asList(kinds).contains(item.getItemStack().getType())).size());
             s.result("arrived", s.plugin.arrivals(s));
         });
     }
