@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:57:17 +0800
+Subject: [PATCH] Take the plugin token before a borrower's task and return
+ home afterwards
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+存取過別的區域的外掛，區域、全域與實體的排程工作在開始之前先取得權杖；等待期間
+實體可能已經移除，所以取得之後重新確認。
+
+外掛的呼叫結束後換回原本的區域，核心剩下的步驟才不會拿到別的區域的資料。
+
+關閉方式：config/lightcone.yml 的 plugins.borrow-regions 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/com/mojang/brigadier/CommandDispatcher.java b/com/mojang/brigadier/CommandDispatcher.java
+index 1f7964d9d5a3e32ad91d9b25dfafc9a495cdc002..f25a86afe9daf0d4e76f2163504ea497cc5bb20c 100644
+--- a/com/mojang/brigadier/CommandDispatcher.java
++++ b/com/mojang/brigadier/CommandDispatcher.java
+@@ -555,7 +555,7 @@ public class CommandDispatcher<S> {
+                     try {
+                         future = node.listSuggestions(suggestionContext, new SuggestionsBuilder(truncatedInput, truncatedInputLowerCase, start));
+                     } finally {
+-                        lightcone.plugin.PluginCalls.exit(queued);
++                        lightcone.plugin.PluginCalls.leave(queued);
+                     }
+                 }
+                 // LightCone end - 排隊執行的外掛
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index f44ffe5adfa12c1a38832680d882566f9fc9d3e6..68f7a79485eb6b141c01c0b14a465a8a0d98c2f4 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -361,6 +361,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+                 return;
+             }
+ 
++            lightcone.plugin.NativeAccess.beforeTask(this.plugin); // LightCone - 外掛存取別的區域
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.plugin); // LightCone - 排隊執行的外掛
+             try {
+                 this.run.accept(this);
+diff --git a/net/minecraft/commands/execution/tasks/ExecuteCommand.java b/net/minecraft/commands/execution/tasks/ExecuteCommand.java
+index 8ec2f8fc5a3f4543d26b2bd64b4ea2203645c69a..21efcb183d5ce5f10e3d579ab279a551fe4d24da 100644
+--- a/net/minecraft/commands/execution/tasks/ExecuteCommand.java
++++ b/net/minecraft/commands/execution/tasks/ExecuteCommand.java
+@@ -34,7 +34,7 @@ public class ExecuteCommand<T extends ExecutionCommandSource<T>> implements Unbo
+                 lightcone.plugin.ExclusiveCommands.moveTo(sender);
+                 result = ContextChain.runExecutable(this.executionContext, sender, ExecutionCommandSource.resultConsumer(), this.modifiers.isForked());
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued);
++                lightcone.plugin.PluginCalls.leave(queued);
+             }
+             // LightCone end - 排隊執行的外掛
+             TraceCallbacks tracer = context.tracer();
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index a67ab2b17b63ad0de6e8b39ac35713e68fe9495e..32c0263841ecaed0b7589e56218860f8926c1ec8 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1051,7 +1051,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterObject(trackedEntity.lightcone$pluginObject());
+             try {
+             trackedEntity.broadcastRemoved();
+-            } finally { lightcone.plugin.PluginCalls.exit(queued); }
++            } finally { lightcone.plugin.PluginCalls.leaveObject(queued, trackedEntity.lightcone$pluginObject()); }
+             // LightCone end - 外掛的類別要排隊執行
+         }
+         // Paper start - optimise entity tracker
+@@ -1140,7 +1140,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                     if (lightconePass != null) lightconePass.beforeSendChanges(entity); // LightCone - 平行計算實體追蹤
+                     tracker.serverEntity.sendChanges();
+                 }
+-                } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 外掛的類別要排隊執行
++                } finally { lightcone.plugin.PluginCalls.leaveObject(queued, tracker.lightcone$pluginObject()); } // LightCone - 外掛的類別要排隊執行
+             }
+         } finally {
+             worldData.iteratingTrackerEntities = false; // Folia - region threading
+diff --git a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+index df059f689952bc66b3058a1fec98c1c317a64c39..004db488cf127809c5fc43a9b195c7fa7b6b4651 100644
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -179,7 +179,7 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterMessage(this.cserver.getMessenger(), identifier.toString()); // LightCone - 排隊執行的外掛
+             try { // LightCone - 排隊執行的外掛
+             this.cserver.getMessenger().dispatchIncomingMessage(paperConnection(), identifier.toString(), data);
+-            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++            } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+         } catch (final Exception e) {
+             LOGGER.error("Couldn't handle custom payload on channel {}", identifier, e);
+             this.disconnect(Component.literal("Invalid custom payload payload!"), io.papermc.paper.connection.DisconnectionReason.INVALID_PAYLOAD); // Paper - kick event cause
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index b2dd4a075c72c5063ff6aadc6c904d6d75ea216b..35376631576dc2ddf239a73132c58c68a4523257 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -3500,7 +3500,7 @@ public abstract class Entity
+         if (this.hasPassenger(passenger)) {
+             this.positionRider(passenger, Entity::setPos);
+         }
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 外掛的類別要排隊執行
++        } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this); } // LightCone - 外掛的類別要排隊執行
+     }
+ 
+     protected void positionRider(final Entity passenger, final Entity.MoveFunction moveFunction) {
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 38557386d17c1e5a7bac6009d0f8db100319f84b..cb5f5b3af9e3a393a5e3a3010e929e6754586172 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -677,7 +677,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+                             populator.populate(world, random, bukkitChunk);
+                         }
+                     } finally {
+-                        lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
++                        lightcone.plugin.PluginCalls.leave(queued); // LightCone - 排隊執行的外掛
+                         this.level.getCurrentWorldData().populating = false; // Folia - region threading
+                     }
+                 }

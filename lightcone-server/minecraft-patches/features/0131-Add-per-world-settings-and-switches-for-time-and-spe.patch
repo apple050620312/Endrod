@@ -1,0 +1,413 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:05:42 +0800
+Subject: [PATCH] Add per-world settings and switches for time and special mobs
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- 每個世界建立時讀一次自己的設定，執行中建立的世界也一樣。
+- time.clocks-catch-up：關閉時日夜時鐘每次全域 tick 只前進一刻。
+- special-mobs-per-world：關閉時流浪商人、巡邏隊、夜魅、貓與圍村由每個區域
+  各自倒數，流浪商人的機率不存檔。
+
+預設都開啟，結果和原本相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 9cf53341cdbdaabc4c94b91812fa891aa06c96d8..c62c39194a6d51f501ce43e5ca5b9eedbfd52180 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -300,7 +300,8 @@ public final class RegionizedServer {
+ 
+         // clock tick
+         // LightCone start - 落後時和遊戲時間補上相同的刻數，擲骰的時刻才不會被跳過；凍結時都不前進
+-        for (long i = 0L; runs && i < tickCount; ++i) {
++        final long clockTicks = lightcone.config.LightConeConfig.get().time.clocksCatchUp() ? tickCount : 1L;
++        for (long i = 0L; runs && i < clockTicks; ++i) {
+             this.tickClocks();
+             for (final ServerLevel world : this.worlds) {
+                 if (!world.lightcone$state.isClosed()) lightcone.world.WorldSpawners.tick(world);
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index f21a2f9f61fe11b12202c2d3186c467035130fd9..c6c0393262416b8bdce66ca448e676daef546285 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -31,6 +31,7 @@ import net.minecraft.world.attribute.EnvironmentAttribute;
+ import net.minecraft.world.attribute.EnvironmentAttributeSystem;
+ import net.minecraft.world.entity.Entity;
+ import net.minecraft.world.entity.Mob;
++import net.minecraft.world.entity.ai.village.VillageSiege;
+ import net.minecraft.world.entity.item.ItemEntity;
+ import net.minecraft.world.level.BlockEventData;
+ import net.minecraft.world.level.ChunkPos;
+@@ -180,6 +181,7 @@ public final class RegionizedWorldData {
+                 }
+                 into.redstoneUpdateInfos = lightcone.region.TickOrder.merge(into.redstoneUpdateInfos, from.redstoneUpdateInfos, net.minecraft.world.level.block.RedstoneTorchBlock.Toggle::lightcone$time); // LightCone - 過期的紀錄只從最前面移除，必須依時間排列
+             }
++            into.lightcone$spawnTimers.merge(from.lightcone$spawnTimers); // LightCone - 每個區域各自計時
+             // chunkHoldersToBroadcast
+             for (final ChunkHolder chunkHolder : from.chunkHoldersToBroadcast) {
+                 into.chunkHoldersToBroadcast.add(chunkHolder);
+@@ -338,6 +340,11 @@ public final class RegionizedWorldData {
+                     } // else: chunk unloaded
+                 }
+             }
++            // LightCone start - 每個區域各自計時
++            for (final RegionizedWorldData regionizedWorldData : dataSet) {
++                regionizedWorldData.lightcone$spawnTimers.split(from.lightcone$spawnTimers);
++            }
++            // LightCone end - 每個區域各自計時
+             // chunkHoldersToBroadcast
+             for (final ChunkHolder chunkHolder : from.chunkHoldersToBroadcast) {
+                 final ChunkPos pos = chunkHolder.getPos();
+@@ -469,6 +476,20 @@ public final class RegionizedWorldData {
+ 
+     // Mob spawning
+     public final ca.spottedleaf.moonrise.common.misc.PositionCountingAreaMap<ServerPlayer> spawnChunkTracker = new ca.spottedleaf.moonrise.common.misc.PositionCountingAreaMap<>();
++    // LightCone start - 每個區域各自計時
++    public final lightcone.world.SpawnTimers lightcone$spawnTimers = new lightcone.world.SpawnTimers();
++    public VillageSiegeState villageSiegeState = new VillageSiegeState();
++
++    public static final class VillageSiegeState {
++        public boolean hasSetupSiege;
++        public VillageSiege.State siegeState = VillageSiege.State.SIEGE_DONE;
++        public int zombiesToSpawn;
++        public int nextSpawnTime;
++        public int spawnX;
++        public int spawnY;
++        public int spawnZ;
++    }
++    // LightCone end - 每個區域各自計時
+     // Redstone
+     public final alternate.current.wire.WireHandler wireHandler;
+     public final io.papermc.paper.redstone.RedstoneWireTurbo turbo;
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 41b945bfd71d2b521118e4be475c48f8c27a7195..bf895a4aaeba22e8a80fb05a59f1230241be68bf 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -652,7 +652,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+ 
+         profiler.popPush("tickTickingChunks");
+         this.iterateTickingChunksFaster(); // Paper - chunk tick iteration optimizations
+-        if (false && doMobSpawning) { // LightCone - 改由全域執行緒計時
++        if (doMobSpawning && !this.level.lightcone$settings.specialMobsPerWorld) { // LightCone - 改由全域執行緒計時
+             profiler.popPush("customSpawners");
+             foliaProfiler.startTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.MISC_MOB_SPAWN_TICK); try { // Folia - profiler
+             this.level.tickCustomSpawners(this.spawnEnemies);
+diff --git a/net/minecraft/world/entity/ai/village/VillageSiege.java b/net/minecraft/world/entity/ai/village/VillageSiege.java
+index 9837e485d623336129987078160f11438fdbfb63..e419eac341913e042281ad6d6b0923a272b99468 100644
+--- a/net/minecraft/world/entity/ai/village/VillageSiege.java
++++ b/net/minecraft/world/entity/ai/village/VillageSiege.java
+@@ -28,6 +28,10 @@ public class VillageSiege implements CustomSpawner {
+ 
+     @Override
+     public void tick(final ServerLevel level, final boolean spawnEnemies) {
++        if (!level.lightcone$settings.specialMobsPerWorld) {
++            this.lightcone$tickRegion(level, spawnEnemies);
++            return;
++        }
+         if (!level.isBrightOutside() && spawnEnemies) {
+             Optional<Holder<WorldClock>> defaultClock = level.dimensionType().defaultClock();
+             if (defaultClock.isPresent() && level.clockManager().isAtTimeMarker(defaultClock.get(), ClockTimeMarkers.ROLL_VILLAGE_SIEGE)) {
+@@ -55,6 +59,78 @@ public class VillageSiege implements CustomSpawner {
+         }
+     }
+ 
++    // 每個區域各自計時
++    private void lightcone$tickRegion(final ServerLevel level, final boolean spawnEnemies) {
++        final io.papermc.paper.threadedregions.RegionizedWorldData worldData = level.getCurrentWorldData(); // Folia - region threading
++        // Folia start - region threading
++        // check if the spawn pos is no longer owned by this region
++        if (worldData.villageSiegeState.siegeState != VillageSiege.State.SIEGE_DONE
++                && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, worldData.villageSiegeState.spawnX >> 4, worldData.villageSiegeState.spawnZ >> 4, 8)) {
++            // can't spawn here, just re-set
++            worldData.villageSiegeState = new io.papermc.paper.threadedregions.RegionizedWorldData.VillageSiegeState();
++        }
++        // Folia end - region threading
++        if (!level.isBrightOutside() && spawnEnemies) {
++            Optional<Holder<WorldClock>> defaultClock = level.dimensionType().defaultClock();
++            if (defaultClock.isPresent() && level.clockManager().isAtTimeMarker(defaultClock.get(), ClockTimeMarkers.ROLL_VILLAGE_SIEGE)) {
++                worldData.villageSiegeState.siegeState = level.getRandom().nextInt(10) == 0 ? VillageSiege.State.SIEGE_TONIGHT : VillageSiege.State.SIEGE_DONE; // Folia - region threading
++            }
++
++            if (worldData.villageSiegeState.siegeState != VillageSiege.State.SIEGE_DONE) { // Folia - region threading
++                if (!worldData.villageSiegeState.hasSetupSiege) { // Folia - region threading
++                    if (!this.tryToSetupSiege(level)) {
++                        return;
++                    }
++
++                    worldData.villageSiegeState.hasSetupSiege = true; // Folia - region threading
++                }
++
++                if (worldData.villageSiegeState.nextSpawnTime > 0) { // Folia - region threading
++                    worldData.villageSiegeState.nextSpawnTime--; // Folia - region threading
++                } else {
++                    worldData.villageSiegeState.nextSpawnTime = 2; // Folia - region threading
++                    if (worldData.villageSiegeState.zombiesToSpawn > 0) { // Folia - region threading
++                        this.trySpawn(level, new BlockPos(worldData.villageSiegeState.spawnX, worldData.villageSiegeState.spawnY, worldData.villageSiegeState.spawnZ));
++                        worldData.villageSiegeState.zombiesToSpawn--; // Folia - region threading
++                    } else {
++                        worldData.villageSiegeState.siegeState = VillageSiege.State.SIEGE_DONE; // Folia - region threading
++                    }
++                }
++            }
++        } else {
++            worldData.villageSiegeState.siegeState = VillageSiege.State.SIEGE_DONE; // Folia - region threading
++            worldData.villageSiegeState.hasSetupSiege = false; // Folia - region threading
++        }
++    }
++
++    private boolean tryToSetupSiege(final ServerLevel level) {
++        final io.papermc.paper.threadedregions.RegionizedWorldData worldData = level.getCurrentWorldData(); // Folia - region threading
++        RandomSource random = level.getRandom();
++
++        for (Player player : level.getLocalPlayers()) { // Folia - region threading
++            if (!player.isSpectator()) {
++                BlockPos center = player.blockPosition();
++                if (level.isVillage(center) && !level.getBiome(center).is(BiomeTags.WITHOUT_ZOMBIE_SIEGES)) {
++                    for (int i = 0; i < 10; i++) {
++                        float angle = random.nextFloat() * (float) (Math.PI * 2);
++                        worldData.villageSiegeState.spawnX = center.getX() + Mth.floor(Mth.cos(angle) * 32.0F); // Folia - region threading
++                        worldData.villageSiegeState.spawnY = center.getY(); // Folia - region threading
++                        worldData.villageSiegeState.spawnZ = center.getZ() + Mth.floor(Mth.sin(angle) * 32.0F); // Folia - region threading
++                        if (this.findRandomSpawnPos(level, new BlockPos(worldData.villageSiegeState.spawnX, worldData.villageSiegeState.spawnY, worldData.villageSiegeState.spawnZ)) != null) { // Folia - region threading
++                            worldData.villageSiegeState.nextSpawnTime = 0; // Folia - region threading
++                            worldData.villageSiegeState.zombiesToSpawn = 20; // Folia - region threading
++                            break;
++                        }
++                    }
++
++                    return true;
++                }
++            }
++        }
++
++        return false;
++    }
++
+     /** 每位玩家由所在的區域檢查，全部回來後依玩家的順序取第一個。 */
+     private void search(final ServerLevel level, final java.util.function.Consumer<lightcone.world.SiegeState.@Nullable Target> found) {
+         final java.util.List<net.minecraft.server.level.ServerPlayer> players = level.players().stream().filter(player -> !player.isSpectator()).toList();
+@@ -132,7 +208,7 @@ public class VillageSiege implements CustomSpawner {
+         for (int i = 0; i < 10; i++) {
+             int x = pos.getX() + random.nextInt(16) - 8;
+             int z = pos.getZ() + random.nextInt(16) - 8;
+-            if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, x >> 4, z >> 4, 1)) continue; // LightCone - 旁邊的區塊可能屬於別的區域，視同沒有載入
++            if (level.lightcone$settings.specialMobsPerWorld && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, x >> 4, z >> 4, 1)) continue; // LightCone - 旁邊的區塊可能屬於別的區域，視同沒有載入
+             int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
+             BlockPos offset = new BlockPos(x, y, z);
+             if (level.isVillage(offset) && Monster.checkMonsterSpawnRules(EntityTypes.ZOMBIE, level, EntitySpawnReason.EVENT, offset, random)) {
+@@ -142,4 +218,10 @@ public class VillageSiege implements CustomSpawner {
+ 
+         return null;
+     }
++
++    public enum State { // Folia - region threading - public
++        SIEGE_CAN_ACTIVATE,
++        SIEGE_TONIGHT,
++        SIEGE_DONE;
++    }
+ }
+diff --git a/net/minecraft/world/entity/npc/CatSpawner.java b/net/minecraft/world/entity/npc/CatSpawner.java
+index 12a9c8c7ea541eef39f6ac72994037e68ff402ae..fd5871c2bafa94a533ee1db144a76239acca1df0 100644
+--- a/net/minecraft/world/entity/npc/CatSpawner.java
++++ b/net/minecraft/world/entity/npc/CatSpawner.java
+@@ -16,14 +16,15 @@ import net.minecraft.world.phys.AABB;
+ 
+ public class CatSpawner implements CustomSpawner {
+     private static final int TICK_DELAY = 1200;
+-    private int nextTick; // LightCone - 整個世界一份，只由全域執行緒讀寫
++    private final lightcone.world.SpawnTimers lightcone$shared = new lightcone.world.SpawnTimers(); // LightCone - 整個世界一份，只由全域執行緒讀寫
+ 
+     @Override
+     public void tick(final ServerLevel level, final boolean spawnEnemies) {
+-        this.nextTick--;
+-        if (this.nextTick <= 0) {
+-            this.nextTick = 1200;
+-            net.minecraft.server.level.ServerPlayer selected = level.getRandomPlayer(); // LightCone - 抽籤後由玩家所在的區域生成
++        final lightcone.world.SpawnTimers timers = lightcone.world.SpawnTimers.of(level, this.lightcone$shared); // LightCone - 整個世界一份，或每個區域一份
++        timers.cat--;
++        if (timers.cat <= 0) {
++            timers.cat = 1200;
++            net.minecraft.server.level.ServerPlayer selected = level.lightcone$settings.specialMobsPerWorld ? level.getRandomPlayer() : level.getRandomLocalPlayer(); // LightCone - 抽籤後由玩家所在的區域生成
+             if (selected != null) lightcone.world.PlayerTasks.run(level, selected, player -> { // LightCone - 抽籤後由玩家所在的區域生成
+                 RandomSource random = level.getRandom();
+                 int x = (8 + random.nextInt(24)) * (random.nextBoolean() ? -1 : 1);
+diff --git a/net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner.java b/net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner.java
+index 62335f450bb5ada6fa21426853b9ee8860517d83..ebfb645554a5882439d9f2043b90df53f5e69cf9 100644
+--- a/net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner.java
++++ b/net/minecraft/world/entity/npc/wanderingtrader/WanderingTraderSpawner.java
+@@ -32,28 +32,26 @@ public class WanderingTraderSpawner implements CustomSpawner {
+     private static final int NUMBER_OF_SPAWN_ATTEMPTS = 10;
+     private final RandomSource random = io.papermc.paper.threadedregions.util.ThreadLocalRandomSource.INSTANCE; // Folia - region threading
+     private final SavedDataStorage savedDataStorage;
+-    private int tickDelay;
+-    private @Nullable WanderingTraderData traderData;
++    private final lightcone.world.SpawnTimers lightcone$shared = new lightcone.world.SpawnTimers(); // LightCone - 整個世界一份，只由全域執行緒讀寫
+ 
+     public WanderingTraderSpawner(final SavedDataStorage savedDataStorage) {
+         this.savedDataStorage = savedDataStorage;
+-        this.tickDelay = Integer.MIN_VALUE; // Paper - Add Wandering Trader spawn rate config options
+-        this.traderData = null;
+     }
+ 
+     @Override
+     public void tick(final ServerLevel level, final boolean spawnEnemies) {
++        final lightcone.world.SpawnTimers timers = lightcone.world.SpawnTimers.of(level, this.lightcone$shared); // LightCone - 整個世界一份，或每個區域一份
+         // Paper start - Add Wandering Trader spawn rate config options
+-        if (this.tickDelay == Integer.MIN_VALUE) {
+-            this.tickDelay = level.paperConfig().entities.spawning.wanderingTrader.spawnMinuteLength;
+-            WanderingTraderData data = this.getTraderData();
++        if (timers.trader == Integer.MIN_VALUE) {
++            timers.trader = level.paperConfig().entities.spawning.wanderingTrader.spawnMinuteLength;
++            WanderingTraderData data = this.getTraderData(level, timers);
+             data.setSpawnDelay(level.paperConfig().entities.spawning.wanderingTrader.spawnDayLength);
+             data.setSpawnChance(level.paperConfig().entities.spawning.wanderingTrader.spawnChanceMin);
+         }
+         if (level.getGameRules().get(GameRules.SPAWN_WANDERING_TRADERS)) {
+-            if (this.tickDelay - 1 <= 0) { // Paper - Prevent tickDelay going below 0
+-                this.tickDelay = level.paperConfig().entities.spawning.wanderingTrader.spawnMinuteLength;
+-                WanderingTraderData data = this.getTraderData();
++            if (timers.trader - 1 <= 0) { // Paper - Prevent tickDelay going below 0
++                timers.trader = level.paperConfig().entities.spawning.wanderingTrader.spawnMinuteLength;
++                WanderingTraderData data = this.getTraderData(level, timers);
+                 int spawnDelay = data.spawnDelay() - level.paperConfig().entities.spawning.wanderingTrader.spawnMinuteLength;
+                 data.setSpawnDelay(spawnDelay);
+                 if (spawnDelay <= 0) {
+@@ -68,21 +66,21 @@ public class WanderingTraderSpawner implements CustomSpawner {
+                         }); // LightCone
+                     }
+                 }
+-            } else { this.tickDelay--; } // Paper - Prevent tickDelay going below 0
++            } else { timers.trader--; } // Paper - Prevent tickDelay going below 0
+         }
+     }
+ 
+-    private WanderingTraderData getTraderData() {
+-        if (this.traderData == null) {
+-            this.traderData = this.savedDataStorage.computeIfAbsent(WanderingTraderData.TYPE);
++    private WanderingTraderData getTraderData(final ServerLevel level, final lightcone.world.SpawnTimers timers) {
++        if (timers.traderData == null) {
++            timers.traderData = level.lightcone$settings.specialMobsPerWorld ? this.savedDataStorage.computeIfAbsent(WanderingTraderData.TYPE) : new WanderingTraderData(); // LightCone - 每個區域一份時不存檔
+         }
+ 
+-        return this.traderData;
++        return timers.traderData;
+     }
+ 
+     // LightCone start - 倒數與抽籤在全域執行緒，生成交給玩家所在的區域
+     private void selectAndSpawn(final ServerLevel level, final Runnable success) {
+-        net.minecraft.server.level.ServerPlayer player = level.getRandomPlayer();
++        net.minecraft.server.level.ServerPlayer player = level.lightcone$settings.specialMobsPerWorld ? level.getRandomPlayer() : level.getRandomLocalPlayer();
+         if (player == null) {
+             success.run();
+             return;
+@@ -94,7 +92,8 @@ public class WanderingTraderSpawner implements CustomSpawner {
+ 
+         lightcone.world.PlayerTasks.run(level, player, selected -> {
+             if (this.spawn(level, selected)) {
+-                io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(success);
++                if (level.lightcone$settings.specialMobsPerWorld) io.papermc.paper.threadedregions.RegionizedServer.getInstance().addTask(success);
++                else success.run();
+             }
+         });
+     }
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index b251c0cf87e1eb928ff07aca4849423657f9844b..b518f6ccee2e801e6a537f9e3bfa674dfa2e6109 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -152,6 +152,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public final it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<SpawnCategory> ticksPerSpawnCategory = new it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap<>();
+     // Folia - region threading - moved to regionised data
+     // Folia - region threading
++    public final lightcone.config.WorldSettings lightcone$settings; // LightCone - 每個世界的設定
+     public final org.spigotmc.SpigotWorldConfig spigotConfig; // Spigot
+     // Paper start - add paper world config
+     private final io.papermc.paper.configuration.WorldConfiguration paperConfig;
+@@ -885,6 +886,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         // Paper end - getblock optimisations - cache world height/sections
+         final org.bukkit.NamespacedKey worldKey = CraftNamespacedKey.fromMinecraft(dimension.identifier()); // Paper
+         this.spigotConfig = new org.spigotmc.SpigotWorldConfig(bukkitName, worldKey); // Spigot
++        this.lightcone$settings = lightcone.config.LightConeConfig.get().world(worldKey.asString(), bukkitName); // LightCone - 每個世界的設定
+         this.paperConfig = paperWorldConfigCreator.apply(this.spigotConfig); // Paper - create paper world config
+         this.generator = generator;
+         this.world = new CraftWorld((ServerLevel) this, worldKey, biomeProvider, environment);
+diff --git a/net/minecraft/world/level/levelgen/PatrolSpawner.java b/net/minecraft/world/level/levelgen/PatrolSpawner.java
+index d0af85c4a7a9179e63c5ca0e81765820f684fccf..7ebe55f942293275117d08b18a1b690aa7d04482 100644
+--- a/net/minecraft/world/level/levelgen/PatrolSpawner.java
++++ b/net/minecraft/world/level/levelgen/PatrolSpawner.java
+@@ -14,7 +14,7 @@ import net.minecraft.world.level.block.state.BlockState;
+ import net.minecraft.world.level.gamerules.GameRules;
+ 
+ public class PatrolSpawner implements CustomSpawner {
+-    private int nextTick; // LightCone - 整個世界一份，只由全域執行緒讀寫
++    private final lightcone.world.SpawnTimers lightcone$shared = new lightcone.world.SpawnTimers(); // LightCone - 整個世界一份，只由全域執行緒讀寫
+ 
+     @Override
+     public void tick(final ServerLevel level, final boolean spawnEnemies) {
+@@ -23,8 +23,9 @@ public class PatrolSpawner implements CustomSpawner {
+             if (level.getGameRules().get(GameRules.SPAWN_PATROLS)) {
+                 RandomSource random = level.getRandom();
+                 // this.nextTick--;
++                final lightcone.world.SpawnTimers timers = lightcone.world.SpawnTimers.of(level, this.lightcone$shared); // LightCone - 整個世界一份，或每個區域一份
+                 // Paper start - Pillager patrol spawn settings and per player options
+-                final java.util.List<net.minecraft.server.level.ServerPlayer> players = java.util.List.copyOf(level.players()); // LightCone - 其他區域可能同時增減玩家
++                final java.util.List<net.minecraft.server.level.ServerPlayer> players = java.util.List.copyOf(level.lightcone$settings.specialMobsPerWorld ? level.players() : level.getLocalPlayers()); // LightCone - 其他區域可能同時增減玩家
+                 int playerCount = players.size(); // LightCone
+                 if (playerCount < 1) {
+                     return;
+@@ -40,8 +41,8 @@ public class PatrolSpawner implements CustomSpawner {
+                     --player.patrolSpawnDelay;
+                     patrolSpawnDelay = player.patrolSpawnDelay;
+                 } else {
+-                    this.nextTick--;
+-                    patrolSpawnDelay = this.nextTick;
++                    timers.patrol--;
++                    patrolSpawnDelay = timers.patrol;
+                 }
+                 if (patrolSpawnDelay <= 0) {
+                     long worldDayCount; // LightCone
+@@ -57,7 +58,7 @@ public class PatrolSpawner implements CustomSpawner {
+                     if (level.paperConfig().entities.behavior.pillagerPatrols.spawnDelay.perPlayer) {
+                         player.patrolSpawnDelay += level.paperConfig().entities.behavior.pillagerPatrols.spawnDelay.ticks + random.nextInt(1200);
+                     } else {
+-                        this.nextTick += level.paperConfig().entities.behavior.pillagerPatrols.spawnDelay.ticks + random.nextInt(1200);
++                        timers.patrol += level.paperConfig().entities.behavior.pillagerPatrols.spawnDelay.ticks + random.nextInt(1200);
+                     }
+ 
+                     // LightCone start - 倒數與抽籤後，由玩家所在的區域生成
+diff --git a/net/minecraft/world/level/levelgen/PhantomSpawner.java b/net/minecraft/world/level/levelgen/PhantomSpawner.java
+index 88002ab8f0a1d972bfb41dc5dae377c741d78d32..bd41c6f8d12cccc0585a523c008524a81ff90b93 100644
+--- a/net/minecraft/world/level/levelgen/PhantomSpawner.java
++++ b/net/minecraft/world/level/levelgen/PhantomSpawner.java
+@@ -19,7 +19,7 @@ import net.minecraft.world.level.gamerules.GameRules;
+ import net.minecraft.world.level.material.FluidState;
+ 
+ public class PhantomSpawner implements CustomSpawner {
+-    private int nextTick; // LightCone - 整個世界一份，只由全域執行緒讀寫
++    private final lightcone.world.SpawnTimers lightcone$shared = new lightcone.world.SpawnTimers(); // LightCone - 整個世界一份，只由全域執行緒讀寫
+ 
+     @Override
+     public void tick(final ServerLevel level, final boolean spawnEnemies) {
+@@ -31,15 +31,16 @@ public class PhantomSpawner implements CustomSpawner {
+                 }
+                 // Paper end - Ability to control player's insomnia and phantoms
+                 RandomSource random = level.getRandom(); // LightCone - 依執行緒取得，可以帶到區域使用
+-                this.nextTick--;
+-                if (this.nextTick <= 0) {
++                final lightcone.world.SpawnTimers timers = lightcone.world.SpawnTimers.of(level, this.lightcone$shared); // LightCone - 整個世界一份，或每個區域一份
++                timers.phantom--;
++                if (timers.phantom <= 0) {
+                     // Paper start - Ability to control player's insomnia and phantoms
+                     int spawnAttemptMinSeconds = level.paperConfig().entities.behavior.phantomsSpawnAttemptMinSeconds;
+                     int spawnAttemptMaxSeconds = level.paperConfig().entities.behavior.phantomsSpawnAttemptMaxSeconds;
+-                    this.nextTick += (spawnAttemptMinSeconds + random.nextInt(spawnAttemptMaxSeconds - spawnAttemptMinSeconds + 1)) * 20;
++                    timers.phantom += (spawnAttemptMinSeconds + random.nextInt(spawnAttemptMaxSeconds - spawnAttemptMinSeconds + 1)) * 20;
+                     // Paper end - Ability to control player's insomnia and phantoms
+                     if (level.getSkyDarken() >= 5 || !level.dimensionType().hasSkyLight()) {
+-                        for (ServerPlayer selected : level.players()) lightcone.world.PlayerTasks.run(level, selected, player -> { // LightCone - 由玩家所在的區域判定
++                        for (ServerPlayer selected : level.lightcone$settings.specialMobsPerWorld ? level.players() : level.getLocalPlayers()) lightcone.world.PlayerTasks.run(level, selected, player -> { // LightCone - 由玩家所在的區域判定
+                             if (!player.isSpectator() && (!level.paperConfig().entities.behavior.phantomsDoNotSpawnOnCreativePlayers || !player.isCreative())) { // Paper - Add phantom creative and insomniac controls
+                                 BlockPos playerPos = player.blockPosition();
+                                 if (!level.dimensionType().hasSkyLight() || playerPos.getY() >= level.getSeaLevel() && level.canSeeSky(playerPos)) {

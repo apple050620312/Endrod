@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:30:45 +0800
+Subject: [PATCH] Borrow both regions before a synchronous Bukkit teleport
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+標示支援區域執行緒的外掛呼叫同步傳送時，先借到實體所在與目的地的區域再執行，借不到就照原本的方式丟出例外。
+
+把 plugins.borrow-regions 設為 false 就回到原本的行為。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index da8926dcdb6d8f4be7032df80888d7e9826f6f38..5733e2c3fa33550d29761e6e823eec92e46e599c 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -358,7 +358,10 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         Preconditions.checkState(!this.entity.generation, "Cannot teleport entity to an other world during world generation");
+         location.checkFinite();
+ 
+-        return this.teleport0(location, cause, flags);
++        // LightCone start - 外掛直接把實體移到別的區域
++        return lightcone.plugin.DirectMoves.teleport(this.getHandleRaw(), ((CraftWorld) location.getWorld()).getHandle(), CraftLocation.toVec3(location),
++            () -> this.teleport0(location, cause, flags));
++        // LightCone end - 外掛直接把實體移到別的區域
+     }
+ 
+     protected boolean teleport0(Location location, TeleportCause cause, TeleportFlag... flags) {

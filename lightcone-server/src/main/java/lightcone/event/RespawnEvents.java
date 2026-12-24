@@ -93,6 +93,11 @@ public final class RespawnEvents {
 
     private RespawnEvents() {}
 
+    /** 沒有床或重生錨時，要重生在哪個世界。 */
+    public static ServerLevel world(final MinecraftServer server) {
+        return server.overworld().lightcone$settings.vanillaRespawnSearch ? server.findRespawnDimension() : server.overworld();
+    }
+
     public static boolean wanted() {
         // 原本的流程在尋找重生點期間會先把玩家移出世界，排隊的外掛與跨區域的指令這時就找不到他
         return PluginTiers.isActive() || TravelEvents.heard(PlayerRespawnEvent.getHandlerList()) || TravelEvents.heard(PlayerPostRespawnEvent.getHandlerList());
@@ -390,7 +395,7 @@ public final class RespawnEvents {
                 return found;
             }
         }
-        final ServerLevel spawnWorld = server.findRespawnDimension();
+        final ServerLevel spawnWorld = world(server);
         if (!spawnWorld.dimensionType().hasSkyLight() || spawnWorld.serverLevelData.getGameType() == GameType.ADVENTURE) {
             return null;
         }
@@ -425,7 +430,7 @@ public final class RespawnEvents {
 
     private static void worldSpawn(final MinecraftServer server, final boolean missingBlock, final Consumer<Spot> next, final Runnable failed) {
         final CallbackCompletable<Location> found = new CallbackCompletable<>();
-        final ServerLevel world = server.findRespawnDimension();
+        final ServerLevel world = world(server);
         final BooleanSupplier open = world.lightcone$state.unlessUnloaded(() -> worldSpawn(server, missingBlock, next, failed));
         found.addWaiter((location, failure) -> {
             if (!open.getAsBoolean()) {

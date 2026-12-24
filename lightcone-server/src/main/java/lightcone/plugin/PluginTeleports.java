@@ -435,8 +435,22 @@ public final class PluginTeleports {
             // 對象已經不在任何區域，不能放棄。改成由目的地的區域放下，和非同步傳送一樣
             LOGGER.warn("現在不能取得傳送的目的地，改由那個區域放下：{}", tree.root, thrown);
             traveling(tree, world, pos, tree.root.getBoundingBox(), placement);
-            io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(world, chunkX, chunkZ, placement);
+            io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(world, chunkX, chunkZ, () -> placeHere(world, pos, tree, placement, null));
         }
+    }
+
+    /**
+     * 由目的地的區域放下。途中碰到別的區域時收拾到完整屬於這裡為止，等待結果的外掛會收到失敗。
+     *
+     * @param complete 傳送完成時的收尾；{@code null} 代表沒有
+     */
+    public static void placeHere(
+        final ServerLevel world, final Vec3 pos, final Entity.EntityTreeNode tree, final Runnable placement, final java.util.function.Consumer<Entity> complete
+    ) {
+        lightcone.region.NotOwnedException.orElse(placement, () -> {
+            settle(world, pos, tree);
+            lightcone.event.TravelEvents.failed(complete);
+        });
     }
 
     /**

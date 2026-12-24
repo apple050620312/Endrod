@@ -28,7 +28,7 @@ public final class PlayerPearls {
     private @Nullable List<CompoundTag> taken; // 登出後固定不變
 
     public void add(final PearlRecord pearl) {
-        if (pearl.state() == PearlRecord.State.FLYING) {
+        if (pearl.state() == PearlRecord.State.FLYING && pearl.pearl().level().lightcone$settings.pearlsFollowOwner) {
             this.pearls.add(pearl);
         }
     }
@@ -45,19 +45,28 @@ public final class PlayerPearls {
         return ret;
     }
 
-    public void save(final ValueOutput output) {
-        final List<CompoundTag> tags;
+    /** @param waiting 存檔裡還沒還原的珍珠，原樣寫回 */
+    public void save(final ValueOutput output, final List<CompoundTag> waiting) {
+        final List<CompoundTag> tags = new ArrayList<>();
         if (this.taken != null) {
-            tags = this.taken;
+            tags.addAll(this.taken);
         } else {
-            tags = new ArrayList<>();
             for (final PearlRecord record : this.pearls) {
-                if (!isLegacy(record.pearl())) {
+                if (!staysInWorld(record.pearl())) {
                     final CompoundTag tag = record.save();
                     if (tag != null && record.state() == PearlRecord.State.FLYING) {
                         tags.add(tag);
                     }
                 }
+            }
+        }
+        final Set<Object> written = new HashSet<>();
+        for (final CompoundTag tag : tags) {
+            written.add(tag.get(Entity.TAG_UUID));
+        }
+        for (final CompoundTag tag : waiting) {
+            if (!written.contains(tag.get(Entity.TAG_UUID))) { // 還原到一半的珍珠已經登記在這裡
+                tags.add(tag);
             }
         }
         if (!tags.isEmpty()) {
@@ -86,7 +95,7 @@ public final class PlayerPearls {
 
     private static void take(final PearlRecord record, final List<CompoundTag> into) {
         final ThrownEnderpearl pearl = record.pearl();
-        if (isLegacy(pearl)) {
+        if (staysInWorld(pearl)) {
             return;
         }
         final boolean owned = !pearl.hasNullCallback() && TickThread.isTickThreadFor(pearl); // 正在換世界的實體還不能移除
@@ -156,7 +165,7 @@ public final class PlayerPearls {
         }
     }
 
-    private static boolean isLegacy(final ThrownEnderpearl pearl) {
-        return pearl.level().paperConfig().misc.legacyEnderPearlBehavior;
+    private static boolean staysInWorld(final ThrownEnderpearl pearl) {
+        return pearl.level().paperConfig().misc.legacyEnderPearlBehavior || !pearl.level().lightcone$settings.pearlsFollowOwner;
     }
 }

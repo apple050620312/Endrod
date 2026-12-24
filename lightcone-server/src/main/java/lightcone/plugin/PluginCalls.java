@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import lightcone.config.LightConeConfig;
 import lightcone.world.WorldUnloadedException;
 import net.minecraft.commands.CommandSourceStack;
@@ -80,16 +81,21 @@ public final class PluginCalls {
     // ───── 進出 ─────
 
     public static Scope enter(final Plugin plugin) {
-        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), false) : null;
+        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), false) : held();
     }
 
     public static Scope enter(final PluginMeta plugin) {
-        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), false) : null;
+        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), false) : held();
+    }
+
+    /** 標示支援的外掛取得過別的區域之後，後面的呼叫都要記下當時的區域；還沒取得過就由 {@link NativeAccess#comeBack} 換回來。 */
+    public static Scope held() {
+        return NativeAccess.isLent() ? new Scope(null, false, PluginContext.current().suspended) : null;
     }
 
     /** 執行外掛之前先停住其他區域。只能用在工作單位剛開始、還沒動到任何狀態，也沒有持有鎖的時候。 */
     public static Scope enterExclusive(final Plugin plugin) {
-        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), true) : null;
+        return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), true) : held();
     }
 
     /** {@code BukkitScheduler} 的同步工作。排得進來的一律照排隊的外掛執行，不看外掛的等級。 */
@@ -99,8 +105,9 @@ public final class PluginCalls {
 
     /** 外掛交給核心、稍後才在區域執行緒上執行的程式碼。必須在外掛呼叫 API 的當下包裝，之後就查不出是誰的。 */
     public static <T> Consumer<T> callback(final Consumer<T> callback) {
-        final PluginMeta owner = PluginTiers.hasQueued() ? PluginTiers.caller() : null;
-        if (!PluginTiers.isQueued(owner)) {
+        final PluginMeta caller = PluginTiers.hasQueued() ? PluginTiers.caller() : null;
+        final PluginMeta owner = PluginTiers.isQueued(caller) ? caller : null;
+        if (owner == null && !LightConeConfig.get().plugins.borrowRegions()) {
             return callback;
         }
         return value -> {
@@ -108,20 +115,36 @@ public final class PluginCalls {
             try {
                 callback.accept(value);
             } finally {
-                exit(queued);
+                leave(queued);
             }
         };
     }
 
-    /** 核心直接呼叫的物件可能是外掛產生的子類別。已經在外掛程式碼內時不必再排隊。 */
+    /**
+     * 核心直接呼叫的物件可能是外掛產生的子類別。已經在外掛程式碼內時不必再排隊。
+     *
+     * @return 不是 {@code null} 時可能等待過，要重新確認對象還在
+     */
     public static Scope enterObject(final Object target) {
-        return PluginTiers.hasQueued() && PluginTiers.isForeign(target) && !PluginContext.inPluginCode()
-            ? enter(PluginTiers.ownerOf(target.getClass())) : null;
+        if (!PluginTiers.hasQueued() && !NativeAccess.isRemembered() || !PluginTiers.isForeign(target) || PluginContext.inPluginCode()) {
+            return null;
+        }
+        final PluginMeta owner = PluginTiers.ownerOf(target.getClass());
+        return NativeAccess.beforeObject(owner) ? new Scope(null, false, PluginContext.current().suspended) : enter(owner);
     }
 
     /** 核心直接呼叫選單，以及選單裡每一格的容器；外掛可以換成自己的子類別。 */
     public static Scope enterMenu(final AbstractContainerMenu menu) {
-        return PluginTiers.hasQueued() && !PluginContext.inPluginCode() ? enter(menu.lightcone$pluginOwner()) : null;
+        return PluginContext.inPluginCode() ? null : enter(menu.lightcone$pluginOwner());
+    }
+
+    /** 和 {@link #leave} 相同，用在 {@link #enterObject} 之後：核心自己的物件不會存取別的區域，不必換回來。 */
+    public static void leaveObject(final Scope scope, final Object target) {
+        if (scope != null) {
+            exit(scope);
+        } else if (NativeAccess.isUsed() && PluginTiers.isForeign(target) && !PluginContext.inPluginCode()) {
+            NativeAccess.comeBack();
+        }
     }
 
     /** 清單裡有任何物件的類別來自排隊的外掛就排隊，例如地圖繪製器與區塊裝飾器。 */
@@ -135,7 +158,7 @@ public final class PluginCalls {
                 return begin(owner.getName(), false);
             }
         }
-        return null;
+        return held();
     }
 
     /** 清單裡是否有排隊的外掛的物件。 */
@@ -157,7 +180,7 @@ public final class PluginCalls {
                 return begin(registration.getPlugin().getName(), false);
             }
         }
-        return null;
+        return held();
     }
 
     static Scope begin(final String plugin, final boolean exclusive) {
@@ -239,6 +262,19 @@ public final class PluginCalls {
         }
     }
 
+    /**
+     * 結束一次可能是外掛的呼叫。和 {@link #exit} 的差別是 {@code scope} 為 {@code null} 時：標示支援的外掛可能在途中換到
+     * 別的區域，要換回來，核心剩下的步驟才不會拿到別的區域的資料。開始時已經取得過別的區域的話，{@code enter} 一定要
+     * 回傳 {@link #held}。
+     */
+    public static void leave(final Scope scope) {
+        if (scope == null) {
+            NativeAccess.comeBack();
+        } else {
+            exit(scope);
+        }
+    }
+
     public static void exit(final Scope scope) {
         if (scope == null) {
             return;
@@ -303,7 +339,8 @@ public final class PluginCalls {
         }
         // 監聽者都不排隊，但外層是排隊的外掛，或這個工作單位還持有獨占
         final PluginContext context = PluginContext.current();
-        return listeners.length != 0 && (PluginContext.inPluginCode() || context.retained) ? new Scope(null, false, context.suspended) : null;
+        // 沒有監聽者時也要回傳，呼叫的一方才不會以為還沒取得過別的區域
+        return (listeners.length != 0 || context.lent) && (PluginContext.inPluginCode() || context.retained) ? new Scope(null, false, context.suspended) : null;
     }
 
     /**
@@ -325,21 +362,18 @@ public final class PluginCalls {
 
     public static Scope enterCommand(final Command command) {
         final String plugin = queuedOwner(command);
-        return plugin != null && TickThread.isTickThread() ? begin(plugin, false) : null;
+        return plugin != null && TickThread.isTickThread() ? begin(plugin, false) : held();
     }
 
     public static Scope enterCommand(final CommandContext<?> context) {
         final String plugin = PluginTiers.hasQueued() ? queuedOwner(context) : null;
-        return plugin != null && TickThread.isTickThread() ? begin(plugin, false) : null;
+        return plugin != null && TickThread.isTickThread() ? begin(plugin, false) : held();
     }
 
     /** 指令樹上的一個節點。使用條件與參數解析在執行指令之前就會呼叫，補全與傳送指令清單時也會。 */
     public static Scope enterNode(final CommandNode<?> node) {
-        if (!PluginTiers.hasQueued() || !TickThread.isTickThread()) {
-            return null;
-        }
-        final String plugin = queuedCode(node);
-        return plugin != null ? begin(plugin, false) : null;
+        final String plugin = PluginTiers.hasQueued() && TickThread.isTickThread() ? queuedCode(node) : null;
+        return plugin != null ? begin(plugin, false) : held();
     }
 
     /** 只有最上層的節點登記了外掛，下層以及加在別人指令底下的節點要看程式碼是誰載入的。 */
@@ -394,8 +428,20 @@ public final class PluginCalls {
 
     /** 主控台的指令：解析完、執行之前呼叫。主控台不屬於任何區域，直接輸入的先停住其他區域；玩家的指令碰到別的區域時才停。 */
     public static Scope enterTypedCommand(final CommandSourceStack sender, final CommandContext<?> context, final boolean typed) {
+        if (!TickThread.isTickThread()) {
+            return null;
+        }
         final String plugin = PluginTiers.hasQueued() && sender.source instanceof MinecraftServer ? queuedOwner(context) : null;
-        return plugin != null && TickThread.isTickThread() ? begin(plugin, typed) : null;
+        if (plugin != null) {
+            return begin(plugin, typed);
+        }
+        if (typed && NativeAccess.isRemembered()) { // 從 API 執行的指令可能做到一半，不可以等待
+            final String borrower = owner(context, name -> NativeAccess.borrows(name) && !PluginTiers.isQueuedName(name));
+            if (borrower != null) {
+                NativeAccess.hold(borrower);
+            }
+        }
+        return null;
     }
 
     /**
@@ -405,14 +451,18 @@ public final class PluginCalls {
      * 改看負責執行的類別是誰載入的。
      */
     private static String queuedOwner(final CommandContext<?> first) {
+        return owner(first, PluginCalls::isQueuedOwner);
+    }
+
+    static String owner(final CommandContext<?> first, final Predicate<String> wanted) {
         for (CommandContext<?> context = first; context != null; context = context.getChild()) {
-            String owner = context.getNodes().isEmpty() ? null : queuedOwner(context.getNodes().getFirst().getNode());
+            String owner = context.getNodes().isEmpty() ? null : owner(context.getNodes().getFirst().getNode(), wanted);
             if (owner == null) {
-                owner = queuedOwner(context.getRootNode());
+                owner = owner(context.getRootNode(), wanted);
             }
             if (owner == null && context.getCommand() != null) {
                 final PluginMeta meta = PluginTiers.ownerOf(context.getCommand().getClass());
-                owner = PluginTiers.isQueued(meta) ? meta.getName() : null;
+                owner = meta != null && wanted.test(meta.getName()) ? meta.getName() : null;
             }
             if (owner != null) {
                 return owner;
@@ -422,29 +472,39 @@ public final class PluginCalls {
     }
 
     private static String queuedOwner(final CommandNode<?> registered) {
+        return owner(registered, PluginCalls::isQueuedOwner);
+    }
+
+    private static String owner(final CommandNode<?> registered, final Predicate<String> wanted) {
         // 伺服器執行的是複本，外掛的資料只留在註冊時的節點
         final CommandNode<?> node = registered.wrappedCached == null ? registered : registered.wrappedCached;
         if (node instanceof BukkitCommandNode bukkit) {
-            return queuedOwner(bukkit.getBukkitCommand());
+            return owner(bukkit.getBukkitCommand(), wanted);
         }
         final PluginMeta meta = node.apiCommandMeta == null ? null : node.apiCommandMeta.pluginMeta();
-        return PluginTiers.isQueued(meta) ? meta.getName() : null;
+        return meta != null && wanted.test(meta.getName()) ? meta.getName() : null;
     }
 
     private static String queuedOwner(final Command command) {
-        if (!PluginTiers.hasQueued()) {
-            return null;
-        }
+        return PluginTiers.hasQueued() ? owner(command, PluginCalls::isQueuedOwner) : null;
+    }
+
+    /** 說明的每個主題都可以是外掛的類別，也會詢問外掛的指令能不能使用，所以有排隊的外掛時一律排隊。 */
+    private static boolean isQueuedOwner(final String owner) {
+        return owner.equals(HELP) || PluginTiers.isQueuedName(owner);
+    }
+
+    private static String owner(final Command command, final Predicate<String> wanted) {
         if (command instanceof HelpCommand) {
-            return HELP; // 說明的每個主題都可以是外掛的類別，也會詢問外掛的指令能不能使用
+            return wanted.test(HELP) ? HELP : null;
         }
         if (command instanceof PluginIdentifiableCommand identifiable) {
             final Plugin plugin = identifiable.getPlugin();
-            return PluginTiers.isQueued(plugin) ? plugin.getName() : null;
+            return plugin != null && wanted.test(plugin.getName()) ? plugin.getName() : null;
         }
         // 直接註冊到指令表的類別沒有標明外掛，從載入它的外掛判斷
         final PluginMeta meta = PluginTiers.ownerOf(command.getClass());
-        return PluginTiers.isQueued(meta) ? meta.getName() : null;
+        return meta != null && wanted.test(meta.getName()) ? meta.getName() : null;
     }
 
     // ───── 觀測 ─────

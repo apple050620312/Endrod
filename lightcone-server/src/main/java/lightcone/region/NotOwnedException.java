@@ -2,10 +2,12 @@ package lightcone.region;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.mojang.logging.LogUtils;
-import java.util.concurrent.TimeUnit;
 import lightcone.entity.FarGoals;
+import lightcone.config.LightConeConfig;
 import lightcone.plugin.CrossRegionConflictException;
 import lightcone.plugin.PluginTiers;
+import lightcone.world.WorldUnloadedException;
+import java.util.concurrent.TimeUnit;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -97,6 +99,37 @@ public final class NotOwnedException extends IllegalStateException {
                 step, world.dimension().identifier(), where, skipped, thrown);
         }
         return true;
+    }
+
+    /**
+     * 核心排給區域或實體的工作丟出例外後呼叫。
+     *
+     * @return 只是碰到別的區域，放棄這件工作，區域繼續執行
+     */
+    public static boolean skipTask(final String step, final ServerLevel world, final Object where, final Throwable thrown) {
+        WorldUnloadedException.rethrow(thrown);
+        return LightConeConfig.get().regions.skipFailedTasks() && skip(step, world, where, thrown);
+    }
+
+    /**
+     * 執行不可以只做一半的工作。碰到別的區域時先用 {@code recover} 收拾，例外照常丟出，由排程的地方記錄。
+     *
+     * @param recover 在同一條執行緒執行；它自己失敗時不影響原本的例外
+     */
+    public static void orElse(final Runnable work, final Runnable recover) {
+        try {
+            work.run();
+        } catch (final Throwable thrown) {
+            WorldUnloadedException.rethrow(thrown);
+            if (LightConeConfig.get().regions.skipFailedTasks() && causedBy(thrown)) {
+                try {
+                    recover.run();
+                } catch (final Throwable again) {
+                    LOGGER.error("碰到別的區域之後，收拾時又失敗", again);
+                }
+            }
+            throw thrown;
+        }
     }
 
     /** 處理玩家連線丟出例外後呼叫。@return 這次不要斷線 */

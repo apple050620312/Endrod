@@ -162,6 +162,7 @@ public final class PortalTravel {
             return;
         }
         final BlockPos target = world.getWorldBorder().clampToBounds(result.to().getX(), result.to().getY(), result.to().getZ());
+        final boolean stay = entity.level().lightcone$settings.stayWithoutPortal;
         final Search search = new Search();
         entity.lightcone$travel = search;
         final BooleanSupplier open = unlessUnloaded(world, entity, search);
@@ -169,9 +170,13 @@ public final class PortalTravel {
             if (!open.getAsBoolean()) {
                 return;
             }
-            final TeleportTransition transition = portal == null ? null : NetherPortalBlock.createDimensionTransition(
-                world, portal, entry.axis(), entry.offset(), null, entry.size(),
-                TeleportTransition.PLAY_PORTAL_SOUND.then(TeleportTransition.PLACE_PORTAL_TICKET));
+            final TeleportTransition.PostTeleportTransition after = TeleportTransition.PLAY_PORTAL_SOUND.then(TeleportTransition.PLACE_PORTAL_TICKET);
+            final TeleportTransition transition;
+            if (portal != null) {
+                transition = NetherPortalBlock.createDimensionTransition(world, portal, entry.axis(), entry.offset(), null, entry.size(), after);
+            } else {
+                transition = stay ? null : new TeleportTransition(world, Vec3.atCenterOf(target), Vec3.ZERO, 90.0F, 0.0F, after);
+            }
             back(entity, search, current -> {
                 current.lightcone$travel = null;
                 if (transition != null) {
@@ -179,7 +184,7 @@ public final class PortalTravel {
                 }
             }, () -> {});
         };
-        final boolean create = result.canCreatePortal() && !entity.isSpectator();
+        final boolean create = result.canCreatePortal() && !(stay && entity.isSpectator());
         // 多載入 32 格，量門框大小時才不會再載入區塊
         world.moonrise$loadChunksAsync(target, result.searchRadius() + 32, ChunkStatus.EMPTY, Priority.HIGH, chunks -> {
             final BlockUtil.FoundRectangle portal = NetherPortalBlock.findPortalAround(world, target, world.getWorldBorder(), result.searchRadius());
@@ -305,6 +310,15 @@ public final class PortalTravel {
         ).withCause(PlayerTeleportEvent.TeleportCause.END_PORTAL), portal, teleportFlags, null));
     }
 
+    /**
+     * 片尾是不是關閉，關閉時離開終界的玩家都當成看過。片尾只在原版的終界播放，所以只看那個世界的設定：
+     * 從外掛建立的終界離開時，還沒看過的玩家不可以記成看過。
+     */
+    public static boolean creditsOff(final ServerPlayer player) {
+        final ServerLevel end = player.level().getServer().getLevel(Level.END);
+        return !(end == null ? player.level() : end).lightcone$settings.endCredits;
+    }
+
     /** 玩家離開終界是回到重生點，觸發的是重生事件，不是傳送門事件。 */
     private static void leaveEnd(final ServerPlayer player) {
         final Search search = new Search();
@@ -320,6 +334,9 @@ public final class PortalTravel {
             final Location to = RespawnEvents.fire(current, spot, PlayerRespawnEvent.RespawnReason.END_PORTAL);
             if (to == null) {
                 return;
+            }
+            if (creditsOff(current)) {
+                current.seenCredits = true;
             }
             if (spot.missingBlock()) {
                 current.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.NO_RESPAWN_BLOCK_AVAILABLE, 0.0F));
@@ -342,12 +359,12 @@ public final class PortalTravel {
         // 出口周圍已經載入才能先算出落點，否則和原本的流程一樣，到了再調整
         final int minX = exit.getX() - 16 >> 4, minZ = exit.getZ() - 16 >> 4, maxX = exit.getX() + 16 >> 4, maxZ = exit.getZ() + 16 >> 4;
         final boolean known = exact || TickThread.isTickThreadFor(world, minX, minZ, maxX, maxZ) && world.moonrise$areChunksLoaded(minX, minZ, maxX, maxZ);
-        final Vec3 pos = Vec3.atBottomCenterOf(exact || !known ? exit : TheEndGatewayBlockEntity.findExitPosition(world, exit));
+        final Vec3 pos = TheEndGatewayBlockEntity.lightcone$arrival(world, exact || !known ? exit : TheEndGatewayBlockEntity.findExitPosition(world, exit));
         arrive(entity, EndGatewayBlock.getTeleportTransition(world, entity, pos), entity.portalProcess, 0L, known ? null : teleported -> {
             if (teleported.level() != world || !teleported.position().equals(pos)) {
                 return; // 事件改了目的地
             }
-            final Vec3 adjusted = Vec3.atBottomCenterOf(TheEndGatewayBlockEntity.findExitPosition(world, exit));
+            final Vec3 adjusted = TheEndGatewayBlockEntity.lightcone$arrival(world, TheEndGatewayBlockEntity.findExitPosition(world, exit));
             if (teleported instanceof final ServerPlayer player) {
                 TravelEvents.sendPosition(player, adjusted, 0L); // teleportTo() 會再觸發一次傳送事件
             } else {

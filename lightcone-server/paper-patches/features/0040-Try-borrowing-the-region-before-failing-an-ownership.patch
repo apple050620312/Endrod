@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 08:12:53 +0800
+Subject: [PATCH] Try borrowing the region before failing an ownership check
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+擁有權檢查沒有通過時，改由 NativeAccess 判斷能不能暫時取得那個區域。
+事件、實體排程與自訂 AI 的外掛程式碼結束後，要換回原本的區域，否則核心
+接下來的動作會在錯的區域執行。
+
+關閉方式：config/lightcone.yml 的 plugins.borrow-regions 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java b/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
+index a065d966d54617c39503a472c5396e170a43469d..05843bf658f78a52e6ed6402febb3757b44c99ef 100644
+--- a/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
++++ b/src/main/java/ca/spottedleaf/moonrise/common/util/TickThread.java
+@@ -56,7 +56,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final BlockPos pos, final String reason) {
+         if (!isTickThreadFor(world, pos)) {
+-            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, pos.getX() >> 4, pos.getZ() >> 4)) return; // LightCone - 排隊執行的外掛
++            if (lightcone.plugin.NativeAccess.claim((net.minecraft.server.level.ServerLevel)world, pos.getX() >> 4, pos.getZ() >> 4)) return; // LightCone - 外掛存取別的區域
+             if (lightcone.plugin.AsyncReads.isAllowed(reason)) return; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             final String ex = "Thread failed main thread check: " +
+                                reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", block_pos=" + pos;
+@@ -66,7 +66,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final BlockPos pos, final int blockRadius, final String reason) {
+         if (!isTickThreadFor(world, pos, blockRadius)) {
+-            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, (pos.getX() - blockRadius) >> 4, (pos.getZ() - blockRadius) >> 4, (pos.getX() + blockRadius) >> 4, (pos.getZ() + blockRadius) >> 4)) return; // LightCone - 排隊執行的外掛
++            if (lightcone.plugin.NativeAccess.claim((net.minecraft.server.level.ServerLevel)world, (pos.getX() - blockRadius) >> 4, (pos.getZ() - blockRadius) >> 4, (pos.getX() + blockRadius) >> 4, (pos.getZ() + blockRadius) >> 4)) return; // LightCone - 外掛存取別的區域
+             if (lightcone.plugin.AsyncReads.isAllowed(reason)) return; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", block_pos=" + pos + ", block_radius=" + blockRadius;
+@@ -76,7 +76,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final ChunkPos pos, final String reason) {
+         if (!isTickThreadFor(world, pos)) {
+-            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, pos.x(), pos.z())) return; // LightCone - 排隊執行的外掛
++            if (lightcone.plugin.NativeAccess.claim((net.minecraft.server.level.ServerLevel)world, pos.x(), pos.z())) return; // LightCone - 外掛存取別的區域
+             if (lightcone.plugin.AsyncReads.isAllowed(reason)) return; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", chunk_pos=" + pos;
+@@ -86,7 +86,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final int chunkX, final int chunkZ, final String reason) {
+         if (!isTickThreadFor(world, chunkX, chunkZ)) {
+-            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, chunkX, chunkZ)) return; // LightCone - 排隊執行的外掛
++            if (lightcone.plugin.NativeAccess.claim((net.minecraft.server.level.ServerLevel)world, chunkX, chunkZ)) return; // LightCone - 外掛存取別的區域
+             if (lightcone.plugin.AsyncReads.isAllowed(reason)) return; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", chunk_pos=" + new ChunkPos(chunkX, chunkZ);
+@@ -96,7 +96,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Entity entity, final String reason) {
+         if (!isTickThreadFor(entity)) {
+-            if (lightcone.plugin.RegionAccess.claim(entity)) return; // LightCone - 排隊執行的外掛
++            if (lightcone.plugin.NativeAccess.claim(entity)) return; // LightCone - 外掛存取別的區域
+             if (lightcone.plugin.AsyncReads.isAllowed(reason)) return; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", entity=" + EntityUtil.dumpEntity(entity);
+@@ -106,7 +106,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final AABB aabb, final String reason) {
+         if (!isTickThreadFor(world, aabb)) {
+-            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, CoordinateUtils.getChunkCoordinate(aabb.minX), CoordinateUtils.getChunkCoordinate(aabb.minZ), CoordinateUtils.getChunkCoordinate(aabb.maxX), CoordinateUtils.getChunkCoordinate(aabb.maxZ))) return; // LightCone - 排隊執行的外掛
++            if (lightcone.plugin.NativeAccess.claim((net.minecraft.server.level.ServerLevel)world, CoordinateUtils.getChunkCoordinate(aabb.minX), CoordinateUtils.getChunkCoordinate(aabb.minZ), CoordinateUtils.getChunkCoordinate(aabb.maxX), CoordinateUtils.getChunkCoordinate(aabb.maxZ))) return; // LightCone - 外掛存取別的區域
+             if (lightcone.plugin.AsyncReads.isAllowed(reason)) return; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", aabb=" + aabb;
+@@ -116,7 +116,7 @@ public class TickThread extends Thread {
+ 
+     public static void ensureTickThread(final Level world, final double blockX, final double blockZ, final String reason) {
+         if (!isTickThreadFor(world, blockX, blockZ)) {
+-            if (lightcone.plugin.RegionAccess.claim((net.minecraft.server.level.ServerLevel)world, CoordinateUtils.getChunkCoordinate(blockX), CoordinateUtils.getChunkCoordinate(blockZ))) return; // LightCone - 排隊執行的外掛
++            if (lightcone.plugin.NativeAccess.claim((net.minecraft.server.level.ServerLevel)world, CoordinateUtils.getChunkCoordinate(blockX), CoordinateUtils.getChunkCoordinate(blockZ))) return; // LightCone - 外掛存取別的區域
+             if (lightcone.plugin.AsyncReads.isAllowed(reason)) return; // LightCone - 排隊執行的外掛可以在自己的執行緒上讀寫
+             final String ex = "Thread failed main thread check: " +
+                 reason + ", context=" + getThreadContext() + ", world=" + WorldUtil.getWorldName(world) + ", block_pos=" + new Vec3(blockX, 0.0, blockZ);
+diff --git a/src/main/java/com/destroystokyo/paper/entity/ai/PaperCustomGoal.java b/src/main/java/com/destroystokyo/paper/entity/ai/PaperCustomGoal.java
+index 1824edbabe9445f7a4a07824d92f35f25e50593f..f8bd5fb513201d94d05e2264eb254d54e091eed9 100644
+--- a/src/main/java/com/destroystokyo/paper/entity/ai/PaperCustomGoal.java
++++ b/src/main/java/com/destroystokyo/paper/entity/ai/PaperCustomGoal.java
+@@ -24,7 +24,7 @@ public class PaperCustomGoal<T extends Mob> extends net.minecraft.world.entity.a
+         lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 省下的視線檢查，外掛可能移動其他生物
+         final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.lightcone$owner); try { // LightCone - 排隊執行的外掛
+         return handle.shouldActivate();
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { if (queued == null) lightcone.plugin.NativeAccess.comeBack(); else lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+@@ -32,7 +32,7 @@ public class PaperCustomGoal<T extends Mob> extends net.minecraft.world.entity.a
+         lightcone.tracker.TrackerPass.beforePluginCode(); // LightCone - 省下的視線檢查，外掛可能移動其他生物
+         final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.lightcone$owner); try { // LightCone - 排隊執行的外掛
+         return handle.shouldStayActive();
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { if (queued == null) lightcone.plugin.NativeAccess.comeBack(); else lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+index 3e410cc9f63496f6f9f62fac7dafaa48310f0eba..1dd33d0e57869bba5ce37a8f725cfe1476aafbb8 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+@@ -75,7 +75,7 @@ class PaperEventManager {
+                 if (!(event instanceof ServerExceptionEvent)) { // We don't want to cause an endless event loop
+                     this.callEvent(new ServerExceptionEvent(new ServerEventException(msg, ex, registration.getPlugin(), registration.getListener(), event)));
+                 }
+-            } finally { lightcone.plugin.PluginCalls.exit(listenerScope); } // LightCone - 排隊執行的外掛
++            } finally { if (queued == null) lightcone.plugin.NativeAccess.comeBack(); else lightcone.plugin.PluginCalls.exit(listenerScope); } // LightCone - 排隊執行的外掛
+         }
+         } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+     }
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+index 6b0bafd6a14d3c2f0c40e680e6e84e9235592c67..a25d9ea36b178722bea257137c07935d23088325 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+@@ -33,7 +33,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+                 runnable.run();
+             } catch (final Throwable throwable) {
+                 plugin.getLogger().log(Level.WARNING, "Entity task for " + plugin.getDescription().getFullName() + " generated an exception", throwable);
+-            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++            } finally { if (queued == null) lightcone.plugin.NativeAccess.comeBack(); else lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+         };
+     }
+ 
+@@ -175,7 +175,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+             } catch (final Throwable throwable) {
+                 this.plugin.getLogger().log(Level.WARNING, "Entity task for " + this.plugin.getDescription().getFullName() + " generated an exception", throwable);
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
++                if (queued == null) lightcone.plugin.NativeAccess.comeBack(); else lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
+                 boolean reschedule = false;
+                 if (!repeating && !retired) {
+                     this.setStateVolatile(STATE_FINISHED);

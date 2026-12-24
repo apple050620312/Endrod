@@ -37,7 +37,7 @@ public final class PluginEntities {
                 entity.tick();
             }
         } finally {
-            PluginCalls.exit(queued);
+            PluginCalls.leaveObject(queued, entity);
         }
     }
 
@@ -48,7 +48,7 @@ public final class PluginEntities {
                 entity.push(by);
             }
         } finally {
-            PluginCalls.exit(queued);
+            PluginCalls.leaveObject(queued, entity);
         }
     }
 
@@ -57,7 +57,7 @@ public final class PluginEntities {
         try {
             return lost(queued, entity) ? InteractionResult.PASS : entity.interact(player, hand, location);
         } finally {
-            PluginCalls.exit(queued);
+            PluginCalls.leaveObject(queued, entity);
         }
     }
 
@@ -66,7 +66,7 @@ public final class PluginEntities {
         try {
             return !lost(queued, entity) && entity.hurtServer(level, source, damage);
         } finally {
-            PluginCalls.exit(queued);
+            PluginCalls.leaveObject(queued, entity);
         }
     }
 
@@ -75,7 +75,7 @@ public final class PluginEntities {
         try {
             entity.remove(reason, cause);
         } finally {
-            PluginCalls.exit(queued);
+            PluginCalls.leaveObject(queued, entity);
         }
     }
 
@@ -88,7 +88,7 @@ public final class PluginEntities {
                 tracker.removePlayer(player);
             }
         } finally {
-            PluginCalls.exit(queued);
+            PluginCalls.leaveObject(queued, tracker.lightcone$pluginObject());
         }
     }
 }

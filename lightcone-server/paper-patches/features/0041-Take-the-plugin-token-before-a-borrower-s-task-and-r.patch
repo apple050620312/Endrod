@@ -1,0 +1,168 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:57:18 +0800
+Subject: [PATCH] Take the plugin token before a borrower's task and return
+ home afterwards
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+存取過別的區域的外掛，區域、全域與實體的排程工作在開始之前先取得權杖；等待期間
+實體可能已經移除，所以取得之後重新確認。
+
+外掛的呼叫結束後換回原本的區域，核心剩下的步驟才不會拿到別的區域的資料。
+
+關閉方式：config/lightcone.yml 的 plugins.borrow-regions 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+index 0faee8a63bc2ee318757adf9723fc858edc445b5..c915d2712cbd2be05894945f8f528a598cf1df58 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+@@ -220,7 +220,7 @@ class PaperPluginInstanceManager {
+                 this.server.getPluginManager().disablePlugin(jPlugin);
+                 return;
+                 // Paper end
+-            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++            } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+ 
+             // Perhaps abort here, rather than continue going, but as it stands,
+             // an abort is not possible the way it's currently written
+@@ -252,7 +252,7 @@ class PaperPluginInstanceManager {
+                 javaPlugin.setEnabled(false);
+             } catch (Throwable ex) {
+                 this.server.getLogger().log(Level.SEVERE, "Error occurred while disabling " + pluginName, ex);
+-            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++            } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+ 
+             // Flush async appender before unloading, avoids issues when a log message with class context
+             // tries to print after its source has unloaded (i.e., Guice enhanced errors)
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+index a25d9ea36b178722bea257137c07935d23088325..3e2743b9261f6284b0e14555ef4488de418853d7 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaEntityScheduler.java
+@@ -19,7 +19,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+         this.entity = entity;
+     }
+ 
+-    private static Consumer<? extends Entity> wrap(final Plugin plugin, final Runnable runnable) {
++    private static Consumer<? extends Entity> wrap(final Plugin plugin, final Runnable runnable, final Runnable retired) { // LightCone
+         Objects.requireNonNull(plugin, "Plugin may not be null");
+         Objects.requireNonNull(runnable, "Runnable may not be null");
+ 
+@@ -28,9 +28,11 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+                 // don't execute if the plugin is disabled
+                 return;
+             }
++            final Runnable now = !nmsEntity.isRemoved() && lightcone.plugin.NativeAccess.beforeTask(plugin) && nmsEntity.getBukkitEntity().getHandleRaw().isRemoved() ? retired : runnable; // LightCone - 等待期間可能已經移除；換世界時不算
++            if (now == null) return; // LightCone
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛
+             try {
+-                runnable.run();
++                now.run(); // LightCone
+             } catch (final Throwable throwable) {
+                 plugin.getLogger().log(Level.WARNING, "Entity task for " + plugin.getDescription().getFullName() + " generated an exception", throwable);
+             } finally { if (queued == null) lightcone.plugin.NativeAccess.comeBack(); else lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
+@@ -40,8 +42,8 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+     @Override
+     public boolean execute(final Plugin plugin, final Runnable run, final Runnable retired,
+                            final long delay) {
+-        final Consumer<? extends Entity> runNMS = wrap(plugin, run);
+-        final Consumer<? extends Entity> runRetired = retired == null ? null : wrap(plugin, retired);
++        final Consumer<? extends Entity> runNMS = wrap(plugin, run, retired); // LightCone
++        final Consumer<? extends Entity> runRetired = retired == null ? null : wrap(plugin, retired, retired); // LightCone
+ 
+         return this.entity.taskScheduler.schedule(runNMS, runRetired, delay);
+     }
+@@ -161,7 +163,7 @@ public final class FoliaEntityScheduler implements EntityScheduler {
+                 return;
+             }
+ 
+-            final boolean retired = entity.isRemoved();
++            final boolean retired = entity.isRemoved() || lightcone.plugin.NativeAccess.beforeTask(this.plugin) && FoliaEntityScheduler.this.entity.getHandleRaw().isRemoved(); // LightCone - 等待期間可能已經移除；換世界時不算
+ 
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(this.plugin); // LightCone - 排隊執行的外掛
+             try {
+diff --git a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
+index 710a11ed92b84b15f5cedb1d323017d9129f62b9..2905f0d69502e7b9c56e139aaeeab3384e546601 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/scheduler/FoliaGlobalRegionScheduler.java
+@@ -174,6 +174,7 @@ public class FoliaGlobalRegionScheduler implements GlobalRegionScheduler {
+                 return;
+             }
+ 
++            lightcone.plugin.NativeAccess.beforeTask(this.plugin); // LightCone - 外掛存取別的區域
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterExclusive(this.plugin); // LightCone - 排隊執行的外掛
+             try {
+                 this.run.accept(this);
+@@ -181,6 +182,7 @@ public class FoliaGlobalRegionScheduler implements GlobalRegionScheduler {
+                 this.plugin.getLogger().log(Level.WARNING, "Global task for " + this.plugin.getDescription().getFullName() + " generated an exception", throwable);
+             } finally {
+                 lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
++                lightcone.plugin.NativeAccess.afterGlobalTask(this.plugin); // LightCone - 外掛存取別的區域
+                 boolean reschedule = false;
+                 if (!repeating) {
+                     this.setStateVolatile(STATE_FINISHED);
+diff --git a/src/main/java/org/bukkit/craftbukkit/conversations/ConversationTracker.java b/src/main/java/org/bukkit/craftbukkit/conversations/ConversationTracker.java
+index 3032a100fbeb7c0d1366e84bedda8459bafbe8e4..c63290dd51bba17c0e8ad6f23cf24d8428614b7b 100644
+--- a/src/main/java/org/bukkit/craftbukkit/conversations/ConversationTracker.java
++++ b/src/main/java/org/bukkit/craftbukkit/conversations/ConversationTracker.java
+@@ -42,7 +42,7 @@ public class ConversationTracker {
+                 conversation.outputNextPrompt();
+             }
+         } finally {
+-            lightcone.plugin.PluginCalls.exit(queued);
++            lightcone.plugin.PluginCalls.leave(queued);
+         }
+         return true;
+     }
+@@ -57,7 +57,7 @@ public class ConversationTracker {
+                 conversation.abandon(details);
+             }
+         } finally {
+-            lightcone.plugin.PluginCalls.exit(queued);
++            lightcone.plugin.PluginCalls.leave(queued);
+         }
+         final Conversation next;
+         synchronized (this.lock) {
+@@ -73,7 +73,7 @@ public class ConversationTracker {
+                 next.outputNextPrompt();
+             }
+         } finally {
+-            lightcone.plugin.PluginCalls.exit(nextQueued);
++            lightcone.plugin.PluginCalls.leave(nextQueued);
+         }
+     }
+ 
+@@ -90,7 +90,7 @@ public class ConversationTracker {
+             } catch (Throwable t) {
+                 Bukkit.getLogger().log(Level.SEVERE, "Unexpected exception while abandoning a conversation", t);
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued);
++                lightcone.plugin.PluginCalls.leave(queued);
+             }
+         }
+     }
+@@ -111,7 +111,7 @@ public class ConversationTracker {
+                         conversation.getContext().getPlugin().getDescription().getFullName()
+                     ), t);
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued);
++                lightcone.plugin.PluginCalls.leave(queued);
+             }
+             return;
+         }
+diff --git a/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java b/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
+index 74c2dfa9e45890a4b42727fe1c7f5566a6f1534f..676a1498dca1ead9017368e00b698ab5ba25e491 100644
+--- a/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
++++ b/src/main/java/org/bukkit/craftbukkit/map/CraftMapView.java
+@@ -223,7 +223,7 @@ public final class CraftMapView implements MapView {
+ 
+         return render;
+         } // Folia - region threading
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override

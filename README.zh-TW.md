@@ -33,14 +33,17 @@ LightCone 還在開發階段，**不要用在正式環境，也不要拿重要�
 - 舊版客戶端可以透過 ViaVersion、ViaBackwards 與 ViaRewind 連線。用協定轉換程式模擬 1.8、1.12.2、1.16.5、1.20.1 與 1.21.4 的客戶端，登入、挖掘與放置方塊、使用箱子、打鬥、傳送與死亡重生的結果都和 Paper 相同；還沒有用真正的舊版遊戲測過。
 - 地形、實體、世界共用資料或玩家資料讀取失敗時，不會用空白內容蓋掉硬碟上的檔案。檔案損壞到必須改寫時，會先備份整個檔案。玩家資料讀不出來時會拒絕登入，不會讓他以新玩家的身分進來。
 
-設定檔是 `config/lightcone.yml`。`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`regions.buffer-sections` 調整區域之間的緩衝，`entities` 底下的五項與 `parallel.pathfinding` 可以關閉生物運算的改動，`memory` 底下的六項可以逐一關閉省記憶體的做法。`plugins.allow-unsupported` 關閉後，只載入標示支援的外掛；`plugins.queued` 可以強制指定的外掛排隊。`worlds.runtime-changes` 關閉後，和 Folia 一樣不能在執行中建立或卸載世界。
+設定檔是 `config/lightcone.yml`，所有項目見[設定說明](docs/configuration.zh-TW.md)。大部分項目用來關閉一項和 Folia 不同的行為，其中和遊戲玩法有關的可以分世界設定。
+
+`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`regions.buffer-sections` 調整區域之間的緩衝，`entities` 底下的五項與 `parallel.pathfinding` 可以關閉生物運算的改動，`memory` 底下的六項可以逐一關閉省記憶體的做法。`plugins.allow-unsupported` 關閉後，只載入標示支援的外掛；`plugins.queued` 可以強制指定的外掛排隊。`worlds.runtime-changes` 關閉後，和 Folia 一樣不能在執行中建立或卸載世界。
 
 ## 目前的限制
 
 - 拿 502 個公開外掛和 Paper 26.3 逐行比對過一組基本動作：登入、下指令、挖掘與放置方塊、使用箱子與漏斗、打鬥、傳送、進入地獄和死亡重生。測試環境的 Paper 能啟用其中 481 個：437 個結果和 Paper 相同，44 個有差異。有差異的都逐一看過：39 個是隨機結果、訊息早晚這類和相容性無關的原因，4 個會踢掉沒有登入或沒有裝模組的假玩家，所以沒有測到，1 個確認有問題。外掛大部分的功能還沒有測過。
 - 另外挑了 14 個會大幅影響玩法的外掛，由四名假玩家分散在四個區域照實際玩法操作：圈地與授權（GriefPrevention、ClaimChunk）、拍賣買賣（auction-house-plugin、AuctionHousePlus）、一格空島（AOneBlock）、決鬥（Duels-Optimised）、自訂方塊與物品（CraftEngine）、任務（Quests）、寵物（SimplePets）、RPG 與怪物（EliteMobs、ValhallaMMO、AuraSkills、CustomDrops、StackMob）。和 Paper 的差異只有隨機結果、先後順序，以及決鬥外掛走自己的 Folia 流程時多出的一行訊息。已知還有一個問題：MythicMobs 對全世界玩家施放的部分技能無效。
+- 另外替 174 個會影響玩法的外掛逐一執行指令、點過選單，和 Paper 各跑兩場。168 個有完整結果，其中 115 個和 Paper 完全相同，整批沒有停機、物品遺失或複製。其餘 53 個的差異大多看起來是時間點與隨機造成的，還沒有逐一確認。已經確認的有兩項：WorldEdit 會認出這是 Folia 系列的伺服器，所以不提供 `//regen`；`max-tnt-per-tick` 和 Folia 一樣由每個區域各自計算，Paper 則是整個世界共用。
 - 排隊的外掛越忙，其他區域等待的時間越長，多核心的好處就越少，見[設計第 8.6 節](docs/design.zh-TW.md#86-成本)。
-- 外掛又多又重時，目前比 Paper 卡。48 名假玩家搭配一組很吃效能的外掛（包括 LevelledMobs、EliteMobs、BetonQuest 等）時，玩家所在區域平均只有 1.4～2.1 TPS，同一台主機的 Paper 是 7.4～13.3 TPS（三台主機各測一場）。原因見[設計第 8.6 節](docs/design.zh-TW.md#86-成本)。
+- 外掛又多又重時，目前比 Paper 卡。48 名假玩家搭配一組很吃效能的外掛（包括 LevelledMobs、EliteMobs、BetonQuest 等）時，玩家所在區域平均只有 1.4～2.1 TPS，同一台主機的 Paper 是 7.4～13.3 TPS（三台主機各測一場）。還有一個正在修的問題：43 個重度外掛加 48 名假玩家的一場測試裡，外掛排進的同步工作堆積後一次做完，整台停住約 37 秒，7 名玩家斷線，同一台主機的 Paper 沒有。原因見[設計第 8.6 節](docs/design.zh-TW.md#86-成本)。
 - 功能測試已經在 Linux 上執行，但還沒有連續數天的測試，也還沒有正式的效能數字。
 - 其他和 Paper 不同的地方，見[設計第 11 節](docs/design.zh-TW.md#11-和-paper-不同的地方)。
 
@@ -88,7 +91,7 @@ LightCone 還在開發階段，**不要用在正式環境，也不要拿重要�
 | `benchmark/` | 量測工具與情境 |
 | `compat/` | 和 Paper 比對行為的測試 |
 | `tools/` | 開發用的工具 |
-| `docs/` | 設計、開發計畫與來源 |
+| `docs/` | 設計、設定說明、開發計畫與來源 |
 
 ## 來源與致謝
 

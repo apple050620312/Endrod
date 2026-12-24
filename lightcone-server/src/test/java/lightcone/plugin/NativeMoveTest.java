@@ -1,0 +1,377 @@
+package lightcone.plugin;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import ca.spottedleaf.moonrise.common.list.ReferenceList;
+import ca.spottedleaf.moonrise.common.util.TickThread;
+import com.google.common.collect.ImmutableList;
+import lightcone.config.LightConeConfig;
+import lightcone.region.NotOwnedException;
+import io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader;
+import io.papermc.paper.threadedregions.RegionizedData;
+import io.papermc.paper.threadedregions.RegionizedWorldData;
+import io.papermc.paper.threadedregions.ThreadedRegionizer;
+import io.papermc.paper.threadedregions.ThreadedRegionizer.ThreadedRegion;
+import io.papermc.paper.threadedregions.TickRegionScheduler;
+import io.papermc.paper.threadedregions.TickRegions.TickRegionData;
+import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
+import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.decoration.ArmorStand;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.entity.EntityInLevelCallback;
+import net.minecraft.world.phys.Vec3;
+import org.bukkit.plugin.PluginDescriptionFile;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import sun.misc.Unsafe;
+
+/** 標示支援的外掛直接把實體的座標改到別的區域：借不到兩邊時，必須在改變任何狀態之前丟出例外。 */
+class NativeMoveTest {
+
+    private static final int FAR = 100;
+    private static final Vec3 HERE = new Vec3(8.0, 64.0, 8.0);
+    private static Unsafe unsafe;
+
+    @TempDir
+    Path dir;
+    private ServerLevel world;
+    private ThreadedRegionizer<TickRegionData, TickRegionSectionData> regions;
+    private Entity entity;
+
+    /** 由外掛的類別載入器載入，模擬外掛直接改座標。 */
+    public static final class Mover implements UnaryOperator<Object> {
+        @Override
+        public Object apply(final Object entity) {
+            if (entity instanceof final Supplier<?> work) {
+                return work.get();
+            }
+            ((Entity)entity).setPosRaw(FAR * 16 + 8.0, 64.0, 8.0, false);
+            return null;
+        }
+    }
+
+    private abstract static class Loader extends ClassLoader implements ConfiguredPluginClassLoader {
+        Loader(final ClassLoader parent) {
+            super(parent);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static UnaryOperator<Object> plugin() throws Exception {
+        final String name = Mover.class.getName();
+        final PluginDescriptionFile meta = new PluginDescriptionFile("Mover", "1", "x.Main");
+        final ClassLoader loader = new Loader(NativeMoveTest.class.getClassLoader()) {
+            @Override
+            protected Class<?> loadClass(final String wanted, final boolean resolve) throws ClassNotFoundException {
+                if (!wanted.equals(name)) {
+                    return super.loadClass(wanted, resolve);
+                }
+                try (InputStream in = this.getParent().getResourceAsStream(name.replace('.', '/') + ".class")) {
+                    final byte[] code = in.readAllBytes();
+                    return this.defineClass(name, code, 0, code.length);
+                } catch (final java.io.IOException e) {
+                    throw new ClassNotFoundException(name, e);
+                }
+            }
+
+            @Override public io.papermc.paper.plugin.configuration.PluginMeta getConfiguration() { return meta; }
+            @Override public Class<?> loadClass(final String wanted, final boolean resolve, final boolean global, final boolean libraries) throws ClassNotFoundException { return this.loadClass(wanted, resolve); }
+            @Override public void init(final org.bukkit.plugin.java.JavaPlugin plugin) {}
+            @Override public org.bukkit.plugin.java.JavaPlugin getPlugin() { return null; }
+            @Override public io.papermc.paper.plugin.provider.classloader.PluginClassLoaderGroup getGroup() { return null; }
+            @Override public void close() {}
+        };
+        return (UnaryOperator<Object>)loader.loadClass(name).getConstructor().newInstance();
+    }
+
+    @BeforeAll
+    static void bootstrap() throws Exception {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap();
+        final Field field = Unsafe.class.getDeclaredField("theUnsafe");
+        field.setAccessible(true);
+        unsafe = (Unsafe)field.get(null);
+    }
+
+    private static void put(final Object on, final Class<?> type, final String name, final Object value) throws Exception {
+        unsafe.putObject(on, unsafe.objectFieldOffset(type.getDeclaredField(name)), value);
+    }
+
+    @BeforeEach
+    void start() throws Exception {
+        this.configure(true);
+        active(true);
+        this.world = (ServerLevel)unsafe.allocateInstance(ServerLevel.class);
+        this.regions = new ThreadedRegionizer<>(8, 0.0, 1, 1, 1, 1, this.world, new Callbacks());
+        put(this.world, ServerLevel.class, "regioniser", this.regions);
+        put(this.world, Level.class, "dimension", ResourceKey.create(Registries.DIMENSION, Identifier.withDefaultNamespace("test")));
+        put(this.world, Level.class, "worldRegionData", new RegionizedData<>(null, region -> this.data(false), new Keep()));
+        this.regions.addChunk(0, 0);
+        this.regions.addChunk(FAR, 0);
+        this.entity = (Entity)unsafe.allocateInstance(ArmorStand.class);
+        put(this.entity, Entity.class, "level", this.world);
+        put(this.entity, Entity.class, "type", EntityTypes.ARMOR_STAND);
+        put(this.entity, Entity.class, "posLock", new Object());
+        put(this.entity, Entity.class, "passengers", ImmutableList.of());
+        this.entity.setId(1);
+        put(this.entity, Entity.class, "deltaMovement", Vec3.ZERO);
+        put(this.entity, Entity.class, "position", HERE);
+        put(this.entity, Entity.class, "blockPosition", BlockPos.containing(HERE));
+        put(this.entity, Entity.class, "chunkPosition", new ChunkPos(0, 0));
+        unsafe.putBoolean(this.entity, unsafe.objectFieldOffset(Entity.class.getDeclaredField("firstTick")), true);
+        put(this.entity, Entity.class, "levelCallback", new EntityInLevelCallback() { // 和實體登記相同：座標已經改了才檢查
+            @Override
+            public void onMove() {
+                TickThread.ensureTickThread(NativeMoveTest.this.world, NativeMoveTest.this.entity.chunkPosition().x(), 0, "Cannot move entity off-main");
+            }
+
+            @Override
+            public void onRemove(final Entity.RemovalReason reason) {}
+        });
+    }
+
+    @AfterEach
+    void stop() throws Exception {
+        active(false);
+        for (final String name : new String[] {"BORROWERS", "LISTENERS", "REPORTED"}) {
+            final Field field = NativeAccess.class.getDeclaredField(name);
+            field.setAccessible(true);
+            ((Set<?>)field.get(null)).clear();
+        }
+        LightConeConfig.load(this.dir.resolve("defaults.yml"));
+    }
+
+    private RegionizedWorldData data(final boolean here) {
+        try {
+            final RegionizedWorldData data = (RegionizedWorldData)unsafe.allocateInstance(RegionizedWorldData.class);
+            final ReferenceList<Entity> entities = new ReferenceList<>(new Entity[0]);
+            if (here) {
+                entities.add(this.entity);
+            }
+            put(data, RegionizedWorldData.class, "allEntities", entities);
+            return data;
+        } catch (final Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void configure(final boolean borrow) throws Exception {
+        final Path file = this.dir.resolve(borrow + ".yml");
+        Files.writeString(file, "plugins:\n  borrow-regions: " + borrow + "\n");
+        LightConeConfig.load(file);
+    }
+
+    private static void active(final boolean value) throws Exception {
+        final Field field = PluginTiers.class.getDeclaredField("active");
+        field.setAccessible(true);
+        field.setBoolean(null, value);
+    }
+
+    private interface Body {
+        void run() throws Exception;
+    }
+
+    /** 在實體所在的區域裡執行。 */
+    private void inRegion(final int chunkX, final Body body) throws Exception {
+        final Throwable[] failure = {null};
+        final ThreadedRegion<TickRegionData, TickRegionSectionData> region = this.regions.getRegionAtUnsynchronised(chunkX, 0);
+        final TickThread thread = new TickThread(() -> {
+            RegionAccess.beginRegion(region, region);
+            PluginContext.current().region = region;
+            PluginContext.current().worldData = this.data(chunkX == 0);
+            try {
+                body.run();
+            } catch (final Throwable thrown) {
+                failure[0] = thrown;
+            } finally {
+                PluginContext.current().region = region;
+                RegionAccess.releaseBorrowed();
+                RegionAccess.endRegion();
+            }
+        }, "NativeMoveTest " + chunkX);
+        thread.start();
+        thread.join(10_000L);
+        assertFalse(thread.isAlive(), "沒有做完");
+        if (failure[0] != null) {
+            throw new AssertionError(failure[0]);
+        }
+    }
+
+    @Test
+    void 借不到權杖時不改變座標() throws Exception {
+        final UnaryOperator<Object> plugin = plugin();
+        final CountDownLatch held = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final Thread other = new TickThread(() -> {
+            RegionAccess.beginRegion(null, "別人");
+            PluginCalls.GATE.enter("別人");
+            held.countDown();
+            try {
+                release.await();
+            } catch (final InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            PluginCalls.GATE.exit();
+            RegionAccess.releaseBorrowed();
+            RegionAccess.endRegion();
+        }, "別人");
+        other.start();
+        held.await();
+        try {
+            this.inRegion(0, () -> assertThrows(NotOwnedException.class, () -> plugin.apply(this.entity)));
+        } finally {
+            release.countDown();
+            other.join();
+        }
+        this.assertUntouched();
+    }
+
+    @Test
+    void 已經放棄或拿著區塊系統的鎖時也不改變座標() throws Exception {
+        final UnaryOperator<Object> plugin = plugin();
+        this.inRegion(0, () -> {
+            final PluginContext context = PluginContext.current();
+            context.lent = true;
+            NativeAccess.giveUp(context);
+            assertThrows(NotOwnedException.class, () -> plugin.apply(this.entity));
+            context.lent = false;
+            context.gaveUp = false;
+            context.areaLocks = 1;
+            assertThrows(NotOwnedException.class, () -> plugin.apply(this.entity));
+            context.areaLocks = 0;
+        });
+        this.assertUntouched();
+    }
+
+    /** 目的地是自己的區域，實體卻在別的區域。只檢查目的地的話會改到一半。 */
+    @Test
+    void 目的地是自己的區域時也要先取得實體所在的區域() throws Exception {
+        final UnaryOperator<Object> plugin = plugin();
+        this.inRegion(FAR, () -> {
+            PluginContext.current().areaLocks = 1;
+            assertThrows(NotOwnedException.class, () -> plugin.apply(this.entity));
+            PluginContext.current().areaLocks = 0;
+        });
+        this.assertUntouched();
+    }
+
+    @Test
+    void 核心自己移動或關閉開關時照原本的流程() throws Exception {
+        this.inRegion(0, () -> {
+            assertFalse(DirectMoves.before(this.entity, FAR * 16 + 8.0, 64.0, 8.0));
+            assertFalse(PluginCalls.GATE.hasToken());
+        });
+        this.configure(false);
+        final UnaryOperator<Object> plugin = plugin();
+        this.inRegion(0, () -> assertThrows(NotOwnedException.class, () -> plugin.apply(this.entity)));
+        assertEquals(FAR, this.entity.chunkPosition().x(), "原本是改了座標之後才檢查");
+    }
+
+    @Test
+    void 做完之後恢復原本的狀態而且例外的種類一致() throws Exception {
+        this.inRegion(0, () -> {
+            final PluginContext context = PluginContext.current();
+            context.suspended = true;
+            assertTrue(NativeAccess.perform(PluginContext::inPluginCode));
+            assertTrue(context.suspended);
+            assertEquals(0, context.depth);
+            context.suspended = false;
+            assertThrows(NotOwnedException.class, () -> NativeAccess.perform(() -> {
+                throw new CrossRegionConflictException("Mover", "等不到");
+            }));
+            assertTrue(context.gaveUp);
+            assertEquals(0, context.depth);
+            context.depth = 1; // 外層是排隊的外掛，由它的相容層處理
+            assertThrows(CrossRegionConflictException.class, () -> NativeAccess.perform(() -> {
+                throw new CrossRegionConflictException("Mover", "等不到");
+            }));
+            context.depth = 0;
+        });
+    }
+
+    /** 載入期間核心會檢查別的位置。換回原本的區域的話，借來的區域就沒有人執行載入工作。 */
+    @Test
+    void 等待借來的區域載入區塊時不會換回原本的區域() throws Exception {
+        final UnaryOperator<Object> plugin = plugin();
+        final ThreadedRegion<TickRegionData, TickRegionSectionData> far = this.regions.getRegionAtUnsynchronised(FAR, 0);
+        this.inRegion(0, () -> {
+            final ThreadedRegion<TickRegionData, TickRegionSectionData> home = TickRegionScheduler.getCurrentRegion();
+            final Supplier<Object> load = () -> {
+                assertFalse(RegionAccess.mustVisit(this.world, 0, 0)); // 自己的區域照原本的方式等
+                assertTrue(RegionAccess.mustVisit(this.world, FAR, 0));
+                return RegionAccess.visit(this.world, FAR, 0, () -> {
+                    assertFalse(RegionAccess.mustVisit(this.world, FAR, 0));
+                    TickThread.isTickThreadFor(this.world, 0, 0);
+                    assertSame(far, TickRegionScheduler.getCurrentRegion());
+                    return "載入";
+                });
+            };
+            assertFalse(RegionAccess.mustVisit(this.world, FAR, 0)); // 核心自己呼叫時照樣丟出例外
+            assertEquals("載入", plugin.apply(load));
+            assertTrue(TickThread.isTickThreadFor(this.world, 0, 0));
+            assertSame(home, TickRegionScheduler.getCurrentRegion());
+            assertEquals("載入", plugin.apply(load)); // 已經取得過
+        });
+        this.configure(false);
+        this.inRegion(0, () -> assertEquals(false, plugin.apply((Supplier<Object>)() -> RegionAccess.mustVisit(this.world, FAR, 0))));
+    }
+
+    private void assertUntouched() {
+        assertEquals(HERE, this.entity.position());
+        assertEquals(new ChunkPos(0, 0), this.entity.chunkPosition());
+        assertEquals(BlockPos.containing(HERE), this.entity.blockPosition());
+    }
+
+    private static final class Keep implements RegionizedData.RegioniserCallback<RegionizedWorldData> {
+        @Override public void merge(final RegionizedWorldData from, final RegionizedWorldData into, final long fromTickOffset) {}
+        @Override public void split(final RegionizedWorldData from, final int chunkToRegionShift, final Long2ReferenceOpenHashMap<RegionizedWorldData> regionToData, final ReferenceOpenHashSet<RegionizedWorldData> dataSet) {}
+    }
+
+    private static final class Callbacks implements ThreadedRegionizer.RegionCallbacks<TickRegionData, TickRegionSectionData> {
+        @Override public TickRegionSectionData createNewSectionData(final int x, final int z, final int shift) { return null; }
+        @Override public TickRegionData createNewData(final ThreadedRegion<TickRegionData, TickRegionSectionData> region) {
+            try {
+                final TickRegionData data = (TickRegionData)unsafe.allocateInstance(TickRegionData.class);
+                put(data, TickRegionData.class, "world", region.regioniser.world);
+                put(data, TickRegionData.class, "regionizedData", new Reference2ReferenceOpenHashMap<>());
+                return data;
+            } catch (final Exception e) {
+                throw new AssertionError(e);
+            }
+        }
+        @Override public void onRegionCreate(final ThreadedRegion<TickRegionData, TickRegionSectionData> region) {}
+        @Override public void onRegionDestroy(final ThreadedRegion<TickRegionData, TickRegionSectionData> region) {}
+        @Override public void onRegionActive(final ThreadedRegion<TickRegionData, TickRegionSectionData> region) {}
+        @Override public void onRegionInactive(final ThreadedRegion<TickRegionData, TickRegionSectionData> region) {}
+        @Override public void preMerge(final ThreadedRegion<TickRegionData, TickRegionSectionData> from, final ThreadedRegion<TickRegionData, TickRegionSectionData> into) {}
+        @Override public void preSplit(final ThreadedRegion<TickRegionData, TickRegionSectionData> from, final List<ThreadedRegion<TickRegionData, TickRegionSectionData>> into) {}
+    }
+}

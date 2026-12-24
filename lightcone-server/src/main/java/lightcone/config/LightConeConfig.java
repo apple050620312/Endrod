@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.slf4j.Logger;
@@ -31,9 +32,11 @@ public final class LightConeConfig {
      * @param releaseDelayTicks 區塊離開範圍後，等多久才卸下並移出切區
      * @param preciseBorders 區域邊界只看實際的歸屬，緩衝才能小於 5 個區塊
      * @param earlySplit 分割只看合併半徑
+     * @param skipFailedTasks 核心排定的工作碰到別的區域時只放棄那一件
+     * @param waitForChunks 動作範圍超出目前的區域時，先載入整個範圍再執行
      */
     public record Regions(boolean compact, int sectionExponent, int bufferSections, int mergeRadius, int releaseDelayTicks,
-                          boolean preciseBorders, boolean earlySplit) {}
+                          boolean preciseBorders, boolean earlySplit, boolean skipFailedTasks, boolean waitForChunks) {}
 
     /**
      * 外掛相容層。
@@ -47,13 +50,19 @@ public final class LightConeConfig {
      * @param legacyScheduler 標示支援區域執行緒的外掛也可以使用 {@code BukkitScheduler}
      * @param directCalls 排隊的外掛直接呼叫伺服器核心的方法時，先換到那個位置的區域
      * @param suggestQueued 標示支援區域執行緒的外掛在錯誤的執行緒存取世界時，建議加進排隊名單
+     * @param borrowRegions 標示支援區域執行緒的外掛在錯誤的執行緒存取世界時，暫時停住其他區域讓它做完
      * @param paperTeleports 排隊的外掛傳送對象時，騎乘、乘客與離線的處理和 Paper 相同
      * @param asyncAccess 排隊的外掛可以在自己的執行緒上讀寫
      * @param adaptiveQueue 主機很忙、執行緒醒得慢時，延後指定下一個輪到誰
+     * @param foliaBrand 外掛查詢品牌相容時承認 Folia
+     * @param worldMetadata 任何執行緒都可以存取世界的 metadata
+     * @param defaultPermissions 預設為 true 的權限也登記給一般玩家
+     * @param blockEntityCount 可以查詢會執行的方塊實體數量
      */
     public record Plugins(boolean allowUnsupported, Set<String> nativePlugins, Set<String> queuedPlugins, int slowWarningMillis, boolean partialSearches,
-                          boolean sharedMainThread, boolean legacyScheduler, boolean directCalls, boolean suggestQueued, boolean paperTeleports,
-                          boolean asyncAccess, boolean adaptiveQueue) {}
+                          boolean sharedMainThread, boolean legacyScheduler, boolean directCalls, boolean suggestQueued, boolean borrowRegions, boolean paperTeleports,
+                          boolean asyncAccess, boolean adaptiveQueue,
+                          boolean foliaBrand, boolean worldMetadata, boolean defaultPermissions, boolean blockEntityCount) {}
 
     /**
      * 單一區域內的平行計算。
@@ -112,6 +121,72 @@ public final class LightConeConfig {
      */
     public record Entities(boolean sectionBoxes, boolean sensorSort, boolean targetSearch, boolean brainSteps, boolean poiSearch) {}
 
+    /**
+     * 時間。
+     *
+     * @param clocksCatchUp 日夜時鐘和遊戲時間補上相同的刻數
+     */
+    public record Time(boolean clocksCatchUp) {}
+
+    /**
+     * 指令。
+     *
+     * @param keepRotation 傳送指令沒有指定方向時保留原本的方向
+     * @param restart 重新啟動的指令，全部存檔後才結束程序
+     * @param blockAndProxiedSenders 所有外掛都可以用方塊與代理發送者執行指令
+     */
+    public record Commands(boolean keepRotation, boolean restart, boolean blockAndProxiedSenders) {}
+
+    /**
+     * 避免整台伺服器停止的修正。
+     *
+     * @param playersMovedWhileTracked 走訪附近玩家時，清單可以變短
+     * @param playersLeavingWhileTracked 追蹤事件把玩家或實體移走時，不再送出生成封包
+     * @param misplacedEntities 把座標不屬於所在區域的實體拉回登記的區塊
+     * @param delayTeleports 實體正在加入或移出區塊時，等這次操作做完再傳送
+     * @param verifyArrivals 抵達時核對座標與載具，玩家離開後才發生的錯誤只記錄
+     */
+    public record CrashProtection(boolean playersMovedWhileTracked, boolean playersLeavingWhileTracked, boolean misplacedEntities,
+                                  boolean delayTeleports, boolean verifyArrivals) {}
+
+    /**
+     * 存檔。
+     *
+     * @param autosaveSharedData 定期儲存整個世界共用的資料
+     * @param protectSharedData 讀不出來的共用資料先備份再寫入，寫入失敗時下次再試
+     * @param protectPlayerData 玩家資料讀不出來時拒絕登入，進度與統計先備份再寫入
+     * @param loadWithoutLock 讀取共用資料時不持有快取的鎖
+     */
+    public record Saving(boolean autosaveSharedData, boolean protectSharedData, boolean protectPlayerData, boolean loadWithoutLock) {}
+
+    /**
+     * 執行區域的執行緒。
+     *
+     * @param useMoreCores 沒有指定執行緒數時，用四分之三的核心執行區域
+     * @param honorCatchupTicks {@code misc.catchup-ticks} 有作用
+     */
+    public record Threads(boolean useMoreCores, boolean honorCatchupTicks) {}
+
+    /**
+     * 連線。
+     *
+     * @param honorPlayerShuffle {@code settings.player-shuffle} 有作用
+     * @param joinsPerTick {@code misc.max-joins-per-tick} 是每 tick 的人數，不是同時登入中的人數
+     */
+    public record Connections(boolean honorPlayerShuffle, boolean joinsPerTick) {}
+
+    /** Folia 不會觸發的事件。 */
+    public record Events(boolean preLogin, boolean spawnLocation, boolean conversations, boolean syncChat) {}
+
+    /**
+     * 伺服器管理協定。
+     *
+     * @param runRequests 在全域區域執行請求
+     */
+    public record ManagementServer(boolean runRequests) {}
+
+    private static final String WORLDS = "world-settings";
+
     private static volatile LightConeConfig instance = new LightConeConfig(new YamlConfiguration());
 
     public final Regions regions;
@@ -122,8 +197,18 @@ public final class LightConeConfig {
     public final Memory memory;
     public final Travel travel;
     public final Entities entities;
+    public final Time time;
+    public final Commands commands;
+    public final CrashProtection crashProtection;
+    public final Saving saving;
+    public final Threads threads;
+    public final Connections connections;
+    public final Events events;
+    public final ManagementServer managementServer;
+    private final YamlConfiguration yaml; // 讀完就不再修改，執行中建立的世界也從這裡讀
 
     private LightConeConfig(final YamlConfiguration yaml) {
+        this.yaml = yaml;
         this.regions = new Regions(
             bool(yaml, "regions.compact", true, "只有完整載入的區塊才影響區域大小。關閉時與 Folia 相同。"),
             integer(yaml, "regions.section-exponent", 1, 0, 8, "section 邊長是 2 的幾次方個區塊。"),
@@ -131,7 +216,9 @@ public final class LightConeConfig {
             integer(yaml, "regions.merge-radius", 1, 1, 16, "兩個區域的 section 相距多少以內要合併。"),
             integer(yaml, "regions.release-delay-ticks", 60, 0, 12_000, "區塊離開範圍後，等幾個 tick 才卸下。太短會反覆分合。"),
             bool(yaml, "regions.precise-borders", true, "區域邊界只看區塊實際屬於誰，旁邊沒有區域的位置不會變成隱形牆，已載入的範圍內傳送都當場完成。關閉時照 Folia 的方式多留幾個區塊。"),
-            bool(yaml, "regions.early-split", true, "兩邊遠到不會再合併時就分開。關閉時和 Folia 一樣，要多離開一段緩衝的距離才分開。")
+            bool(yaml, "regions.early-split", true, "兩邊遠到不會再合併時就分開。關閉時和 Folia 一樣，要多離開一段緩衝的距離才分開。"),
+            bool(yaml, "regions.skip-failed-tasks", true, "伺服器排定的工作碰到別的區域時，記錄後只放棄那一件；登入與傳送做到一半時會收拾好，必要時請玩家重新連線。關閉時和 Folia 相同，整台伺服器會停止。"),
+            bool(yaml, "regions.wait-for-chunks", true, "結構方塊與拼圖方塊的範圍超出目前的區域時，先載入整個範圍再執行，會晚幾個 tick。關閉時和 Folia 相同，立刻執行，範圍太遠時會失敗。")
         );
         this.plugins = new Plugins(
             bool(yaml, "plugins.allow-unsupported", true, "允許載入沒有標示支援區域執行緒的外掛。這些外掛會排隊執行，同一時間只有一個在跑。"),
@@ -143,9 +230,14 @@ public final class LightConeConfig {
             bool(yaml, "plugins.legacy-scheduler", true, "標示支援區域執行緒的外掛也可以使用 BukkitScheduler，排進去的同步工作會停住其他區域再執行。關閉時和 Folia 相同，呼叫時丟出例外。"),
             bool(yaml, "plugins.direct-core-calls", true, "排隊的外掛可以在任何地方直接呼叫伺服器核心的方法，例如播放粒子、找最近的玩家、引爆。關閉時和 Folia 相同，不在那個位置的區域裡呼叫會出錯，也只找得到同一個區域的玩家。"),
             bool(yaml, "plugins.suggest-queued", true, "標示支援區域執行緒的外掛第一次在錯誤的執行緒讀寫世界時，在主控台說明怎麼處理。只影響訊息。"),
+            bool(yaml, "plugins.borrow-regions", true, "標示支援區域執行緒的外掛在錯誤的執行緒讀寫世界時，暫時停住其他區域讓它做完。外掛第一次這樣做時可能仍會看到一次例外，之後它的工作會和排隊的外掛輪流執行；想避免第一次的例外，就把它加進 queued。外掛存取之後如果又等別的區域做完某件事，所有區域會一起停到它放棄為止，主控台會說明是哪個外掛；關閉這一項可以避免。關閉時和 Folia 相同，每次都丟出例外。"),
             bool(yaml, "plugins.paper-teleports", true, "排隊的外掛傳送對象時，細節和 Paper 相同：teleportAsync 會讓騎乘中的先下來，載著乘客的玩家不能換世界，已經離線的不觸發事件；玩家因傳送而下來時不會多一次傳送事件。teleportAsync 傳送的當下會停住其他區域。關閉時不停住，但這些情況的結果和 Paper 不同。"),
             bool(yaml, "plugins.async-access", true, "排隊執行的外掛在自己的執行緒或非同步工作裡，可以像在 Paper 上一樣讀寫實體、讀取方塊與修改世界設定。修改方塊、傳送、上下載具、丟出物品、打開或關閉畫面、加入與移除實體仍會丟出例外。標示支援的外掛用 BukkitScheduler 排的非同步工作，以及被排隊外掛的非同步工作呼叫時，也一樣。關閉時和 Folia 一樣，全部丟出例外。"),
-            bool(yaml, "plugins.adaptive-queue", true, "主機很忙、執行緒醒得慢時，排隊的外掛先讓醒著的執行緒使用執行權，等得更久才指定給等最久的人，免得每次都在等人醒來。要等多久才指定，會依實際情況從 1 毫秒最多放寬到 30 毫秒。關閉時固定是 1 毫秒。")
+            bool(yaml, "plugins.adaptive-queue", true, "主機很忙、執行緒醒得慢時，排隊的外掛先讓醒著的執行緒使用執行權，等得更久才指定給等最久的人，免得每次都在等人醒來。要等多久才指定，會依實際情況從 1 毫秒最多放寬到 30 毫秒。關閉時固定是 1 毫秒。"),
+            bool(yaml, "plugins.folia-brand", true, "外掛詢問伺服器是否和 Folia 相容時回答是，這類外掛才會使用支援多區域的寫法。關閉時不承認，和沿用 Folia 但改了名稱的伺服器相同。"),
+            bool(yaml, "plugins.world-metadata", true, "外掛可以在任何執行緒讀寫世界的 metadata。關閉時與 Folia 相同，只有全域區域可以，在玩家或方塊的事件裡使用會丟出例外。"),
+            bool(yaml, "plugins.default-permissions", true, "外掛宣告為所有人都有的權限，也登記給一般玩家。關閉時與 Folia 相同，執行中才加入的這類權限只登記給管理員，一般玩家收不到它的子權限。"),
+            bool(yaml, "plugins.block-entity-count", true, "外掛可以查詢世界裡會執行的方塊實體（熔爐、漏斗等）數量，結果是接近的數字。關閉時與 Folia 相同，查詢會丟出例外。")
         );
         this.parallel = new Parallel(
             bool(yaml, "parallel.enabled", true, "把單一區域內的唯讀計算分給閒置的執行緒。"),
@@ -180,10 +272,89 @@ public final class LightConeConfig {
             bool(yaml, "entities.brain-steps", true, "村民這類生物每個 tick 會嘗試幾十種行為，先用記憶的有無排除不可能開始的。結果與關閉時相同。"),
             bool(yaml, "entities.poi-search", true, "村民搜尋床、工作站與鐘時，用固定大小的表記錄找過的範圍。結果與關閉時相同。")
         );
+        this.time = new Time(
+            bool(yaml, "time.clocks-catch-up", true, "伺服器落後時，日夜時鐘和遊戲時間補上相同的刻數。關閉時與 Folia 相同，日夜會越來越慢；流浪商人這類以整個世界計時的生物也會跟著變慢。")
+        );
+        this.commands = new Commands(
+            bool(yaml, "commands.teleport-keeps-rotation", true, "傳送指令沒有指定方向時，保留玩家原本的方向；傳送到另一個實體時使用對方的方向，和原版相同。關閉時與 Folia 相同，方向會歸零。"),
+            bool(yaml, "commands.restart", true, "提供 /restart 指令，全部存檔後才執行 spigot.yml 的 restart-script，並用 messages.restart 踢出玩家。關閉時與 Folia 相同，沒有這個指令；外掛呼叫重新啟動時，可能來不及存檔就結束，遺失最近的進度，也可能卡住不結束。"),
+            bool(yaml, "commands.block-and-proxied-senders", true, "所有外掛都可以用指令方塊或代理的身分執行指令。關閉時只有排隊執行的外掛可以，其他外掛和在 Folia 上一樣收到例外。")
+        );
+        this.crashProtection = new CrashProtection(
+            bool(yaml, "crash-protection.players-moved-while-tracked", true, "外掛在玩家開始看見某個實體的事件裡把玩家傳走時，伺服器照常執行。關閉時與 Folia 相同，整台伺服器可能因此停止。"),
+            bool(yaml, "crash-protection.players-leaving-while-tracked", true, "外掛在同一個事件裡把玩家或實體傳到別的區域後，不再送出那個實體。關閉時與 Folia 相同，玩家畫面上會留下已經不在的實體；實體是裝著地圖的展示框時，整台伺服器會停止。"),
+            bool(yaml, "crash-protection.misplaced-entities", true, "實體的座標因為錯誤而指到別的區域時，拉回它所在的區塊並留下紀錄。關閉時與 Folia 相同，這個實體下一次移動會讓整台伺服器停止。"),
+            bool(yaml, "crash-protection.delay-teleports", true, "實體正要加入世界、正要換區塊，或玩家還在加入途中時，外掛的傳送延後一個 tick。關閉時與 Folia 相同，整台伺服器會停止。"),
+            bool(yaml, "crash-protection.verify-arrivals", true, "玩家傳送抵達時核對座標與載具，被改掉就改回來；玩家離開後，原本的區域才發生的錯誤只留下紀錄。關閉時與 Folia 相同，這些情況會讓整台伺服器停止，或把玩家踢下線。")
+        );
+        this.saving = new Saving(
+            bool(yaml, "saving.autosave-shared-data", true, "依 bukkit.yml 的 ticks-per.autosave，定期儲存計分板、天氣、時間、襲擊、龍戰這類整個世界共用的資料。關閉時與 Folia 相同，只定期儲存地圖，其他等到正常關機才存；伺服器當機會退回上次開機時的內容。"),
+            bool(yaml, "saving.protect-shared-data", true, "共用資料的檔案讀不出來時，先備份再寫入新的內容；寫入失敗時下次再試。關閉時與 Folia 相同，讀不出來的檔案會直接被蓋掉，資料找不回來；某次寫入失敗後可能不再存檔。"),
+            bool(yaml, "saving.protect-player-data", true, "玩家的資料檔讀不出來時拒絕登入，檔案保持原樣；進度與統計讀不出來時先備份。關閉時與 Folia 相同，會當成新玩家登入，離線時用空的背包蓋掉原本的資料。"),
+            bool(yaml, "saving.load-without-lock", true, "第一次讀取共用資料時，外掛可以同時讀取別的資料。關閉時與 Folia 相同，這種外掛會遇到 Recursive update 例外，或讓伺服器卡住。")
+        );
+        this.threads = new Threads(
+            bool(yaml, "threads.use-more-cores", true, "paper-global.yml 的 threaded-regions.threads 是自動（-1）時，用四分之三的核心執行區域。關閉時照 Folia 的算法，16 個邏輯核心只開 2 條。"),
+            bool(yaml, "threads.honor-catchup-ticks", true, "paper-global.yml 的 misc.catchup-ticks 有作用：有設定時，落後的區域會補跑 tick。關閉時與 Folia 相同，那個設定沒有作用，落後的時間一次算完。")
+        );
+        this.connections = new Connections(
+            bool(yaml, "connections.honor-player-shuffle", true, "spigot.yml 的 settings.player-shuffle 有作用，依設定的間隔打亂處理玩家的順序。關閉時與 Folia 相同，每個 tick 都打亂。"),
+            bool(yaml, "connections.joins-per-tick", true, "paper-global.yml 的 misc.max-joins-per-tick 是每個 tick 可以登入幾人，和 Paper 相同。關閉時與 Folia 相同，變成同時登入中的人數上限，停在資源包畫面的玩家會擋住其他人。")
+        );
+        this.events = new Events(
+            bool(yaml, "events.pre-login", true, "玩家登入時觸發舊的 PlayerPreLoginEvent。關閉時與 Folia 相同，不觸發；只用這個事件的封鎖名單或白名單外掛會失效，任何人都進得來。"),
+            bool(yaml, "events.spawn-location", true, "玩家加入時觸發 PlayerSpawnLocationEvent，外掛可以決定出現的位置。關閉時與 Folia 相同，不觸發。"),
+            bool(yaml, "events.conversations", true, "外掛可以在聊天欄向玩家提問並讀取回答（Conversation API）。關閉時與 Folia 相同，玩家回答時會出錯。"),
+            bool(yaml, "events.sync-chat", true, "玩家聊天時觸發舊的 PlayerChatEvent 與 ChatEvent。關閉時與 Folia 相同，不觸發；只用這些事件的聊天過濾外掛沒有作用。")
+        );
+        this.managementServer = new ManagementServer(
+            bool(yaml, "management-server.run-requests", true, "執行伺服器管理協定（server.properties 的 management-server-enabled）收到的請求。關閉時與 Folia 相同，幾乎所有請求都會失敗。")
+        );
+        new WorldSettings((key, fallback, comment) -> bool(yaml, WORLDS + ".default." + key, fallback, comment));
+        yaml.setComments(WORLDS, List.of("可以分世界設定的項目。default 是所有世界的預設值；要讓某個世界不同時，加上世界名稱，只寫要改的項目，例如：", "  minecraft:the_nether:", "    locator-bar: false"));
+        this.checkWorlds();
     }
 
     public static LightConeConfig get() {
         return instance;
+    }
+
+    /**
+     * 每個世界建立時呼叫一次。
+     *
+     * @param names 這個世界可以用的名稱，前面的優先
+     */
+    public WorldSettings world(final String... names) {
+        return new WorldSettings((key, fallback, comment) -> {
+            for (final String name : names) {
+                final String path = WORLDS + "." + name + "." + key;
+                if (this.yaml.isSet(path)) {
+                    return bool(this.yaml.get(path), path);
+                }
+            }
+            return this.yaml.getBoolean(WORLDS + ".default." + key, fallback);
+        });
+    }
+
+    /** 啟動時就指出寫錯的項目。世界可能之後才建立，所以不檢查名稱。 */
+    private void checkWorlds() {
+        final ConfigurationSection worlds = this.yaml.getConfigurationSection(WORLDS);
+        final Set<String> known = this.yaml.getConfigurationSection(WORLDS + ".default").getKeys(false);
+        for (final String path : worlds.getKeys(true)) {
+            if (worlds.isConfigurationSection(path)) {
+                continue;
+            }
+            // 世界名稱裡可能有句點
+            final String key = path.substring(path.lastIndexOf('.') + 1);
+            if (worlds.get(path) == null && !known.contains(key)) {
+                continue; // 只寫了世界名稱，底下還沒有項目
+            }
+            if (!path.startsWith("default.") && known.contains(key)) {
+                bool(worlds.get(path), WORLDS + "." + path);
+            } else if (!known.contains(key)) {
+                LOGGER.warn("config/lightcone.yml 的 {}.{} 不是可以分世界設定的項目，沒有作用", WORLDS, path);
+            }
+        }
     }
 
     /** 讀取設定並把缺少的項目補上預設值。讀取失敗時停止啟動，不可以默默改用預設值。 */
@@ -212,7 +383,10 @@ public final class LightConeConfig {
     }
 
     private static boolean bool(final YamlConfiguration yaml, final String path, final boolean fallback, final String comment) {
-        final Object value = value(yaml, path, fallback, comment);
+        return bool(value(yaml, path, fallback, comment), path);
+    }
+
+    private static boolean bool(final Object value, final String path) {
         if (value instanceof Boolean bool) {
             return bool;
         }

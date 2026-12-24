@@ -115,6 +115,7 @@ Mechanics that need a larger area are handled separately:
 - Collision checks only treat chunks that really belong to another region as walls. Folia treats a position as a wall if anything within 4 chunks is not its own, even when there is no other region nearby.
 - Raids, and teleports within one region, ask for an owned area no larger than the buffer. Teleports by commands, plugins, pets and ender pearls all use the same area, and complete immediately in the same cases as with a buffer of 8 chunks.
 - When the dragon dies in another region, the 8 chunks around the altar are loaded first. The gateway is only created once the region owns all of them.
+- The area that a structure block or a jigsaw block works on can be larger than the current region. The whole area is then loaded first, and the block runs once everything has merged into one region. This takes a few more ticks, and the blocks it places are the same as in vanilla. With `regions.wait-for-chunks` turned off, it runs right away as on Folia and fails when it reaches another region.
 - When a plugin marked as supporting Folia searches for nearby entities, the search goes ahead even if the area reaches another region. Entities there are left out, and the log names the plugin. A plugin that spawns something only when it finds nothing nearby may therefore spawn more than it should. A search centered in another region is still refused. With the default settings, the loaded chunks of two regions are normally at least 96 blocks apart, so shorter searches are not affected; the gap can be smaller for a moment while both sides are loading chunks. Folia's regions are larger, so such a search rarely crosses a border there; when it does, Folia throws an exception. With `plugins.partial-searches` turned off, it is handled the way Folia does.
 
 The fully loaded area is usually already larger than the ticking area, so the extra buffer outside it is smaller than Folia's 8 chunks. The buffer is set with `regions.buffer-sections`. The default is 1 section, which is 2 chunks, and a setting that works out to less than 2 chunks is raised automatically. With `regions.precise-borders` turned off, collisions, teleports within one region, the dragon and entity searches by plugins are handled the way Folia does, and the buffer is at least 5 chunks.
@@ -200,13 +201,21 @@ Folia first moves the entity out of the world and then puts it down at the desti
 - When no plugin listens, the original flow is used and there is no extra cost.
 - When a player is teleported to another region of the same world, screens opened by plugins and the items on the cursor and in the crafting grid are kept, as in vanilla. Screens of blocks such as chests are still closed, because the distance to the block can no longer be checked. With `travel.keep-open-screens` turned off, every screen is closed before the teleport, as Folia does.
 
-### 5.3 An error with a single player
+### 5.3 Keeping the server running after an error
 
 An exception thrown while a region is running stops the whole server. Saving a player, disconnecting a player and stopping the server now handle each step separately:
 
 - When a step fails, the player and the step are logged, and the other steps still run.
 - Data that has been saved at logout is not written again. A vehicle is saved together with the player and then removed from the world. If a later step failed and the player were saved once more, the vehicle and the items in it would disappear.
 - The same name can only log in once the player is confirmed to have left the world and the player list. If the player cannot be removed, the name stays reserved until the server restarts. The world never contains the same player twice, and items are not duplicated.
+
+When a task that the server queued for a region or an entity touches another region, it is logged and only that task is given up. The tasks behind it still run:
+
+- If a player cannot be placed while logging in, they are asked to reconnect and their name is released. The vehicle they were riding when they left and their flying ender pearls stay in the save and return to the world at the next login.
+- If a teleport fails halfway, the entity is first added to the destination completely, so it does not disappear. A player who is riding something is disconnected and saved at the destination.
+- If an end gateway fails to find its exit, the search state is cleared and the next entity that enters searches again.
+
+With `regions.skip-failed-tasks` turned off, the whole server stops, as on Folia. We have not found anything in normal play that triggers this. It is a safeguard.
 
 ### 5.4 Time
 
@@ -277,7 +286,7 @@ In a test with a flat world and one player, with everything turned on compared w
 
 | Level | Condition | How it runs |
 | --- | --- | --- |
-| Native | The plugin declares Folia support | Runs directly, under the same rules as Folia |
+| Native | The plugin declares Folia support | Runs directly. When it touches the world on the wrong thread, the server first tries to borrow that region (section 8.3) |
 | Approved | Named by an administrator after a review | Individual handlers do not need the token |
 | Queued | All other plugins | Can only run while holding the token |
 | Needs consent | Uses reflection, `Unsafe` or native code to change the inside of the server | Runs queued, after an administrator has explicitly agreed |
@@ -285,7 +294,7 @@ In a test with a flat world and one player, with everything turned on compared w
 A plugin marked as supporting Folia does not necessarily get everything right:
 
 - It still uses `BukkitScheduler`: Folia throws an exception. Here its synchronous tasks stop the other regions before they run, while the rest of the plugin does not queue. With `plugins.legacy-scheduler` turned off, this is handled the way Folia does.
-- It reads or changes the world on the wrong thread: an exception is thrown, as on Folia. The first time this happens, the console names the plugin and the line of code and explains how to make it queue instead. This message can be turned off with `plugins.suggest-queued`.
+- It reads or changes the world on the wrong thread: Folia throws an exception. Here the server first tries to borrow that region (section 8.3), and only throws if it cannot. The first time an exception is thrown, the console names the plugin and the line of code and explains how to make it queue instead. This message can be turned off with `plugins.suggest-queued`.
 
 **Nothing is approved automatically.** We ran static analysis on 849 event handlers from 15 common plugins. It could prove that 0 of them are safe to run in parallel, and only 7 after we had completed the rules for the whole server API. When we read the source code by hand, about a third to a half looked as if they could run at the same time, but that relies on the author having chosen the right concurrent collections and locks. An order such as "check first, then write" is hard to prove from bytecode.
 
@@ -341,6 +350,18 @@ For a very large area, such as a whole world, checking every position would run 
 **Moving entities directly**: a plugin can call core methods that change the position of an entity, or teleport it synchronously. If the new position belongs to another region, both regions are stopped first. The same object then moves over together with its entries in the lists of the old region, its scheduled tasks and its time offsets. A player or a vehicle with passengers is taken apart, each member moves to the new region, and the group is put back together. The regions have to be stopped before the position changes. Otherwise, other plugins that run during the wait would see an entity whose position does not match the chunk it is registered in. Events on the way can remove a member or let it ride something else, and such a member is not put back on the old vehicle. An entity that is moved into a chunk that was never loaded stays there until the chunk loads. If the chunk was unloaded a moment ago and is still waiting to leave its region, the entity is saved together with it. After being saved and loaded again, an entity with a custom class from a plugin becomes an ordinary mob, as on Paper.
 
 **Asynchronous teleports**: when a queued plugin calls `teleportAsync`, the destination is loaded first. The other regions are then stopped and the teleport follows the rules of a synchronous one: a riding entity dismounts first, a player carrying passengers cannot change worlds, and no teleport event is fired for a player who has already left. Plugins marked as supporting Folia follow Folia's rules. So do queued plugins when `plugins.paper-teleports` is off.
+
+**Plugins that declare support but still touch other regions**: some plugins declare Folia support and still read or change the world from the wrong thread. Folia throws an exception every time. Here the plugin acquires the token, and the other regions are stopped until it has finished. Plugins that are written correctly are not affected.
+
+- The first time a plugin does this, it may already have checked the state of its own region, so it must not wait for other plugins. If the token is not free, the exception is still thrown. From then on its tasks, commands and event handlers acquire the token before they start, and take turns with queued plugins.
+- One unit of work waits at most 1 second in total for other regions to stop. After that, the same exception as on Folia is thrown.
+- If the token is handed over for a moment while a server operation is half done, because two plugins are waiting for each other's locks, the server waits until the token comes back and then finishes that operation. Only accesses that the plugin starts afterwards throw. When a chest is being broken, for example, none of its items are lost. Once the token is back, the server waits up to 10 seconds for another region to stop. Waiting for the token itself has no limit: if the other plugin uses `join()` without a timeout on something that never finishes, everything stays stopped.
+- When a plugin calls the same server method repeatedly on one line of code, the server cannot tell whether a call is the one that had started before the token was handed over, and always assumes that it is.
+- If a plugin touches another region and then waits for that region to finish something, for example with `CompletableFuture.join()`, all regions stop until the plugin gives up. After 1 second the console names the plugin. The token is deliberately not given away early: the plugin may have taken items out and not put them back yet. It would then get an exception while putting them back, and the items would be lost. Folia throws at the first access, so it does not stop there.
+- Anything a plugin decides not to do after checking `isOwnedByCurrentRegion` itself is still not done. Add the plugin to `plugins.queued` if it needs this.
+- When a plugin changes an entity's position directly, or calls the synchronous Bukkit teleport, and the entity or its destination belongs to another region, both regions are borrowed before anything is changed. If they cannot be borrowed, the exception is thrown at that point and the entity stays where it was, instead of being moved halfway. Once a plugin has borrowed a region, its own entity classes acquire the token before each tick.
+
+`plugins.borrow-regions` turns this off. The behaviour is then the same as on Folia: every such access throws.
 
 When the plugin code ends, the "current region" switches back to the original region immediately, but exclusive access is kept until this unit of work ends. All regions can still be accessed during that time. The handler may already have teleported the entity that is being processed to another region or even another world, and the remaining steps in the core still use it.
 
@@ -466,7 +487,7 @@ These keep terrain and player data from being lost:
 
 ## 12. Changes without a switch
 
-In principle, every change that differs from Folia has a switch. The ones below do not. Turning one off on its own would let different regions modify the same data at the same time, make players' items disappear, or stop the whole server:
+In principle, every change that differs from Folia has a switch, listed in [Configuration](configuration.md). The ones below do not. Turning one off on its own would let different regions modify the same data at the same time, make players' items disappear, or stop the whole server:
 
 | Change | Without it |
 | --- | --- |
@@ -481,6 +502,7 @@ In principle, every change that differs from Folia has a switch. The ones below 
 | After a plugin moves a mob far away directly, the paths and targets it still remembers but can no longer read are cleared | The mob fails on every tick and stays where it is |
 | A mob's goals and potion effects can be added and removed while they are being walked | When another plugin gets its turn halfway through, the mob is deleted or stays stuck in one behaviour |
 | When a region-aware plugin waits for a lock during an event and the token is handed over for a moment, the server waits for it to come back before going on | An entity that is being moved disappears from the world |
+| While a player logs in, the save keeps the vehicle they were riding and their flying ender pearls until these are back in the world | If the login fails halfway, the vehicle, the items in it and the pearls are lost for good |
 
 The parts that belong to queueing plugins can be turned off together with `plugins.allow-unsupported`. Ordinary Paper plugins then cannot be loaded, which is the same as Folia.
 

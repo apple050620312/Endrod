@@ -123,6 +123,10 @@ final class SimulatedWorld {
     private final AtomicLong overwrites = new AtomicLong();
     /** 最外層外掛程式碼開始的次數。 */
     final AtomicLong entries = new AtomicLong();
+    /** 標示支援的外掛中途取得權利的次數。 */
+    final AtomicLong lent = new AtomicLong();
+    /** 是否加入標示支援、卻會要求別的區域的外掛。 */
+    boolean natives;
     final AtomicLong moves = new AtomicLong();
     /** 核心因為和鎖互相卡住而放棄的操作。 */
     final AtomicLong abandoned = new AtomicLong();
@@ -940,6 +944,35 @@ final class SimulatedWorld {
         return waited;
     }
 
+    /**
+     * 標示支援的外掛的處理函式：沒有權杖就開始執行，中途才要求別的區域，權利留到工作單位結束。權杖在別人手上就當成丟出
+     * 例外，不等待；所以對象一定沒有變過。拿到之後等別人停住，有時等到上限就放棄。
+     */
+    private boolean nativeEvent(Runnable handler) {
+        SimThread me = current();
+        if (me.depth != 0) {
+            return event(handler);
+        }
+        boolean[] kept = new boolean[1];
+        // 放棄的人會帶著做到一半的操作繼續走，和卡在鎖上的情況相同，所以只在有鎖的情境測
+        long limit = locks && !Boolean.getBoolean("lightcone.simulation.nolimit") && me.random.nextInt(3) == 0 ? 50_000L : 1_000_000_000_000L;
+        me.atEvent = true;
+        gated(() -> {
+            kept[0] = gate.tryKeepToken("原生", limit);
+        });
+        me.atEvent = false;
+        if (kept[0]) {
+            entries.incrementAndGet();
+            lent.incrementAndGet();
+            try {
+                handler.run();
+            } catch (CrossRegionConflictException ignored) {
+                // 外掛收到原本的例外
+            }
+        }
+        return false;
+    }
+
     /** 等權杖時對象被別的外掛改過就放棄這次操作；沒有等待卻變了，代表回傳值不對。 */
     private boolean unchanged(boolean waited, boolean same) {
         if (!waited && !same) {
@@ -1028,7 +1061,7 @@ final class SimulatedWorld {
             int original = stack.count;
             threads.step();
             boolean[] cancelled = {false};
-            boolean waited = event(() -> {
+            Runnable handler = () -> {
                 Random r = current().random;
                 int seen = hopperLog.getOrDefault(s, 0);
                 threads.step();
@@ -1043,7 +1076,13 @@ final class SimulatedWorld {
                         rewrite(other);
                     }
                 }
-            });
+            };
+            boolean waited = natives && current().random.nextInt(4) == 0 ? nativeEvent(() -> {
+                int other = distant(current().random);
+                if (!current().halfway.contains(other)) {
+                    rewrite(other);
+                }
+            }) : event(handler);
             threads.step();
             check(s, "漏斗事件之後");
             if (!unchanged(kept, waited, from[i] == stack && stack.count == original) || cancelled[0]) {

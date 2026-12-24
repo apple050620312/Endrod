@@ -1,6 +1,7 @@
 package lightcone.plugin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
 import java.util.TreeMap;
@@ -12,6 +13,9 @@ class PluginGateSimulationTest {
     /** 會卡死的版本每個種子都要等逾時，找到幾個就夠了。 */
     private static final int MAX_FAILURES = Integer.getInteger("lightcone.simulation.maxFailures", Integer.MAX_VALUE);
 
+    /** 要不要加入標示支援、卻會在事件途中要求別的區域的外掛。 */
+    private static final ThreadLocal<Boolean> NATIVES = ThreadLocal.withInitial(() -> Boolean.getBoolean("lightcone.simulation.natives"));
+
     static final class Totals {
         final Map<String, Integer> failures = new TreeMap<>();
         final Map<String, String> examples = new TreeMap<>();
@@ -19,6 +23,7 @@ class PluginGateSimulationTest {
         int interrupted;
         int seedsWithHandoff;
         long lateWakes;
+        long lent;
         final long[] counts = new long[14];
 
         void fail(String kind, String detail) {
@@ -51,6 +56,7 @@ class PluginGateSimulationTest {
                 ? new GateConfig(seed % 3 * 5_000, 100_000, seed % 2 == 0 ? 100_000 : 3_000_000, 300_000, 4_000_000_000L, 0)
                 : new GateConfig(20_000, 1_000_000, seed % 2 == 0 ? 1_000_000 : 30_000_000, new long[] {3_000, 60_000, 5_000_000}[(int) (seed % 3)], Long.MAX_VALUE / 2, 0);
             SimulatedWorld world = new SimulatedWorld(threads, config, seed, locks, workers, sections, 6, ticks);
+            world.natives = NATIVES.get();
             threads.run();
             long[] counts = new long[14];
             for (GateStats.Snapshot s : world.gate.stats().values()) {
@@ -74,6 +80,7 @@ class PluginGateSimulationTest {
             }
             boolean handoff = counts[3] + counts[4] + counts[12] > 0;
             totals.seedsWithHandoff += handoff ? 1 : 0;
+            totals.lent += world.lent.get();
             if (threads instanceof SimulatedThreads.Deterministic d) {
                 totals.lateWakes += d.lateWakes;
             }
@@ -101,6 +108,32 @@ class PluginGateSimulationTest {
         if (!real && !locks) {
             assertEquals(0, totals.lateWakes, "沒有鎖時，每次等待都應該由歸還的人喚醒");
         }
+    }
+
+    private static void verifyNatives(boolean real, boolean locks, int seeds) {
+        NATIVES.set(true);
+        try {
+            Totals totals = simulate(1, seeds, real, locks, 3, 14, 60);
+            assertEquals(0, totals.failed(), () -> totals + "\n" + totals.examples);
+            assertTrue(totals.lent > seeds, "幾乎沒有測到：" + totals.lent);
+        } finally {
+            NATIVES.remove();
+        }
+    }
+
+    @Test
+    void nativePluginsBorrowingInTheMiddleOfAnOperation() {
+        verifyNatives(false, false, 300);
+    }
+
+    @Test
+    void nativePluginsBorrowingWithLocks() {
+        verifyNatives(false, true, 500);
+    }
+
+    @Test
+    void nativePluginsBorrowingOnRealThreads() {
+        verifyNatives(true, true, 30);
     }
 
     @Test

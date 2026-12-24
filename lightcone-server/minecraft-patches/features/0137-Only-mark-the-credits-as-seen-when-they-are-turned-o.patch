@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 14:03:42 +0800
+Subject: [PATCH] Only mark the credits as seen when they are turned off
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 6a7170a9c2c553f08f176f39f5bd456ef04f42cb..a07933d6386fab5ac5d14ae8bf1be60dee11d32f 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -2210,7 +2210,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             }
+             if (lightcone.event.PortalTravel.wanted(this)) return lightcone.event.PortalTravel.end(this); // LightCone - 傳送門事件
+             this.wonGame = true;
+-            this.seenCredits = true; // LightCone - 還沒看過片尾的玩家在 EndPortalBlock 就已經處理；關閉片尾時當成看過
++            if (lightcone.event.PortalTravel.creditsOff(this)) this.seenCredits = true; // LightCone - 關閉片尾時當成看過
+             this.exitEndCredits();
+             return true;
+         } else {

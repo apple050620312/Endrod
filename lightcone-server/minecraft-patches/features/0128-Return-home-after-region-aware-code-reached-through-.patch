@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:03:45 +0800
+Subject: [PATCH] Return home after region-aware code reached through more
+ entries
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+標示支援的外掛從選單、指令節點、生物行為與方塊實體的執行入口借用別的區域之後，核心要換回原本的區域才能繼續。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/com/mojang/brigadier/CommandDispatcher.java b/com/mojang/brigadier/CommandDispatcher.java
+index f25a86afe9daf0d4e76f2163504ea497cc5bb20c..998e6d5a13e1716e60f5997ad9991241f0352fc1 100644
+--- a/com/mojang/brigadier/CommandDispatcher.java
++++ b/com/mojang/brigadier/CommandDispatcher.java
+@@ -316,7 +316,7 @@ public class CommandDispatcher<S> {
+                 } catch (final RuntimeException ex) {
+                     throw CommandSyntaxException.BUILT_IN_EXCEPTIONS.dispatcherParseException().createWithContext(reader, ex.getMessage());
+                 } finally { // LightCone - 排隊執行的外掛
+-                    lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
++                    lightcone.plugin.PluginCalls.leave(queued); // LightCone - 排隊執行的外掛
+                 }
+                 if (reader.canRead()) {
+                     if (reader.peek() != ARGUMENT_SEPARATOR_CHAR) {
+diff --git a/com/mojang/brigadier/tree/CommandNode.java b/com/mojang/brigadier/tree/CommandNode.java
+index f88f33edb199aadc15c7c55d6374d26d45ee5b1a..5d5cddc515421de944a86edb9541280b3615a7a6 100644
+--- a/com/mojang/brigadier/tree/CommandNode.java
++++ b/com/mojang/brigadier/tree/CommandNode.java
+@@ -82,7 +82,7 @@ public abstract class CommandNode<S> implements Comparable<CommandNode<S>> {
+         try {
+             return requirement.test(source);
+         } finally {
+-            lightcone.plugin.PluginCalls.exit(queued);
++            lightcone.plugin.PluginCalls.leave(queued);
+         }
+         // LightCone end - 排隊執行的外掛
+     }
+diff --git a/net/minecraft/commands/Commands.java b/net/minecraft/commands/Commands.java
+index e8ca4de27a1af2d8699670a186235ab3aed4f932..fd140833ab066ca56f6cc8642bd8a86cefd77c51 100644
+--- a/net/minecraft/commands/Commands.java
++++ b/net/minecraft/commands/Commands.java
+@@ -197,7 +197,7 @@ public class Commands {
+             try {
+                 return !requirement.test(this.noPermissionSource);
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued);
++                lightcone.plugin.PluginCalls.leave(queued);
+             }
+             // LightCone end - 排隊執行的外掛
+         }
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index fad4d1888932386734aa616a9c64d22bac2837bd..48631b712f91051bde8d58df3108a600583b7b22 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -939,7 +939,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             if (!this.lightcone$leftRegion()) this.containerMenu = this.inventoryMenu; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         }
+ 
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+         if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+         Entity camera = this.getCamera();
+         if (camera != this) {
+@@ -1068,7 +1068,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                     if (!this.lightcone$leftRegion()) this.containerMenu = this.inventoryMenu; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 }
+ 
+-                } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++                } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+                 if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+                 this.foodData.tick(this);
+                 if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+@@ -2359,7 +2359,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         super.take(entity, orgCount);
+         final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterMenu(this.containerMenu); try { // LightCone - 排隊執行的外掛
+         this.containerMenu.broadcastChanges();
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+     }
+ 
+     // CraftBukkit start - moved bed result checks from below into separate method
+@@ -2721,7 +2721,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public void doCloseContainer() {
+         final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enterMenu(this.containerMenu); try { // LightCone - 排隊執行的外掛
+         this.containerMenu.removed(this);
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+         this.inventoryMenu.transferState(this.containerMenu);
+         this.containerMenu = this.inventoryMenu;
+     }
+diff --git a/net/minecraft/world/entity/ai/goal/WrappedGoal.java b/net/minecraft/world/entity/ai/goal/WrappedGoal.java
+index dbc41f07c7b6a541234f61e498182dba6375a406..0be9a158a6ec6b0eee094432c4961da16f2cedd4 100644
+--- a/net/minecraft/world/entity/ai/goal/WrappedGoal.java
++++ b/net/minecraft/world/entity/ai/goal/WrappedGoal.java
+@@ -39,14 +39,14 @@ public class WrappedGoal extends Goal {
+     public boolean canUse() {
+         final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+         return this.goal.canUse();
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+     public boolean canContinueToUse() {
+         final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+         return this.goal.canContinueToUse();
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+@@ -60,7 +60,7 @@ public class WrappedGoal extends Goal {
+             this.isRunning = true;
+             final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+             this.goal.start();
+-            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++            } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
+         }
+     }
+ 
+@@ -70,7 +70,7 @@ public class WrappedGoal extends Goal {
+             this.isRunning = false;
+             final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+             this.goal.stop();
+-            } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++            } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
+         }
+     }
+ 
+@@ -88,7 +88,7 @@ public class WrappedGoal extends Goal {
+     public void tick() {
+         final lightcone.plugin.PluginCalls.Scope queued = this.lightcone$enter(); try { // LightCone - 排隊執行的外掛
+         this.goal.tick();
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++        } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.goal); } // LightCone - 排隊執行的外掛
+     }
+ 
+     @Override
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 63087f5c16450b9bfbb8b6048545fd19c6732767..b251c0cf87e1eb928ff07aca4849423657f9844b 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1631,7 +1631,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+                 ticked = false;
+             }
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued);
++                lightcone.plugin.PluginCalls.leaveObject(queued, ticker);
+             }
+             if (ticked) {
+             // LightCone end - 排隊執行的外掛
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index cb5f5b3af9e3a393a5e3a3010e929e6754586172..4fd167043fce5a4815b57429c10a224c4ea747e1 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -979,7 +979,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+                             try {
+                             if (queued == null || !this.blockEntity.isRemoved()) // 等待期間可能已經移除
+                             this.ticker.tick(LevelChunk.this.level, this.blockEntity.getBlockPos(), queued == null ? blockState : LevelChunk.this.getBlockState(pos), this.blockEntity);
+-                            } finally { lightcone.plugin.PluginCalls.exit(queued); }
++                            } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.blockEntity); }
+                             // LightCone end - 排隊執行的外掛
+                             this.loggedInvalidBlockState = false;
+                             // Paper start - Remove the Block Entity if it's invalid

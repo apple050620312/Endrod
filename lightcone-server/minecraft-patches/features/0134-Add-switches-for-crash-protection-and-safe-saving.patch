@@ -1,0 +1,339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:15:12 +0800
+Subject: [PATCH] Add switches for crash protection and safe saving
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+以下修正現在可以單獨關閉，關閉後和 Folia 相同，會恢復停機或資料遺失，預設都開啟：
+- crash-protection：追蹤途中移動或離開的玩家、座標不在自己區域的實體、延後傳送、
+  抵達時的核對。
+- saving：定期儲存共用資料、保護讀不出來的共用資料與玩家資料、讀取時不持有鎖。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index c62c39194a6d51f501ce43e5ca5b9eedbfd52180..0366122540a4323f4cc0c4fe5f09d00af9c328f0 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -244,6 +244,22 @@ public final class RegionizedServer {
+         }
+     }
+ 
++    // LightCone start - 定期儲存共用資料
++    private long lastMapAutoSave = System.nanoTime();
++
++    /** 只儲存地圖。 */
++    private void autoSaveMaps() {
++        final MinecraftServer server = MinecraftServer.getServer();
++        final int autoSavePeriod = server.autosavePeriod;
++        final long currTime = System.nanoTime();
++        if (autoSavePeriod > 0 && (currTime - this.lastMapAutoSave) > (java.util.concurrent.TimeUnit.SECONDS.toNanos((long)autoSavePeriod) / 20L)) {
++            this.lastMapAutoSave = currTime;
++            server.mapDataCache.unloadUnused();
++            server.getDataStorage().saveMaps();
++        }
++    }
++    // LightCone end - 定期儲存共用資料
++
+     private long lastServerStatus;
+     private volatile long tickCount; // LightCone - 任何執行緒都能讀
+ 
+@@ -329,7 +345,8 @@ public final class RegionizedServer {
+             this.globalTick(world, tickCount);
+         }
+ 
+-        lightcone.world.SharedDataSaver.tick(MinecraftServer.getServer(), this.tickCount); // LightCone - 定期儲存共用資料，包含地圖
++        if (lightcone.config.LightConeConfig.get().saving.autosaveSharedData()) lightcone.world.SharedDataSaver.tick(MinecraftServer.getServer(), this.tickCount); // LightCone - 定期儲存共用資料，包含地圖
++        else this.autoSaveMaps(); // LightCone - 定期儲存共用資料
+ 
+         // tick connections
+         this.tickConnections();
+diff --git a/net/minecraft/network/PacketProcessor.java b/net/minecraft/network/PacketProcessor.java
+index 3e8119235765b6f410a873a91efd0a4fa49149af..bf38948455215271b0f845d9a19780a443535450 100644
+--- a/net/minecraft/network/PacketProcessor.java
++++ b/net/minecraft/network/PacketProcessor.java
+@@ -127,7 +127,7 @@ public class PacketProcessor implements AutoCloseable {
+                     }
+ 
+                     // LightCone start - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+-                    if (this.listener instanceof net.minecraft.server.network.ServerGamePacketListenerImpl game && game.player.lightcone$leftRegion()) {
++                    if (this.listener instanceof net.minecraft.server.network.ServerGamePacketListenerImpl game && game.player.lightcone$ignoresErrors()) {
+                         game.player.lightcone$reportLeft(this.packet.type().toString(), e);
+                         return;
+                     }
+diff --git a/net/minecraft/server/PlayerAdvancements.java b/net/minecraft/server/PlayerAdvancements.java
+index 2dce43ae15882e6ca80c22c689b12a432d166741..99af395a0a885638cd1c4c0d1e6ee0eab4380441 100644
+--- a/net/minecraft/server/PlayerAdvancements.java
++++ b/net/minecraft/server/PlayerAdvancements.java
+@@ -168,7 +168,7 @@ public class PlayerAdvancements {
+     public void save() {
+         if (org.spigotmc.SpigotConfig.disableAdvancementSaving) return; // Spigot
+         // LightCone start - 讀不出來的玩家資料不可以蓋掉
+-        if (this.lightcone$unreadable) {
++        if (lightcone.world.SafeFiles.PROTECT_PLAYERS && this.lightcone$unreadable) {
+             if (!lightcone.world.SafeFiles.backupUnreadable(this.playerSavePath)) return;
+             this.lightcone$unreadable = false;
+         }
+@@ -178,7 +178,7 @@ public class PlayerAdvancements {
+         try {
+             FileUtil.createDirectoriesSafe(this.playerSavePath.getParent());
+ 
+-            lightcone.world.SafeFiles.write(this.playerSavePath, false, lightcone$target -> { // LightCone - 讀不出來的玩家資料不可以蓋掉
++            lightcone.world.SafeFiles.writePlayer(this.playerSavePath, lightcone$target -> { // LightCone - 讀不出來的玩家資料不可以蓋掉
+             try (Writer outputWriter = Files.newBufferedWriter(lightcone$target, StandardCharsets.UTF_8)) { // LightCone - 讀不出來的玩家資料不可以蓋掉
+                 GSON.toJson(json, GSON.newJsonWriter(outputWriter));
+             }
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index 32c0263841ecaed0b7589e56218860f8926c1ec8..f5f2b912a28a5790e8c389ef9b28cafe6f8e5e8b 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1296,9 +1296,16 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             this.lastTrackedChunk = chunk;
+ 
+             // LightCone start - 外掛可能在事件裡移動玩家，使清單在走訪途中變短
+-            // 移除時由最後一位補上空位，那一位這次可能沒檢查到，下一個 tick 會再檢查
+-            for (int i = 0; i < players.size(); ++i) {
+-                this.updatePlayer(players.getUnchecked(i));
++            if (LIGHTCONE$LIST_MAY_SHRINK) {
++                // 移除時由最後一位補上空位，那一位這次可能沒檢查到，下一個 tick 會再檢查
++                for (int i = 0; i < players.size(); ++i) {
++                    this.updatePlayer(players.getUnchecked(i));
++                }
++            } else {
++                final ServerPlayer[] playersRaw = players.getRawDataUnchecked();
++                for (int i = 0, len = players.size(); i < len; ++i) {
++                    this.updatePlayer(playersRaw[i]);
++                }
+             }
+             // LightCone end - 外掛可能在事件裡移動玩家，使清單在走訪途中變短
+ 
+@@ -1313,6 +1320,11 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+             }
+         }
+ 
++        // LightCone start - 避免停機的開關
++        private static final boolean LIGHTCONE$LIST_MAY_SHRINK = lightcone.config.LightConeConfig.get().crashProtection.playersMovedWhileTracked();
++        private static final boolean LIGHTCONE$MAY_LEAVE = lightcone.config.LightConeConfig.get().crashProtection.playersLeavingWhileTracked();
++        // LightCone end - 避免停機的開關
++
+         // LightCone start - 平行計算實體追蹤
+         /** 外掛自訂的實體或追蹤器可能覆寫可見性判斷，不能在平行階段呼叫。 */
+         private boolean lightcone$ownClass() {
+@@ -1632,7 +1644,7 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                 if (visibleToPlayer) {
+                     if (this.seenBy.add(player.connection)) {
+                         // Paper start - entity tracking events
+-                        if (io.papermc.paper.event.player.PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0 || this.lightcone$callTrackEvent(player) && this.seenBy.contains(player.connection) && this.entity.moonrise$getTrackedEntity() == this) { // LightCone - 處理函式可能把玩家或實體移走，這時已經停止追蹤
++                        if (io.papermc.paper.event.player.PlayerTrackEntityEvent.getHandlerList().getRegisteredListeners().length == 0 || this.lightcone$callTrackEvent(player) && (!LIGHTCONE$MAY_LEAVE || this.seenBy.contains(player.connection) && this.entity.moonrise$getTrackedEntity() == this)) { // LightCone - 處理函式可能把玩家或實體移走，這時已經停止追蹤
+                         this.serverEntity.addPairing(player);
+                         if (this.seenBy.size() == 1) {
+                             ChunkMap.this.level.debugSynchronizers().registerEntity(this.entity);
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 3579b4576cd18b49b6fa8013e3e62d5d056fbf62..a70a7f7c1ac2659c395451a9706788f07cb44a89 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1179,7 +1179,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             // Folia - region threading - move to main tick loop where we can detect duplicates
+             // CraftBukkit end
+         } catch (Throwable t) {
+-            if (this.lightcone$leftRegion() && !(t instanceof VirtualMachineError)) { this.lightcone$reportLeft("tick", t); return; } // LightCone - 還有漏掉的地方時，不可以停止區域或踢掉玩家
++            if (this.lightcone$ignoresErrors() && !(t instanceof VirtualMachineError)) { this.lightcone$reportLeft("tick", t); return; } // LightCone - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+             CrashReport report = CrashReport.forThrowable(t, "Ticking player");
+             CrashReportCategory category = report.addCategory("Player being ticked");
+             this.fillCrashReportCategory(category);
+@@ -2940,6 +2940,13 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         return lightcone$skippedReports.getAndSet(0);
+     }
+ 
++    public static final boolean LIGHTCONE$VERIFY_ARRIVALS = lightcone.config.LightConeConfig.get().crashProtection.verifyArrivals();
++
++    /** 是否要用 {@link #lightcone$reportLeft} 代替原本的錯誤處理。 */
++    public final boolean lightcone$ignoresErrors() {
++        return LIGHTCONE$VERIFY_ARRIVALS && this.lightcone$leftRegion();
++    }
++
+     /** 玩家已經被傳走，原本的流程卻還在動他而丟出例外。他在目的地是正常的，所以只記錄。 */
+     public void lightcone$reportLeft(final String where, final Throwable thrown) {
+         final int skipped = lightcone$mayReport();
+diff --git a/net/minecraft/stats/ServerStatsCounter.java b/net/minecraft/stats/ServerStatsCounter.java
+index 83f473fd7492fb3635a42159b2b6c7701c8c3a47..18f7cac1146916252ee903adbd2ee2e9c5d2d99b 100644
+--- a/net/minecraft/stats/ServerStatsCounter.java
++++ b/net/minecraft/stats/ServerStatsCounter.java
+@@ -94,7 +94,7 @@ public class ServerStatsCounter extends StatsCounter {
+     public void save() {
+         if (org.spigotmc.SpigotConfig.disableStatSaving) return; // Spigot
+         // LightCone start - 讀不出來的玩家資料不可以蓋掉
+-        if (this.lightcone$unreadable) {
++        if (lightcone.world.SafeFiles.PROTECT_PLAYERS && this.lightcone$unreadable) {
+             if (!lightcone.world.SafeFiles.backupUnreadable(this.file)) return;
+             this.lightcone$unreadable = false;
+         }
+@@ -102,7 +102,7 @@ public class ServerStatsCounter extends StatsCounter {
+         try {
+             FileUtil.createDirectoriesSafe(this.file.getParent());
+ 
+-            lightcone.world.SafeFiles.write(this.file, false, lightcone$target -> { // LightCone - 讀不出來的玩家資料不可以蓋掉
++            lightcone.world.SafeFiles.writePlayer(this.file, lightcone$target -> { // LightCone - 讀不出來的玩家資料不可以蓋掉
+             try (Writer writer = Files.newBufferedWriter(lightcone$target, StandardCharsets.UTF_8)) { // LightCone - 讀不出來的玩家資料不可以蓋掉
+                 GSON.toJson(this.toJson(), GSON.newJsonWriter(writer));
+             }
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index d79b00c9e078bed7e2d52ce2f0e56ed737835eed..006707c1c6ad9990ae97a5d0f63619b841fb5833 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4464,7 +4464,7 @@ public abstract class Entity
+         /** 離開時記下每個玩家的座標。其他實體傳送時會換成新的物件，不會被舊的流程改到。 */
+         void lightcone$rememberPlayers() {
+             for (final EntityTreeNode node : this.getFullTree()) {
+-                node.lightcone$expected = node.root instanceof ServerPlayer ? node.root.position() : null;
++                node.lightcone$expected = ServerPlayer.LIGHTCONE$VERIFY_ARRIVALS && node.root instanceof ServerPlayer ? node.root.position() : null;
+             }
+         }
+ 
+@@ -4992,7 +4992,7 @@ public abstract class Entity
+         }
+ 
+         // LightCone start - 實體正在加入或移出區塊時，等這次操作做完再傳送
+-        if (!this.lightcone$canLeaveChunk((teleportFlags & TELEPORT_FLAG_SYNC) != 0L)) {
++        if (lightcone.config.LightConeConfig.get().crashProtection.delayTeleports() && !this.lightcone$canLeaveChunk((teleportFlags & TELEPORT_FLAG_SYNC) != 0L)) {
+             final long laterFlags = (teleportFlags & ~TELEPORT_FLAG_SYNC) | TELEPORT_FLAG_LOAD_CHUNK | TELEPORT_FLAG_NO_EVENT;
+             return this.getBukkitEntity().taskScheduler.schedule((final Entity entity) -> {
+                 if (!entity.teleportAsync(destination, pos, yaw, pitch, velocity, cause, laterFlags, teleportComplete)) {
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index d2f7874a05e511094a6a2833f318077f6bac57b8..db29af8b7f0565bd519869bd2b1651f797739127 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -1657,7 +1657,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+             tick.accept(entity);
+         } catch (Throwable t) {
+             lightcone.world.WorldUnloadedException.rethrow(t); // LightCone - 執行中建立與卸載世界
+-            if (entity instanceof net.minecraft.server.level.ServerPlayer left && left.lightcone$leftRegion() && !(t instanceof VirtualMachineError)) { left.lightcone$reportLeft("entity tick", t); this.moonrise$midTickTasks(); return; } // LightCone - 還有漏掉的地方時，不可以停止區域或踢掉玩家
++            if (entity instanceof net.minecraft.server.level.ServerPlayer left && left.lightcone$ignoresErrors() && !(t instanceof VirtualMachineError)) { left.lightcone$reportLeft("entity tick", t); this.moonrise$midTickTasks(); return; } // LightCone - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+             if (lightcone.region.NotOwnedException.keep(entity, t)) { this.moonrise$midTickTasks(); return; } // LightCone - 擁有權例外不可以刪除實體
+             // Paper start - Prevent block entity and entity crashes
+             final String msg = String.format("Entity threw exception at %s:%s,%s,%s", io.papermc.paper.util.MCUtil.getLevelName(entity.level()), entity.getX(), entity.getY(), entity.getZ());
+diff --git a/net/minecraft/world/level/storage/PlayerDataStorage.java b/net/minecraft/world/level/storage/PlayerDataStorage.java
+index 6d26f5dfe9859e342efbd394504a30dd7bf23ec9..8bfb9eeaf79f0f0f8118cd481c0de912078fb7eb 100644
+--- a/net/minecraft/world/level/storage/PlayerDataStorage.java
++++ b/net/minecraft/world/level/storage/PlayerDataStorage.java
+@@ -85,7 +85,7 @@ public class PlayerDataStorage {
+             try {
+                 // Spigot start
+                 Optional<CompoundTag> optional = Optional.of(NbtIo.readCompressed(realFile.toPath(), NbtAccounter.unlimitedHeap()));
+-                if (false && usingWrongFile) { // LightCone - 讀不出來的玩家資料不可以蓋掉；登入時才改名，見 PlayerFiles
++                if (!lightcone.world.SafeFiles.PROTECT_PLAYERS && usingWrongFile) { // LightCone - 讀不出來的玩家資料不可以蓋掉；登入時才改名，見 PlayerFiles
+                     realFile.renameTo(new File(realFile.getPath() + ".offline-read"));
+                 }
+                 return optional;
+@@ -101,6 +101,9 @@ public class PlayerDataStorage {
+     // LightCone start - 讀不出來的玩家資料不可以蓋掉
+     /** 登入時使用。有內容卻讀不出來時拋出例外，當成新玩家的話，離線存檔會蓋掉原本的資料。 */
+     public Optional<CompoundTag> lightcone$loadForLogin(final NameAndId nameAndId) throws lightcone.world.UnreadablePlayerDataException {
++        if (!lightcone.world.SafeFiles.PROTECT_PLAYERS) {
++            return this.load(nameAndId);
++        }
+         try {
+             return lightcone.world.PlayerFiles.load(this.playerDir.toPath(), nameAndId, org.bukkit.Bukkit.getOnlineMode()).map(this::lightcone$upgrade);
+         } catch (final lightcone.world.UnreadablePlayerDataException ex) {
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index ab273f1dcdfba250edd967012edb764e011a8415..e384ab9098c18ed88727deaedfc6dfeedfec6553 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -70,7 +70,7 @@ public class SavedDataStorage implements AutoCloseable {
+             return (T)immediate.orElse(null);
+         } // else: fall back to slow path
+ 
+-        return (T)this.lightcone$load(type, true).orElse(null); // LightCone - 讀檔與建構時不持有鎖
++        return (T)(LIGHTCONE$LOAD_WITHOUT_LOCK ? this.lightcone$load(type, true) : this.lightcone$loadLocked(type, true)).orElse(null); // LightCone - 讀檔與建構時不持有鎖
+         // Folia end - region threading
+     }
+ 
+@@ -82,12 +82,32 @@ public class SavedDataStorage implements AutoCloseable {
+             return (T)immediate.orElse(null);
+         } // else: fall back to slow path
+ 
+-        return (T)this.lightcone$load(type, false).orElse(null); // LightCone - 讀檔與建構時不持有鎖
++        return (T)(LIGHTCONE$LOAD_WITHOUT_LOCK ? this.lightcone$load(type, false) : this.lightcone$loadLocked(type, false)).orElse(null); // LightCone - 讀檔與建構時不持有鎖
+         // Folia end - region threading
+     }
+ 
+     // LightCone start - 讀檔與建構時不持有鎖
+     private static final int LIGHTCONE$MAX_READS = 5;
++    private static final boolean LIGHTCONE$LOAD_WITHOUT_LOCK = lightcone.config.LightConeConfig.get().saving.loadWithoutLock();
++
++    /** 關閉時使用：讀檔與建構都在快取的鎖裡進行。 */
++    private Optional<SavedData> lightcone$loadLocked(final SavedDataType<?> type, final boolean create) {
++        if (!create) {
++            return this.cache.computeIfAbsent(type, key -> Optional.ofNullable(this.readSavedData(key, this.lightcone$fileVersion(key.id()))));
++        }
++        return this.cache.compute(type, (key, known) -> {
++            if (known != null && known.isPresent()) {
++                return known;
++            }
++            final SavedData onDisk = known == null ? this.readSavedData(key, this.lightcone$fileVersion(key.id())) : null;
++            if (onDisk != null) {
++                return Optional.of(onDisk);
++            }
++            final SavedData created = key.constructor().get();
++            created.setDirty();
++            return Optional.of(created);
++        });
++    }
+ 
+     /**
+      * 建構與解析可能執行外掛的程式，外掛又會讀取別的資料或等待其他區域，所以只有放進快取的那一步是不可分割的。
+@@ -175,6 +195,9 @@ public class SavedDataStorage implements AutoCloseable {
+ 
+     /** @param version 讀取之前的 {@link #lightcone$fileVersion} */
+     private void lightcone$keepUnreadable(final SavedDataType<?> type, final @Nullable Object version) {
++        if (!lightcone.world.SafeFiles.PROTECT_SHARED) {
++            return;
++        }
+         synchronized (this.lightcone$fileLock(type.id())) {
+             if (version != null && !version.equals(this.lightcone$fileVersion(type.id()))) {
+                 return; // 別的執行緒已經備份並寫入新的內容，現在的檔案是好的
+@@ -326,7 +349,7 @@ public class SavedDataStorage implements AutoCloseable {
+ 
+     // 各區域都可能排入寫入，要一個接一個，同一個檔案才不會被舊內容蓋掉
+     private synchronized CompletableFuture<?> lightcone$append(final Map<SavedDataType<?>, CompoundTag> tags) {
+-        this.pendingWriteFuture = this.pendingWriteFuture.handle((ignored, failure) -> null).thenCompose(ignored -> CompletableFuture.allOf( // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
++        this.pendingWriteFuture = (lightcone.world.SafeFiles.PROTECT_SHARED ? this.pendingWriteFuture.handle((ignored, failure) -> null) : this.pendingWriteFuture).thenCompose(ignored -> CompletableFuture.allOf( // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
+             tags.entrySet().stream()
+                 .map(entry -> CompletableFuture.runAsync(() -> this.tryWrite(entry.getKey(), entry.getValue()), Util.DIMENSION_DATA_IO_POOL))
+                 .toArray(CompletableFuture[]::new)
+@@ -345,6 +368,7 @@ public class SavedDataStorage implements AutoCloseable {
+             try {
+             tagsToSave.put(type, this.encodeUnchecked(type, data, ops));
+             } catch (final RuntimeException ex) {
++                if (!lightcone.world.SafeFiles.PROTECT_SHARED) throw ex;
+                 data.setDirty();
+                 LOGGER.error("Could not encode saved data {}", type.id(), ex);
+             }
+@@ -368,6 +392,16 @@ public class SavedDataStorage implements AutoCloseable {
+ 
+     private void tryWrite(final SavedDataType<?> type, final CompoundTag tag) {
+         // LightCone start - 讀不出來的檔案先備份，寫入失敗時下次再試
++        if (!lightcone.world.SafeFiles.PROTECT_SHARED) {
++            final Path path = this.getDataFile(type.id());
++            try {
++                FileUtil.createDirectoriesSafe(path.getParent());
++                NbtIo.writeCompressed(tag, path);
++            } catch (final IOException e) {
++                LOGGER.error("Could not save data to {}", path.getFileName(), e);
++            }
++            return;
++        }
+         try {
+             Path path = this.getDataFile(type.id());
+             FileUtil.createDirectoriesSafe(path.getParent());
+@@ -404,7 +438,7 @@ public class SavedDataStorage implements AutoCloseable {
+ 
+         this.lightcone$closing = true; // LightCone - 世界已經停止，沒有區域會再修改
+         // LightCone start - 讀不出來的檔案先備份，寫入失敗時下次再試
+-        this.pendingWriteFuture.handle((ignored, failure) -> null).join(); // 先前的寫入失敗時會重新標記，要等它結束才收集得到
++        if (lightcone.world.SafeFiles.PROTECT_SHARED) this.pendingWriteFuture.handle((ignored, failure) -> null).join(); // 先前的寫入失敗時會重新標記，要等它結束才收集得到
+         this.lightcone$writeFailed = false;
+         this.saveAndJoin();
+         if (this.lightcone$writeFailed) this.saveAndJoin(); // 最後的機會，再試一次

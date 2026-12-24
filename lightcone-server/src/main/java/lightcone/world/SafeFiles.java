@@ -10,6 +10,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import lightcone.config.LightConeConfig;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtIo;
 import org.slf4j.Logger;
@@ -21,6 +22,9 @@ public final class SafeFiles {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").withZone(ZoneId.systemDefault());
     private static final int RENAME_ATTEMPTS = 5;
     private static final String REGION_SUFFIX = ".backup";
+
+    public static final boolean PROTECT_SHARED = LightConeConfig.get().saving.protectSharedData();
+    public static final boolean PROTECT_PLAYERS = LightConeConfig.get().saving.protectPlayerData();
 
     @FunctionalInterface
     public interface Content {
@@ -131,6 +135,15 @@ public final class SafeFiles {
         }
         LOGGER.warn("{} 正被其他程式使用，不能換名，已經改成直接寫入（{}）", target, failure.toString());
         delete(temporary);
+    }
+
+    /** 玩家的進度與統計。在區域執行緒上呼叫，不等待。 */
+    public static void writePlayer(final Path file, final Content content) throws IOException {
+        if (PROTECT_PLAYERS) {
+            write(file, false, content);
+        } else {
+            content.writeTo(file);
+        }
     }
 
     private static IOException rename(final Path from, final Path to, final int attempts) {

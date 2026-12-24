@@ -1,6 +1,7 @@
 package lightcone.schedule;
 
 import io.papermc.paper.configuration.GlobalConfiguration;
+import lightcone.config.LightConeConfig;
 
 /** 區域落後時要補跑幾個 tick，對應 {@code paper-global.yml} 的 {@code misc.catchup-ticks}。 */
 public final class CatchUp {
@@ -13,7 +14,10 @@ public final class CatchUp {
      * <p>沒有設定時一次消化全部落後的時間：所有區域共用執行緒，卡頓後一起補跑會讓落後拖得更久。
      */
     public static long ticksToConsume(final long behind) {
-        return behind <= 1L ? 1L : ticksToConsume(behind, GlobalConfiguration.get().misc.catchupTicks.or(1));
+        if (behind <= 1L) {
+            return 1L;
+        }
+        return LightConeConfig.get().threads.honorCatchupTicks() ? ticksToConsume(behind, GlobalConfiguration.get().misc.catchupTicks.or(1)) : behind;
     }
 
     static long ticksToConsume(final long behind, final int catchUp) {

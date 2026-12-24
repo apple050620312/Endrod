@@ -288,7 +288,11 @@ class RegionDataMergeTest {
             } else if (type == List.class) {
                 value = new ArrayList<>();
             } else if (type == LevelTicks.class) {
-                value = new LevelTicks<>(key -> true, null, true);
+                value = new LevelTicks<>(key -> true, lightcone.config.TestWorlds.world(), true);
+            } else if (type == net.minecraft.server.level.ServerLevel.class) {
+                value = lightcone.config.TestWorlds.world();
+            } else if (type == lightcone.world.SpawnTimers.class) {
+                value = new lightcone.world.SpawnTimers();
             } else if (type == Set.class) {
                 value = new ReferenceOpenHashSet<>();
             } else if (type == IteratorSafeOrderedReferenceSet.class || type == CopyOnWriteArrayList.class

@@ -101,6 +101,10 @@ public final class RegionAccess {
     }
 
     static void release(final PluginContext context) {
+        context.lent = false;
+        context.gaveUp = false;
+        context.gaveUpAt = null;
+        ++context.unit;
         if (!context.retained) {
             return;
         }
@@ -145,7 +149,10 @@ public final class RegionAccess {
             }
             return true;
         }
-        return !context.inUnit && context.depth == 0 || PluginCalls.GATE.mayAccess(region);
+        if (context.depth == 0 && (!context.inUnit || context.lent && NativeAccess.lost(context))) {
+            return !context.inUnit;
+        }
+        return PluginCalls.GATE.mayAccess(region);
     }
 
     /**
@@ -174,8 +181,10 @@ public final class RegionAccess {
         if (context.areaLocks != 0) {
             return false;
         }
-        touch(context, RegionizedServer.getGlobalTickData());
-        return true;
+        return NativeAccess.attempt(context, () -> {
+            touch(context, RegionizedServer.getGlobalTickData());
+            return true;
+        });
     }
 
     /** 在外掛程式碼內存取所有區域共用、又沒有同步的資料：先停住其他區域。 */
@@ -273,7 +282,10 @@ public final class RegionAccess {
      * @return 已經取得
      */
     public static boolean reached(final ServerPlayer player) {
-        if (!PluginContext.inPluginCode() || !LightConeConfig.get().plugins.directCalls()) {
+        if (!PluginContext.inPluginCode()) {
+            return NativeAccess.reached(player);
+        }
+        if (!LightConeConfig.get().plugins.directCalls()) {
             return false;
         }
         final PluginContext context = PluginContext.current();
@@ -298,7 +310,7 @@ public final class RegionAccess {
     private static void departed(final ServerPlayer player, final int depth) {
         if (Thread.currentThread() instanceof TickThread thread) {
             final PluginContext context = thread.lightcone$plugins;
-            player.lightcone$departure = context.depth == 0 ? null : new PluginContext.Departure(context, context.task, depth);
+            player.lightcone$departure = new PluginContext.Departure(context, context.unit, context.task, depth);
         }
     }
 
@@ -477,13 +489,24 @@ public final class RegionAccess {
     }
 
     /**
+     * 已經可以存取別的區域時和 {@link #claim} 相同。標示支援的外掛等不到時只回傳 {@code false}，不丟出它沒看過的例外。
+     */
+    public static boolean reach(final ServerLevel world, final int chunkX, final int chunkZ) {
+        return mayClaim() && NativeAccess.attempt(PluginContext.current(), () -> claim(world, chunkX, chunkZ));
+    }
+
+    /**
      * 停住該位置的區域，之後可以讀取。不換目前區域；沒有區域時不必停，也不建立參照。
      *
      * @return 現在不能等待別的區域時回傳 {@code false}
-     * @throws CrossRegionConflictException 對方無法先做完
+     * @throws CrossRegionConflictException 對方無法先做完，而且不是標示支援的外掛要求的
      */
     public static boolean hold(final ServerLevel world, final int chunkX, final int chunkZ) {
-        return mayClaim() && (acquire(world, chunkX, chunkZ, false) != null || PluginContext.current().areaLocks == 0);
+        if (!mayClaim()) {
+            return false;
+        }
+        final PluginContext context = PluginContext.current();
+        return NativeAccess.attempt(context, () -> acquire(world, chunkX, chunkZ, false) != null || context.areaLocks == 0);
     }
 
     /** 等待期間別人前進過幾次。前後不同時，先前讀到的其他區域的狀態都可能已經改變。 */
@@ -493,12 +516,23 @@ public final class RegionAccess {
 
     /** 外掛要同步載入的區塊不屬於目前區域時，必須透過 {@link #visit} 執行。 */
     public static boolean mustVisit(final ServerLevel world, final int chunkX, final int chunkZ) {
-        return PluginTiers.isActive() && PluginContext.inPluginCode()
-            && (TickRegionScheduler.getCurrentRegion() == null || !TickThread.isTickThreadFor(world, chunkX, chunkZ));
+        if (!PluginTiers.isActive()) {
+            return false;
+        }
+        return PluginContext.inPluginCode()
+            ? TickRegionScheduler.getCurrentRegion() == null || !TickThread.isTickThreadFor(world, chunkX, chunkZ)
+            : NativeAccess.mustVisit(world, chunkX, chunkZ);
     }
 
     /** 把目前區域換到該位置執行一段工作，做完換回來。 */
     public static <T> T visit(final ServerLevel world, final int chunkX, final int chunkZ, final Supplier<T> work) {
+        if (!PluginContext.inPluginCode()) {
+            return NativeAccess.perform(() -> visitNow(world, chunkX, chunkZ, work));
+        }
+        return visitNow(world, chunkX, chunkZ, work);
+    }
+
+    private static <T> T visitNow(final ServerLevel world, final int chunkX, final int chunkZ, final Supplier<T> work) {
         final ThreadedRegion<TickRegionData, TickRegionSectionData> region = TickRegionScheduler.getCurrentRegion();
         final RegionizedWorldData worldData = TickRegionScheduler.getCurrentRegionizedWorldData();
         if (!claim(world, chunkX, chunkZ)) {
@@ -539,7 +573,7 @@ public final class RegionAccess {
         final boolean suspended = context.suspended;
         context.suspended = false;
         try {
-            visit(world, chunkX, chunkZ, () -> {
+            visitNow(world, chunkX, chunkZ, () -> {
                 work.run();
                 return null;
             });
@@ -551,7 +585,8 @@ public final class RegionAccess {
     /** 目前可以取得別的區域：在排隊的外掛程式碼內，或它結束後仍持有獨占的期間。 */
     public static boolean mayClaim() {
         return Thread.currentThread() instanceof TickThread thread
-            && !thread.lightcone$plugins.suspended && (thread.lightcone$plugins.depth != 0 || thread.lightcone$plugins.retained);
+            && (thread.lightcone$plugins.lent && !thread.lightcone$plugins.gaveUp
+                || !thread.lightcone$plugins.suspended && (thread.lightcone$plugins.depth != 0 || thread.lightcone$plugins.retained));
     }
 
     private static ThreadedRegion<TickRegionData, TickRegionSectionData> acquire(
@@ -600,8 +635,11 @@ public final class RegionAccess {
             // 背景執行緒還在處理這個位置的外圍區塊，或區域剛好被合併掉
             final long now = System.nanoTime();
             if (deadline == 0L) {
-                deadline = now + REGION_WAIT_NANOS;
+                deadline = now + (context.lent && context.depth == 0 ? NativeAccess.WAIT_LIMIT_NANOS : REGION_WAIT_NANOS);
             } else if (now - deadline > 0L) {
+                if (context.lent && context.depth == 0) {
+                    throw new CrossRegionConflictException(context.plugin, "等不到區域可以存取：" + region);
+                }
                 throw new IllegalStateException("等不到區域可以存取：" + region);
             }
             LockSupport.parkNanos(50_000L);

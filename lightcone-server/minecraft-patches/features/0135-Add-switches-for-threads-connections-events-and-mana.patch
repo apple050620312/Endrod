@@ -1,0 +1,181 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:15:13 +0800
+Subject: [PATCH] Add switches for threads, connections, events and management
+ requests
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+以下行為現在可以單獨關閉，關閉後和 Folia 相同，預設都開啟：
+自動執行緒數、catchup-ticks、player-shuffle、max-joins-per-tick、同步登入與出生位置
+事件、對話、重新啟動的訊息、伺服器管理協定的請求。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedServer.java b/io/papermc/paper/threadedregions/RegionizedServer.java
+index 0366122540a4323f4cc0c4fe5f09d00af9c328f0..1efe376c9cbb91d4c52c531f37a25abf79739a7b 100644
+--- a/io/papermc/paper/threadedregions/RegionizedServer.java
++++ b/io/papermc/paper/threadedregions/RegionizedServer.java
+@@ -388,7 +388,7 @@ public final class RegionizedServer {
+     private void tickConnections() {
+         MinecraftServer.getServer().getPlayerList().lightcone$joins = 0; // LightCone - 每 tick 重新計算登入人數。放在這裡，沒有玩家而暫停時也會執行
+         final List<Connection> connections = new ArrayList<>(this.connections);
+-        if (org.spigotmc.SpigotConfig.playerShuffle > 0 && this.tickCount % org.spigotmc.SpigotConfig.playerShuffle == 0) // LightCone - 依設定打亂
++        if (!lightcone.config.LightConeConfig.get().connections.honorPlayerShuffle() || org.spigotmc.SpigotConfig.playerShuffle > 0 && this.tickCount % org.spigotmc.SpigotConfig.playerShuffle == 0) // LightCone - 依設定打亂
+         Collections.shuffle(connections); // shuffle to prevent people from "gaming" the server by re-logging
+         for (final Connection conn : connections) {
+             if (!conn.becomeActive()) {
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 9394f797585f9c2e2f152f599b8e10b910f933e3..195256b501dfdda734570c351c3fd6ac7d3287af 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -604,7 +604,7 @@ public final class RegionizedWorldData {
+         }
+         // LightCone end - 找不到歸屬時不可以拋例外
+         final List<Connection> connections = new ArrayList<>(Arrays.asList(Arrays.copyOf(this.connections.getRawDataUnchecked(), this.connections.size())));
+-        if (org.spigotmc.SpigotConfig.playerShuffle > 0 && RegionizedServer.getCurrentTick() % org.spigotmc.SpigotConfig.playerShuffle == 0) // LightCone - 依設定打亂
++        if (!lightcone.config.LightConeConfig.get().connections.honorPlayerShuffle() || org.spigotmc.SpigotConfig.playerShuffle > 0 && RegionizedServer.getCurrentTick() % org.spigotmc.SpigotConfig.playerShuffle == 0) // LightCone - 依設定打亂
+         Collections.shuffle(connections);
+         for (final Connection conn : connections) {
+             // LightCone start - 排隊執行的外掛
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index 03a3342eb14481be42aa5ca1707ea92fd5b5680b..07fedf34a32c6d7b084016878772ba0a3b472d27 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -1365,7 +1365,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+             // Folia start - region threading
+             if (true) {
+                 io.papermc.paper.threadedregions.RegionizedServer.getInstance().init(); // Folia - region threading - only after loading worlds
+-                this.isReady = true; // LightCone - 伺服器管理協定；原版在第一個 tick 之後設定
++                this.isReady = lightcone.schedule.ManagementCalls.ENABLED; // LightCone - 伺服器管理協定；原版在第一個 tick 之後設定
+                 final long actualDoneTimeMs = System.currentTimeMillis() - org.bukkit.craftbukkit.Main.BOOT_TIME.toEpochMilli(); // Paper - Improve startup message
+                 LOGGER.info("Done ({})! For help, type \"help\"", String.format(java.util.Locale.ROOT, "%.3fs", actualDoneTimeMs / 1000.00D)); // Paper - Improve startup message
+                 for (;;) {
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index 022f2fca0777f6a3fd1aa9e860e7cf82f2516562..38b1c63d1eef4e463f7bd8480cae79124f66f800 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -919,7 +919,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+ 
+     @Override
+     public void stopServer() { // Folia - region threading - public
+-        if (!ca.spottedleaf.moonrise.common.util.TickThread.isShutdownThread()) // LightCone - 伺服器管理協定；關閉執行緒會再呼叫一次，只通知第一次
++        if (!lightcone.schedule.ManagementCalls.ENABLED || !ca.spottedleaf.moonrise.common.util.TickThread.isShutdownThread()) // LightCone - 伺服器管理協定；關閉執行緒會再呼叫一次，只通知第一次
+         this.notificationManager().serverShuttingDown();
+         super.stopServer();
+         //Util.shutdownExecutors(); // Paper - Improved watchdog support; moved into super
+diff --git a/net/minecraft/server/jsonrpc/IncomingRpcMethods.java b/net/minecraft/server/jsonrpc/IncomingRpcMethods.java
+index 7243afbdcedb92cfc30395d7558270774369196b..8d0e7eb92ca3e14ca71b587ccfe75b23b5622410 100644
+--- a/net/minecraft/server/jsonrpc/IncomingRpcMethods.java
++++ b/net/minecraft/server/jsonrpc/IncomingRpcMethods.java
+@@ -151,8 +151,7 @@ public class IncomingRpcMethods {
+             .description("Get server status")
+             .response("status", Schema.SERVER_STATE_SCHEMA.asRef())
+             .register(methodRegistry, "server/status");
+-        IncomingRpcMethod.method(ServerStateService::save)
+-            .notOnMainThread() // LightCone - 伺服器管理協定；要等每個區域存檔，不可以佔住全域執行緒
++        (lightcone.schedule.ManagementCalls.ENABLED ? IncomingRpcMethod.method(ServerStateService::save).notOnMainThread() : IncomingRpcMethod.method(ServerStateService::save)) // LightCone - 伺服器管理協定；要等每個區域存檔，不可以佔住全域執行緒
+             .description("Save server state")
+             .param("flush", Schema.BOOL_SCHEMA)
+             .response("saving", Schema.BOOL_SCHEMA)
+diff --git a/net/minecraft/server/jsonrpc/internalapi/MinecraftExecutorServiceImpl.java b/net/minecraft/server/jsonrpc/internalapi/MinecraftExecutorServiceImpl.java
+index fae824d57d160b93e421af3e8f191941fc6909df..aae0b16287fb6bce5f9d910d7a1e57c71945fedc 100644
+--- a/net/minecraft/server/jsonrpc/internalapi/MinecraftExecutorServiceImpl.java
++++ b/net/minecraft/server/jsonrpc/internalapi/MinecraftExecutorServiceImpl.java
+@@ -19,12 +19,14 @@ public class MinecraftExecutorServiceImpl implements MinecraftExecutorService {
+ 
+     @Override
+     public <V> CompletableFuture<V> submit(final Supplier<V> supplier) {
++        if (!lightcone.schedule.ManagementCalls.ENABLED) return this.server().submit(supplier); // LightCone - 伺服器管理協定
+         return lightcone.schedule.ManagementCalls.submit(supplier); // LightCone - 伺服器管理協定
+     }
+ 
+     @Override
+     public CompletableFuture<Void> submit(final Runnable runnable) {
+         // LightCone start - 伺服器管理協定
++        if (!lightcone.schedule.ManagementCalls.ENABLED) return this.server().submit(runnable);
+         return lightcone.schedule.ManagementCalls.submit(() -> {
+             runnable.run();
+             return null;
+diff --git a/net/minecraft/server/jsonrpc/internalapi/MinecraftServerStateServiceImpl.java b/net/minecraft/server/jsonrpc/internalapi/MinecraftServerStateServiceImpl.java
+index f5101039fa948d32d9f0eed9de522e703950b910..51e3d1a846a7fa741c7713c3f0b637951a8b17a4 100644
+--- a/net/minecraft/server/jsonrpc/internalapi/MinecraftServerStateServiceImpl.java
++++ b/net/minecraft/server/jsonrpc/internalapi/MinecraftServerStateServiceImpl.java
+@@ -34,6 +34,7 @@ public class MinecraftServerStateServiceImpl implements MinecraftServerStateServ
+     @Override
+     public boolean saveEverything(final boolean suppressLogs, final boolean flush, final boolean force, final ClientInfo clientInfo) {
+         this.jsonrpcLogger.log(clientInfo, "Save everything. SuppressLogs: {}, flush: {}, force: {}", suppressLogs, flush, force);
++        if (!lightcone.schedule.ManagementCalls.ENABLED) return this.server().saveEverything(suppressLogs, flush, force); // LightCone - 伺服器管理協定
+         return lightcone.world.FullSave.run(this.server(), suppressLogs, flush, force); // LightCone - 伺服器管理協定
+     }
+ 
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index c34580060b468dc8a8f540c0375060dab1a4db86..192e3651c2ef1e0487fbd64b51652a7379f3eafe 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -2862,6 +2862,7 @@ public class ServerGamePacketListenerImpl
+         if (rawMessage.isEmpty()) {
+             LOGGER.warn("{} tried to send an empty message", this.player.getScoreboardName());
+         } else if (this.getCraftPlayer().isConversing()) {
++            if (!lightcone.config.LightConeConfig.get().events.conversations()) throw new UnsupportedOperationException(); // LightCone - 在玩家所在的區域處理對話
+             final String conversationInput = rawMessage;
+             lightcone.schedule.SyncCalls.post(this.player, () -> ServerGamePacketListenerImpl.this.getCraftPlayer().acceptConversationInput(conversationInput)); // Folia - region threading // LightCone - 在玩家所在的區域處理對話
+         } else if (this.player.getChatVisibility() == ChatVisiblity.SYSTEM) { // Re-add "Command Only" flag check
+diff --git a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+index 58159b286769f8bef1c2a8414a7d672633431dff..8792641912ebada42b3a36d4719dc1d480fe4e15 100644
+--- a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+@@ -347,7 +347,7 @@ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener,
+         uniqueId = gameprofile.id();
+         // Paper end - Add more fields to AsyncPlayerPreLoginEvent
+ 
+-        if (PlayerPreLoginEvent.getHandlerList().getRegisteredListeners().length != 0) { // LightCone - 由全域 tick 觸發
++        if (lightcone.config.LightConeConfig.get().events.preLogin() && PlayerPreLoginEvent.getHandlerList().getRegisteredListeners().length != 0) { // LightCone - 由全域 tick 觸發
+             final PlayerPreLoginEvent event = new PlayerPreLoginEvent(playerName, address, uniqueId);
+             if (asyncEvent.getResult() != PlayerPreLoginEvent.Result.ALLOWED) {
+                 event.disallow(asyncEvent.getResult(), asyncEvent.kickMessage()); // Paper - Adventure
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index a043497fda12b38bbdc937e84565f67cada1b6ff..8fee24c91521c55057b03d45b036240c8f46ef2a 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -245,7 +245,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+             Vec3 spawnPosition = this.spawnPosition.join();
+             if (this.chunkLoadFuture == null) {
+                 // Paper start - PlayerSpawnLocationEvent
+-                if (this.eventFuture == null && org.spigotmc.event.player.PlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) { // LightCone - 設定階段的連線由全域區域處理，可以直接觸發
++                if (lightcone.config.LightConeConfig.get().events.spawnLocation() && this.eventFuture == null && org.spigotmc.event.player.PlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) { // LightCone - 設定階段的連線由全域區域處理，可以直接觸發
+                     ServerPlayer player;
+                     if (PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents != null) {
+                         player = PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents;
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index ed939472156fbe143f08f6a0fff6ab04b3917f68..b185b13646569204b8fff07846f3c7dfad369508 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -156,6 +156,17 @@ public abstract class PlayerList {
+             if (conflictingName == null && conflictingId == null) {
+                 // LightCone start - max-joins-per-tick 是每 tick 的人數，不是同時登入中的人數
+                 // 停在資源包畫面的玩家也算登入中，拿來當上限會擋住所有人
++                if (!lightcone.config.LightConeConfig.get().connections.joinsPerTick()) {
++                    int loggedInCount = 0;
++                    for (final Connection value : this.connectionById.values()) {
++                        if (value.getPacketListener() instanceof ServerGamePacketListenerImpl) {
++                            ++loggedInCount;
++                        }
++                    }
++                    if (this.connectionById.size() - loggedInCount >= io.papermc.paper.configuration.GlobalConfiguration.get().misc.maxJoinsPerTick) {
++                        return false;
++                    }
++                } else
+                 if (this.lightcone$joins >= io.papermc.paper.configuration.GlobalConfiguration.get().misc.maxJoinsPerTick) {
+                     return false;
+                 }
+@@ -1211,7 +1222,7 @@ public abstract class PlayerList {
+         // Folia start - region threading
+         // just send disconnect packet, don't modify state
+         for (ServerPlayer player : this.players) {
+-            final Component shutdownMessage = isRestarting ? org.bukkit.craftbukkit.util.CraftChatMessage.fromStringOrEmpty(org.spigotmc.SpigotConfig.restartMessage, true) : // LightCone - 重新啟動的訊息
++            final Component shutdownMessage = isRestarting && lightcone.config.LightConeConfig.get().commands.restart() ? org.bukkit.craftbukkit.util.CraftChatMessage.fromStringOrEmpty(org.spigotmc.SpigotConfig.restartMessage, true) : // LightCone - 重新啟動的訊息
+                 io.papermc.paper.adventure.PaperAdventure.asVanilla(this.server.server.shutdownMessage()); // Paper - Adventure
+             // CraftBukkit end
+ 

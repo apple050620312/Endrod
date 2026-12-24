@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 14:16:40 +0800
+Subject: [PATCH] Return home after chat renderers and allied rules run by a
+ borrower
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
+index be4cbe5e52ddba27c51c246b3af45176d753f723..ec5588d2e743e1675e557b261ddb45056ece4b72 100644
+--- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
++++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
+@@ -164,7 +164,7 @@ public final class ChatProcessor {
+                     ChatProcessor.this.post(chatEvent);
+                     ChatProcessor.this.readModernModifications(chatEvent, renderer);
+                     ChatProcessor.this.complete(chatEvent);
+-                    } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
++                    } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
+                     return null;
+                 }
+             });
+@@ -175,7 +175,7 @@ public final class ChatProcessor {
+             try {
+                 this.complete(ae);
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued);
++                lightcone.plugin.PluginCalls.leave(queued);
+             }
+             // LightCone end - 顯示方式與收訊對象是監聽者交出來的，送出時才執行；非同步的聊天和 Paper 一樣留在背景
+         }
+@@ -185,13 +185,12 @@ public final class ChatProcessor {
+     private lightcone.plugin.PluginCalls.@Nullable Scope enterListeners(final HandlerList... lists) {
+         for (final HandlerList list : lists) {
+             for (final org.bukkit.plugin.RegisteredListener listener : list.getRegisteredListeners()) {
+-                final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(listener.getPlugin());
+-                if (queued != null) {
+-                    return queued;
++                if (lightcone.plugin.PluginTiers.isQueued(listener.getPlugin())) {
++                    return lightcone.plugin.PluginCalls.enter(listener.getPlugin());
+                 }
+             }
+         }
+-        return null;
++        return lightcone.plugin.PluginCalls.held();
+     }
+     // LightCone end - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
+ 
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 5733e2c3fa33550d29761e6e823eec92e46e599c..94b70f3759d3b66adfc8e4645b3c3cefef3a8523 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -121,7 +121,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+             try {
+                 return this.predicate.test(entity);
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued);
++                lightcone.plugin.PluginCalls.leave(queued);
+             }
+         }
+     }

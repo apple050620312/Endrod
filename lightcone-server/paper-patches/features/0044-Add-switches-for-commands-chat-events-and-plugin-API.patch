@@ -1,0 +1,231 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:15:13 +0800
+Subject: [PATCH] Add switches for commands, chat events and plugin API
+ behaviour
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+以下行為現在可以單獨關閉，關閉後和 Folia 相同，預設都開啟：
+同步聊天事件、重新啟動指令、方塊與代理發送者、Folia 品牌、世界的 metadata、
+預設為 true 的權限、方塊實體數量。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+index c9f6d5cc4c1367dc324d4f692ff984f27fd99fcc..9c0f00d24dcbc38729a356ac9998933b7d68b4b0 100644
+--- a/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
++++ b/src/main/java/io/papermc/paper/ServerBuildInfoImpl.java
+@@ -76,7 +76,7 @@ public record ServerBuildInfoImpl(
+     @Override
+     public boolean isBrandCompatible(final @NotNull Key brandId) {
+         if (lightcone.plugin.PaperView.isPaperCaller()) return brandId.equals(BRAND_PAPER_ID); // LightCone - 排隊的外掛看到的行為和單一主執行緒相同
+-        return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID); // LightCone - 外掛靠這個判斷要不要使用區域排程器
++        return brandId.equals(this.brandId) || brandId.equals(BRAND_FOLIA_ID) && lightcone.config.LightConeConfig.get().plugins.foliaBrand(); // LightCone - 外掛靠這個判斷要不要使用區域排程器
+     }
+ 
+     @Override
+diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
+index b377b3402fd8db5bfe0c3e0722832b4650006d09..be4cbe5e52ddba27c51c246b3af45176d753f723 100644
+--- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
++++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
+@@ -60,6 +60,7 @@ public final class ChatProcessor {
+     final Component paper$originalMessage;
+     final OutgoingChatMessage outgoing;
+ 
++    private static final boolean SYNC_EVENTS = lightcone.config.LightConeConfig.get().events.syncChat(); // LightCone - 在玩家所在的區域觸發
+     static final int MESSAGE_CHANGED = 1;
+     static final int FORMAT_CHANGED = 2;
+     static final int SENDER_CHANGED = 3; // Not used
+@@ -83,7 +84,7 @@ public final class ChatProcessor {
+             final CraftPlayer player = this.player.getBukkitEntity();
+             final AsyncPlayerChatEvent asyncChatEvent = new AsyncPlayerChatEvent(this.async, player, this.craftbukkit$originalMessage, new LazyPlayerSet(this.server));
+             this.post(asyncChatEvent);
+-            if (listenersOnSyncEvent) { // LightCone - 在玩家所在的區域觸發
++            if (SYNC_EVENTS && listenersOnSyncEvent) { // LightCone - 在玩家所在的區域觸發
+                 final PlayerChatEvent chatEvent = new PlayerChatEvent(player, asyncChatEvent.getMessage(), asyncChatEvent.getFormat(), asyncChatEvent.getRecipients());
+                 chatEvent.setCancelled(asyncChatEvent.isCancelled()); // propagate cancelled state
+                 if (!this.queueIfAsyncOrRunImmediately(new Waitable<>() { // LightCone - 停服中沒有執行就丟棄訊息
+@@ -150,7 +151,7 @@ public final class ChatProcessor {
+         ae.setCancelled(cancelled); // propagate cancelled state
+         this.post(ae);
+         final boolean listenersOnSyncEvent = canYouHearMe(ChatEvent.getHandlerList());
+-        if (listenersOnSyncEvent) { // LightCone - 在玩家所在的區域觸發
++        if (SYNC_EVENTS && listenersOnSyncEvent) { // LightCone - 在玩家所在的區域觸發
+             this.queueIfAsyncOrRunImmediately(new Waitable<>() {
+                 @Override
+                 protected Void evaluate() {
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
+index 891372fc79dbaaddb02d6d8ad438d86e79bb6e88..ca41983433119a4a5bae6fb158d5acf9dc907e29 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPermissionManager.java
+@@ -112,6 +112,7 @@ abstract class PaperPermissionManager implements PermissionManager {
+         if ((perm.getDefault() == PermissionDefault.OP) || (perm.getDefault() == PermissionDefault.TRUE)) {
+             this.defaultPerms().get(true).add(perm);
+             if (dirty) {
++                if (!DEFAULTS_FOR_EVERYONE) return true; // LightCone - 預設為 true 的權限兩種玩家都要登記
+                 dirtied = true; // LightCone - 不可以提早返回，否則預設為 true 的權限不會登記給一般玩家 // Folia - synchronize this class - we hold a lock now, prevent deadlock by moving this out
+             }
+         }
+@@ -125,6 +126,8 @@ abstract class PaperPermissionManager implements PermissionManager {
+     }
+ 
+     // LightCone start - 預設為 true 的權限兩種玩家都要重新計算
++    private static final boolean DEFAULTS_FOR_EVERYONE = lightcone.config.LightConeConfig.get().plugins.defaultPermissions();
++
+     private void lightcone$dirty(final Permission perm, final boolean dirtied) {
+         if (!dirtied) {
+             return;
+@@ -133,7 +136,7 @@ abstract class PaperPermissionManager implements PermissionManager {
+         if (value == PermissionDefault.OP || value == PermissionDefault.TRUE) {
+             this.dirtyPermissibles(true);
+         }
+-        if (value == PermissionDefault.NOT_OP || value == PermissionDefault.TRUE) {
++        if (value == PermissionDefault.NOT_OP || DEFAULTS_FOR_EVERYONE && value == PermissionDefault.TRUE) {
+             this.dirtyPermissibles(false);
+         }
+     }
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 955017de6025ec1d0b0855183d116841bd84d517..538645002a350b405e6f938a8e13d57f30fa744d 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -922,22 +922,25 @@ public final class CraftServer implements Server {
+         Preconditions.checkArgument(commandLine != null, "commandLine cannot be null");
+         org.spigotmc.AsyncCatcher.catchOp("Command Dispatched Async: " + commandLine); // Spigot // Paper - Include command in error message
+         // Folia start - region threading
+-        if ((rawSender instanceof org.bukkit.craftbukkit.entity.CraftEntity entity)) { // LightCone - 外掛自己實作的發送者由 getListener 判斷
+-            ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(entity.getHandle(), "Dispatching command async");
++        final boolean anySender = lightcone.config.LightConeConfig.get().commands.blockAndProxiedSenders(); // LightCone - 關閉時只有排隊執行的外掛可以用方塊與代理發送者
++        if (rawSender instanceof Entity && (!anySender || rawSender instanceof org.bukkit.craftbukkit.entity.CraftEntity)) { // LightCone - 外掛自己實作的發送者由 getListener 判斷
++            ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(((org.bukkit.craftbukkit.entity.CraftEntity)rawSender).getHandle(), "Dispatching command async");
+         } else if (rawSender instanceof ConsoleCommandSender || rawSender instanceof net.minecraft.server.rcon.RconConsoleSource
+                 || rawSender instanceof org.bukkit.craftbukkit.command.CraftRemoteConsoleCommandSender
+                 || rawSender instanceof io.papermc.paper.commands.FeedbackForwardingSender) {
+             io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Dispatching command async");
+         // LightCone start - 方塊與代理發送者要在擁有它的執行緒上；其他自訂的發送者和 Paper 一樣由 getListener 拒絕
+-        } else if (rawSender instanceof org.bukkit.craftbukkit.command.CraftBlockCommandSender block) {
++        } else if (rawSender instanceof org.bukkit.craftbukkit.command.CraftBlockCommandSender block && (anySender || lightcone.plugin.PluginContext.inPluginCode())) {
+             final org.bukkit.Location location = block.getBlock().getLocation();
+             ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(((CraftWorld)location.getWorld()).getHandle(), location.getBlockX() >> 4, location.getBlockZ() >> 4, "Dispatching command async");
+-        } else if (rawSender instanceof org.bukkit.craftbukkit.command.ProxiedNativeCommandSender proxied) {
++        } else if (rawSender instanceof org.bukkit.craftbukkit.command.ProxiedNativeCommandSender proxied && (anySender || lightcone.plugin.PluginContext.inPluginCode())) {
+             if (lightcone.plugin.PluginContext.inPluginCode()) {
+                 io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread("Dispatching command async");
+             } else if (!io.papermc.paper.threadedregions.RegionizedServer.isGlobalTickThread()) {
+                 ca.spottedleaf.moonrise.common.util.TickThread.ensureTickThread(proxied.getHandle().getLevel(), net.minecraft.core.BlockPos.containing(proxied.getHandle().getPosition()), "Dispatching command async");
+             }
++        } else if (!anySender) {
++            throw new UnsupportedOperationException("Dispatching command for " + rawSender);
+         }
+         // LightCone end - 方塊與代理發送者要在擁有它的執行緒上；其他自訂的發送者和 Paper 一樣由 getListener 拒絕
+         // Folia end - region threading
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 1b0233f770e21705349db610cdedf6ba9b960d95..e6eac93da629c722e1cdab94b9d2cb195a0693c6 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -242,6 +242,7 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+     @Override
+     public int getTickableTileEntityCount() {
+         // LightCone start - 回答會執行的方塊實體數量
++        if (!lightcone.config.LightConeConfig.get().plugins.blockEntityCount()) throw new UnsupportedOperationException();
+         // 各區域分開記錄，加總時其他區域可能正在增減，結果是接近的數字
+         final int[] count = {0};
+         this.world.regioniser.computeForAllRegionsUnsynchronised(region -> {
+@@ -1612,23 +1613,35 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         return this.world.ticksPerSpawnCategory.getLong(spawnCategory);
+     }
+ 
++    // LightCone start - 任何執行緒都可以存取世界的 metadata
++    private static void checkMetadataAccess(final String reason) {
++        if (!lightcone.config.LightConeConfig.get().plugins.worldMetadata()) {
++            io.papermc.paper.threadedregions.RegionizedServer.ensureGlobalTickThread(reason);
++        }
++    }
++    // LightCone end - 任何執行緒都可以存取世界的 metadata
++
+     @Override
+     public void setMetadata(String metadataKey, MetadataValue newMetadataValue) {
++        checkMetadataAccess("Cannot modify metadata off of the global region"); // LightCone - 任何執行緒都可以存取世界的 metadata
+         synchronized (this.server.getWorldMetadata()) { this.server.getWorldMetadata().setMetadata(this, metadataKey, newMetadataValue); } // LightCone - 任何執行緒都可以存取世界的 metadata
+     }
+ 
+     @Override
+     public List<MetadataValue> getMetadata(String metadataKey) {
++        checkMetadataAccess("Cannot retrieve metadata off of the global region"); // LightCone - 任何執行緒都可以存取世界的 metadata
+         synchronized (this.server.getWorldMetadata()) { return this.server.getWorldMetadata().getMetadata(this, metadataKey); } // LightCone - 任何執行緒都可以存取世界的 metadata
+     }
+ 
+     @Override
+     public boolean hasMetadata(String metadataKey) {
++        checkMetadataAccess("Cannot retrieve metadata off of the global region"); // LightCone - 任何執行緒都可以存取世界的 metadata
+         synchronized (this.server.getWorldMetadata()) { return this.server.getWorldMetadata().hasMetadata(this, metadataKey); } // LightCone - 任何執行緒都可以存取世界的 metadata
+     }
+ 
+     @Override
+     public void removeMetadata(String metadataKey, Plugin owningPlugin) {
++        checkMetadataAccess("Cannot modify metadata off of the global region"); // LightCone - 任何執行緒都可以存取世界的 metadata
+         synchronized (this.server.getWorldMetadata()) { this.server.getWorldMetadata().removeMetadata(this, metadataKey, owningPlugin); } // LightCone - 任何執行緒都可以存取世界的 metadata
+     }
+ 
+diff --git a/src/main/java/org/spigotmc/RestartCommand.java b/src/main/java/org/spigotmc/RestartCommand.java
+index dcf84c3a7fd8cb51c38895c85c4cf616c357b6e2..9a9c2cad8439d3565d3ca5d4e6259dfa03bbc2d0 100644
+--- a/src/main/java/org/spigotmc/RestartCommand.java
++++ b/src/main/java/org/spigotmc/RestartCommand.java
+@@ -30,7 +30,7 @@ public class RestartCommand extends Command {
+     private static final java.util.concurrent.atomic.AtomicBoolean RESTARTING = new java.util.concurrent.atomic.AtomicBoolean(); // LightCone - 呼叫後會返回，外掛可能重複呼叫
+ 
+     private static void restart(final String restartScript) {
+-        if (RESTARTING.getAndSet(true)) return; // LightCone - 重複登記會啟動兩個伺服器
++        if (lightcone.config.LightConeConfig.get().commands.restart() && RESTARTING.getAndSet(true)) return; // LightCone - 重複登記會啟動兩個伺服器
+         try {
+             // Paper - extract method and cleanup
+             boolean isRestarting = addShutdownHook(restartScript);
+@@ -53,6 +53,10 @@ public class RestartCommand extends Command {
+     private static void shutdownServer(boolean isRestarting) {
+         if (MinecraftServer.getServer().isSameThread()) {
+             // LightCone start - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
++            if (!lightcone.config.LightConeConfig.get().commands.restart()) {
++                shutdownHere();
++                return;
++            }
+             // 玩家由停服流程以 messages.restart 踢出，socket 也由它關閉
+             MinecraftServer.getServer().halt(false, isRestarting);
+             // LightCone end - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
+@@ -76,6 +80,23 @@ public class RestartCommand extends Command {
+     }
+     // Paper end
+ 
++    // LightCone start - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
++    /** 關閉 commands.restart 時使用，在呼叫的執行緒直接結束程序。 */
++    private static void shutdownHere() {
++        for (final net.minecraft.server.level.ServerPlayer player : com.google.common.collect.ImmutableList.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers())) {
++            player.connection.disconnect(org.bukkit.craftbukkit.util.CraftChatMessage.fromStringOrEmpty(SpigotConfig.restartMessage, true), org.bukkit.event.player.PlayerKickEvent.Cause.RESTART_COMMAND);
++        }
++        try {
++            Thread.sleep(100);
++        } catch (final InterruptedException ignored) {}
++        closeSocket();
++        try {
++            MinecraftServer.getServer().close();
++        } catch (final Throwable ignored) {}
++        System.exit(0);
++    }
++    // LightCone end - 停服在專用的執行緒進行，全部存檔後才結束程序；在這裡結束會來不及存檔
++
+     // Paper - Split from moved code
+     private static void closeSocket() {
+         // Close the socket so we can rebind with the new process
+diff --git a/src/main/java/org/spigotmc/SpigotConfig.java b/src/main/java/org/spigotmc/SpigotConfig.java
+index f4a099b8ec41cb5ef3b6b00812699c38a90cffb2..618022bc9dbd106c2ff2f4a70d2ea41a71c4d105 100644
+--- a/src/main/java/org/spigotmc/SpigotConfig.java
++++ b/src/main/java/org/spigotmc/SpigotConfig.java
+@@ -183,7 +183,7 @@ public class SpigotConfig {
+         SpigotConfig.restartOnCrash = SpigotConfig.getBoolean("settings.restart-on-crash", SpigotConfig.restartOnCrash);
+         SpigotConfig.restartScript = SpigotConfig.getString("settings.restart-script", SpigotConfig.restartScript);
+         SpigotConfig.restartMessage = SpigotConfig.transform(SpigotConfig.getString("messages.restart", "Server is restarting"));
+-        SpigotConfig.commands.put("restart", new RestartCommand("restart")); // LightCone - 恢復指令
++        if (lightcone.config.LightConeConfig.get().commands.restart()) SpigotConfig.commands.put("restart", new RestartCommand("restart")); // LightCone - 恢復指令
+     }
+ 
+     public static boolean bungee;

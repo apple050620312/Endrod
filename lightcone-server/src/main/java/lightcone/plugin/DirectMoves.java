@@ -11,6 +11,7 @@ import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import lightcone.event.TravelEvents;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerLevel;
@@ -24,7 +25,7 @@ import net.minecraft.world.phys.Vec3;
 import org.bukkit.event.player.PlayerTeleportEvent;
 
 /**
- * 排隊的外掛直接改實體的座標，而且新的位置屬於別的區域。
+ * 外掛直接改實體的座標，而且新的位置屬於別的區域。標示支援的外掛要先借得到兩邊的區域，見 {@link NativeAccess}。
  *
  * <p>核心在換區塊時只更新區塊的實體登記。每個區域另外有自己的名單（要執行 tick 的、有路徑的、要追蹤的……），只改登記的話，
  * 實體的區塊在一個區域，名單卻在另一個區域，之後任何一邊的區塊改變狀態都會丟例外，發生在區塊的 tick 時整個伺服器會停止。
@@ -39,7 +40,7 @@ public final class DirectMoves {
     private DirectMoves() {}
 
     /**
-     * 每次改座標都會呼叫，換了區塊而且有排隊的外掛時才需要繼續檢查。
+     * 每次改座標都會呼叫，換了區塊而且有外掛時才需要繼續檢查。
      */
     public static boolean mayCross(final Entity entity, final double x, final double z) {
         return PluginTiers.isActive() && (Mth.floor(x) >> 4 != entity.chunkPosition().x() || Mth.floor(z) >> 4 != entity.chunkPosition().z());
@@ -49,9 +50,10 @@ public final class DirectMoves {
      * 改座標之前先停住兩邊的區域。改了之後才等待的話，這段期間執行的其他外掛會看到座標與登記不一致的實體。
      *
      * @return 已經用別的方式處理完，或這次不應該移動；呼叫者不可以再改座標
+     * @throws lightcone.region.NotOwnedException 現在不能取得兩邊的區域，沒有改變任何狀態
      */
     public static boolean before(final Entity entity, final double x, final double y, final double z) {
-        if (!RegionAccess.mayClaim() || !isInWorld(entity) || !(entity.level() instanceof final ServerLevel world)) {
+        if (!isInWorld(entity) || !(entity.level() instanceof final ServerLevel world)) {
             return false;
         }
         final int chunkX = Mth.floor(x) >> 4;
@@ -59,16 +61,35 @@ public final class DirectMoves {
         if (!crosses(world, entity, chunkX, chunkZ)) {
             return false;
         }
+        final boolean borrows = NativeAccess.isCalling();
+        if (!borrows && !RegionAccess.mayClaim() || !take(entity, world, chunkX, chunkZ, borrows) || !crosses(world, entity, chunkX, chunkZ)) {
+            return false;
+        }
+        return borrows ? NativeAccess.perform(() -> move(entity, world, x, y, z)) : move(entity, world, x, y, z);
+    }
+
+    /**
+     * 停住實體所在的區域與目的地，目前區域換到目的地。
+     *
+     * @param borrows 是標示支援的外掛要求的
+     * @return 等待期間實體已經被移走時是 {@code false}；不必取得就可以存取兩邊時也是，照原本的方式繼續
+     * @throws lightcone.region.NotOwnedException 現在不能取得
+     */
+    private static boolean take(final Entity entity, final ServerLevel world, final int chunkX, final int chunkZ, final boolean borrows) {
         for (int round = 0; ; ++round) {
+            final boolean allowed = RegionAccess.mayClaim();
             final int waits = RegionAccess.waits();
             // 最後取得目的地，之後的目前區域就是它
-            if (!RegionAccess.claim(world, entity.moonrise$getSectionX(), entity.moonrise$getSectionZ()) || !RegionAccess.claim(world, chunkX, chunkZ)) {
+            if (!claim(world, entity.moonrise$getSectionX(), entity.moonrise$getSectionZ(), borrows) || !claim(world, chunkX, chunkZ, borrows)) {
                 // 現在不能等待。在改變座標之前就丟出例外，實體才會完整留在原本的位置
+                TickThread.ensureTickThread(entity, "Cannot move entity off-main");
                 TickThread.ensureTickThread(world, chunkX, chunkZ, "Cannot move entity into another region");
-                return false;
-            }
-            if (waits == RegionAccess.waits()) {
-                break;
+                if (allowed || !RegionAccess.mayClaim()) {
+                    return false;
+                }
+                // 標示支援的外掛剛好在檢查的時候取得，重新來過
+            } else if (waits == RegionAccess.waits()) {
+                return true;
             }
             if (round == MAX_ROUNDS) {
                 throw new IllegalStateException("一直等不到兩邊的區域同時停下，沒有移動：" + entity);
@@ -78,9 +99,14 @@ public final class DirectMoves {
                 return false;
             }
         }
-        if (!crosses(world, entity, chunkX, chunkZ)) {
-            return false;
-        }
+    }
+
+    private static boolean claim(final ServerLevel world, final int chunkX, final int chunkZ, final boolean borrows) {
+        return borrows ? NativeAccess.claim(world, chunkX, chunkZ) : RegionAccess.claim(world, chunkX, chunkZ);
+    }
+
+    /** 兩邊的區域都已經停住。 */
+    private static boolean move(final Entity entity, final ServerLevel world, final double x, final double y, final double z) {
         if (entity.isPassenger()) {
             return true; // 載具還在原本的區域。單一主執行緒的伺服器也會在載具下次更新時把它拉回去
         }
@@ -90,7 +116,7 @@ public final class DirectMoves {
             return true;
         }
         // 建立實體清單可能失敗，必須在改變任何狀態之前做完
-        world.moonrise$getEntityLookup().getOrCreateChunk(chunkX, chunkZ);
+        world.moonrise$getEntityLookup().getOrCreateChunk(Mth.floor(x) >> 4, Mth.floor(z) >> 4);
         entity.pendingMotion = null; // 還沒走完的移動不可以從新的位置繼續
         entity.lightcone$deferred = null; // 後一次移動蓋掉前一次
         return false;
@@ -100,27 +126,53 @@ public final class DirectMoves {
      * 外掛直接呼叫連線的傳送方法，而且目的地在別的區域。需要的事件已經由呼叫的方法觸發。
      *
      * @return 已經處理完；{@code false} 時照原本的方式繼續
+     * @throws lightcone.region.NotOwnedException 現在不能取得兩邊的區域，沒有改變任何狀態
      */
     public static boolean teleport(final ServerPlayer player, final PositionMoveRotation change, final Set<Relative> relatives) {
-        if (!PluginTiers.isActive() || !RegionAccess.mayClaim() || !isInWorld(player)) {
+        if (!PluginTiers.isActive() || !isInWorld(player)) {
             return false;
         }
         final PositionMoveRotation to = PositionMoveRotation.calculateAbsolute(PositionMoveRotation.of(player), change, relatives);
         final Vec3 pos = to.position();
         final ServerLevel world = player.level();
-        if (!crosses(world, player, Mth.floor(pos.x) >> 4, Mth.floor(pos.z) >> 4)) {
+        final int chunkX = Mth.floor(pos.x) >> 4;
+        final int chunkZ = Mth.floor(pos.z) >> 4;
+        if (!crosses(world, player, chunkX, chunkZ)) {
             return false;
         }
+        if (NativeAccess.isCalling()) {
+            return take(player, world, chunkX, chunkZ, true) && crosses(world, player, chunkX, chunkZ)
+                && NativeAccess.perform(() -> move(player, world, to, change, relatives));
+        }
+        return RegionAccess.mayClaim() && move(player, world, to, change, relatives);
+    }
+
+    private static boolean move(
+        final ServerPlayer player, final ServerLevel world, final PositionMoveRotation to, final PositionMoveRotation change, final Set<Relative> relatives
+    ) {
         if (!player.isPassenger()) {
             player.lightcone$teleportRequest = new TravelEvents.Request(to, change, relatives); // 封包照外掛原本的寫法送
             try {
-                PluginTeleports.move(player, world, pos, to.yRot(), to.xRot(), to.deltaMovement(),
+                PluginTeleports.move(player, world, to.position(), to.yRot(), to.xRot(), to.deltaMovement(),
                     PlayerTeleportEvent.TeleportCause.UNKNOWN, Entity.TELEPORT_FLAG_NO_EVENT);
             } finally {
                 player.lightcone$teleportRequest = null; // 沒有傳送或延後時，不可以用在之後的傳送
             }
         }
         return true;
+    }
+
+    /**
+     * 外掛呼叫 Bukkit 的同步傳送。標示支援的外掛借得到兩邊的區域時和排隊的外掛相同，借不到就照原本的方式丟出例外。
+     *
+     * @param teleport 不在排隊的外掛裡時會丟出例外
+     */
+    public static boolean teleport(final Entity entity, final ServerLevel destination, final Vec3 pos, final BooleanSupplier teleport) {
+        if (PluginContext.inPluginCode() || !NativeAccess.isCalling() || !NativeAccess.claim(entity)
+            || !NativeAccess.claim(destination, Mth.floor(pos.x) >> 4, Mth.floor(pos.z) >> 4)) {
+            return teleport.getAsBoolean();
+        }
+        return NativeAccess.perform(teleport::getAsBoolean);
     }
 
     /**

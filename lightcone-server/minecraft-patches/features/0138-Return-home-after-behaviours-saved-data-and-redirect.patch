@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 14:16:40 +0800
+Subject: [PATCH] Return home after behaviours, saved data and redirects run by
+ a borrower
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/commands/execution/tasks/BuildContexts.java b/net/minecraft/commands/execution/tasks/BuildContexts.java
+index 76638c409a2bc5e5b89ad2a642cb8e300f364fe4..7933333f165bbe934b8b52da35612d11f0731c0b 100644
+--- a/net/minecraft/commands/execution/tasks/BuildContexts.java
++++ b/net/minecraft/commands/execution/tasks/BuildContexts.java
+@@ -85,7 +85,7 @@ public class BuildContexts<T extends ExecutionCommandSource<T>> {
+                             }
+                         }
+ 
+-                        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛
++                        } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 排隊執行的外掛
+ 
+                         currentSources = nextSources;
+                     }
+diff --git a/net/minecraft/world/entity/ai/Brain.java b/net/minecraft/world/entity/ai/Brain.java
+index 6008540415b890107a1b9953d084544cae6fdec5..33e64f1df5b67712936cea054b9a5409529d6e0e 100644
+--- a/net/minecraft/world/entity/ai/Brain.java
++++ b/net/minecraft/world/entity/ai/Brain.java
+@@ -440,7 +440,12 @@ public class Brain<E extends LivingEntity> {
+             lightcone.plugin.PluginCallbacks.run(this.lightcone$owner, () -> this.lightcone$tick(level, body));
+             return;
+         }
+-        this.lightcone$tick(level, body);
++        final lightcone.plugin.PluginCalls.Scope held = lightcone.plugin.PluginCalls.held(); // 標示支援的外掛可能在途中換到別的區域
++        try {
++            this.lightcone$tick(level, body);
++        } finally {
++            lightcone.plugin.PluginCalls.leave(held);
++        }
+     }
+ 
+     private void lightcone$tick(final ServerLevel level, final E body) {
+diff --git a/net/minecraft/world/level/chunk/LevelChunk.java b/net/minecraft/world/level/chunk/LevelChunk.java
+index 4fd167043fce5a4815b57429c10a224c4ea747e1..32937719e1b09fb26ab5813b50dcc1939020726e 100644
+--- a/net/minecraft/world/level/chunk/LevelChunk.java
++++ b/net/minecraft/world/level/chunk/LevelChunk.java
+@@ -979,7 +979,7 @@ public class LevelChunk extends ChunkAccess implements DebugValueSource, ca.spot
+                             try {
+                             if (queued == null || !this.blockEntity.isRemoved()) // 等待期間可能已經移除
+                             this.ticker.tick(LevelChunk.this.level, this.blockEntity.getBlockPos(), queued == null ? blockState : LevelChunk.this.getBlockState(pos), this.blockEntity);
+-                            } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.blockEntity); }
++                            } finally { lightcone.plugin.PluginCalls.leaveObject(queued, this.blockEntity); if (queued == null) lightcone.plugin.PluginCalls.leaveObject(null, this.ticker); }
+                             // LightCone end - 排隊執行的外掛
+                             this.loggedInvalidBlockState = false;
+                             // Paper start - Remove the Block Entity if it's invalid
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index e384ab9098c18ed88727deaedfc6dfeedfec6553..ca31145da1127351cfd83bc23c3b68d3fc11eac6 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -385,7 +385,7 @@ public class SavedDataStorage implements AutoCloseable {
+         synchronized (data) { // Folia - make map data thread-safe
+         tag.put("data", codec.encodeStart(ops, (T)data).getOrThrow());
+         } // Folia - make map data thread-safe
+-        } finally { lightcone.plugin.PluginCalls.exit(queued); } // LightCone - 排隊執行的外掛；要在上鎖之前
++        } finally { lightcone.plugin.PluginCalls.leaveObject(queued, data); } // LightCone - 排隊執行的外掛；要在上鎖之前
+         NbtUtils.addCurrentDataVersion(tag);
+         return tag;
+     }

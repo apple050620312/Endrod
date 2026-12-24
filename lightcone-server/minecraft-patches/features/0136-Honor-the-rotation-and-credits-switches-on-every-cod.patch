@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:33:01 +0800
+Subject: [PATCH] Honor the rotation and credits switches on every code path
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+指令在目前區域或獨占期間會立刻傳送，這條路原本不看
+commands.teleport-keeps-rotation，關閉後方向仍然保留。現在和排程的
+寫法一樣，關閉時沒有指定的方向會歸零，傳送到實體時保留自己的方向。
+
+end-credits 關閉時，玩家從終界門離開也會記成看過片尾，和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/commands/TeleportCommand.java b/net/minecraft/server/commands/TeleportCommand.java
+index 6e29ceafc6ee98f1919ec12cfd31d40a4402b156..27209a954ef8caebfb0a4fb1bf6a59ace413b08f 100644
+--- a/net/minecraft/server/commands/TeleportCommand.java
++++ b/net/minecraft/server/commands/TeleportCommand.java
+@@ -167,8 +167,9 @@ public class TeleportCommand {
+             final Entity entity = lightcone.command.WorldEdits.source(target); // LightCone - 前面的對象可能帶著它一起傳送
+             // LightCone start - 獨占時立刻執行
+             if (lightcone.command.CommandTasks.sync(entity)) {
++                final Entity facing = lightcone.config.LightConeConfig.get().commands.keepRotation() ? destination : entity;
+                 performTeleport(source, entity, (ServerLevel)destination.level(), destination.getX(), destination.getY(), destination.getZ(),
+-                    EnumSet.noneOf(Relative.class), destination.getYRot(), destination.getXRot(), null);
++                    EnumSet.noneOf(Relative.class), facing.getYRot(), facing.getXRot(), null);
+                 tracker.track(entity);
+                 continue;
+             }
+@@ -265,7 +266,12 @@ public class TeleportCommand {
+             return;
+         }
+         // Folia end - region threading
+-        if (victim.teleportTo(level, relativeOrAbsoluteX, relativeOrAbsoluteY, relativeOrAbsoluteZ, relatives, newYRot, newXRot, true, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND)) { // Paper - teleport cause
++        // LightCone start - 沒有指定方向時保留原本的方向；關閉時和上面排程的寫法一樣，把差值當成方向
++        final Set<Relative> lightcone$relatives = EnumSet.noneOf(Relative.class);
++        lightcone$relatives.addAll(relatives);
++        if (!lightcone.config.LightConeConfig.get().commands.keepRotation()) lightcone$relatives.removeAll(Relative.ROTATION);
++        // LightCone end - 沒有指定方向時保留原本的方向
++        if (victim.teleportTo(level, relativeOrAbsoluteX, relativeOrAbsoluteY, relativeOrAbsoluteZ, lightcone$relatives, newYRot, newXRot, true, org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND)) { // Paper - teleport cause
+             final Entity lightcone$moved = lightcone.command.WorldEdits.current(victim); // LightCone - 跨區域傳送後是新的物件
+             if (lookAt != null) {
+                 lookAt.perform(source, lightcone$moved);
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index a70a7f7c1ac2659c395451a9706788f07cb44a89..6a7170a9c2c553f08f176f39f5bd456ef04f42cb 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -2210,7 +2210,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             }
+             if (lightcone.event.PortalTravel.wanted(this)) return lightcone.event.PortalTravel.end(this); // LightCone - 傳送門事件
+             this.wonGame = true;
+-            // LightCone - 還沒看過片尾的玩家在 EndPortalBlock 就已經處理，到這裡的都看過了
++            this.seenCredits = true; // LightCone - 還沒看過片尾的玩家在 EndPortalBlock 就已經處理；關閉片尾時當成看過
+             this.exitEndCredits();
+             return true;
+         } else {

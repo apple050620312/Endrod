@@ -76,11 +76,11 @@ public final class PluginTiers {
     }
 
     /**
-     * 有沒有程式碼能讓一個區域碰到別的區域的物品欄：排隊的外掛，或標示支援的外掛排的同步工作。只用在需要處理這種結果的地方；
+     * 有沒有程式碼能讓一個區域碰到別的區域的物品欄：排隊的外掛、標示支援的外掛排的同步工作，或借用過區域的外掛。只用在需要處理這種結果的地方；
      * 為了排隊外掛的監聽器、指令與回呼而做的事情用 {@link #hasQueued()}，標示支援的外掛才不會跟著等待。
      */
     static boolean mayReachOthers() {
-        return hasQueued() || scheduledWork;
+        return hasQueued() || scheduledWork || NativeAccess.isUsed();
     }
 
     /** 第一個區域開始執行之前呼叫。 */
@@ -90,6 +90,10 @@ public final class PluginTiers {
 
     public static boolean isQueued(final Plugin plugin) {
         return active && plugin != null && QUEUED.contains(plugin.getName());
+    }
+
+    static boolean isQueuedName(final String plugin) {
+        return active && QUEUED.contains(plugin);
     }
 
     public static boolean isQueued(final PluginMeta meta) {
@@ -113,8 +117,7 @@ public final class PluginTiers {
     }
 
     /**
-     * 擁有權檢查沒有通過時呼叫。不在這裡臨時停住其他區域：不排隊的外掛可能正拿著自己的鎖，而別的區域正在等那把鎖，
-     * 協調器沒有它的紀錄，會互相等待。
+     * 擁有權檢查沒有通過，{@link NativeAccess} 也沒有取得時呼叫。
      *
      * @return 這次建議的外掛名稱；沒有外掛、已經排隊或已經說明過時是 null
      */

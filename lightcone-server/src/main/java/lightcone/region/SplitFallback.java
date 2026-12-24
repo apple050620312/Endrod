@@ -4,6 +4,7 @@ import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import com.mojang.logging.LogUtils;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import java.util.concurrent.TimeUnit;
+import lightcone.config.LightConeConfig;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import org.slf4j.Logger;
@@ -18,6 +19,8 @@ public final class SplitFallback {
 
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final RateLimitedLog LOGS = new RateLimitedLog(10L, TimeUnit.SECONDS);
+
+    private static final boolean USE_REGISTERED = LightConeConfig.get().crashProtection.misplacedEntities();
 
     private SplitFallback() {}
 
@@ -63,13 +66,16 @@ public final class SplitFallback {
 
     /** 座標是否落在實體被分到的區域。 */
     public static <T> boolean isOwned(final Long2ReferenceOpenHashMap<T> regionToData, final int chunkToRegionShift, final Entity entity) {
+        if (!USE_REGISTERED) {
+            return true;
+        }
         final T found = lookup(regionToData, chunkToRegionShift, entity.chunkPosition().x(), entity.chunkPosition().z());
         final T registered = registered(regionToData, chunkToRegionShift, entity);
         return found != null && (registered == null || registered == found);
     }
 
     private static <T> T registered(final Long2ReferenceOpenHashMap<T> regionToData, final int shift, final Entity entity) {
-        return lookup(regionToData, shift, entity.moonrise$getSectionX(), entity.moonrise$getSectionZ());
+        return !USE_REGISTERED ? null : lookup(regionToData, shift, entity.moonrise$getSectionX(), entity.moonrise$getSectionZ());
     }
 
     private static <T> T lookup(final Long2ReferenceOpenHashMap<T> regionToData, final int shift, final int chunkX, final int chunkZ) {

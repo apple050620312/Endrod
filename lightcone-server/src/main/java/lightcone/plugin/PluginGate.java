@@ -83,6 +83,10 @@ public final class PluginGate<R> {
         /** 這個工作單位等權杖時，自己的區域被別人存取過：手上的對象可能已經屬於別的區域。 */
         boolean touched;
         long waitStart;
+        /** 等權杖的上限，超過就放棄；0 代表一直等。 */
+        long tokenLimit;
+        /** 不在排隊的外掛裡時，這個工作單位還可以等別人停住多久，用完就放棄；0 代表一直等。 */
+        long limit;
         /** 停服後才使用：上次取得權利、歸還或離開等待的時間，以及之後是否讓人等到逾時。 */
         long progressAt;
         boolean hung;
@@ -96,6 +100,11 @@ public final class PluginGate<R> {
         long wokenAt;
         /** 持有權杖期間，因為自己卡在鎖上而讓別人前進過幾次；之前讀到的其他區域可能已經改變。 */
         volatile int overtakes;
+        /** 這個工作單位裡，每次讓別人前進時自己正在執行什麼。有標示支援的外掛試過存取別的區域才記錄。 */
+        final List<StackTraceElement[]> overtaken = new ArrayList<>();
+        /** 不在排隊的外掛裡時，從什麼時候開始停住別人，以及是否已經提醒過。 */
+        long abroadSince;
+        boolean reportedLong;
 
         // 只有自己存取，診斷時的讀取允許是舊值
         Call call;
@@ -172,6 +181,8 @@ public final class PluginGate<R> {
     private static final int MAX_FOLLOW_ROUNDS = 8;
     /** 單次喚醒最多算這麼久，免得一次停頓就讓估計值跳得太高。 */
     private static final long MAX_WAKE_NANOS = 10_000_000L;
+    /** 標示支援的外掛停住別人超過這個時間就提醒一次。 */
+    private static final long LONG_BORROW_NANOS = 1_000_000_000L;
 
     private final GateConfig config;
     private final Consumer<String> reporter;
@@ -196,10 +207,12 @@ public final class PluginGate<R> {
     private final Notice halfDone = new Notice();
     private final Notice stuckFollow = new Notice();
     private final Notice carriedLock = new Notice();
+    private final Notice longBorrow = new Notice();
     private boolean closed;
     /** 最近從叫醒到真正醒來平均要多久。 */
     private long wakeNanos;
     private long closedAt;
+    private volatile boolean recordsOvertakes;
 
     /** @param reporter 接收診斷文字，由專用的執行緒呼叫，同時最多一次 */
     public PluginGate(GateConfig config, Consumer<String> reporter) {
@@ -299,6 +312,11 @@ public final class PluginGate<R> {
      * @return 是否等待過；等過就要重新確認對象還在、仍由目前的區域處理。停服時可能放棄等待，沒有取得就回來
      */
     public boolean holdToken(String plugin) {
+        return holdToken(plugin, 0L);
+    }
+
+    /** 和 {@link #holdToken(String)} 相同，但等超過 {@code limitNanos} 就放棄，見 {@link #keepToken(String, long)}。 */
+    public boolean holdToken(String plugin, long limitNanos) {
         Slot<R> me = slots.get();
         if (me.region == null && me.call == null) {
             return false;
@@ -315,7 +333,9 @@ public final class PluginGate<R> {
             settle();
             boolean waited = !tokenFree();
             if (waited) {
+                me.tokenLimit = limitNanos;
                 await(me, State.CLAIMING, false);
+                me.tokenLimit = 0L;
             } else {
                 token = me;
                 progress(me);
@@ -343,17 +363,34 @@ public final class PluginGate<R> {
      *     等待，沒有取得就回來
      */
     public boolean keepToken(String plugin) {
+        return keepToken(plugin, 0L);
+    }
+
+    /**
+     * 和 {@link #keepToken(String)} 相同，但等權杖不超過 {@code limitNanos}，之後到工作單位結束為止，等別人停住的時間
+     * 合計也不超過它。給不歸協調器管的外掛程式碼使用：別人可能正在等它做完某件事，協調器看不到這種關係，一直等下去就會卡死。
+     *
+     * <p>等不到權杖時沒有取得就回來，等不到別人停住時 {@link #touchForeign} 丟出例外。別人已經取得獨占，或等待期間
+     * 目前的區域被存取過時沒有上限：前者往下走會和它同時存取同一個區域，後者要有權利才能繼續處理被移走的對象。
+     */
+    public boolean keepToken(String plugin, long limitNanos) {
         Slot<R> me = slots.get();
         if (me.region == null && me.call == null) {
             return false;
         }
         if (token == me && (me.used || me.call != null)) {
+            limit(me, limitNanos);
             return overtakenBeforeEnter(me);
         }
         GateStats entry = entry(plugin);
         mutex.lock();
         try {
+            if (me.call == null) {
+                me.limit = limitNanos;
+            }
+            me.tokenLimit = limitNanos;
             boolean waited = token != me && acquire(me, entry, false);
+            me.tokenLimit = 0L;
             if (mustFollow(me)) {
                 followMoved(me, entry);
             }
@@ -366,6 +403,81 @@ public final class PluginGate<R> {
             return waited | overtakenBeforeEnter(me);
         } finally {
             unlock();
+        }
+    }
+
+    /**
+     * 和 {@link #keepToken(String, long)} 相同，但只在權杖現在就拿得到時取得，不等待。給操作做到一半的呼叫者使用：等待
+     * 期間別人可以存取目前的區域，而這個操作不會重新確認。
+     *
+     * @return 現在持有權杖
+     */
+    public boolean tryKeepToken(String plugin, long limitNanos) {
+        Slot<R> me = slots.get();
+        if (!me.listed) {
+            return false;
+        }
+        GateStats entry = entry(plugin);
+        mutex.lock();
+        try {
+            if (token != me) {
+                if (me.state != State.RUNNING || !tokenFree()) {
+                    return false;
+                }
+                token = me;
+                progress(me);
+            }
+            limit(me, limitNanos);
+            if (me.call == null && !me.used) {
+                me.blame = entry;
+                me.used = true;
+                entry.holds.increment();
+                settle();
+            }
+            return true;
+        } finally {
+            unlock();
+        }
+    }
+
+    /** 目前執行緒持有權杖期間，因為自己卡在鎖上而讓別人前進過幾次。只用來比較前後是否相同。 */
+    public int overtakes() {
+        return slots.get().overtakes;
+    }
+
+    /** 從現在起記錄每次轉走權杖時的呼叫堆疊，見 {@link #overtakenStacks}。只有鎖互相卡住時才會多花時間。 */
+    public void recordOvertakes() {
+        recordsOvertakes = true;
+    }
+
+    /** 這個工作單位裡，每次因為自己卡在鎖上而讓別人前進時的呼叫堆疊，由舊到新。 */
+    public List<StackTraceElement[]> overtakenStacks() {
+        return slots.get().overtaken;
+    }
+
+    /** {@code holder} 正卡在鎖上，或就是目前的執行緒。 */
+    private void overtake(Slot<R> holder) {
+        if (recordsOvertakes) {
+            holder.overtaken.add(threads.stack(holder.thread)); // 它拿到鎖之後才會讀，讀得到
+        }
+        holder.overtakes++;
+    }
+
+    /**
+     * 換掉這個工作單位還可以等別人停住多久，見 {@link #keepToken(String, long)}。
+     *
+     * @return 原本剩下多久；做完要換回來
+     */
+    long replaceLimit(long limitNanos) {
+        Slot<R> me = slots.get();
+        long previous = me.limit;
+        me.limit = limitNanos;
+        return previous;
+    }
+
+    private static void limit(Slot<?> me, long limitNanos) {
+        if (me.call == null && me.limit == 0L) {
+            me.limit = limitNanos;
         }
     }
 
@@ -427,12 +539,15 @@ public final class PluginGate<R> {
         boolean waited = false;
         if (token != me) {
             mutex.lock();
+            long limit = me.limit;
+            me.limit = 0L; // 沒有權杖就不可以執行排隊的外掛
             try {
                 waited = acquire(me, entry, reserve);
                 if (mustFollow(me)) {
                     followMoved(me, entry);
                 }
             } finally {
+                me.limit = limit;
                 unlock();
             }
         }
@@ -649,15 +764,19 @@ public final class PluginGate<R> {
                 }
                 // 取得獨占時它卡在鎖上，現在可能已經醒來：放開獨占，讓它走到下一個可以停的地方
                 me.blame.advances.increment();
-                me.overtakes++;
+                overtake(me);
                 borrow(me, true);
                 advanced = true;
             }
             if (exclusive != me) {
-                throw conflict(me, target, "伺服器正在關閉");
+                throw conflict(me, target, closed ? "伺服器正在關閉" : "其他區域一直沒有停住");
             }
             markTouched(target);
             me.used = true;
+            if (!me.abroad && me.limit != 0L) {
+                me.abroadSince = threads.nanoTime();
+                me.reportedLong = false;
+            }
             me.abroad = true;
             // 沒有等待就成功時也算有進展，否則停服時別人仍當它卡死而不等它
             progress(me);
@@ -812,9 +931,11 @@ public final class PluginGate<R> {
 
     private void endUnit(Slot<R> me) {
         progress(me);
+        me.limit = 0L;
         me.used = false;
         me.abroad = false;
         me.touched = false;
+        me.overtaken.clear();
         me.unit.seenByTouch = me.overtakes;
         me.unit.seenByEnter = me.overtakes;
         for (Loan<R> loan : loans) {
@@ -852,7 +973,7 @@ public final class PluginGate<R> {
             reportHalfDone(me, holder);
         }
         holder.state = State.YIELDED;
-        holder.overtakes++;
+        overtake(holder);
         if (exclusive == holder) {
             exclusive = me;
         }
@@ -1021,9 +1142,17 @@ public final class PluginGate<R> {
                 me.state = State.RUNNING;
                 break;
             }
+            // 別人持有獨占時不可以放棄：它可能正在存取我的區域
+            boolean forToken = (me.state == State.QUEUED || me.state == State.CLAIMING) && !me.touched;
+            long patience = forToken ? me.tokenLimit : me.state == State.BORROWING && me.call == null ? me.limit : 0L;
+            if (patience != 0L && now - start >= patience && exclusive == null) {
+                me.state = State.RUNNING;
+                break;
+            }
             if (now - nextProbe >= 0) {
                 nextProbe = now + config.probeNanos();
             }
+            reportLongBorrow(now);
             if (now - nextReport >= 0) {
                 nextReport = now + config.reportNanos();
                 report(me + " 已等待 " + (now - start) / 1_000_000 + " ms");
@@ -1031,6 +1160,9 @@ public final class PluginGate<R> {
             pause(me, now, nextProbe - now);
             interrupted |= Thread.interrupted();
             now = threads.nanoTime();
+        }
+        if (state == State.BORROWING && me.limit != 0L && me.call == null) {
+            me.limit = Math.max(1L, me.limit - (now - start)); // 每次重算的話，外掛接住例外再試就會一直停下去
         }
         progress(me);
         settle();
@@ -1044,6 +1176,19 @@ public final class PluginGate<R> {
             Thread.currentThread().interrupt();
         }
         return waited;
+    }
+
+    /** 只能由等待的人發現：停住別人的執行緒可能一直不會回到這裡。 */
+    private void reportLongBorrow(long now) {
+        Slot<R> holder = exclusive;
+        if (holder == null || !holder.abroad || holder.limit == 0L || holder.call != null || holder.reportedLong
+            || now - holder.abroadSince < LONG_BORROW_NANOS) {
+            return;
+        }
+        holder.reportedLong = true;
+        longBorrow.report(() -> "外掛 " + holder.blame.plugin + " 存取別的區域之後，已經停住其他區域 "
+            + (now - holder.abroadSince) / 1_000_000 + " ms（" + holder + "）。它可能正在等別的區域做完某件事，而那個區域正停著等它；"
+            + "把 config/lightcone.yml 的 plugins.borrow-regions 設為 false 可以避免，但它存取別的區域時會丟出例外");
     }
 
     /**
@@ -1109,7 +1254,7 @@ public final class PluginGate<R> {
                 if (!probe || !holderNeedsMyLock(me)) {
                     return false;
                 }
-                token.overtakes++;
+                overtake(token);
                 if (token.blame != null) {
                     token.blame.lockPasses.increment();
                 }

@@ -290,6 +290,59 @@ class PluginGateTest {
     }
 
     @Test
+    void tryingToKeepTheTokenNeverWaits() throws Exception {
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            gate.enter("外掛");
+            held.countDown();
+            release.await();
+            gate.exit();
+            gate.endRegion();
+        });
+        held.await();
+        gate.beginRegion("甲");
+        assertFalse(gate.tryKeepToken("原生", 1_000_000_000L));
+        assertFalse(gate.hasToken());
+        release.countDown();
+        other.join();
+        assertTrue(gate.tryKeepToken("原生", 1_000_000_000L));
+        assertTrue(gate.tryKeepToken("原生", 1_000_000_000L));
+        gate.touchForeign("丙");
+        gate.safepoint();
+        assertFree();
+        gate.endRegion();
+        assertFalse(gate.tryKeepToken("沒有區域", 1_000_000_000L));
+        assertFree();
+    }
+
+    @Test
+    void reportsOnceWhenABorrowerKeepsEveryoneStopped() throws Exception {
+        AtomicBoolean stop = new AtomicBoolean();
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            while (!stop.get()) {
+                gate.safepoint();
+                Thread.sleep(1);
+            }
+            gate.endRegion();
+        });
+        gate.beginRegion("甲");
+        assertTrue(gate.tryKeepToken("原生", 5_000_000_000L));
+        gate.touchForeign("乙");
+        Thread.sleep(500);
+        assertEquals(List.of(), reports);
+        Thread.sleep(1000);
+        assertEquals(1, reports.size(), reports::toString);
+        assertTrue(reports.getFirst().contains("原生") && reports.getFirst().contains("borrow-regions"), reports::toString);
+        gate.safepoint();
+        stop.set(true);
+        other.join();
+        gate.endRegion();
+    }
+
+    @Test
     void keptTokenCoversLaterEventsOfTheSameUnit() throws Exception {
         AtomicBoolean entered = new AtomicBoolean();
         gate.beginRegion("甲");
@@ -2396,6 +2449,186 @@ class PluginGateTest {
         for (Task task : greedy) {
             task.join();
         }
+        assertFree();
+    }
+
+    // ───── 標示支援的外掛中途要求別的區域 ─────
+
+    private static final long LONG = 60_000_000_000L;
+    private static final long SHORT = 50_000_000L;
+
+    @Test
+    void twoNativePluginsNeedingEachOthersRegionBothSucceed() throws Exception {
+        for (int round = 0; round < 200; round++) {
+            CyclicBarrier both = new CyclicBarrier(2);
+            AtomicInteger inside = new AtomicInteger();
+            AtomicInteger waited = new AtomicInteger();
+            List<Task> tasks = new ArrayList<>();
+            for (String[] pair : new String[][] {{"甲", "乙"}, {"乙", "甲"}}) {
+                tasks.add(start(pair[0], () -> {
+                    gate.beginRegion(pair[0]);
+                    both.await(); // 兩邊都已經在外掛程式碼裡
+                    waited.addAndGet(gate.keepToken("原生" + pair[0], LONG) ? 1 : 0);
+                    gate.touchForeign(pair[1]);
+                    assertEquals(1, inside.incrementAndGet());
+                    assertTrue(gate.mayAccess(pair[1]));
+                    assertTrue(gate.mayAccess(pair[0]));
+                    Thread.yield();
+                    inside.decrementAndGet();
+                    gate.safepoint();
+                    gate.endRegion();
+                }));
+            }
+            for (Task task : tasks) {
+                task.join();
+            }
+            assertEquals(1, waited.get(), "後取得的一方要知道世界可能變了");
+            assertFree();
+        }
+    }
+
+    @Test
+    void nativePluginGivesTheRegionsBackAtTheNextSafepoint() throws Exception {
+        gate.beginRegion("甲");
+        gate.keepToken("原生", LONG);
+        gate.touchForeign("乙");
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            gate.endRegion();
+        });
+        untilState("乙", "CLEAN");
+        assertTrue(gate.isExclusive());
+        gate.safepoint();
+        other.join();
+        assertFalse(gate.hasToken());
+        gate.endRegion();
+        assertFree();
+    }
+
+    @Test
+    void nativePluginHoldingALockAnotherRegionNeedsDoesNotHang() throws Exception {
+        Object lock = new Object();
+        CountDownLatch locked = new CountDownLatch(1);
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            locked.await();
+            synchronized (lock) {
+                Thread.yield();
+            }
+            gate.endRegion();
+        });
+        gate.beginRegion("甲");
+        synchronized (lock) {
+            locked.countDown();
+            until(() -> other.thread.getState() == Thread.State.BLOCKED);
+            gate.keepToken("原生", LONG);
+            // 對方卡在這把鎖上，正在做的事沒做完，所以它的區域不能碰；別的區域可以
+            assertThrows(CrossRegionConflictException.class, () -> gate.touchForeign("乙"));
+            gate.touchForeign("丙");
+        }
+        gate.endRegion();
+        other.join();
+        assertFree();
+    }
+
+    @Test
+    void nativePluginGivesUpWhenARegionWaitsForItsResult() throws Exception {
+        CountDownLatch result = new CountDownLatch(1);
+        CountDownLatch running = new CountDownLatch(1);
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            running.countDown();
+            result.await(); // 協調器看不到這種等待
+            gate.endRegion();
+        });
+        running.await();
+        gate.beginRegion("甲");
+        gate.keepToken("原生", SHORT);
+        assertThrows(CrossRegionConflictException.class, () -> gate.touchForeign("乙"));
+        result.countDown();
+        other.join();
+        gate.endRegion();
+        assertFree();
+    }
+
+    @Test
+    void nativePluginGivesUpWhenTheHolderWaitsForItsResult() throws Exception {
+        CountDownLatch result = new CountDownLatch(1);
+        CountDownLatch held = new CountDownLatch(1);
+        Task holder = start("乙", () -> {
+            gate.beginRegion("乙");
+            gate.enter("排隊");
+            held.countDown();
+            result.await();
+            gate.touchForeign("甲");
+            gate.exit();
+            gate.endRegion();
+        });
+        gate.beginRegion("甲");
+        held.await();
+        gate.keepToken("原生", SHORT);
+        assertFalse(gate.hasToken());
+        result.countDown();
+        // 放棄之後照常執行；別人取得獨占時，下一次檢查仍然要等
+        while (!holder.done.isDone()) {
+            gate.checkOwned();
+            gate.safepoint();
+        }
+        holder.join();
+        gate.endRegion();
+        assertFree();
+    }
+
+    @Test
+    void queuedPluginInTheSameUnitStillWaitsForTheToken() throws Exception {
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch gaveUp = new CountDownLatch(1);
+        AtomicBoolean finished = new AtomicBoolean();
+        Task holder = start("乙", () -> {
+            gate.enter("排隊");
+            held.countDown();
+            gaveUp.await();
+            Thread.sleep(3 * SHORT / 1_000_000);
+            finished.set(true);
+            gate.exit();
+        });
+        held.await();
+        gate.beginRegion("甲");
+        gate.keepToken("原生", SHORT);
+        assertFalse(gate.hasToken());
+        gaveUp.countDown();
+        gate.enter("另一個排隊的");
+        assertTrue(finished.get(), "權杖還在別人手上就執行了排隊的外掛");
+        assertTrue(gate.hasToken());
+        gate.exit();
+        gate.endRegion();
+        holder.join();
+        assertFree();
+    }
+
+    @Test
+    void theLimitOnlyLastsForOneUnit() throws Exception {
+        gate.beginRegion("甲");
+        gate.keepToken("原生", SHORT);
+        gate.safepoint();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch held = new CountDownLatch(1);
+        Task holder = start("乙", () -> {
+            gate.enter("排隊");
+            held.countDown();
+            release.await();
+            gate.exit();
+        });
+        held.await();
+        Task late = start("放手", () -> {
+            Thread.sleep(3 * SHORT / 1_000_000);
+            release.countDown();
+        });
+        gate.keepToken("動作");
+        assertTrue(gate.hasToken());
+        late.join();
+        holder.join();
+        gate.endRegion();
         assertFree();
     }
 }

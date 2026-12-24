@@ -39,6 +39,8 @@ public final class PluginContext {
     /** 下一個執行的指令由玩家或主控台直接輸入，不是從 API 呼叫。 */
     boolean typed;
 
+    /** 第幾個工作單位。只用來比較是否相同。 */
+    int unit;
     /** 是否在協調器登記為正在執行區域。 */
     boolean inUnit;
     /** 登記時的區域；全域區域、啟動與停服執行緒是 null。 */
@@ -46,6 +48,14 @@ public final class PluginContext {
 
     /** 這個工作單位內取得過別的區域，獨占會保留到工作單位結束。 */
     boolean retained;
+    /** 這個工作單位內，標示支援區域執行緒的外掛取得了存取別的區域的權利，見 {@link NativeAccess}。 */
+    boolean lent;
+    /** 標示支援的外掛在這個工作單位內等不到，之後新的存取都不再取得。 */
+    boolean gaveUp;
+    /** 第一次等不到時的呼叫堆疊。 */
+    StackTraceElement[] gaveUpAt;
+    /** 取得權杖時的 {@link PluginGate#overtakes}。 */
+    int overtakes;
     /** 這個工作單位內標記為執行中的其他區域，依取得順序。 */
     final List<ThreadedRegion<TickRegionData, TickRegionSectionData>> borrowed = new ArrayList<>();
     /** 這個工作單位內，每個世界最近一次取得的區域。 */
@@ -62,7 +72,7 @@ public final class PluginContext {
     public RegionizedWorldData worldData;
 
     /** 玩家在哪一層外掛程式碼裡被移到別的區域。 */
-    public record Departure(PluginContext context, int task, int depth) {}
+    public record Departure(PluginContext context, int unit, int task, int depth) {}
 
     record Reference(ServerLevel world, long chunkKey) {}
 

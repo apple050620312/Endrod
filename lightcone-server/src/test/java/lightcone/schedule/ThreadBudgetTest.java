@@ -24,4 +24,13 @@ class ThreadBudgetTest {
         assertEquals(12, ThreadBudget.tickThreads(16));
         assertEquals(48, ThreadBudget.tickThreads(64));
     }
+
+    @Test
+    void turnedOffCountsLikeFolia() {
+        assertEquals(1, ThreadBudget.tickThreads(4, false));
+        assertEquals(1, ThreadBudget.tickThreads(8, false));
+        assertEquals(1, ThreadBudget.tickThreads(12, false));
+        assertEquals(2, ThreadBudget.tickThreads(16, false));
+        assertEquals(8, ThreadBudget.tickThreads(64, false));
+    }
 }

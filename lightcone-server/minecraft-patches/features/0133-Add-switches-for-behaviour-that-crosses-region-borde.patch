@@ -1,0 +1,409 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 12:05:58 +0800
+Subject: [PATCH] Add switches for behaviour that crosses region borders
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+以下行為現在可以分世界關閉，關閉後和 Folia 相同，預設都開啟：
+生怪上限、消失距離、生怪磚的玩家範圍、邊緣的方塊更新、別的區域的主人與擊殺者、
+龍戰收尾、拴繩、蜜蜂的記憶、旁觀的鏡頭，以及區域分合時的排程優先權、存檔時刻
+與掛機玩家的生怪範圍。
+
+commands.teleport-keeps-rotation 是全伺服器的設定。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index c6c0393262416b8bdce66ca448e676daef546285..9394f797585f9c2e2f152f599b8e10b910f933e3 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -74,7 +74,7 @@ public final class RegionizedWorldData {
+     // LightCone start - 沒有移動的玩家也要保留生怪範圍
+     // 這份資料平常只在玩家移動時更新。不帶過去的話，掛機的玩家周圍不會計入可生怪的區塊數
+     private static void keepSpawnRange(final RegionizedWorldData from, final RegionizedWorldData into, final ServerPlayer player) {
+-        if (from.spawnChunkTracker.getObjects().contains(player)) {
++        if (from.world.lightcone$settings.keepSpawnRange && from.spawnChunkTracker.getObjects().contains(player)) {
+             final net.minecraft.core.SectionPos pos = player.getLastSectionPos();
+             into.spawnChunkTracker.addOrUpdate(player, pos.x(), pos.z(), ca.spottedleaf.moonrise.patches.chunk_tick_iteration.ChunkTickConstants.PLAYER_SPAWN_TRACK_RANGE);
+         }
+diff --git a/io/papermc/paper/threadedregions/TeleportUtils.java b/io/papermc/paper/threadedregions/TeleportUtils.java
+index d18e92772c9c2dee7cf46772a17dff4faf9b9903..ebf0601225a43e7321da97e46937162107099c9f 100644
+--- a/io/papermc/paper/threadedregions/TeleportUtils.java
++++ b/io/papermc/paper/threadedregions/TeleportUtils.java
+@@ -40,8 +40,9 @@ public final class TeleportUtils {
+                             }
+                             return;
+                         }
++                        final boolean keepRotation = lightcone.config.LightConeConfig.get().commands.keepRotation(); // LightCone - 呼叫端指定的方向
+                         (useFromRootVehicle ? realFrom.getRootVehicle() : realFrom).teleportAsync(
+-                            ((CraftWorld)loc.getWorld()).getHandle(), pos, yaw, pitch, null, // LightCone - 呼叫端指定的方向
++                            ((CraftWorld)loc.getWorld()).getHandle(), pos, keepRotation ? yaw : null, keepRotation ? pitch : null, null, // LightCone - 呼叫端指定的方向
+                             cause, teleportFlags, onComplete
+                         );
+                     },
+diff --git a/net/minecraft/server/commands/TeleportCommand.java b/net/minecraft/server/commands/TeleportCommand.java
+index e6a53502c7343a90a1611128e90a1c9c6de8d7f9..6e29ceafc6ee98f1919ec12cfd31d40a4402b156 100644
+--- a/net/minecraft/server/commands/TeleportCommand.java
++++ b/net/minecraft/server/commands/TeleportCommand.java
+@@ -249,11 +249,12 @@ public class TeleportCommand {
+             Float pitchFinal = Float.valueOf(newXRot);
+             victim.getBukkitEntity().taskScheduler.schedule((Entity nmsEntity) -> {
+                 if (!lightcone.event.TravelEvents.wanted(nmsEntity, 0L)) nmsEntity.stopRiding(); // LightCone - 傳送事件
++                final boolean keepRotation = lightcone.config.LightConeConfig.get().commands.keepRotation(); // LightCone - 沒有指定方向時保留原本的方向
+                 nmsEntity.teleportAsync(
+                         level, posFinal,
+                         // LightCone start - 沒有指定方向時保留原本的方向
+-                        relatives.contains(Relative.Y_ROT) ? Float.valueOf(Mth.wrapDegrees(nmsEntity.getYRot() + yawFinal)) : yawFinal,
+-                        relatives.contains(Relative.X_ROT) ? Float.valueOf(Mth.clamp(nmsEntity.getXRot() + pitchFinal, -90.0F, 90.0F)) : pitchFinal,
++                        keepRotation && relatives.contains(Relative.Y_ROT) ? Float.valueOf(Mth.wrapDegrees(nmsEntity.getYRot() + yawFinal)) : yawFinal,
++                        keepRotation && relatives.contains(Relative.X_ROT) ? Float.valueOf(Mth.clamp(nmsEntity.getXRot() + pitchFinal, -90.0F, 90.0F)) : pitchFinal,
+                         Vec3.ZERO,
+                         // LightCone end - 沒有指定方向時保留原本的方向
+                         org.bukkit.event.player.PlayerTeleportEvent.TeleportCause.COMMAND,
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index bf895a4aaeba22e8a80fb05a59f1230241be68bf..5f0912c7c825cc70a427b32e8131c777e28cf756 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -605,7 +605,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.MOB_SPAWN_ENTITY_COUNT); } // Folia - profiler
+         // Paper end - Optional per player mob spawns
+         regionizedWorldData.lastSpawnState = spawnCookie; // Folia - region threading
+-        if (!this.level.paperConfig().entities.spawning.perPlayerMobSpawns) spawnCookie.lightcone$exchange(this.level); // LightCone - 生怪上限以整個世界計算
++        if (this.level.lightcone$settings.mobCapWholeWorld && !this.level.paperConfig().entities.spawning.perPlayerMobSpawns) spawnCookie.lightcone$exchange(this.level); // LightCone - 生怪上限以整個世界計算
+         boolean doMobSpawning = this.level.getGameRules().get(GameRules.SPAWN_MOBS) && !this.level.getLocalPlayers().isEmpty(); // CraftBukkit // Folia - region threading
+         int tickSpeed = this.level.getGameRules().get(GameRules.RANDOM_TICK_SPEED);
+         List<MobCategory> spawningCategories;
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 824850505a8c30b6a6ab91ce8747969a021b260a..3579b4576cd18b49b6fa8013e3e62d5d056fbf62 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -955,7 +955,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         if (camera != this) {
+             if (camera.canBeSpectated()) { // Folia - region threading - replace removed check
+                 if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(camera) && !camera.isRemoved()) { // Folia - region threading
+-                this.lightcone$cameraLevel = this.level(); // LightCone - 旁觀者跟隨
++                if (this.level().lightcone$settings.cameraFollows) this.lightcone$cameraLevel = this.level(); // LightCone - 旁觀者跟隨
+                 this.absSnapTo(camera.getX(), camera.getY(), camera.getZ(), camera.getYRot(), camera.getXRot());
+                 this.level().getChunkSource().move(this);
+                 if (this.wantsToStopRiding()) {
+@@ -964,14 +964,18 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                 } else { // Folia start - region threading
+                     Entity realCamera = camera.getBukkitEntity().getHandleRaw();
+                     // LightCone start - 旁觀者跟隨；傳送後是新的物件，但仍是同一個實體，不算停止與重新開始旁觀
+-                    if (realCamera != camera) {
++                    final boolean follows = this.level().lightcone$settings.cameraFollows;
++                    if (realCamera != camera && !follows) {
++                        this.setCamera(this);
++                        this.setCamera(realCamera);
++                    } else if (realCamera != camera) {
+                         this.camera = realCamera;
+                         if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(realCamera) && realCamera.moonrise$getTrackedEntity() != null
+                             && realCamera.moonrise$getTrackedEntity().seenBy.contains(this.connection)) {
+                             this.connection.send(new ClientboundSetCameraPacket(realCamera));
+                         }
+                     }
+-                    if (realCamera.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(realCamera)) {
++                    if (follows ? realCamera.isRemoved() || !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(realCamera) : realCamera == camera) {
+                         this.teleportToCameraOffRegion(TELEPORT_FLAG_NO_EVENT); // LightCone - 傳送事件
+                     }
+                     // LightCone end - 旁觀者跟隨
+diff --git a/net/minecraft/world/damagesource/CombatTracker.java b/net/minecraft/world/damagesource/CombatTracker.java
+index 577b24bb1662b299909c29f289b617a5e705dcef..87a2511112ba909d00993741a9e0b6d2c9dd8dd0 100644
+--- a/net/minecraft/world/damagesource/CombatTracker.java
++++ b/net/minecraft/world/damagesource/CombatTracker.java
+@@ -100,7 +100,7 @@ public class CombatTracker {
+     }
+ 
+     private static @Nullable Component getDisplayName(final @Nullable Entity entity) {
+-        return entity == null || !(entity instanceof net.minecraft.server.level.ServerPlayer) && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity) ? null : entity.getDisplayName(); // Folia - region threading // LightCone - 玩家名稱不會改變，可以跨區讀取
++        return entity == null || !(entity instanceof net.minecraft.server.level.ServerPlayer player && player.level().lightcone$settings.remoteCredit) && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(entity) ? null : entity.getDisplayName(); // Folia - region threading // LightCone - 玩家名稱不會改變，可以跨區讀取
+     }
+ 
+     public Component getDeathMessage() {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index f90d8216e9df1e4b83630c9b3471a6cdd779ee4c..d79b00c9e078bed7e2d52ce2f0e56ed737835eed 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -6102,7 +6102,12 @@ public abstract class Entity
+             new io.papermc.paper.event.player.PlayerUntrackEntityEvent(player.getBukkitEntity(), this.getBukkitEntity()).callEvent();
+         }
+         // Paper end - entity tracking events
+-        // LightCone - 旁觀者跟隨：不把鏡頭切回自己。ServerPlayer#tick 會跟過去再設定一次，不能再旁觀時由它結束
++        // LightCone start - 旁觀者跟隨：不把鏡頭切回自己。ServerPlayer#tick 會跟過去再設定一次，不能再旁觀時由它結束
++        if (!this.level().lightcone$settings.cameraFollows && player.getCamera() == this) {
++            // unset camera, the player tick method should TP us close enough again to invoke startSeenByPlayer
++            player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetCameraPacket(player));
++        }
++        // LightCone end - 旁觀者跟隨：不把鏡頭切回自己。ServerPlayer#tick 會跟過去再設定一次，不能再旁觀時由它結束
+     }
+ 
+     public float rotate(final Rotation rotation) {
+diff --git a/net/minecraft/world/entity/Leashable.java b/net/minecraft/world/entity/Leashable.java
+index 5ecd6e4daca6805255eb88efcae678f49b8eb2cf..e0aeaad655e25f13e49b47765176206dd67111d8 100644
+--- a/net/minecraft/world/entity/Leashable.java
++++ b/net/minecraft/world/entity/Leashable.java
+@@ -115,7 +115,7 @@ public interface Leashable {
+                     return;
+                 }
+                 // LightCone start - 主人在別的區域
+-                if (leasher != null && !leasher.isRemoved()) {
++                if (leasher != null && !leasher.isRemoved() && serverLevel.lightcone$settings.remoteLeash) {
+                     lightcone$holderInOtherRegion(entity, serverLevel);
+                     return;
+                 }
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 1de2e70df4b6e3b0c2a3371d6c842c9de79ecf15..ba04a44e2c73e429160c2775517455ee4de05372 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -2716,9 +2716,9 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     }
+ 
+     public @Nullable LivingEntity getKillCredit() {
+-        if (this.lastHurtByPlayer != null) { // Folia - region threading
+-            // LightCone start - 玩家在別的區域時不可以改算給生物，由 RemoteKills 處理
+-            final Player player = this.lastHurtByPlayer.getEntity(this.level(), Player.class);
++        // LightCone start - 玩家在別的區域時不可以改算給生物，由 RemoteKills 處理
++        final Player player = this.lastHurtByPlayer == null ? null : this.lastHurtByPlayer.getEntity(this.level(), Player.class);
++        if (this.lastHurtByPlayer != null && (this.level().lightcone$settings.remoteCredit || ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player))) { // Folia - region threading
+             return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(player) ? player : null;
+             // LightCone end - 玩家在別的區域時不可以改算給生物，由 RemoteKills 處理
+         } else {
+diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
+index 88d93030d47ba4670a7fbbf8f1aac58216eff9cf..8083a03e2bf814e037d71d982e2f9dd39549c036 100644
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -881,7 +881,7 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+             final double playerY;
+             final double playerZ;
+             // 目前區域有玩家在 128 格內時，其他區域的玩家不會更近
+-            final lightcone.region.PlayerView remote = (player == null || player.distanceToSqr(this) > 128.0 * 128.0) && this.level() instanceof ServerLevel serverLevel
++            final lightcone.region.PlayerView remote = (player == null || player.distanceToSqr(this) > 128.0 * 128.0) && this.level() instanceof ServerLevel serverLevel && serverLevel.lightcone$settings.despawnWholeWorld
+                 ? lightcone.region.PlayerView.nearest(serverLevel, this.getX(), this.getY(), this.getZ(), lightcone.region.PlayerView::affectsSpawning) : null;
+             if (remote != null && (player == null || remote.distanceToSqr(this.getX(), this.getY(), this.getZ()) < player.distanceToSqr(this))) {
+                 playerX = remote.x();
+diff --git a/net/minecraft/world/entity/animal/bee/Bee.java b/net/minecraft/world/entity/animal/bee/Bee.java
+index 126d8b38e8695741d936e8f4343bc2966e41fa0b..98ba5761dc02c2f7ecde2cc6f44e907094ec2a63 100644
+--- a/net/minecraft/world/entity/animal/bee/Bee.java
++++ b/net/minecraft/world/entity/animal/bee/Bee.java
+@@ -813,7 +813,11 @@ public class Bee extends Animal implements NeutralMob {
+ 
+         @Override
+         public boolean canBeeUse() {
+-            // LightCone - 太遠時只是暫時不去，不在這裡忘掉蜂巢；下方的條件會先檢查距離，不會讀到別的區域
++            // LightCone start - 太遠時只是暫時不去，不在這裡忘掉蜂巢；下方的條件會先檢查距離，不會讀到別的區域
++            if (!Bee.this.level().lightcone$settings.beesRemember && Bee.this.hivePos != null && Bee.this.isTooFarAway(Bee.this.hivePos)) {
++                Bee.this.hivePos = null;
++            }
++            // LightCone end - 太遠時只是暫時不去，不在這裡忘掉蜂巢；下方的條件會先檢查距離，不會讀到別的區域
+             return Bee.this.hivePos != null
+                 && !Bee.this.isTooFarAway(Bee.this.hivePos)
+                 && !Bee.this.hasHome()
+@@ -924,7 +928,11 @@ public class Bee extends Animal implements NeutralMob {
+ 
+         @Override
+         public boolean canBeeUse() {
+-            // LightCone - 太遠時只是暫時不去，不在這裡忘掉花；被帶回來後還會回到同一朵
++            // LightCone start - 太遠時只是暫時不去，不在這裡忘掉花；被帶回來後還會回到同一朵
++            if (!Bee.this.level().lightcone$settings.beesRemember && Bee.this.savedFlowerPos != null && Bee.this.isTooFarAway(Bee.this.savedFlowerPos)) {
++                Bee.this.savedFlowerPos = null;
++            }
++            // LightCone end - 太遠時只是暫時不去，不在這裡忘掉花；被帶回來後還會回到同一朵
+             return Bee.this.savedFlowerPos != null && !Bee.this.hasHome() && this.wantsToGoToKnownFlower() && !Bee.this.closerThan(Bee.this.savedFlowerPos, 2);
+         }
+ 
+diff --git a/net/minecraft/world/level/EntityGetter.java b/net/minecraft/world/level/EntityGetter.java
+index 613a40217a77ee0772c4dcd9f498eea3a19b2726..e5c0e47c91f383a03036ea87b6e4caeba0a69b59 100644
+--- a/net/minecraft/world/level/EntityGetter.java
++++ b/net/minecraft/world/level/EntityGetter.java
+@@ -190,7 +190,7 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+             }
+         }
+         // LightCone start - 其他區域的玩家
+-        if ((range < 0.0 || range > 32.0) && this instanceof net.minecraft.server.level.ServerLevel level) {
++        if ((range < 0.0 || range > 32.0) && this instanceof net.minecraft.server.level.ServerLevel level && level.lightcone$settings.spawnersSeeAllPlayers) {
+             final lightcone.region.PlayerView nearest = lightcone.region.PlayerView.nearest(level, x, y, z, lightcone.region.PlayerView::affectsSpawning);
+             return nearest != null && (range < 0.0 || nearest.distanceToSqr(x, y, z) < range * range);
+         }
+@@ -210,7 +210,7 @@ public interface EntityGetter extends ca.spottedleaf.moonrise.patches.chunk_syst
+         }
+ 
+         // LightCone start - 其他區域的玩家
+-        if ((range < 0.0 || range > 32.0) && this instanceof net.minecraft.server.level.ServerLevel level) {
++        if ((range < 0.0 || range > 32.0) && this instanceof net.minecraft.server.level.ServerLevel level && level.lightcone$settings.spawnersSeeAllPlayers) {
+             final lightcone.region.PlayerView nearest = lightcone.region.PlayerView.nearest(level, x, y, z, view -> !view.spectator() && view.alive());
+             return nearest != null && (range < 0.0 || nearest.distanceToSqr(x, y, z) < range * range);
+         }
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index b518f6ccee2e801e6a537f9e3bfa674dfa2e6109..d2f7874a05e511094a6a2833f318077f6bac57b8 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -2312,7 +2312,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+             if (!this.hasChunkAt(relativePos)) continue;
+             if (!lightcone.region.BoundaryUpdates.canRun(this, relativePos, lightcone.region.BoundaryUpdates.UPDATE_REACH)) {
+                 final BlockPos target = relativePos;
+-                lightcone.region.BoundaryUpdates.defer(this, target, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> this.lightcone$updateOutputSignal(target, direction, changedBlock));
++                lightcone.region.BoundaryUpdates.pass(this, target, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> this.lightcone$updateOutputSignal(target, direction, changedBlock));
+                 continue;
+             }
+             this.lightcone$updateOutputSignal(relativePos, direction, changedBlock);
+diff --git a/net/minecraft/world/level/block/DetectorRailBlock.java b/net/minecraft/world/level/block/DetectorRailBlock.java
+index 49533923334eb5b827f3baa8d0dd315929350924..7445da2a9c65e438ea8532ac8409e4cd9d9080c0 100644
+--- a/net/minecraft/world/level/block/DetectorRailBlock.java
++++ b/net/minecraft/world/level/block/DetectorRailBlock.java
+@@ -134,7 +134,7 @@ public class DetectorRailBlock extends BaseRailBlock {
+         for (BlockPos connectionPos : rail.getConnections()) {
+             BlockState connectionState = lightcone.region.BoundaryUpdates.stateFor(level, connectionPos); // Folia - block updates in unloaded chunks // LightCone - 邊界的更新交給下一個區域
+             if (connectionState != null) level.neighborChanged(connectionState, connectionPos, connectionState.getBlock(), null, false); // Folia - block updates in unloaded chunks
+-            else lightcone.region.BoundaryUpdates.defer(level, connectionPos, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(connectionPos, level.getBlockState(connectionPos).getBlock(), null)); // LightCone - 邊界的更新交給下一個區域
++            else lightcone.region.BoundaryUpdates.pass(level, connectionPos, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(connectionPos, level.getBlockState(connectionPos).getBlock(), null)); // LightCone - 邊界的更新交給下一個區域
+         }
+     }
+ 
+diff --git a/net/minecraft/world/level/block/PoweredRailBlock.java b/net/minecraft/world/level/block/PoweredRailBlock.java
+index 13c81a390ac372cf4793a5ea3ed63555edd0fc58..2e1d46d35241729f525e717f2c344e89fc41ba1c 100644
+--- a/net/minecraft/world/level/block/PoweredRailBlock.java
++++ b/net/minecraft/world/level/block/PoweredRailBlock.java
+@@ -96,7 +96,7 @@ public class PoweredRailBlock extends BaseRailBlock {
+ 
+     protected boolean isSameRailWithPower(final Level level, final BlockPos pos, final boolean forward, final int searchDepth, final RailShape dir) {
+         BlockState state = lightcone.region.BoundaryUpdates.stateFor(level, pos); // LightCone - 邊界的更新交給下一個區域
+-        if (state == null) level.getCurrentWorldData().lightcone$missedRail = pos; // LightCone - 邊界的更新交給下一個區域
++        if (state == null && level.lightcone$settings.borderUpdates) level.getCurrentWorldData().lightcone$missedRail = pos; // LightCone - 邊界的更新交給下一個區域
+         if (state == null || !state.is(this)) { // Folia - block updates in unloaded chunks
+             return false;
+         }
+@@ -121,7 +121,7 @@ public class PoweredRailBlock extends BaseRailBlock {
+         if (!shouldPower && missed != null) {
+             lightcone$data.lightcone$missedRail = null;
+             final BlockPos self = pos.immutable();
+-            lightcone.region.BoundaryUpdates.defer(level, missed, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(self, block, null));
++            lightcone.region.BoundaryUpdates.pass(level, missed, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(self, block, null));
+             return;
+         }
+         // LightCone end - 看不到的那一段可能有電，先不改變狀態，等看得到再重算
+diff --git a/net/minecraft/world/level/block/RedstoneWireBlock.java b/net/minecraft/world/level/block/RedstoneWireBlock.java
+index 1f8101c355e0050346ec90ec84e0532be2980057..a97ba8572f10ff22690854ee351424ce7fbb26b3 100644
+--- a/net/minecraft/world/level/block/RedstoneWireBlock.java
++++ b/net/minecraft/world/level/block/RedstoneWireBlock.java
+@@ -213,7 +213,7 @@ public class RedstoneWireBlock extends Block {
+             blockPos.setWithOffset(pos, direction);
+             if (level instanceof net.minecraft.server.level.ServerLevel serverLevel && !lightcone.region.BoundaryUpdates.canRun(serverLevel, blockPos, lightcone.region.BoundaryUpdates.UPDATE_REACH)) {
+                 final BlockPos self = pos.immutable();
+-                lightcone.region.BoundaryUpdates.defer(serverLevel, blockPos, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> this.lightcone$updateDiagonal(serverLevel, self, direction, new BlockPos.MutableBlockPos(), updateFlags, updateLimit));
++                lightcone.region.BoundaryUpdates.pass(serverLevel, blockPos, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> this.lightcone$updateDiagonal(serverLevel, self, direction, new BlockPos.MutableBlockPos(), updateFlags, updateLimit));
+                 continue;
+             }
+             this.lightcone$updateDiagonal(level, pos, direction, blockPos, updateFlags, updateLimit);
+diff --git a/net/minecraft/world/level/block/TripWireBlock.java b/net/minecraft/world/level/block/TripWireBlock.java
+index 7dea8a9d8a9ece5cb27b444f03fa7b0a4ffdfc44..5d9b4d058a0be25ccedae04bc8d3cad19046c03b 100644
+--- a/net/minecraft/world/level/block/TripWireBlock.java
++++ b/net/minecraft/world/level/block/TripWireBlock.java
+@@ -130,7 +130,7 @@ public class TripWireBlock extends Block {
+                 if (!lightcone.region.BoundaryUpdates.canRun(level, testPos, lightcone.region.BoundaryUpdates.TRIPWIRE_REACH)) {
+                     final BlockPos self = pos.immutable();
+                     final int next = i;
+-                    lightcone.region.BoundaryUpdates.defer(level, testPos, lightcone.region.BoundaryUpdates.TRIPWIRE_REACH, () -> this.lightcone$updateSource(level, self, state, direction, next));
++                    lightcone.region.BoundaryUpdates.pass(level, testPos, lightcone.region.BoundaryUpdates.TRIPWIRE_REACH, () -> this.lightcone$updateSource(level, self, state, direction, next));
+                     break; // Folia - region threading
+                 }
+                 // LightCone end - 邊界的更新交給下一個區域
+diff --git a/net/minecraft/world/level/block/TripWireHookBlock.java b/net/minecraft/world/level/block/TripWireHookBlock.java
+index 381cde2d53e1d594814d00a8ca4c7b7347a6d02f..381d80f5298bc10ee6e7fc3f5adf6e00ff776f6a 100644
+--- a/net/minecraft/world/level/block/TripWireHookBlock.java
++++ b/net/minecraft/world/level/block/TripWireHookBlock.java
+@@ -143,7 +143,7 @@ public class TripWireHookBlock extends Block {
+                 // LightCone start - 邊界的更新交給下一個區域
+                 if (!lightcone.region.BoundaryUpdates.canRun(level, testPos, lightcone.region.BoundaryUpdates.TRIPWIRE_REACH)) {
+                     final BlockPos self = pos.immutable();
+-                    lightcone.region.BoundaryUpdates.defer(level, testPos, lightcone.region.BoundaryUpdates.TRIPWIRE_REACH, () -> {
++                    lightcone.region.BoundaryUpdates.pass(level, testPos, lightcone.region.BoundaryUpdates.TRIPWIRE_REACH, () -> {
+                         final BlockState current = level.getBlockState(self);
+                         if (isBeingDestroyed) {
+                             calculateState(level, self, state, true, canUpdate, wireSource, wireSourceState);
+diff --git a/net/minecraft/world/level/dimension/end/EnderDragonFight.java b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+index eb38600663d778c91b767f63b38b712eb41f925c..4c2a39de9e41c7a60ffc4a8c821726ce040f1a70 100644
+--- a/net/minecraft/world/level/dimension/end/EnderDragonFight.java
++++ b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+@@ -433,7 +433,7 @@ public class EnderDragonFight extends SavedData {
+             // LightCone start - 龍死在別的區域時，回到祭壇所在的區域產生出口與通道
+             final boolean loadArena = lightcone.region.CompactRegions.PRECISE_BORDERS;
+             final int reach = (loadArena ? 7 : lightcone.region.BoundaryUpdates.reachableChunks(this.level, 7)) << 4; // 折躍門離祭壇 96 格
+-            if (!lightcone.region.BoundaryUpdates.canRun(this.level, this.origin, reach)) {
++            if (this.level.lightcone$settings.remoteDragonFight && !lightcone.region.BoundaryUpdates.canRun(this.level, this.origin, reach)) {
+                 if (loadArena) { // 緩衝可能比需要的範圍小，要載入周圍才會全部屬於同一個區域
+                     this.level.getChunkSource().addTicketWithRadius(TicketType.PORTAL, ChunkPos.containing(this.origin), 8);
+                 }
+diff --git a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
+index d4a6f714300e20a2ff8f0cde829fa01f6148b775..abc24f0c143e13a26a4e389fd10c121541824328 100644
+--- a/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
++++ b/net/minecraft/world/level/redstone/CollectingNeighborUpdater.java
+@@ -173,7 +173,7 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+             }
+ 
+             NeighborUpdater.executeUpdate(level, state, neighborPos, this.sourceBlock, orientation, false, this.sourcePos); // Paper - Add source block to BlockPhysicsEvent
+-            } else { final Block source = this.sourceBlock; lightcone.region.BoundaryUpdates.defer(level, neighborPos, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(neighborPos, source, null)); } // Folia - block updates in unloaded chunks // LightCone - 邊界的更新交給下一個區域
++            } else { final Block source = this.sourceBlock; lightcone.region.BoundaryUpdates.pass(level, neighborPos, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(neighborPos, source, null)); } // Folia - block updates in unloaded chunks // LightCone - 邊界的更新交給下一個區域
+             if (this.idx < NeighborUpdater.UPDATE_ORDER.length && NeighborUpdater.UPDATE_ORDER[this.idx] == this.skipDirection) {
+                 this.idx++;
+             }
+@@ -205,7 +205,7 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+         public boolean runNext(final Level level) {
+             if (lightcone.region.BoundaryUpdates.stateFor(level, this.pos) != null) { // Folia - block updates in unloaded chunks // LightCone - 邊界的更新交給下一個區域
+             NeighborUpdater.executeShapeUpdate(level, this.direction, this.pos, this.neighborPos, this.neighborState, this.updateFlags, this.updateLimit);
+-            } else { lightcone.region.BoundaryUpdates.defer(level, this.pos, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborShapeChanged(this.direction, this.pos, this.neighborPos, level.getBlockState(this.neighborPos), this.updateFlags, this.updateLimit)); } // Folia - block updates in unloaded chunks // LightCone - 邊界的更新交給下一個區域
++            } else { lightcone.region.BoundaryUpdates.pass(level, this.pos, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborShapeChanged(this.direction, this.pos, this.neighborPos, level.getBlockState(this.neighborPos), this.updateFlags, this.updateLimit)); } // Folia - block updates in unloaded chunks // LightCone - 邊界的更新交給下一個區域
+             return false;
+         }
+ 
+@@ -220,7 +220,7 @@ public class CollectingNeighborUpdater implements NeighborUpdater {
+         public boolean runNext(final Level level) {
+             BlockState state = lightcone.region.BoundaryUpdates.stateFor(level, this.pos); // Folia - block updates in unloaded chunks // LightCone - 邊界的更新交給下一個區域
+             if (state != null) NeighborUpdater.executeUpdate(level, state, this.pos, this.block, this.orientation, false); // Folia - block updates in unloaded chunks
+-            else { final BlockPos target = this.pos.immutable(); lightcone.region.BoundaryUpdates.defer(level, target, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(target, this.block, this.orientation)); } // LightCone - 邊界的更新交給下一個區域
++            else { final BlockPos target = this.pos.immutable(); lightcone.region.BoundaryUpdates.pass(level, target, lightcone.region.BoundaryUpdates.UPDATE_REACH, () -> level.neighborChanged(target, this.block, this.orientation)); } // LightCone - 邊界的更新交給下一個區域
+             return false;
+         }
+ 
+diff --git a/net/minecraft/world/ticks/LevelChunkTicks.java b/net/minecraft/world/ticks/LevelChunkTicks.java
+index d4ae3cadea823e53e2426ff27189320b727c1206..fad6a537846f96dc23a068363d71f9f11188478b 100644
+--- a/net/minecraft/world/ticks/LevelChunkTicks.java
++++ b/net/minecraft/world/ticks/LevelChunkTicks.java
+@@ -46,7 +46,13 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT
+     // Paper end - rewrite chunk system
+     // Folia start - region threading
+     public void offsetTicks(final long offset) {
+-        if (this.lastSaved != Long.MIN_VALUE) this.lastSaved += offset; // LightCone - 存檔時刻要跟著平移，否則會誤判成剛存過
++        // LightCone start - 合併時保留優先權與存檔時刻
++        this.offsetTicks(offset, true, true);
++    }
++
++    public void offsetTicks(final long offset, final boolean keepPriority, final boolean keepSaveTime) {
++        // LightCone end - 合併時保留優先權與存檔時刻
++        if (keepSaveTime && this.lastSaved != Long.MIN_VALUE) this.lastSaved += offset; // LightCone - 存檔時刻要跟著平移，否則會誤判成剛存過
+         if (offset == 0 || this.tickQueue.isEmpty()) {
+             return;
+         }
+@@ -54,7 +60,7 @@ public class LevelChunkTicks<T> implements TickContainerAccess<T>, SerializableT
+         this.tickQueue.clear();
+         for (final ScheduledTick<T> entry : queue) {
+             final ScheduledTick<T> newEntry = new ScheduledTick<>(
+-                entry.type(), entry.pos(), entry.triggerTick() + offset, entry.priority(), entry.subTickOrder() // LightCone - 保留優先權，中繼器與比較器的執行順序才不會變
++                entry.type(), entry.pos(), entry.triggerTick() + offset, keepPriority ? entry.priority() : TickPriority.NORMAL, entry.subTickOrder() // LightCone - 保留優先權，中繼器與比較器的執行順序才不會變
+             );
+             this.tickQueue.add(newEntry);
+         }
+diff --git a/net/minecraft/world/ticks/LevelTicks.java b/net/minecraft/world/ticks/LevelTicks.java
+index 80462176ec32540fdc598ad8376f89f6efec85be..5152ada4f76ff96b833d4b4bdb311b84f1ec99ee 100644
+--- a/net/minecraft/world/ticks/LevelTicks.java
++++ b/net/minecraft/world/ticks/LevelTicks.java
+@@ -56,7 +56,7 @@ public class LevelTicks<T> implements LevelTickAccess<T> {
+              iterator.hasNext();) {
+             final Long2ObjectMap.Entry<LevelChunkTicks<T>> entry = iterator.next();
+             final LevelChunkTicks<T> tickContainer = entry.getValue();
+-            tickContainer.offsetTicks(tickOffset);
++            tickContainer.offsetTicks(tickOffset, this.world.lightcone$settings.keepTickPriority, this.world.lightcone$settings.keepTickSaveTime); // LightCone - 合併時保留優先權與存檔時刻
+             into.allContainers.put(entry.getLongKey(), tickContainer);
+         }
+         for (final java.util.Iterator<Long2LongMap.Entry> iterator = ((Long2LongOpenHashMap)this.nextTickForContainer).long2LongEntrySet().fastIterator();

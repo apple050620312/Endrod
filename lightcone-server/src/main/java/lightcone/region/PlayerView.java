@@ -30,7 +30,7 @@ public record PlayerView(Level level, double x, double y, double z, double eyeY,
 
     /** 回傳的玩家不屬於目前區域，只可以讀不會改變的資料，或放進他的收件匣。 */
     static ServerPlayer remotePlayer(final EntityReference<?> reference, final Level level) {
-        if (reference == null || !(level instanceof final ServerLevel world)) {
+        if (reference == null || !(level instanceof final ServerLevel world) || !world.lightcone$settings.remoteCredit) {
             return null;
         }
         final ServerPlayer player = world.getServer().getPlayerList().getPlayer(reference.getUUID());

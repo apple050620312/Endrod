@@ -2,6 +2,7 @@ package lightcone.plugin;
 
 import io.papermc.paper.plugin.configuration.PluginMeta;
 import java.util.function.Predicate;
+import lightcone.config.LightConeConfig;
 import net.kyori.adventure.resource.ResourcePackCallback;
 import net.minecraft.world.Container;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -60,16 +61,18 @@ public final class PluginCallbacks {
     /** 核心尋找配方時才呼叫的條件，必須在外掛登記配方的當下包裝。 */
     public static Predicate<ItemStack> recipeCondition(final Object declared, final Predicate<ItemStack> condition) {
         final PluginMeta owner = queuedOwner(declared);
-        if (owner == null) {
+        if (owner == null && !LightConeConfig.get().plugins.borrowRegions()) {
             return condition;
         }
-        recipeConditions = true;
+        if (owner != null) {
+            recipeConditions = true;
+        }
         return stack -> {
             final PluginCalls.Scope queued = PluginCalls.enter(owner);
             try {
                 return condition.test(stack);
             } finally {
-                PluginCalls.exit(queued);
+                PluginCalls.leave(queued);
             }
         };
     }
@@ -87,7 +90,7 @@ public final class PluginCallbacks {
     /** 資源包的回覆會在玩家的區域執行。 */
     public static ResourcePackCallback queued(final ResourcePackCallback callback) {
         final PluginMeta owner = queuedOwner(callback);
-        return owner == null ? callback : (id, status, audience) -> run(owner, () -> callback.packEventReceived(id, status, audience));
+        return owner == null && !LightConeConfig.get().plugins.borrowRegions() ? callback : (id, status, audience) -> run(owner, () -> callback.packEventReceived(id, status, audience));
     }
 
     /** 排隊執行一次。{@code owner} 是 {@code null} 時直接執行。 */
@@ -96,7 +99,7 @@ public final class PluginCallbacks {
         try {
             callback.run();
         } finally {
-            PluginCalls.exit(queued);
+            PluginCalls.leave(queued);
         }
     }
 }

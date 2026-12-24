@@ -1,0 +1,254 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:14:41 +0800
+Subject: [PATCH] Keep the region running when a queued task reaches another
+ region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+核心排給區域的工作碰到別的區域時，沒有人攔例外，整台伺服器會停止。改成記錄後只放棄那一件。
+登入、傳送抵達與終界閘道不能只做一半：登入請玩家重新連線並釋放名稱，傳送的對象完整加入目的地，閘道可以再找一次出口。
+
+結構方塊與拼圖方塊的範圍可能比區域還大，先載入整個範圍再執行，結果和原版相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+index f42b492d815465d4e7abf661fc2224ee92b2c147..190afe45fec8cbd881db13c11630cf1a57412ee3 100644
+--- a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
++++ b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+@@ -553,6 +553,13 @@ public final class RegionizedTaskQueue {
+             private void executeInternal() {
+                 try {
+                     this.run.run();
++                // LightCone start - 核心的工作碰到別的區域時不可以停止整個區域
++                } catch (final Throwable thrown) {
++                    // 區塊系統的工作只做一半會讓區塊狀態錯亂，照原本的方式處理
++                    if (this.isChunkTask || !lightcone.region.NotOwnedException.skipTask("區域工作", this.world.world, new net.minecraft.world.level.ChunkPos(this.chunkX, this.chunkZ), thrown)) {
++                        throw thrown;
++                    }
++                // LightCone end - 核心的工作碰到別的區域時不可以停止整個區域
+                 } finally {
+                     this.run = null;
+                 }
+diff --git a/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java b/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
+index 679320e0dc64f6f4edb844c1078be9785050d498..c2d80deea9f2cf98c9e419f85690c498312a3af5 100644
+--- a/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerConfigurationPacketListenerImpl.java
+@@ -236,9 +236,10 @@ public class ServerConfigurationPacketListenerImpl extends ServerCommonPacketLis
+                         io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
+                                 world, chunkPos.x(), chunkPos.z(), () -> {
+                                     try { // LightCone - 執行中建立與卸載世界
++                                    lightcone.region.NotOwnedException.orElse(() -> // LightCone - 登入做到一半碰到別的區域時，請玩家重新連線
+                                     net.minecraft.server.network.ServerConfigurationPacketListenerImpl.this.prepareSpawnTask.spawnPlayer(
+                                             this.connection, commonListenerCookie, serverPlayer
+-                                    );
++                                    ), () -> this.lightcone$abandonLogin(world, serverPlayer)); // LightCone - 登入做到一半碰到別的區域時，請玩家重新連線
+                                     } finally { arrived.run(); } // LightCone - 執行中建立與卸載世界
+                                 }
+                         );
+@@ -253,6 +254,24 @@ public class ServerConfigurationPacketListenerImpl extends ServerCommonPacketLis
+         }
+     }
+ 
++    // LightCone start - 登入做到一半碰到別的區域時，請玩家重新連線
++    private void lightcone$abandonLogin(final net.minecraft.server.level.ServerLevel world, final net.minecraft.server.level.ServerPlayer player) {
++        final Component reason = Component.literal("Login failed, please reconnect");
++        LOGGER.error("{} could not finish joining at {}, disconnecting", this.gameProfile.name(), player.position());
++        if (this.connection.getPacketListener() == this) {
++            // 還沒動到世界，存檔也沒有改變。把連線交還給全域執行緒，由它送出原因並釋放名稱
++            this.switchToMain = null;
++            this.connection.disconnectSafely(reason, null);
++            return;
++        }
++        // 由離線流程存檔並移出世界。suppressTrackerForLogin 要保留：它代表區塊載入還沒登記這個玩家，移除時才會跳過
++        if (!world.getCurrentWorldData().hasConnection(this.connection)) {
++            world.getCurrentWorldData().addConnection(player);
++        }
++        this.connection.disconnect(reason);
++    }
++    // LightCone end - 登入做到一半碰到別的區域時，請玩家重新連線
++
+     @Override
+     public void tick() {
+         this.keepConnectionAlive();
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index 78d5c35d8a1172aded211f6f1a9aad20ca70c76d..d5ad3ad2d5896f0dfdd692256f7e4e294e476486 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -1282,6 +1282,8 @@ public class ServerGamePacketListenerImpl
+                 structure.setShowBoundingBox(packet.isShowBoundingBox());
+                 structure.setIntegrity(packet.getIntegrity());
+                 structure.setSeed(packet.getSeed());
++                final net.minecraft.server.level.ServerLevel lightcone$level = this.player.level(); // LightCone - 範圍超出目前的區域時先載入再執行
++                structure.lightcone$run(lightcone$level, packet.getUpdateType() == StructureBlockEntity.UpdateType.SCAN_AREA, () -> { // LightCone - 範圍超出目前的區域時先載入再執行
+                 if (structure.hasStructureName()) {
+                     String actualStructureName = structure.getStructureName();
+                     if (packet.getUpdateType() == StructureBlockEntity.UpdateType.SAVE_AREA) {
+@@ -1293,7 +1295,7 @@ public class ServerGamePacketListenerImpl
+                     } else if (packet.getUpdateType() == StructureBlockEntity.UpdateType.LOAD_AREA) {
+                         if (!structure.isStructureLoadable()) {
+                             this.player.sendSystemMessage(Component.translatable("structure_block.load_not_found", actualStructureName));
+-                        } else if (structure.placeStructureIfSameSize(this.player.level())) {
++                        } else if (structure.placeStructureIfSameSize(lightcone$level)) {
+                             this.player.sendSystemMessage(Component.translatable("structure_block.load_success", actualStructureName));
+                         } else {
+                             this.player.sendSystemMessage(Component.translatable("structure_block.load_prepare", actualStructureName));
+@@ -1310,7 +1312,8 @@ public class ServerGamePacketListenerImpl
+                 }
+ 
+                 structure.setChanged();
+-                this.player.level().sendBlockUpdated(blockPos, state, state, Block.UPDATE_ALL);
++                lightcone$level.sendBlockUpdated(blockPos, state, state, Block.UPDATE_ALL); // LightCone - 範圍超出目前的區域時先載入再執行
++                }); // LightCone - 範圍超出目前的區域時先載入再執行
+             }
+         }
+     }
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 35376631576dc2ddf239a73132c58c68a4523257..b6694605f11d5ce4e3868a99d90c9ca37a9f55e8 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4771,7 +4771,7 @@ public abstract class Entity
+                 ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkX(pos), ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkZ(pos),
+                 () -> {
+                     lightcone.plugin.ActionHold.beforeUnit(lightcone.plugin.ActionHold.ANY); // 等待期間排隊的外掛可能先放到目的地，placement 會自己判斷
+-                    placement.run();
++                    lightcone.plugin.PluginTeleports.placeHere(destination, pos, passengerTree, placement, teleportComplete); // 放到一半碰到別的區域時不可以留下半套狀態
+                 }
+             );
+         };
+diff --git a/net/minecraft/world/level/block/StructureBlock.java b/net/minecraft/world/level/block/StructureBlock.java
+index 5f348d953471c13dac0b6708dc3e14eec281c87c..0f0656ceed944b90c5ca09a91e11aee131ff9acd 100644
+--- a/net/minecraft/world/level/block/StructureBlock.java
++++ b/net/minecraft/world/level/block/StructureBlock.java
+@@ -78,10 +78,10 @@ public class StructureBlock extends BaseEntityBlock implements GameMasterBlock {
+     private void trigger(final ServerLevel level, final StructureBlockEntity structureBlock) {
+         switch (structureBlock.getMode()) {
+             case SAVE:
+-                structureBlock.saveStructure(false);
++                structureBlock.lightcone$run(level, false, () -> structureBlock.saveStructure(false)); // LightCone - 範圍超出目前的區域時先載入再執行
+                 break;
+             case LOAD:
+-                structureBlock.placeStructure(level);
++                structureBlock.lightcone$run(level, false, () -> structureBlock.placeStructure(level)); // LightCone - 範圍超出目前的區域時先載入再執行
+                 break;
+             case CORNER:
+                 structureBlock.unloadStructure();
+diff --git a/net/minecraft/world/level/block/entity/StructureBlockEntity.java b/net/minecraft/world/level/block/entity/StructureBlockEntity.java
+index b21d9228015f7c43da5fcefe1262d9e5be1dfff5..f5fda963983cbbf1e3fa6149986b1da3ef80143a 100644
+--- a/net/minecraft/world/level/block/entity/StructureBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/StructureBlockEntity.java
+@@ -264,6 +264,35 @@ public class StructureBlockEntity extends BlockEntity implements BoundingBoxRend
+         this.seed = seed;
+     }
+ 
++    // LightCone start - 範圍超出目前的區域時先載入再執行
++    /** 目前的模式會讀寫的範圍；{@code null} 代表只動到自己。 */
++    private @Nullable BoundingBox lightcone$area(final ServerLevel level, final boolean detect) {
++        final BlockPos corner = this.getBlockPos().offset(this.structurePos);
++        if (detect) {
++            return new BoundingBox(this.getBlockPos()).inflatedBy(SCAN_CORNER_BLOCKS_RANGE);
++        }
++        if (this.mode == StructureMode.SAVE) {
++            return BoundingBox.fromCorners(corner, corner.offset(this.structureSize));
++        }
++        final StructureTemplate template = this.mode == StructureMode.LOAD ? this.getStructureTemplate(level) : null;
++        return template == null ? null : template.getBoundingBox(new StructurePlaceSettings().setMirror(this.mirror).setRotation(this.rotation), corner);
++    }
++
++    /** 執行前等待的期間方塊可能被換掉，那時不執行。 */
++    public void lightcone$run(final ServerLevel level, final boolean detect, final Runnable action) {
++        final BoundingBox area = this.lightcone$area(level, detect);
++        if (area == null) {
++            action.run();
++            return;
++        }
++        lightcone.region.WideActions.run(level, this.getBlockPos(), area, () -> {
++            if (!this.isRemoved()) {
++                action.run();
++            }
++        });
++    }
++    // LightCone end - 範圍超出目前的區域時先載入再執行
++
+     public boolean detectSize() {
+         if (this.mode != StructureMode.SAVE) {
+             return false;
+diff --git a/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java b/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
+index 3517a93ecc188726c3227af73b32faee959038fa..b92aebe2ccf6dc79d5c93bbe916f3d88ae303c39 100644
+--- a/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/TheEndGatewayBlockEntity.java
+@@ -149,6 +149,7 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+         ca.spottedleaf.concurrentutil.completable.CallbackCompletable<BlockPos> complete = new ca.spottedleaf.concurrentutil.completable.CallbackCompletable<>();
+ 
+         complete.addWaiter((tpLoc, throwable) -> {
++            if (throwable != null) { this.lightcone$abandonSearch(world, chunkX, chunkZ); return; } // LightCone - 折躍門第一次使用；沒有找到出口時要能再找一次
+             // create the exit portal
+             TheEndGatewayBlockEntity.LOGGER.debug("Creating portal at {}", tpLoc);
+             TheEndGatewayBlockEntity.spawnGatewayPortal(world, tpLoc, EndGatewayFeature.knownExit(fromPos, false));
+@@ -178,6 +179,18 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+     }
+ 
+     // LightCone start - 折躍門第一次使用
++    /** 尋找出口失敗。不清掉的話，這個門再也不能使用。 */
++    private void lightcone$abandonSearch(final ServerLevel world, final int chunkX, final int chunkZ) {
++        io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(world, chunkX, chunkZ, () -> {
++            world.moonrise$getChunkTaskScheduler().chunkHolderManager.removeTicketAtLevel(
++                net.minecraft.server.level.TicketType.END_GATEWAY_EXIT_SEARCH, chunkX, chunkZ,
++                ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.BLOCK_TICKING_TICKET_LEVEL, this.searchingForExitId
++            );
++            this.searchingForExitId = null;
++            this.lightcone$waiting.clear();
++        });
++    }
++
+     /** 原版在同一個 tick 找到出口並傳送。這裡要等，完成後送走還在門內的實體，他們不必離開再進來一次。 */
+     private void lightcone$sendWaiting(final ServerLevel world) {
+         final java.util.List<net.minecraft.world.entity.Entity> waiting = java.util.List.copyOf(this.lightcone$waiting);
+@@ -357,7 +370,16 @@ public class TheEndGatewayBlockEntity extends TheEndPortalBlockEntity {
+                         io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
+                                 world, posX >> 4, posZ >> 4, () -> {
+                                     // find final location
+-                                    BlockPos tpLoc = TheEndGatewayBlockEntity.findTallestBlock(world, finalBlockPosition1, radius, true).above(GATEWAY_HEIGHT_ABOVE_SURFACE);
++                                    // LightCone start - 折躍門第一次使用；沒有找到出口時要能再找一次
++                                    final BlockPos tpLoc;
++                                    try {
++                                        tpLoc = TheEndGatewayBlockEntity.findTallestBlock(world, finalBlockPosition1, radius, true).above(GATEWAY_HEIGHT_ABOVE_SURFACE);
++                                    } catch (final Throwable thrown) {
++                                        lightcone.world.WorldUnloadedException.rethrow(thrown);
++                                        if (lightcone.region.NotOwnedException.causedBy(thrown)) complete.completeWithThrowable(thrown);
++                                        throw thrown;
++                                    }
++                                    // LightCone end - 折躍門第一次使用；沒有找到出口時要能再找一次
+ 
+                                     // done
+                                     complete.complete(tpLoc);
+diff --git a/net/minecraft/world/level/levelgen/structure/pools/JigsawPlacement.java b/net/minecraft/world/level/levelgen/structure/pools/JigsawPlacement.java
+index bc519bd6472959addac4d66a35c1a92a7fadc780..ad2835dc91531480618b3e109b09fdb238e2ebb9 100644
+--- a/net/minecraft/world/level/levelgen/structure/pools/JigsawPlacement.java
++++ b/net/minecraft/world/level/levelgen/structure/pools/JigsawPlacement.java
+@@ -262,11 +262,21 @@ public class JigsawPlacement {
+         if (stub.isPresent()) {
+             StructurePiecesBuilder builder = stub.get().getPiecesBuilder();
+ 
+-            for (StructurePiece piece : builder.build().pieces()) {
++            // LightCone start - 範圍超出目前的區域時先載入再執行
++            final java.util.List<StructurePiece> pieces = builder.build().pieces();
++            final BoundingBox area = new BoundingBox(position);
++            for (final StructurePiece piece : pieces) {
++                area.encapsulate(piece.getBoundingBox());
++            }
++            lightcone.region.WideActions.run(level, position, area, () -> {
++            final RandomSource placing = level.getRandom(); // 延後時由另一個區域執行，要用它的亂數
++            for (StructurePiece piece : pieces) {
+                 if (piece instanceof PoolElementStructurePiece poolPiece) {
+-                    poolPiece.place(level, structureManager, generator, random, BoundingBox.infinite(), position, keepJigsaws);
++                    poolPiece.place(level, structureManager, generator, placing, BoundingBox.infinite(), position, keepJigsaws);
+                 }
+             }
++            });
++            // LightCone end - 範圍超出目前的區域時先載入再執行
+ 
+             return true;
+         } else {

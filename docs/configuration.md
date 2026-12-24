@@ -1,0 +1,237 @@
+# Configuration
+
+<kbd><b>English</b></kbd> [<kbd>繁體中文</kbd>](configuration.zh-TW.md)
+
+The configuration file is `config/lightcone.yml`. It is created the first time the server starts, with a comment on every setting. It is read once at startup, so restart the server after a change.
+
+Every setting is listed here. Most of them turn off one behavior that differs from Folia; when it is off, that behavior is the same as in Folia unless the description says otherwise. The defaults are meant for normal servers.
+
+If a value has the wrong type or is out of range, the server does not start, and the console names the setting.
+
+## Region size
+
+Under `regions` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `compact` | `true` | Only fully loaded chunks affect the size of a region. When off, this works as in Folia. |
+| `section-exponent` | `1` | The side of a section is 2 to this power, in chunks. Range: 0 to 8. |
+| `buffer-sections` | `1` | How many sections to keep as a buffer around the fully loaded area. The smaller it is, the more easily regions separate. If this comes to less than 2 chunks it is raised automatically; with `precise-borders` off, the minimum is 5 chunks. Range: 1 to 16. |
+| `merge-radius` | `1` | Two regions merge when their sections are within this distance. Range: 1 to 16. |
+| `release-delay-ticks` | `60` | How many ticks to wait before unloading a chunk that has left the area. Too short a delay makes regions merge and split repeatedly. Range: 0 to 12000. |
+| `precise-borders` | `true` | Region borders depend only on who actually owns a chunk. Places with no region next to them do not become invisible walls, and teleports within the loaded area finish immediately. When off, a few more chunks are kept, as in Folia. |
+| `early-split` | `true` | Two sides separate as soon as they are too far apart to merge again. When off, they have to move apart by a further buffer distance first, as in Folia. |
+| `skip-failed-tasks` | `true` | When a task that the server scheduled touches another region, it is logged and only that task is given up. A login or teleport that was halfway through is cleaned up, and the player is asked to reconnect if needed. When off, the whole server stops, as in Folia. |
+| `wait-for-chunks` | `true` | When the area of a structure block or jigsaw block goes beyond the current region, the whole area is loaded before the block runs, which takes a few more ticks. When off, it runs right away, as in Folia, and fails when the area is too far away. |
+
+## Threads
+
+Under `threads` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `use-more-cores` | `true` | When `threaded-regions.threads` in `paper-global.yml` is automatic (-1), three quarters of the cores run regions. When off, Folia's formula is used, which starts only 2 threads on 16 logical cores. |
+| `honor-catchup-ticks` | `true` | `misc.catchup-ticks` in `paper-global.yml` takes effect: when it is set, regions that fall behind run extra ticks. When off, that setting does nothing, as in Folia, and all the lost time is counted at once. |
+
+## Parallel work within a region
+
+Under `parallel` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `enabled` | `true` | Gives read-only calculations within a single region to idle threads. |
+| `max-helpers` | `-1` | The maximum number of helper threads. -1 means it depends on the number of cores. Range: -1 to 256. |
+| `entity-tracker` | `true` | Runs entity tracking (deciding which players see which entities) in parallel. |
+| `pathfinding` | `true` | Before entities are processed, calculates in parallel the paths that are likely to be needed in this tick. If the position, target or blocks have changed by the time a path is used, it is calculated again, so the result is the same as when this is off. |
+
+## Plugins
+
+Under `plugins` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `allow-unsupported` | `true` | Allows plugins that do not declare support for region threads. These plugins queue, and only one of them runs at a time. |
+| `native` | `[]` | Names of plugins that are known to support region threads and do not queue. A wrong entry causes data errors. |
+| `queued` | `[]` | Names of plugins that are forced to queue. Use this when a plugin declares support but has problems. |
+| `slow-warning-millis` | `50` | Logs a warning when a single run of a plugin takes longer than this many milliseconds. 0 means no warning. Range: 0 to 60000. |
+| `partial-searches` | `true` | When a plugin that declares support searches for nearby entities and the area reaches another region, the search still goes ahead. The result does not include the entities there, and a log entry is written. A plugin that uses "nothing nearby" to decide whether to spawn something may spawn too many. When off, an exception is thrown, as in Folia. |
+| `shared-main-thread` | `true` | Queued plugins see the same main thread whichever region they run in, and share the contents of `ThreadLocal`, as in Paper. When off, they see the thread of each region, and plugins that remember the main thread fail. |
+| `legacy-scheduler` | `true` | Plugins that declare support for region threads can also use `BukkitScheduler`. Their synchronous tasks stop the other regions before they run. When off, calls throw an exception, as in Folia. |
+| `direct-core-calls` | `true` | Queued plugins can call methods of the server core directly from anywhere, for example to show particles, find the nearest player or set off an explosion. When off, this works as in Folia: calls from outside the region at that position fail, and only players in the same region are found. |
+| `suggest-queued` | `true` | The first time a plugin that declares support for region threads reads or changes the world on the wrong thread, the console explains what to do. This affects only the message. |
+| `borrow-regions` | `true` | When a plugin that declares support for region threads reads or changes the world on the wrong thread, the other regions stop for a moment so that it can finish. The first time a plugin does this it may still see one exception; after that, its work takes turns with the queued plugins. To avoid that first exception, add the plugin to `queued`. If a plugin then waits for another region to finish something, all regions stop until it gives up, and the console says which plugin it is; turning this off avoids that. When off, every such access throws an exception, as in Folia. |
+| `paper-teleports` | `true` | When a queued plugin teleports something, the details match Paper: `teleportAsync` makes riders dismount first, a player carrying passengers cannot change worlds, and no event fires for players who are already offline; a player who dismounts because of a teleport does not cause an extra teleport event. `teleportAsync` stops the other regions while it teleports. When off, it does not stop them, but the results in these cases differ from Paper. |
+| `async-access` | `true` | On their own threads and in asynchronous tasks, queued plugins can read and change entities, read blocks and change world settings, as in Paper. Changing blocks, teleporting, mounting or dismounting, dropping items, opening or closing screens, and adding or removing entities still throw an exception. The same applies to asynchronous tasks that plugins with declared support schedule through `BukkitScheduler`, and to plugins called from an asynchronous task of a queued plugin. When off, all of these throw an exception, as in Folia. |
+| `adaptive-queue` | `true` | When the host is busy and threads are slow to wake up, a plugin that is already awake runs first, and the token is only given directly to the one that has waited longest after a longer wait, so that time is not lost waiting for threads to wake up. That wait adjusts itself between 1 and 30 milliseconds. When off, it is always 1 millisecond. |
+| `folia-brand` | `true` | Answers yes when a plugin asks whether the server is compatible with Folia. Only then do such plugins use code that supports multiple regions. When off, the answer is no, the same as a server that is based on Folia but has a different name. |
+| `world-metadata` | `true` | Plugins can read and write world metadata on any thread. When off, only the global region can, as in Folia, and using it in a player or block event throws an exception. |
+| `default-permissions` | `true` | Permissions that a plugin declares as given to everyone are also registered for normal players. When off, this works as in Folia: such permissions added while the server is running are registered only for operators, and normal players do not get their child permissions. |
+| `block-entity-count` | `true` | Plugins can ask how many ticking block entities (furnaces, hoppers and so on) a world has. The result is approximate. When off, asking throws an exception, as in Folia. |
+
+## Events for older plugins
+
+Under `events` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `pre-login` | `true` | Fires the old `PlayerPreLoginEvent` when a player logs in. When off, it does not fire, as in Folia. Ban list or whitelist plugins that use only this event stop working, and anyone can get in. |
+| `spawn-location` | `true` | Fires `PlayerSpawnLocationEvent` when a player joins, so a plugin can decide where the player appears. When off, it does not fire, as in Folia. |
+| `conversations` | `true` | Plugins can ask a player questions in chat and read the answers (the Conversation API). When off, an error occurs when the player answers, as in Folia. |
+| `sync-chat` | `true` | Fires the old `PlayerChatEvent` and `ChatEvent` when a player chats. When off, they do not fire, as in Folia, and chat filter plugins that use only these events have no effect. |
+
+## Commands
+
+Under `commands` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `teleport-keeps-rotation` | `true` | When a teleport command gives no rotation, the player keeps the current one; when teleporting to another entity, that entity's rotation is used. This is the same as vanilla. When off, the rotation is reset to zero, as in Folia. |
+| `restart` | `true` | Provides the `/restart` command. It runs `restart-script` from `spigot.yml` only after everything is saved, and kicks players with `messages.restart`. When off, this works as in Folia: the command does not exist, and when a plugin asks for a restart, the server may end before it has saved, losing recent progress, or hang without ending. |
+| `block-and-proxied-senders` | `true` | Any plugin can run commands as a command block or as a proxied sender. When off, only queued plugins can; other plugins get an exception, as on Folia. |
+
+## Movement across regions
+
+Under `handoff` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `enabled` | `true` | Fast-moving entities can cross region borders. When off, they stop at the border, as in Folia. |
+| `chunk-loads-per-entity` | `8` | The maximum number of chunks that one entity can ask to load per tick. Range: 1 to 1024. |
+| `chunk-loads-per-world` | `64` | The maximum number of chunks that one world loads for moving entities per tick. When this is used up, entities arrive a little later. Range: 1 to 65536. |
+| `max-chunks-per-move` | `1024` | The maximum number of chunks a projectile moves through in one tick. The rest is left for the next tick. Range: 16 to 65536. |
+
+## Teleports
+
+Under `travel` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `keep-open-screens` | `true` | When a player teleports to another region of the same world, the open screen, the cursor item and the items in the crafting grid are kept as in vanilla. When off, the screen is always closed before the teleport, as in Folia. |
+
+## Worlds
+
+Under `worlds` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `runtime-changes` | `true` | Plugins can create and unload worlds while the server is running. All regions stop while this happens. When off, plugins get an `UnsupportedOperationException`, as in Folia. |
+
+## Time
+
+Under `time` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `clocks-catch-up` | `true` | When the server falls behind, the day-night clock catches up by the same number of ticks as the game time. When off, this works as in Folia: day and night become slower and slower, and mobs that are timed for the whole world, such as the wandering trader, slow down too. |
+
+## Large numbers of mobs
+
+Under `entities` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `section-boxes` | `true` | When searching for entities in an area, first rules out those that cannot be touched, using bounding boxes stored in one continuous array. The result is the same as when this is off. |
+| `sensor-sort` | `true` | When a mob senses nearby entities, the distance to each one is calculated only once before sorting. The result is the same as when this is off. |
+| `target-search` | `true` | When a mob looks for a target, line of sight is checked only for candidates that could change the result. The result is the same as when this is off, with one exception: when a mob pauses because nearby players leave or change worlds, or because a plugin moves the mob away, it keeps its earlier line-of-sight result until it looks at that target again. If blocks in between change during that time, the result may differ. |
+| `brain-steps` | `true` | Mobs such as villagers try dozens of behaviors every tick. Those that cannot start are ruled out first by checking which memories are present. The result is the same as when this is off. |
+| `poi-search` | `true` | When villagers search for beds, workstations and bells, a fixed-size table records the area already searched. The result is the same as when this is off. |
+
+## Memory
+
+Under `memory` in the file.
+
+These settings do not change gameplay or save files.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `shared-advancements` | `true` | All players share the triggers of advancements and recipes, and a player's own progress is created only when it is needed. When off, each player gets a separate copy on login, as in Folia. |
+| `compact-sections` | `true` | Sections with only a few kinds of blocks do not create lookup tables they do not need, and empty ones share one. When off, this works as in Folia. |
+| `lazy-random-tick-index` | `true` | Creates the index only when a section first gets a block that ticks randomly. When off, it is created on load, as in Folia. |
+| `skip-unread-ranges` | `true` | Does not record three kinds of player ranges that the server never reads. Only plugins that read internal classes directly may need this off. When off, this works as in Folia. |
+| `track-offline-players` | `true` | Records players who stay in memory after leaving. Use `/lightcone offline` to see them and find plugins that do not release players. Only names and times are kept, and this does not keep player objects in memory longer. |
+| `lazy-containers` | `true` | When a chunk loads, the items in chests, barrels and shulker boxes are kept compressed and are read only when someone first uses them. Save files do not change. When off, they are read on load, as in Folia. |
+
+## Connections
+
+Under `connections` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `honor-player-shuffle` | `true` | `settings.player-shuffle` in `spigot.yml` takes effect, and the order in which players are processed is shuffled at the interval it gives. When off, it is shuffled every tick, as in Folia. |
+| `joins-per-tick` | `true` | `misc.max-joins-per-tick` in `paper-global.yml` is the number of players who can log in per tick, as in Paper. When off, this works as in Folia: it limits how many players can be logging in at the same time, and players waiting on the resource pack screen block others. |
+
+## Management server
+
+Under `management-server` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `run-requests` | `true` | Runs requests received through the server management protocol (`management-server-enabled` in `server.properties`). When off, almost all requests fail, as in Folia. |
+
+## Crash protection
+
+Under `crash-protection` in the file.
+
+**Turning any of these off brings back cases in which the whole server stops.** Do it only to compare with Folia.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `players-moved-while-tracked` | `true` | The server keeps running when a plugin teleports a player away in the event for a player starting to see an entity. When off, this works as in Folia, and the whole server may stop. |
+| `players-leaving-while-tracked` | `true` | After a plugin moves the player or the entity to another region in that same event, the entity is no longer sent. When off, this works as in Folia: players keep seeing entities that are no longer there, and if the entity is an item frame holding a map, the whole server stops. |
+| `misplaced-entities` | `true` | When an error leaves an entity with a position in another region, it is pulled back to the chunk it is in, and a log entry is written. When off, this works as in Folia, and the whole server stops the next time the entity moves. |
+| `delay-teleports` | `true` | A teleport by a plugin is delayed by one tick when the entity is being added to the world or is changing chunks, or when the player is still joining. When off, this works as in Folia, and the whole server stops. |
+| `verify-arrivals` | `true` | Checks a player's position and vehicle on arrival and restores them if they were changed. Errors that happen in the old region after the player has left are only logged. When off, this works as in Folia: these cases stop the whole server or kick the player. |
+
+## Saving
+
+Under `saving` in the file.
+
+**Turning any of these off can lose data.** Do it only to compare with Folia.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `autosave-shared-data` | `true` | Regularly saves the data that a whole world shares, such as the scoreboard, weather, time, raids and the dragon fight, following `ticks-per.autosave` in `bukkit.yml`. When off, this works as in Folia: only maps are saved regularly, and the rest is saved on a normal shutdown. After a crash, that data goes back to what it was when the server last started. |
+| `protect-shared-data` | `true` | When a shared data file cannot be read, it is backed up before new content is written, and a failed write is tried again next time. When off, this works as in Folia: a file that cannot be read is overwritten and its data cannot be recovered, and after a failed write there may be no further saves. |
+| `protect-player-data` | `true` | When a player's data file cannot be read, the login is refused and the file is left as it is. Unreadable advancements and statistics are backed up first. When off, this works as in Folia: the player joins as a new player, and on leaving, an empty inventory overwrites the original data. |
+| `load-without-lock` | `true` | While shared data is being read for the first time, a plugin can read other data at the same time. When off, this works as in Folia: such a plugin gets a Recursive update exception or makes the server hang. |
+
+## Per-world settings
+
+These settings go under `world-settings`. `default` applies to every world. To make one world different, add its name and write only the settings you want to change:
+
+```yaml
+world-settings:
+  default:
+    locator-bar: true
+  minecraft:the_nether:
+    locator-bar: false
+```
+
+The name can be the full key, such as `minecraft:the_nether`, or the Bukkit world name, such as `world_nether`. If both are present, the full key wins. Worlds that plugins create while the server is running also use these settings.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `special-mobs-per-world` | `true` | Wandering traders, pillager patrols, phantoms, cats and zombie sieges are timed for the whole world, as in vanilla. When off, each region has its own timers: the more spread out the players are, the more often these appear, and the wandering trader's chance is not saved. |
+| `ender-pearls-follow-owner` | `true` | When a player logs out, ender pearls still in flight are saved with the player and continue at the next login, as in vanilla. When off, the pearls stay in the world. |
+| `end-credits` | `true` | Plays the credits the first time a player leaves the End through the exit portal, as in vanilla. When off, the player goes straight to the respawn point. The credits are only shown in the vanilla End, so only the value for `minecraft:the_end` counts. |
+| `stay-when-no-nether-portal` | `true` | When there is no Nether portal on the other side and no place to build one, the player or entity stays where it is. Spectators can only use portals that already exist. This is the same as vanilla. When off, they are sent straight to the destination coordinates and may get stuck in blocks, and spectators also create new portals. |
+| `bonus-chest` | `true` | Places the bonus chest when a world is created with `--bonusChest`. When off, that option has no effect. |
+| `respawn-anchor-uses-charge` | `true` | Respawning at a respawn anchor uses one charge, as in vanilla. When off, the charge does not go down and the anchor can be used forever. |
+| `vanilla-respawn-search` | `true` | Without a bed or respawn anchor, a safe respawn position is searched for in vanilla order, and the respawn world set by command is used. When off, the position is picked at random within the range, and players always respawn in the main world. Whether the respawn world is used depends on this setting of the main world. |
+| `locator-bar` | `true` | Shows the locator bar. When off, it shows nobody, whatever the game rule says. |
+| `end-gateway-first-use` | `true` | When an End gateway is used for the first time and finds its exit, it immediately sends the players and entities waiting in it, and remembers the exit. When off, the first use only looks for the exit, and you have to leave and touch it again to be teleported; the arrival point is also half a block higher. |
+| `end-gateway-holds-pearls` | `true` | While a gateway is looking for its exit for the first time, an ender pearl thrown into it stops and waits inside. When off, the pearl flies straight through. This also needs `end-gateway-first-use`. |
+| `instant-ender-pearls` | `true` | An ender pearl teleports the player at the moment it hits, and no endermite appears on peaceful difficulty, as in vanilla. When off, the teleport is always one game tick later. |
+| `instant-pet-teleports` | `true` | A pet catching up with its owner teleports at once, as in vanilla. When off, it is always one game tick later. |
+| `mob-cap-whole-world` | `true` | When `per-player-mob-spawns` in Paper is off, the mob cap applies to the whole world, as in vanilla. When off, each region has its own cap, and the total number of mobs grows with the number of regions. |
+| `mob-despawn-whole-world` | `true` | Whether a mob despawns depends on the nearest player in the whole world, as in vanilla. When off, mobs in regions with no players nearby never despawn. |
+| `spawners-see-all-players` | `true` | Spawners with an activation range of more than 32 blocks can see players in other regions. When off, they see only players in the same region. |
+| `redstone-across-regions` | `true` | When redstone, rails, tripwires and other block updates reach the edge of a region or a place that is not loaded, they are passed on to the neighboring region and are not lost. When off, they are dropped, and redstone machines may get stuck. |
+| `credit-players-in-other-regions` | `true` | When the owner of a trident or arrow has already gone to another region, the trident still flies back to the owner, and kills, scores and advancements still count. When off, the trident does not come back, others can pick it up, and the kill does not count. |
+| `dragon-fight-across-regions` | `true` | When the ender dragon dies far from the exit portal, the exit and the gateway are created by the region where the exit portal is. When off, an exception occurs and the server may stop. This is more likely with `regions.compact` on. |
+| `leash-across-regions` | `true` | When the player holding a leash is already in another region, the leash breaks and drops at once, the same as in vanilla when the distance is too great. When off, it takes 5 seconds longer. |
+| `bees-remember-flowers` | `true` | When a bee is too far from its flower or hive, it only stops going there for a while, and still remembers the place when brought back, as in vanilla. When off, it forgets the place. |
+| `spectator-camera-follows` | `true` | When the target of a spectator teleports far away, the camera stays on the target and follows it. When off, the camera first switches back to the spectator and then jumps to the new place. |
+| `keep-block-tick-priority` | `true` | When two regions merge, the execution order of blocks such as repeaters and comparators is kept. When off, the order changes, and redstone machines may give different results. |
+| `keep-block-tick-save-time` | `true` | When two regions merge, the save times of scheduled block ticks are adjusted too. When off, autosave may miss scheduled block ticks that have not yet run in chunks that were just merged. |
+| `keep-idle-player-spawn-range` | `true` | After regions merge or split, the area around a player who has not moved still counts for mob spawning. When off, fewer mobs spawn around idle players until they move. |

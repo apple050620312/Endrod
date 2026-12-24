@@ -131,6 +131,13 @@ class CommandOwnerTest {
     }
 
     @Test
+    void findsOtherPluginsByName() {
+        assertEquals("aware", PluginCalls.owner(this.parse("native"), "aware"::equals));
+        assertEquals("aware", PluginCalls.owner(this.parse("execute run native"), "aware"::equals));
+        assertNull(PluginCalls.owner(this.parse("execute run paint far"), "aware"::equals));
+    }
+
+    @Test
     void ignoresOtherCommands() throws Exception {
         for (final String input : List.of("vanilla", "execute run vanilla", "native", "aware:native", "execute run native")) {
             assertNull(this.owner(input), input);

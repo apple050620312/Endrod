@@ -231,7 +231,7 @@ public final class OwnedQueries {
      * @throws NotOwnedException 目前執行緒沒有這個世界的區域
      */
     public static boolean mustSkip(final ServerLevel world, final int chunkX, final int chunkZ, final String kind) {
-        if (TickThread.isTickThreadFor(world, chunkX, chunkZ) || RegionAccess.claim(world, chunkX, chunkZ)) {
+        if (TickThread.isTickThreadFor(world, chunkX, chunkZ) || RegionAccess.reach(world, chunkX, chunkZ)) {
             return false;
         }
         if (currentRegion(world) == null) {

@@ -24,6 +24,11 @@ interface ThreadControl {
     /** 該執行緒正在等的鎖由誰持有；沒有在等鎖、會自己醒來或查不到時是 {@link #NO_OWNER}。 */
     long lockOwner(long threadId);
 
+    /** 該執行緒目前的呼叫堆疊，最近的呼叫在最前面。 */
+    default StackTraceElement[] stack(Thread thread) {
+        return thread.getStackTrace();
+    }
+
     /** 該執行緒正在等的鎖的類別，只供診斷。 */
     default String lockName(long threadId) {
         ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(threadId);

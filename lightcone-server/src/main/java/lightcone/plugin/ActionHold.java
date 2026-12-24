@@ -5,6 +5,7 @@ import lightcone.command.Functions;
 import lightcone.world.WorldUnloadedException;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.RegisteredListener;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 會通知外掛的動作，在讀取「之後還要用的狀態」之前先取得外掛權杖，保留到工作單位結束。這樣從讀取到寫回之間不會有
@@ -25,6 +26,27 @@ public final class ActionHold {
             this.handlers = handlers;
         }
 
+        /** 只有標示支援的監聽者需要：別的區域可能在等它做完某件事，不可以一直等下去。 */
+        private boolean onlyNative() {
+            if (!NativeAccess.waitsInEvents()) {
+                return false;
+            }
+            if (!PluginTiers.hasQueued()) {
+                return this.handlers != null || !Functions.hasTriggers();
+            }
+            if (this.handlers == null) {
+                return false;
+            }
+            for (final HandlerList list : this.handlers) {
+                for (final RegisteredListener listener : list.getRegisteredListeners()) {
+                    if (PluginTiers.isQueued(listener)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
         /** 統計時歸在哪個外掛；沒有排隊的監聽者時是 {@code null}。 */
         private String listener() {
             if (this.handlers == null) {
@@ -32,7 +54,7 @@ public final class ActionHold {
             }
             for (final HandlerList list : this.handlers) {
                 for (final RegisteredListener listener : list.getRegisteredListeners()) {
-                    if (PluginTiers.isQueued(listener)) {
+                    if (PluginTiers.isQueued(listener) || NativeAccess.waitsIn(listener)) {
                         return listener.getPlugin().getName();
                     }
                 }
@@ -52,7 +74,7 @@ public final class ActionHold {
 
     /** 觸發的函式只有在已經持有權杖時才能當場執行，所以載入會執行函式的資料包時，也算有人監聽 {@link #ANY}。 */
     private static boolean wanted() {
-        return PluginTiers.hasQueued() || Functions.hasTriggers() && PluginTiers.isActive();
+        return PluginTiers.hasQueued() || NativeAccess.waitsInEvents() || Functions.hasTriggers() && PluginTiers.isActive();
     }
 
     /**
@@ -75,7 +97,7 @@ public final class ActionHold {
 
     /** 和 {@link #beforeAction(Events)} 相同，用在已經知道是哪個排隊的外掛時。 */
     public static boolean beforeAction(final String plugin) {
-        return Thread.currentThread() instanceof final TickThread thread && canAcquire(thread.lightcone$plugins) && acquire(thread.lightcone$plugins, plugin, false);
+        return Thread.currentThread() instanceof final TickThread thread && canAcquire(thread.lightcone$plugins) && acquire(thread.lightcone$plugins, plugin, null, false);
     }
 
     /**
@@ -107,7 +129,7 @@ public final class ActionHold {
             return false;
         }
         final String plugin = events.listener();
-        return plugin != null && acquire(context, plugin, unit);
+        return plugin != null && acquire(context, plugin, events, unit);
     }
 
     /** 外掛程式碼內已經持有；沒有工作單位時沒有歸還的時機。 */
@@ -115,7 +137,8 @@ public final class ActionHold {
         return context.depth == 0 && context.inUnit;
     }
 
-    private static boolean acquire(final PluginContext context, final String plugin, final boolean unit) {
+    /** @param events 要替哪些事件取得；已經知道是哪個排隊的外掛時是 null */
+    private static boolean acquire(final PluginContext context, final String plugin, final @Nullable Events events, final boolean unit) {
         if (context.areaLocks != 0) {
             PluginCalls.reportAreaLock(plugin);
             return false;
@@ -124,8 +147,9 @@ public final class ActionHold {
             RegionAccess.release(context);
         }
         final boolean held = PluginCalls.GATE.hasToken();
-        final boolean waited = PluginCalls.waited(context, unit ? PluginCalls.GATE.holdToken(plugin) : PluginCalls.GATE.keepToken(plugin));
-        if (!held) {
+        final long limit = !held && events != null && events.onlyNative() ? NativeAccess.WAIT_LIMIT_NANOS : 0L;
+        final boolean waited = PluginCalls.waited(context, unit ? PluginCalls.GATE.holdToken(plugin, limit) : PluginCalls.GATE.keepToken(plugin, limit));
+        if (!held && (limit == 0L || PluginCalls.GATE.hasToken())) {
             PluginTick.acquired(context);
             WorldUnloadedException.check();
         }

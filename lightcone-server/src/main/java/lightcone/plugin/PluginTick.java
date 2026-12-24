@@ -30,6 +30,7 @@ public final class PluginTick {
             current = next; // 全域執行緒開始執行外掛，所有外掛一起進到這個 tick
         }
         context.tick = current;
+        context.overtakes = PluginCalls.GATE.overtakes();
     }
 
     public static int get() {

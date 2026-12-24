@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:14:42 +0800
+Subject: [PATCH] Keep the region running when an entity task reaches another
+ region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+核心排給實體的工作碰到別的區域時，記錄後只放棄那一件，不再停止整台伺服器。外掛的工作原本就有保護，行為不變。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+index c3d6b3803428e6d525a5f9e672ffcc8c41326d2d..e64c05f25b7b675c7cd784d6ddbb7d7d36627ab2 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+@@ -271,7 +271,15 @@ public final class EntityScheduler {
+             final ScheduledTask task = this.currentlyExecuting.pollFirst();
+ 
+             if (this.tickCount != RETIRED_TICK_COUNT) {
+-                ((Consumer<Entity>)task.run).accept(thisEntity);
++                // LightCone start - 核心的工作碰到別的區域時不可以停止整個區域
++                try {
++                    ((Consumer<Entity>)task.run).accept(thisEntity);
++                } catch (final Throwable thrown) {
++                    if (!lightcone.region.NotOwnedException.skipTask("實體工作", (net.minecraft.server.level.ServerLevel)thisEntity.level(), thisEntity, thrown)) {
++                        throw thrown;
++                    }
++                }
++                // LightCone end - 核心的工作碰到別的區域時不可以停止整個區域
+             } else {
+                 // retired synchronously
+                 // note: here task is null

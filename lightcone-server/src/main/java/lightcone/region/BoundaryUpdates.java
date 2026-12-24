@@ -40,7 +40,7 @@ public final class BoundaryUpdates {
         return Math.min(wanted, level.regioniser.emptySectionCreateRadius << level.regioniser.sectionChunkShift);
     }
 
-    /** 可以當場更新時回傳方塊，必要時載入區塊；要改用 {@link #defer} 時回傳 null。 */
+    /** 可以當場更新時回傳方塊，必要時載入區塊；要改用 {@link #pass} 時回傳 null。 */
     public static BlockState stateFor(final BlockGetter level, final BlockPos pos) {
         if (!(level instanceof final ServerLevel world)) {
             return level.getBlockState(pos);
@@ -49,7 +49,14 @@ public final class BoundaryUpdates {
             return null;
         }
         // 停服時區塊系統不再載入
-        return TickThread.isShutdownThread() ? world.getBlockStateIfLoaded(pos) : world.getBlockState(pos);
+        return TickThread.isShutdownThread() || !world.lightcone$settings.borderUpdates ? world.getBlockStateIfLoaded(pos) : world.getBlockState(pos);
+    }
+
+    /** 方塊更新走到邊緣時使用。{@code redstone-across-regions} 關閉時直接丟棄。 */
+    public static void pass(final Level level, final BlockPos pos, final int reach, final Runnable update) {
+        if (level.lightcone$settings.borderUpdates) {
+            defer(level, pos, reach, update);
+        }
     }
 
     /** 等 {@code pos} 周圍都屬於同一個區域後，在那個區域執行 {@code update}。 */

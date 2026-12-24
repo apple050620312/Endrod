@@ -1,0 +1,294 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 13:36:16 +0800
+Subject: [PATCH] Keep the saved vehicle and pearls until they are back in the
+ world
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家離線時騎的載具與飛行中的終界珍珠存在玩家資料裡，登入的最後才放回世界。這之前只要存檔（放棄登入、外掛在加入事件裡存檔、
+自動存檔、停服），玩家身上還沒有它們，原本的內容就會被蓋掉，載具連同箱子裡的物品永久消失。
+改成讀檔時記住原本的內容，還原成功之前存檔都原樣寫回。還原載具做到一半失敗時，先把已經加入世界的部分移出世界，不會變成兩份。
+加入事件裡外掛讓玩家騎上別的載具、之後登入失敗時，那個載具留在世界裡。
+這是資料保護，關掉只會遺失物品，所以沒有設定開關。
+
+結構方塊與拼圖方塊由玩家操作而延後執行時，例外改成和封包處理一樣只記錄，不會停止整台伺服器。
+執行前重新計算範圍，等待期間改大或改遠就重新載入，最多 5 次。只存設定時不再等待載入。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 48631b712f91051bde8d58df3108a600583b7b22..e7efae2eb652d7ffb85ff856eda9d6e440fc0dba 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -213,6 +213,7 @@ import org.slf4j.Logger;
+ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patches.chunk_system.player.ChunkSystemServerPlayer { // Paper - rewrite chunk system
+     private static final Logger LOGGER = LogUtils.getLogger();
+     public long lastSave = System.nanoTime(); // Paper // Folia - threaded regions - changed to nanoTime
++    public lightcone.world.@Nullable SavedCompanions lightcone$companions; // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
+     public boolean lightcone$savedOnLeave; // LightCone - 離線時已經存好的資料不可以再被蓋掉
+     private static final int NEUTRAL_MOB_DEATH_NOTIFICATION_RADII_XZ = 32;
+     private static final int NEUTRAL_MOB_DEATH_NOTIFICATION_RADII_Y = 10;
+@@ -750,6 +751,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     private void saveParentVehicle(final ValueOutput playerOutput) {
++        if (this.lightcone$companions != null && this.lightcone$companions.saveVehicle(playerOutput)) return; // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
+         Entity rootVehicle = this.getRootVehicle();
+         Entity vehicle = this.getVehicle();
+         // CraftBukkit start - handle non-persistent vehicles
+@@ -783,6 +785,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+                             e.setPosRaw(playerPos.x, playerPos.y, playerPos.z, true);
+                         }
+                         // Paper end - force sync root vehicle to player position
++                        if (this.lightcone$companions != null) this.lightcone$companions.joining(e); // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
+                         return !serverLevel.addWithUUID(e, org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.MOUNT) ? null : e; // Paper - Entity#getEntitySpawnReason
+                     }
+                     // Paper end - force sync root vehicle to player position
+@@ -813,11 +816,18 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     private void saveEnderPearls(final ValueOutput playerOutput) {
+-        this.enderPearls.save(playerOutput); // LightCone - 珍珠可能在其他區域
++        this.enderPearls.save(playerOutput, this.lightcone$companions == null ? List.of() : this.lightcone$companions.pearls()); // LightCone - 珍珠可能在其他區域；還沒還原的珍珠原樣寫回
+     }
+ 
+     public void loadAndSpawnEnderPearls(final ValueInput playerInput) {
+-        playerInput.childrenListOrEmpty("ender_pearls").forEach(this::loadAndSpawnEnderPearl);
++        // LightCone start - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
++        int count = 0;
++        for (final ValueInput pearlInput : playerInput.childrenListOrEmpty("ender_pearls")) {
++            this.loadAndSpawnEnderPearl(pearlInput);
++            ++count; // 讀不出來或世界不存在的珍珠會略過
++            if (this.lightcone$companions != null) this.lightcone$companions.restoredPearls(count);
++        }
++        // LightCone end - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
+     }
+ 
+     private void loadAndSpawnEnderPearl(final ValueInput pearlInput) {
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index d5ad3ad2d5896f0dfdd692256f7e4e294e476486..c34580060b468dc8a8f540c0375060dab1a4db86 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -1283,7 +1283,7 @@ public class ServerGamePacketListenerImpl
+                 structure.setIntegrity(packet.getIntegrity());
+                 structure.setSeed(packet.getSeed());
+                 final net.minecraft.server.level.ServerLevel lightcone$level = this.player.level(); // LightCone - 範圍超出目前的區域時先載入再執行
+-                structure.lightcone$run(lightcone$level, packet.getUpdateType() == StructureBlockEntity.UpdateType.SCAN_AREA, () -> { // LightCone - 範圍超出目前的區域時先載入再執行
++                structure.lightcone$run(lightcone$level, packet.getUpdateType(), () -> { // LightCone - 範圍超出目前的區域時先載入再執行
+                 if (structure.hasStructureName()) {
+                     String actualStructureName = structure.getStructureName();
+                     if (packet.getUpdateType() == StructureBlockEntity.UpdateType.SAVE_AREA) {
+@@ -1313,11 +1313,22 @@ public class ServerGamePacketListenerImpl
+ 
+                 structure.setChanged();
+                 lightcone$level.sendBlockUpdated(blockPos, state, state, Block.UPDATE_ALL); // LightCone - 範圍超出目前的區域時先載入再執行
+-                }); // LightCone - 範圍超出目前的區域時先載入再執行
++                }, ex -> this.lightcone$deferredError(packet, ex)); // LightCone - 範圍超出目前的區域時先載入再執行
+             }
+         }
+     }
+ 
++    // LightCone start - 範圍超出目前的區域時先載入再執行
++    /** 封包的動作延後執行，PacketProcessor 已經攔不到例外。處理方式和它相同。 */
++    private void lightcone$deferredError(final Packet<ServerGamePacketListener> packet, final Exception ex) {
++        lightcone.world.WorldUnloadedException.rethrow(ex);
++        if (ex instanceof net.minecraft.ReportedException reported && reported.getCause() instanceof OutOfMemoryError) {
++            throw PacketUtils.makeReportedException(ex, packet, this);
++        }
++        this.onPacketError(packet, ex);
++    }
++    // LightCone end - 範圍超出目前的區域時先載入再執行
++
+     @Override
+     public void handleSetTestBlock(final ServerboundSetTestBlockPacket packet) {
+         PacketUtils.ensureRunningOnSameThread(packet, this, this.player.level());
+@@ -1403,7 +1414,7 @@ public class ServerGamePacketListenerImpl
+         if (this.player.canUseGameMasterBlocks()) {
+             BlockPos blockPos = packet.getPos();
+             if (this.player.level().getBlockEntity(blockPos) instanceof JigsawBlockEntity jigsaw) {
+-                jigsaw.generate(this.player.level(), packet.levels(), packet.keepJigsaws());
++                jigsaw.generate(this.player.level(), packet.levels(), packet.keepJigsaws(), ex -> this.lightcone$deferredError(packet, ex)); // LightCone - 範圍超出目前的區域時先載入再執行
+             }
+         }
+     }
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index 0fac1c9c38d304411649fe8d81c56f26b4f6736f..a043497fda12b38bbdc937e84565f67cada1b6ff 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -373,6 +373,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+                         if (modified < craftPlayer.getFirstPlayed()) {
+                             craftPlayer.setFirstPlayed(modified);
+                         }
++                        player.lightcone$companions = lightcone.world.SavedCompanions.of(tag); // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
+                         return tag;
+                     })
+                     // CraftBukkit end
+@@ -392,7 +393,10 @@ public class PrepareSpawnTask implements ConfigurationTask {
+                 PrepareSpawnTask.this.server.getPlayerList().placeNewPlayer(connection, player, cookie);
+                 input.ifPresent(tag -> {
+                     player.loadAndSpawnEnderPearls(tag);
+-                    player.loadAndSpawnParentVehicle(tag);
++                    if (player.lightcone$companions != null) player.lightcone$companions.restoreVehicle(player, () -> // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
++                    player.loadAndSpawnParentVehicle(tag)
++                    ); // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
++                    player.lightcone$companions = null; // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
+                 });
+                 return player;
+             // LightCone start - 讀不出來的玩家資料不可以蓋掉
+diff --git a/net/minecraft/server/players/PlayerList.java b/net/minecraft/server/players/PlayerList.java
+index 9980f031fd32c4efef08a6cb08ed8ac0335a057e..ed939472156fbe143f08f6a0fff6ab04b3917f68 100644
+--- a/net/minecraft/server/players/PlayerList.java
++++ b/net/minecraft/server/players/PlayerList.java
+@@ -580,7 +580,7 @@ public abstract class PlayerList {
+         lightcone$attempt(player, "finish the results from other regions", () -> player.lightcone$inbox.close(player)); // LightCone - 存檔前處理完其他區域交來的結果
+         lightcone$attempt(player, "store the ender pearls", player.enderPearls::takeAll); // LightCone - 珍珠從世界移到玩家的存檔，包含其他區域的珍珠
+         player.lightcone$savedOnLeave = this.lightcone$save(player); // LightCone - 接下來會移走載具，後面的步驟失敗時不可以再存一次
+-        if (player.isPassenger()) lightcone$attempt(player, "remove the vehicle", () -> { // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界
++        if (player.isPassenger() && (player.lightcone$companions == null || !player.lightcone$companions.hasVehicle())) lightcone$attempt(player, "remove the vehicle", () -> { // LightCone - 其中一步失敗，仍要存好其他資料並把玩家移出世界；存檔寫的是原本的載具時，現在騎的要留在世界
+             Entity vehicle = player.getRootVehicle();
+             if (vehicle.hasExactlyOnePlayerPassenger() && !(vehicle instanceof ServerPlayer)) { // LightCone - 騎在其他玩家身上時，不可以把對方移出世界
+                 LOGGER.debug("Removing player mount");
+diff --git a/net/minecraft/world/level/block/StructureBlock.java b/net/minecraft/world/level/block/StructureBlock.java
+index 0f0656ceed944b90c5ca09a91e11aee131ff9acd..f03830ab2260ecf814d2a07eb1d0993dadff0e41 100644
+--- a/net/minecraft/world/level/block/StructureBlock.java
++++ b/net/minecraft/world/level/block/StructureBlock.java
+@@ -78,10 +78,10 @@ public class StructureBlock extends BaseEntityBlock implements GameMasterBlock {
+     private void trigger(final ServerLevel level, final StructureBlockEntity structureBlock) {
+         switch (structureBlock.getMode()) {
+             case SAVE:
+-                structureBlock.lightcone$run(level, false, () -> structureBlock.saveStructure(false)); // LightCone - 範圍超出目前的區域時先載入再執行
++                structureBlock.lightcone$run(level, StructureBlockEntity.UpdateType.SAVE_AREA, () -> structureBlock.saveStructure(false), null); // LightCone - 範圍超出目前的區域時先載入再執行
+                 break;
+             case LOAD:
+-                structureBlock.lightcone$run(level, false, () -> structureBlock.placeStructure(level)); // LightCone - 範圍超出目前的區域時先載入再執行
++                structureBlock.lightcone$run(level, StructureBlockEntity.UpdateType.LOAD_AREA, () -> structureBlock.placeStructure(level), null); // LightCone - 範圍超出目前的區域時先載入再執行
+                 break;
+             case CORNER:
+                 structureBlock.unloadStructure();
+diff --git a/net/minecraft/world/level/block/entity/JigsawBlockEntity.java b/net/minecraft/world/level/block/entity/JigsawBlockEntity.java
+index bcad783f3fc82d9bae6f7aa8279ed07e05147b94..929e0ed38887e4e2542d5f84bcab9a30085f82f3 100644
+--- a/net/minecraft/world/level/block/entity/JigsawBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/JigsawBlockEntity.java
+@@ -137,7 +137,7 @@ public class JigsawBlockEntity extends BlockEntity {
+         return this.saveCustomOnly(registries);
+     }
+ 
+-    public void generate(final ServerLevel level, final int levels, final boolean keepJigsaws) {
++    public void generate(final ServerLevel level, final int levels, final boolean keepJigsaws, final java.util.function.Consumer<Exception> failed) { // LightCone - 範圍超出目前的區域時先載入再執行
+         BlockPos position = this.getBlockPos().relative(this.getBlockState().getValue(JigsawBlock.ORIENTATION).front());
+         Registry<StructureTemplatePool> poolRegistry = level.registryAccess().lookupOrThrow(Registries.TEMPLATE_POOL);
+         // Paper start - Replace getHolderOrThrow with a null check
+@@ -146,7 +146,7 @@ public class JigsawBlockEntity extends BlockEntity {
+             return;
+         }
+         // Paper end - Replace getHolderOrThrow with a null check
+-        JigsawPlacement.generateJigsaw(level, pool, this.target, levels, position, keepJigsaws);
++        JigsawPlacement.generateJigsaw(level, pool, this.target, levels, position, keepJigsaws, failed); // LightCone - 範圍超出目前的區域時先載入再執行
+     }
+ 
+     public enum JointType implements StringRepresentable {
+diff --git a/net/minecraft/world/level/block/entity/StructureBlockEntity.java b/net/minecraft/world/level/block/entity/StructureBlockEntity.java
+index f5fda963983cbbf1e3fa6149986b1da3ef80143a..50436f878aa56eeb0ac669ee8312e1b65799a336 100644
+--- a/net/minecraft/world/level/block/entity/StructureBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/StructureBlockEntity.java
+@@ -265,31 +265,33 @@ public class StructureBlockEntity extends BlockEntity implements BoundingBoxRend
+     }
+ 
+     // LightCone start - 範圍超出目前的區域時先載入再執行
+-    /** 目前的模式會讀寫的範圍；{@code null} 代表只動到自己。 */
+-    private @Nullable BoundingBox lightcone$area(final ServerLevel level, final boolean detect) {
++    /** 動作會讀寫的範圍；{@code null} 代表只動到自己。 */
++    private @Nullable BoundingBox lightcone$area(final ServerLevel level, final StructureBlockEntity.UpdateType type) {
+         final BlockPos corner = this.getBlockPos().offset(this.structurePos);
+-        if (detect) {
+-            return new BoundingBox(this.getBlockPos()).inflatedBy(SCAN_CORNER_BLOCKS_RANGE);
+-        }
+-        if (this.mode == StructureMode.SAVE) {
+-            return BoundingBox.fromCorners(corner, corner.offset(this.structureSize));
+-        }
+-        final StructureTemplate template = this.mode == StructureMode.LOAD ? this.getStructureTemplate(level) : null;
+-        return template == null ? null : template.getBoundingBox(new StructurePlaceSettings().setMirror(this.mirror).setRotation(this.rotation), corner);
++        return switch (type) {
++            case UPDATE_DATA -> null;
++            case SCAN_AREA -> new BoundingBox(this.getBlockPos()).inflatedBy(SCAN_CORNER_BLOCKS_RANGE);
++            case SAVE_AREA -> BoundingBox.fromCorners(corner, corner.offset(this.structureSize));
++            case LOAD_AREA -> {
++                final StructureTemplate template = this.getStructureTemplate(level);
++                yield template == null ? null : template.getBoundingBox(new StructurePlaceSettings().setMirror(this.mirror).setRotation(this.rotation), corner);
++            }
++        };
+     }
+ 
+-    /** 執行前等待的期間方塊可能被換掉，那時不執行。 */
+-    public void lightcone$run(final ServerLevel level, final boolean detect, final Runnable action) {
+-        final BoundingBox area = this.lightcone$area(level, detect);
+-        if (area == null) {
+-            action.run();
+-            return;
+-        }
+-        lightcone.region.WideActions.run(level, this.getBlockPos(), area, () -> {
++    /**
++     * 執行前等待的期間方塊可能被換掉，那時不執行。
++     *
++     * @param failed 延後的動作丟出例外時呼叫；{@code null} 代表照常丟出
++     */
++    public void lightcone$run(
++        final ServerLevel level, final StructureBlockEntity.UpdateType type, final Runnable action, final java.util.function.@Nullable Consumer<Exception> failed
++    ) {
++        lightcone.region.WideActions.run(level, this.getBlockPos(), () -> this.lightcone$area(level, type), () -> {
+             if (!this.isRemoved()) {
+                 action.run();
+             }
+-        });
++        }, failed);
+     }
+     // LightCone end - 範圍超出目前的區域時先載入再執行
+ 
+diff --git a/net/minecraft/world/level/levelgen/structure/pools/JigsawPlacement.java b/net/minecraft/world/level/levelgen/structure/pools/JigsawPlacement.java
+index ad2835dc91531480618b3e109b09fdb238e2ebb9..ac8d1924a2ac863c6ced08a38862dd3d4d10bd15 100644
+--- a/net/minecraft/world/level/levelgen/structure/pools/JigsawPlacement.java
++++ b/net/minecraft/world/level/levelgen/structure/pools/JigsawPlacement.java
+@@ -229,6 +229,24 @@ public class JigsawPlacement {
+         final BlockPos position,
+         final boolean keepJigsaws
+     ) {
++        // LightCone start - 範圍超出目前的區域時先載入再執行
++        return generateJigsaw(level, pool, target, maxDepth, position, keepJigsaws, ex -> {
++            lightcone.world.WorldUnloadedException.rethrow(ex);
++            LOGGER.error("Failed to generate jigsaw at {}", position, ex); // 指令已經結束，只能記錄
++        });
++    }
++
++    /** @param failed 延後的動作丟出例外時呼叫，那時呼叫者已經攔不到 */
++    public static boolean generateJigsaw(
++        final ServerLevel level,
++        final Holder<StructureTemplatePool> pool,
++        final Identifier target,
++        final int maxDepth,
++        final BlockPos position,
++        final boolean keepJigsaws,
++        final java.util.function.Consumer<Exception> failed
++    ) {
++        // LightCone end - 範圍超出目前的區域時先載入再執行
+         ChunkGenerator generator = level.getChunkSource().getGenerator();
+         StructureTemplateManager structureTemplateManager = level.getStructureTemplateManager();
+         StructureManager structureManager = level.structureManager();
+@@ -268,14 +286,14 @@ public class JigsawPlacement {
+             for (final StructurePiece piece : pieces) {
+                 area.encapsulate(piece.getBoundingBox());
+             }
+-            lightcone.region.WideActions.run(level, position, area, () -> {
++            lightcone.region.WideActions.run(level, position, () -> area, () -> {
+             final RandomSource placing = level.getRandom(); // 延後時由另一個區域執行，要用它的亂數
+             for (StructurePiece piece : pieces) {
+                 if (piece instanceof PoolElementStructurePiece poolPiece) {
+                     poolPiece.place(level, structureManager, generator, placing, BoundingBox.infinite(), position, keepJigsaws);
+                 }
+             }
+-            });
++            }, failed);
+             // LightCone end - 範圍超出目前的區域時先載入再執行
+ 
+             return true;

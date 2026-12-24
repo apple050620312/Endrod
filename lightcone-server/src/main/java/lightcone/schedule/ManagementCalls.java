@@ -3,10 +3,13 @@ package lightcone.schedule;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
+import lightcone.config.LightConeConfig;
 import net.minecraft.server.jsonrpc.methods.InvalidRequestJsonRpcException;
 
 /** 伺服器管理協定的操作。原版在主執行緒執行，這裡改在全域執行緒；要改玩家的部分再由各操作送到玩家的區域。 */
 public final class ManagementCalls {
+
+    public static final boolean ENABLED = LightConeConfig.get().managementServer.runRequests();
 
     private ManagementCalls() {}
 

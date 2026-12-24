@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 10:48:55 +0800
+Subject: [PATCH] Let borrowers take the token before tasks submitted with
+ execute
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域排程器的 execute 沒有在工作開始前先取得權杖，借用過別的區域的外掛偶爾會在工作途中拿不到而看到例外。補上和其他
+排程方式相同的處理，結束後換回原本的區域。
+
+把 plugins.borrow-regions 設為 false 就回到原本的行為。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index 68f7a79485eb6b141c01c0b14a465a8a0d98c2f4..b5fc15fe5cf1fe83d7860c32542931d8b69c35c5 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -37,6 +37,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+         // LightCone end - 排隊執行的外掛
+         return () -> {
+             if (stopsWhenDisabled && !plugin.isEnabled()) return; // LightCone - 排隊執行的外掛
++            lightcone.plugin.NativeAccess.beforeTask(plugin); // LightCone - 外掛存取別的區域
+             final lightcone.plugin.PluginCalls.Scope queued = lightcone.plugin.PluginCalls.enter(plugin); // LightCone - 排隊執行的外掛
+             try {
+                 run.run();
+@@ -45,7 +46,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+                 plugin.getLogger().log(Level.WARNING, "Location task for " + plugin.getDescription().getFullName()
+                     + " in world " + world + " at " + chunkX + ", " + chunkZ + " generated an exception", throwable);
+             } finally {
+-                lightcone.plugin.PluginCalls.exit(queued); // LightCone - 排隊執行的外掛
++                lightcone.plugin.PluginCalls.leave(queued); // LightCone - 排隊執行的外掛
+             }
+         };
+     }
