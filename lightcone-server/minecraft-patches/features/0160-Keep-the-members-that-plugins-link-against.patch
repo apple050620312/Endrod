@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 04:17:47 +0800
+Subject: [PATCH] Keep the members that plugins link against
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛編譯時會記下伺服器成員的名稱與型別，少一個就在執行到時丟出 NoSuchFieldError 或 NoSuchMethodError。
+
+區塊系統的兩把鎖換過型別，原本型別的欄位放在父類別，JVM 找欄位時會往上找到它。
+區域的 5 分鐘與 15 分鐘報告由固定格數的彙總算出。另外補回 Paper 的 BlockEntityType 建構子
+與原版的 JigsawBlockEntity.generate。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 7152019bb798b3436b46b4d11efa2a77c4400174..4a133462c175b01b0e91bafdc97c1699f1b12b09 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -71,7 +71,7 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
+ import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+ // Folia end - region threading
+ 
+-public final class ChunkHolderManager {
++public final class ChunkHolderManager extends lightcone.plugin.AreaLock.TicketField { // LightCone - 排隊執行的外掛
+ 
+     private static final Logger LOGGER = LogUtils.getClassLogger();
+ 
+@@ -178,6 +178,7 @@ public final class ChunkHolderManager {
+         this.world = world;
+         this.taskScheduler = taskScheduler;
+         this.ticketLockArea = new lightcone.plugin.AreaLock(taskScheduler.getChunkSystemLockShift()); // LightCone - 排隊執行的外掛
++        super.ticketLockArea = this.ticketLockArea.original(); // LightCone - 外掛直接讀的欄位
+         this.unloadQueue = new ChunkUnloadQueue(((ChunkSystemServerLevel)world).moonrise$getRegionChunkShift());
+         this.releaseQueue = new lightcone.region.RegionReleaseQueue(((ChunkSystemServerLevel)world).moonrise$getRegionChunkShift()); // LightCone - 已降級、等著移出切區的區塊
+     }
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
+index 08b7d67cf054bbc19ff0f68cb6cc2c3006f825ce..4296471256e2a2b411762664d0550fd89394b9e0 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
+@@ -62,7 +62,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
+ import java.util.concurrent.atomic.AtomicLong;
+ import java.util.function.Consumer;
+ 
+-public final class ChunkTaskScheduler {
++public final class ChunkTaskScheduler extends lightcone.plugin.AreaLock.SchedulingField { // LightCone - 排隊執行的外掛
+ 
+     private static final Logger LOGGER = LogUtils.getClassLogger();
+ 
+@@ -273,6 +273,7 @@ public final class ChunkTaskScheduler {
+         // we just take the max, as we want the smallest shift that satisfies these properties
+         this.lockShift = Math.max(((ChunkSystemServerLevel)world).moonrise$getRegionChunkShift(), ThreadedTicketLevelPropagator.SECTION_SHIFT);
+         this.schedulingLockArea = new lightcone.plugin.AreaLock(this.getChunkSystemLockShift()); // LightCone - 排隊執行的外掛
++        super.schedulingLockArea = this.schedulingLockArea.original(); // LightCone - 外掛直接讀的欄位
+ 
+         this.parallelGenExecutor = MoonriseCommon.SERVER_GROUP.createExecutor();
+         this.loadExecutor = MoonriseCommon.SERVER_GROUP.createExecutor();
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index e164e11916f472102522a08189f20e9b756218ef..2314099e99995c168544db92f98ef2c562df1f62 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -732,8 +732,8 @@ public final class TickRegionScheduler {
+                 this.tickTimes15s.addDataFrom(time);
+                 this.tickTimes1m.addDataFrom(time);
+                 // LightCone start - 固定記憶體的長時間 TPS
+-                this.tickRate5m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval)); // LightCone - tick rate
+-                this.tickRate15m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval)); // LightCone - tick rate
++                this.tickRate5m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval), this.lightcone$lastTickNanos); // LightCone - tick rate
++                this.tickRate15m.add(time.tickStart(), time.differenceFromLastTick(lightcone$tickInterval), this.lightcone$lastTickNanos); // LightCone - tick rate
+                 // LightCone end - 固定記憶體的長時間 TPS
+             }
+         }
+@@ -779,6 +779,21 @@ public final class TickRegionScheduler {
+         // LightCone end - 全伺服器 tick 耗時
+ 
+         // LightCone start - 固定記憶體的長時間 TPS
++        // 外掛會直接呼叫下面兩個。中位數與百分位數是近似值，還沒有做完任何 tick 時改用 1 分鐘的
++        public final TickData.TickReportData getTickReport5m(final long currTime) {
++            synchronized (this) {
++                final TickData.TickReportData report = this.tickRate5m.report(currTime);
++                return report == null ? this.getTickReport1m(currTime) : report;
++            }
++        }
++
++        public final TickData.TickReportData getTickReport15m(final long currTime) {
++            synchronized (this) {
++                final TickData.TickReportData report = this.tickRate15m.report(currTime);
++                return report == null ? this.getTickReport1m(currTime) : report;
++            }
++        }
++
+         public final double getAverageTPS5m(final long currTime) {
+             synchronized (this) {
+                 return this.tickRate5m.averageTps(currTime, TICK_RATE);
+diff --git a/net/minecraft/world/level/block/entity/BlockEntityType.java b/net/minecraft/world/level/block/entity/BlockEntityType.java
+index cda0d6d01035570844f03e523db7721cc6cc3e6d..5fd75fb4ac4fd5c941face6317c52fcca0a0b19a 100644
+--- a/net/minecraft/world/level/block/entity/BlockEntityType.java
++++ b/net/minecraft/world/level/block/entity/BlockEntityType.java
+@@ -23,6 +23,12 @@ public class BlockEntityType<T extends BlockEntity> {
+         this.validBlocks = validBlocks;
+     }
+ 
++    // LightCone start - 外掛用 Paper 的建構子登記自己的方塊實體
++    public BlockEntityType(final BlockEntityType.BlockEntitySupplier<? extends T> factory, final Set<Block> validBlocks) {
++        this(factory, validBlocks, net.minecraft.resources.Identifier.withDefaultNamespace("plugin")); // 名稱只用在效能分析
++    }
++    // LightCone end - 外掛用 Paper 的建構子登記自己的方塊實體
++
+     public T create(final BlockPos worldPosition, final BlockState blockState) {
+         return (T)this.factory.create(worldPosition, blockState);
+     }
+diff --git a/net/minecraft/world/level/block/entity/JigsawBlockEntity.java b/net/minecraft/world/level/block/entity/JigsawBlockEntity.java
+index 929e0ed38887e4e2542d5f84bcab9a30085f82f3..de4d3d8f993fd651d83b8c2083cd1bc901ad8cd9 100644
+--- a/net/minecraft/world/level/block/entity/JigsawBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/JigsawBlockEntity.java
+@@ -137,6 +137,17 @@ public class JigsawBlockEntity extends BlockEntity {
+         return this.saveCustomOnly(registries);
+     }
+ 
++    // LightCone start - 範圍超出目前的區域時先載入再執行
++    /** 外掛直接呼叫的版本。 */
++    public void generate(final ServerLevel level, final int levels, final boolean keepJigsaws) {
++        final BlockPos position = this.getBlockPos();
++        this.generate(level, levels, keepJigsaws, ex -> {
++            lightcone.world.WorldUnloadedException.rethrow(ex);
++            com.mojang.logging.LogUtils.getClassLogger().error("Failed to generate jigsaw at {}", position, ex);
++        });
++    }
++    // LightCone end - 範圍超出目前的區域時先載入再執行
++
+     public void generate(final ServerLevel level, final int levels, final boolean keepJigsaws, final java.util.function.Consumer<Exception> failed) { // LightCone - 範圍超出目前的區域時先載入再執行
+         BlockPos position = this.getBlockPos().relative(this.getBlockState().getValue(JigsawBlock.ORIENTATION).front());
+         Registry<StructureTemplatePool> poolRegistry = level.registryAccess().lookupOrThrow(Registries.TEMPLATE_POOL);

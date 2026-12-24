@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 04:17:48 +0800
+Subject: [PATCH] Run chunk callbacks on the thread that owns the chunk
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛在別的執行緒用 getChunkAtAsync 要區塊時，結果可能在接上後續動作之前就完成，動作便在外掛的執行緒執行，
+讀取方塊會失敗。現在一律在擁有區塊的執行緒執行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 328442d6b75a08b686564e4a790433ad346da021..05ece2c45df86c14b948f0f9b178ee4f7fac283a 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -2143,6 +2143,15 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+     }
+     // LightCone end - 排隊執行的外掛
+ 
++    // LightCone start - 後續動作在擁有區塊的執行緒執行
++    @Override
++    public java.util.concurrent.CompletableFuture<Chunk> getChunkAtAsync(final int x, final int z, final boolean gen, final boolean urgent) {
++        final java.util.concurrent.CompletableFuture<Chunk> ret = lightcone.schedule.ChunkFuture.create(this.world, x, z);
++        this.getChunkAtAsync(x, z, gen, urgent, ret::complete);
++        return ret;
++    }
++    // LightCone end - 後續動作在擁有區塊的執行緒執行
++
+     @Override
+     public void getChunkAtAsync(int x, int z, boolean gen, boolean urgent, @NotNull Consumer<? super Chunk> cb) {
+         warnUnsafeChunk("getting a faraway chunk async", x, z); // Paper

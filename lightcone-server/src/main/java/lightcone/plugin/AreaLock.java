@@ -6,12 +6,33 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 /** 區塊系統的區域鎖，另外記住 tick 執行緒目前持有幾把：協調器查不到這種鎖的擁有者，持有時不可以等待別的區域。 */
 public final class AreaLock {
 
+    /**
+     * 外掛會直接讀 {@code ChunkTaskScheduler.schedulingLockArea}，編譯時記下的型別是 {@link ReentrantAreaLock}。
+     *
+     * <p>JVM 找欄位時名稱與型別都要相同，子類別裡找不到就往父類別找，所以原本型別的欄位放在這裡，子類別裡同名的是 {@link AreaLock}。
+     */
+    public abstract static class SchedulingField {
+
+        public ReentrantAreaLock schedulingLockArea;
+    }
+
+    /** 和 {@link SchedulingField} 相同，給 {@code ChunkHolderManager.ticketLockArea} 用。 */
+    public abstract static class TicketField {
+
+        public ReentrantAreaLock ticketLockArea;
+    }
+
     public final int coordinateShift;
     private final ReentrantAreaLock lock;
 
     public AreaLock(final int coordinateShift) {
         this.coordinateShift = coordinateShift;
         this.lock = new ReentrantAreaLock(coordinateShift);
+    }
+
+    /** 外掛直接使用的鎖，和包裝過的是同一把，只是不計數。 */
+    public ReentrantAreaLock original() {
+        return this.lock;
     }
 
     private static ReentrantAreaLock.Node locked(final ReentrantAreaLock.Node node) {

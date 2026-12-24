@@ -427,7 +427,7 @@ If the next global tick starts as soon as plugin tasks release the regions, a re
 3. Three ranges in the index of nearby players are not read by anything, so they are no longer registered.
 4. Player objects that are not released after logout are recorded with weak references. `/lightcone offline` lists them, which helps to find plugins that do not let go of players.
 5. When a chunk loads, the items in chests, barrels and shulker boxes are kept in a compressed form and decoded when something uses them for the first time. If nobody touched them, saving writes back exactly what was read. The compressed form is decoded and compared once right away, and its length and checksum are verified before use and before saving. If they do not match, the contents on disk are used instead. If those cannot be read either, the chunk is no longer saved, so an empty chest is never written.
-6. The 5-minute and 15-minute TPS of each region is stored as a summary with a fixed number of slots. For this, Folia keeps a record of every tick for 15 minutes, about 1.5 MB per region. This becomes the main burden as the number of regions grows.
+6. The 5-minute and 15-minute TPS of each region is stored as a summary with a fixed number of slots. For this, Folia keeps a record of every tick for 15 minutes, about 1.5 MB per region. This becomes the main burden as the number of regions grows. When a plugin reads the report for either period directly, the tick count, average, minimum and maximum are exact, while the median and percentiles are approximate.
 
 All but the last one can be turned off separately under `memory`, and then work the way Folia does. With 200 players online, the memory still in use after a full garbage collection dropped from 498 MB to 313 MB, and the advancement data of each player from about 870 KB to about 51 KB.
 
@@ -458,7 +458,7 @@ Several regions really run at the same time, so these differences cannot be remo
 Paper has a single main thread, and some plugins are written with that in mind:
 
 - For plugins marked as supporting Folia, events run on different threads, so they cannot use `ThreadLocal` as a global variable. Queued plugins are not affected by default.
-- Plugins that work directly with internal classes of the server may be incompatible.
+- Plugins that work directly with internal classes of the server may be incompatible. In a comparison of 628 public plugin files, every internal member that they use directly and that Paper or Folia has also exists here. That a member exists does not mean that it behaves exactly the same.
 - Changing blocks from a background thread always throws an exception and leaves the block as it was. On Paper the result varies: `setType(material, false)` succeeds; `setType` and `setBlockData` with physics throw an exception after the block has been changed; and `update()` on a sign or chest returns `true` without storing the contents.
 - Removing a chest minecart that contains items, or dropping the item a player is holding, from a background thread throws an exception and the items stay where they are. Paper throws an exception as well, but the items already taken out are lost.
 - Until a queued plugin accesses another region for the first time, that region keeps moving on. It only stops after that.
