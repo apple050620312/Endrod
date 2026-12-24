@@ -64,18 +64,17 @@
          }
      }
  }
-@@ -178,12 +_,25 @@
- 
+@@ -179,8 +_,21 @@
      @get:Input
      abstract val apiVersion: Property<String>
-+
+ 
 +    @get:Input
 +    abstract val paperRef: Property<String>
 +
 +    @get:Input
 +    @get:Optional
 +    abstract val upstreamPaperRef: Property<String>
- 
++
      @TaskAction
      fun generate() {
 +        // 外掛從這個檔案看到 API 等同哪一版 Paper，升級上游後忘記更新就會說錯
@@ -87,9 +86,6 @@
          val file = outputFile.get().asFile
          file.parentFile.mkdirs()
          val map = mapOf(
-             "version" to projectVersion.get(),
-             "currentApiVersion" to apiVersion.get()
-         )
 @@ -193,8 +_,16 @@
  
  val generateApiVersioningFile = tasks.register<GenerateApiVersioningFile>("generateApiVersioningFile") {

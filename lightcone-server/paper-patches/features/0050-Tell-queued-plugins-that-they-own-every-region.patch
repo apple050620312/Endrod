@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:27:55 +0800
+Subject: [PATCH] Tell queued plugins that they own every region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+isOwnedByCurrentRegion 的八個方法與 isGlobalTickThread：真正的檢查回答「否」時，再問是不是排隊的外掛
+正在執行。是的話和 Paper 的主執行緒一樣回答「是」，外掛才不會跳過其他區域的玩家與位置。
+
+關閉方式：config/lightcone.yml 的 plugins.paper-ownership 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 538645002a350b405e6f938a8e13d57f30fa744d..52ba3905caee07863d0617b5cb69b44701c34fab 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -312,14 +312,14 @@ public final class CraftServer implements Server {
+     public final boolean isOwnedByCurrentRegion(World world, io.papermc.paper.math.Position position) {
+         return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(
+             ((CraftWorld) world).getHandle(), position.blockX() >> 4, position.blockZ() >> 4
+-        );
++        ) || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
+     @Override
+     public final boolean isOwnedByCurrentRegion(World world, io.papermc.paper.math.Position position, int squareRadiusChunks) {
+         return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(
+             ((CraftWorld) world).getHandle(), position.blockX() >> 4, position.blockZ() >> 4, squareRadiusChunks
+-        );
++        ) || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
+     @Override
+@@ -327,7 +327,7 @@ public final class CraftServer implements Server {
+         World world = location.getWorld();
+         return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(
+             ((CraftWorld) world).getHandle(), location.getBlockX() >> 4, location.getBlockZ() >> 4
+-        );
++        ) || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
+     @Override
+@@ -335,38 +335,40 @@ public final class CraftServer implements Server {
+         World world = location.getWorld();
+         return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(
+             ((CraftWorld) world).getHandle(), location.getBlockX() >> 4, location.getBlockZ() >> 4, squareRadiusChunks
+-        );
++        ) || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
+     @Override
+     public final boolean isOwnedByCurrentRegion(World world, int chunkX, int chunkZ) {
+         return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(
+             ((CraftWorld) world).getHandle(), chunkX, chunkZ
+-        );
++        ) || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
+     @Override
+     public final boolean isOwnedByCurrentRegion(World world, int chunkX, int chunkZ, int squareRadiusChunks) {
+         return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(
+             ((CraftWorld) world).getHandle(), chunkX, chunkZ, squareRadiusChunks
+-        );
++        ) || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
+     @Override
+     public final boolean isOwnedByCurrentRegion(World world, int minChunkX, int minChunkZ, int maxChunkX, int maxChunkZ) {
+         return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(
+             ((CraftWorld) world).getHandle(), minChunkX, minChunkZ, maxChunkX, maxChunkZ
+-        );
++        ) || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
+     @Override
+     public final boolean isOwnedByCurrentRegion(Entity entity) {
+-        return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((org.bukkit.craftbukkit.entity.CraftEntity) entity).getHandleRaw());
++        return ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((org.bukkit.craftbukkit.entity.CraftEntity) entity).getHandleRaw())
++            || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+ 
+     @Override
+     public final boolean isGlobalTickThread() {
+-        return io.papermc.paper.threadedregions.RegionizedServer.isGlobalTickThread(); // Folia - region threading API
++        return io.papermc.paper.threadedregions.RegionizedServer.isGlobalTickThread() // Folia - region threading API
++            || lightcone.plugin.PaperView.ownsEverything(); // LightCone - 排隊的外掛得到和 Paper 相同的答案
+     }
+     // Paper end - Folia reagion threading API
+ 

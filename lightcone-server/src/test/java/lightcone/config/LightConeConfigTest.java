@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LightConeConfigTest {
@@ -52,6 +53,16 @@ class LightConeConfigTest {
         assertEquals(1, CompactRegions.splitRadius());
         LightConeConfig.load(this.write("regions:\n  buffer-sections: 4\n  early-split: false\n"));
         assertEquals(4, CompactRegions.splitRadius());
+    }
+
+    @Test
+    void behavesLikePaperUnlessTurnedOff() throws IOException {
+        LightConeConfig.load(this.write(""));
+        assertTrue(LightConeConfig.get().regions.earlyChunkTasks());
+        assertTrue(LightConeConfig.get().travel.paperRespawn());
+        LightConeConfig.load(this.write("regions:\n  early-chunk-tasks: false\ntravel:\n  paper-respawn: false\n"));
+        assertFalse(LightConeConfig.get().regions.earlyChunkTasks());
+        assertFalse(LightConeConfig.get().travel.paperRespawn());
     }
 
     /** @param examples 每列是 section 大小、設定的緩衝、實際使用的緩衝 */

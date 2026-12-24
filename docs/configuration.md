@@ -22,6 +22,7 @@ Under `regions` in the file.
 | `precise-borders` | `true` | Region borders depend only on who actually owns a chunk. Places with no region next to them do not become invisible walls, and teleports within the loaded area finish immediately. When off, a few more chunks are kept, as in Folia. |
 | `early-split` | `true` | Two sides separate as soon as they are too far apart to merge again. When off, they have to move apart by a further buffer distance first, as in Folia. |
 | `skip-failed-tasks` | `true` | When a task that the server scheduled touches another region, it is logged and only that task is given up. A login or teleport that was halfway through is cleaned up, and the player is asked to reconnect if needed. When off, the whole server stops, as in Folia. |
+| `early-chunk-tasks` | `true` | When a plugin waits for a chunk to load, that chunk is processed between two ticks, as on Paper. Scheduling is not affected while no plugin is waiting. When off, each chunk takes about three ticks, as in Folia. Read only when the server starts. |
 | `wait-for-chunks` | `true` | When the area of a structure block or jigsaw block goes beyond the current region, the whole area is loaded before the block runs, which takes a few more ticks. When off, it runs right away, as in Folia, and fails when the area is too far away. |
 
 ## Threads
@@ -53,6 +54,7 @@ Under `plugins` in the file.
 | `allow-unsupported` | `true` | Allows plugins that do not declare support for region threads. These plugins queue, and only one of them runs at a time. |
 | `native` | `[]` | Names of plugins that are known to support region threads and do not queue. A wrong entry causes data errors. |
 | `queued` | `[]` | Names of plugins that are forced to queue. Use this when a plugin declares support but has problems. |
+| `queue-known` | `true` | Queues plugins that declare support for region threads but were found in tests to do less, or to fail, when they run directly, so that they behave as on Paper. The console lists these plugins and the reason at startup. Plugins listed in `native` are not affected. When off, each plugin runs the way it declares. |
 | `slow-warning-millis` | `50` | Logs a warning when a single run of a plugin takes longer than this many milliseconds. 0 means no warning. Range: 0 to 60000. |
 | `partial-searches` | `true` | When a plugin that declares support searches for nearby entities and the area reaches another region, the search still goes ahead. The result does not include the entities there, and a log entry is written. A plugin that uses "nothing nearby" to decide whether to spawn something may spawn too many. When off, an exception is thrown, as in Folia. |
 | `shared-main-thread` | `true` | Queued plugins see the same main thread whichever region they run in, and share the contents of `ThreadLocal`, as in Paper. When off, they see the thread of each region, and plugins that remember the main thread fail. |
@@ -61,6 +63,8 @@ Under `plugins` in the file.
 | `suggest-queued` | `true` | The first time a plugin that declares support for region threads reads or changes the world on the wrong thread, the console explains what to do. This affects only the message. |
 | `borrow-regions` | `true` | When a plugin that declares support for region threads reads or changes the world on the wrong thread, the other regions stop for a moment so that it can finish. The first time a plugin does this it may still see one exception. After that, its scheduled tasks, commands and event handlers, and the kind of mob behaviour that did this, take turns with the queued plugins. To avoid that first exception, add the plugin to `queued`. If a plugin then waits for another region to finish something, all regions stop until it gives up, and the console says which plugin it is; turning this off avoids that. When off, every such access throws an exception, as in Folia. |
 | `paper-teleports` | `true` | When a queued plugin teleports something, the details match Paper: `teleportAsync` makes riders dismount first, a player carrying passengers cannot change worlds, and no event fires for players who are already offline; a player who dismounts because of a teleport does not cause an extra teleport event. `teleportAsync` stops the other regions while it teleports. When off, it does not stop them, but the results in these cases differ from Paper. |
+| `paper-ownership` | `true` | While it is a queued plugin's turn to run, `isOwnedByCurrentRegion` and `isGlobalTickThread` answer yes, as on the main thread of Paper. Some plugins do nothing when the answer is no. When off, they get the real answer, which is no for players and positions in other regions. |
+| `stopping-access` | `true` | While the server stops and disables plugins, plugins that declare support can access all regions and global data too, as on Paper. Work that any plugin asks to run on the next tick while it is being disabled is done right away. All regions have already stopped at this point, so nothing else accesses the data. When off, this works as in Folia: such work is refused or never runs, and plugins may not finish saving. |
 | `async-access` | `true` | On their own threads and in asynchronous tasks, queued plugins can read and change entities, read blocks and change world settings, as in Paper. Changing blocks, teleporting, mounting or dismounting, dropping items, opening or closing screens, and adding or removing entities still throw an exception. The same applies to asynchronous tasks that plugins with declared support schedule through `BukkitScheduler`, and to plugins called from an asynchronous task of a queued plugin. When off, all of these throw an exception, as in Folia. |
 | `adaptive-queue` | `true` | When the host is busy and threads are slow to wake up, a plugin that is already awake runs first, and the token is only given directly to the one that has waited longest after a longer wait, so that time is not lost waiting for threads to wake up. That wait adjusts itself between 1 and 30 milliseconds. When off, it is always 1 millisecond. |
 | `folia-brand` | `true` | Answers yes when a plugin asks whether the server is compatible with Folia. Only then do such plugins use code that supports multiple regions. When off, the answer is no, the same as a server that is based on Folia but has a different name. |
@@ -107,6 +111,7 @@ Under `travel` in the file.
 | Key | Default | Description |
 | --- | --- | --- |
 | `keep-open-screens` | `true` | When a player teleports to another region of the same world, the open screen, the cursor item and the items in the crafting grid are kept as in vanilla. When off, the screen is always closed before the teleport, as in Folia. |
+| `paper-respawn` | `true` | Respawning after death works as on Paper: flight given by plugins is reset, death effects such as Oozing and Weaving take place, and no close event fires when no screen was open. When off, this works as in Folia: flight is kept, these effects do not happen, and one extra close event fires. |
 
 ## Worlds
 
@@ -186,7 +191,7 @@ Under `crash-protection` in the file.
 
 Under `saving` in the file.
 
-**Turning any of these off can lose data.** Do it only to compare with Folia.
+**Turning any of these off can lose data, except for `fast-shutdown`.** Do it only to compare with Folia.
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -194,6 +199,8 @@ Under `saving` in the file.
 | `protect-shared-data` | `true` | When a shared data file cannot be read, it is backed up before new content is written, and a failed write is tried again next time. When off, this works as in Folia: a file that cannot be read is overwritten and its data cannot be recovered, and after a failed write there may be no further saves. |
 | `protect-player-data` | `true` | When a player's data file cannot be read, the login is refused and the file is left as it is. Unreadable advancements and statistics are backed up first. When off, this works as in Folia: the player joins as a new player, and on leaving, an empty inventory overwrites the original data. |
 | `load-without-lock` | `true` | While shared data is being read for the first time, a plugin can read other data at the same time. When off, this works as in Folia: such a plugin gets a Recursive update exception or makes the server hang. |
+| `fast-shutdown` | `true` | On shutdown, once all regions have stopped, every core is used to compress chunks, and all files are waited for at the same time while they are written to disk. The saved content is the same as with this off. When off, this works as in Folia: chunks are compressed with the number of threads set in `paper-global.yml` and files are waited for one by one, which takes long when players are spread out. |
+| `players-first-on-shutdown` | `true` | On shutdown, players are saved before chunks, as on Paper. If a panel kills the server before all chunks are saved, the inventories and positions of the players are already stored. The inventories are then newer than the world, so an item may exist twice or be missing. When off, this works as in Folia: players are saved last, and a forced stop may leave all of them unsaved. |
 
 ## Per-world settings
 

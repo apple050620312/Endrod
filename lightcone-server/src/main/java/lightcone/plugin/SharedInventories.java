@@ -559,6 +559,9 @@ public final class SharedInventories {
 
     /** {@code holder} 正要移出世界，{@code viewer} 看著他的物品欄。 */
     public static boolean staysOpen(final Entity holder, final HumanEntity viewer) {
+        if (holder instanceof final ServerPlayer dead && dead.lightcone$leavingDead) {
+            return ((CraftEntity)viewer).getHandleRaw() == dead || PluginTiers.mayReachOthers(); // 關閉畫面會清掉死亡訊息，Paper 死亡後不關
+        }
         return holder instanceof final ServerPlayer player && player.lightcone$movingInWorld && LightConeConfig.get().travel.keepScreens()
             && (((CraftEntity)viewer).getHandleRaw() == player ? player.lightcone$keepsScreen : PluginTiers.mayReachOthers());
     }

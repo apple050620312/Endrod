@@ -33,10 +33,11 @@ public final class LightConeConfig {
      * @param preciseBorders 區域邊界只看實際的歸屬，緩衝才能小於 5 個區塊
      * @param earlySplit 分割只看合併半徑
      * @param skipFailedTasks 核心排定的工作碰到別的區域時只放棄那一件
+     * @param earlyChunkTasks 外掛在等區塊載入時，在 tick 之間就執行那個區域的區塊工作
      * @param waitForChunks 動作範圍超出目前的區域時，先載入整個範圍再執行
      */
     public record Regions(boolean compact, int sectionExponent, int bufferSections, int mergeRadius, int releaseDelayTicks,
-                          boolean preciseBorders, boolean earlySplit, boolean skipFailedTasks, boolean waitForChunks) {}
+                          boolean preciseBorders, boolean earlySplit, boolean skipFailedTasks, boolean earlyChunkTasks, boolean waitForChunks) {}
 
     /**
      * 外掛相容層。
@@ -44,6 +45,7 @@ public final class LightConeConfig {
      * @param allowUnsupported 允許載入沒有標示支援區域執行緒的外掛，以排隊方式執行
      * @param nativePlugins 不論有沒有標示，都當成支援區域執行緒
      * @param queuedPlugins 不論有沒有標示，都以排隊方式執行
+     * @param queueKnown 標示支援區域執行緒、但已知直接執行會少做事或出錯的外掛，也以排隊方式執行
      * @param slowWarningMillis 單次占用超過多久就記錄警告
      * @param partialSearches 標示支援的外掛查詢實體時，範圍碰到別的區域也照常查詢，結果不包含那裡的實體
      * @param sharedMainThread 排隊的外掛一律看到同一條主執行緒，{@code ThreadLocal} 也共用
@@ -52,6 +54,8 @@ public final class LightConeConfig {
      * @param suggestQueued 標示支援區域執行緒的外掛在錯誤的執行緒存取世界時，建議加進排隊名單
      * @param borrowRegions 標示支援區域執行緒的外掛在錯誤的執行緒存取世界時，暫時停住其他區域讓它做完
      * @param paperTeleports 排隊的外掛傳送對象時，騎乘、乘客與離線的處理和 Paper 相同
+     * @param paperOwnership 排隊的外掛詢問某個位置或實體歸不歸目前的執行緒管時，和 Paper 的主執行緒一樣都回答是
+     * @param stoppingAccess 停服時停用的外掛可以存取所有區域與全域的資料，要求下一個 tick 執行的工作當場做完
      * @param asyncAccess 排隊的外掛可以在自己的執行緒上讀寫
      * @param adaptiveQueue 主機很忙、執行緒醒得慢時，延後指定下一個輪到誰
      * @param foliaBrand 外掛查詢品牌相容時承認 Folia
@@ -59,8 +63,8 @@ public final class LightConeConfig {
      * @param defaultPermissions 預設為 true 的權限也登記給一般玩家
      * @param blockEntityCount 可以查詢會執行的方塊實體數量
      */
-    public record Plugins(boolean allowUnsupported, Set<String> nativePlugins, Set<String> queuedPlugins, int slowWarningMillis, boolean partialSearches,
-                          boolean sharedMainThread, boolean legacyScheduler, boolean directCalls, boolean suggestQueued, boolean borrowRegions, boolean paperTeleports,
+    public record Plugins(boolean allowUnsupported, Set<String> nativePlugins, Set<String> queuedPlugins, boolean queueKnown, int slowWarningMillis, boolean partialSearches,
+                          boolean sharedMainThread, boolean legacyScheduler, boolean directCalls, boolean suggestQueued, boolean borrowRegions, boolean paperTeleports, boolean paperOwnership, boolean stoppingAccess,
                           boolean asyncAccess, boolean adaptiveQueue,
                           boolean foliaBrand, boolean worldMetadata, boolean defaultPermissions, boolean blockEntityCount) {}
 
@@ -107,8 +111,9 @@ public final class LightConeConfig {
      * 傳送。
      *
      * @param keepScreens 傳送到同一個世界的其他區域時，玩家開著的畫面照原版保留
+     * @param paperRespawn 死亡後重生時重設的狀態與觸發的事件和 Paper 相同
      */
-    public record Travel(boolean keepScreens) {}
+    public record Travel(boolean keepScreens, boolean paperRespawn) {}
 
     /**
      * 大量生物時的重複計算。結果都和關閉時相同，{@code targetSearch} 的例外見設定說明。
@@ -156,8 +161,11 @@ public final class LightConeConfig {
      * @param protectSharedData 讀不出來的共用資料先備份再寫入，寫入失敗時下次再試
      * @param protectPlayerData 玩家資料讀不出來時拒絕登入，進度與統計先備份再寫入
      * @param loadWithoutLock 讀取共用資料時不持有快取的鎖
+     * @param fastShutdown 停服時用全部的核心壓縮區塊，並同時等待全部的檔案寫入硬碟
+     * @param playersFirst 停服時先存玩家再存區塊
      */
-    public record Saving(boolean autosaveSharedData, boolean protectSharedData, boolean protectPlayerData, boolean loadWithoutLock) {}
+    public record Saving(boolean autosaveSharedData, boolean protectSharedData, boolean protectPlayerData, boolean loadWithoutLock,
+                         boolean fastShutdown, boolean playersFirst) {}
 
     /**
      * 執行區域的執行緒。
@@ -218,12 +226,14 @@ public final class LightConeConfig {
             bool(yaml, "regions.precise-borders", true, "區域邊界只看區塊實際屬於誰，旁邊沒有區域的位置不會變成隱形牆，已載入的範圍內傳送都當場完成。關閉時照 Folia 的方式多留幾個區塊。"),
             bool(yaml, "regions.early-split", true, "兩邊遠到不會再合併時就分開。關閉時和 Folia 一樣，要多離開一段緩衝的距離才分開。"),
             bool(yaml, "regions.skip-failed-tasks", true, "伺服器排定的工作碰到別的區域時，記錄後只放棄那一件；登入與傳送做到一半時會收拾好，必要時請玩家重新連線。關閉時和 Folia 相同，整台伺服器會停止。"),
+            bool(yaml, "regions.early-chunk-tasks", true, "外掛等待區塊載入時，在兩個 tick 之間就處理那個區塊，和 Paper 相同。沒有外掛在等的時候不影響排程。關閉時與 Folia 相同，每個區塊要等大約三個 tick。只在伺服器啟動時讀取。"),
             bool(yaml, "regions.wait-for-chunks", true, "結構方塊與拼圖方塊的範圍超出目前的區域時，先載入整個範圍再執行，會晚幾個 tick。關閉時和 Folia 相同，立刻執行，範圍太遠時會失敗。")
         );
         this.plugins = new Plugins(
             bool(yaml, "plugins.allow-unsupported", true, "允許載入沒有標示支援區域執行緒的外掛。這些外掛會排隊執行，同一時間只有一個在跑。"),
             names(yaml, "plugins.native", "確定支援區域執行緒的外掛名稱，不排隊。填錯會造成資料錯誤。"),
             names(yaml, "plugins.queued", "強制排隊的外掛名稱。標示支援卻出問題時使用。"),
+            bool(yaml, "plugins.queue-known", true, "已經測出標示支援區域執行緒、直接執行時卻會少做事或出錯的外掛，自動改成排隊執行，結果和 Paper 相同。啟動時主控台會列出是哪些外掛與原因；寫在 native 的外掛不受影響。關閉時照外掛自己的標示。"),
             integer(yaml, "plugins.slow-warning-millis", 50, 0, 60_000, "外掛單次執行超過幾毫秒就記錄警告。0 代表不記錄。"),
             bool(yaml, "plugins.partial-searches", true, "標示支援的外掛查詢附近的實體時，範圍碰到別的區域也照常查詢，只是結果不包含那裡的實體，並留下記錄；用「附近沒有」決定要不要生成的外掛可能因此多生成。關閉時和 Folia 一樣丟出例外。"),
             bool(yaml, "plugins.shared-main-thread", true, "排隊的外掛不論在哪個區域執行，都看到同一條主執行緒，ThreadLocal 的內容也共用，和 Paper 相同。關閉時看到的是各區域自己的執行緒，自己記住主執行緒的外掛會出錯。"),
@@ -232,6 +242,8 @@ public final class LightConeConfig {
             bool(yaml, "plugins.suggest-queued", true, "標示支援區域執行緒的外掛第一次在錯誤的執行緒讀寫世界時，在主控台說明怎麼處理。只影響訊息。"),
             bool(yaml, "plugins.borrow-regions", true, "標示支援區域執行緒的外掛在錯誤的執行緒讀寫世界時，暫時停住其他區域讓它做完。外掛第一次這樣做時可能仍會看到一次例外，之後它的工作會和排隊的外掛輪流執行；想避免第一次的例外，就把它加進 queued。外掛存取之後如果又等別的區域做完某件事，所有區域會一起停到它放棄為止，主控台會說明是哪個外掛；關閉這一項可以避免。關閉時和 Folia 相同，每次都丟出例外。"),
             bool(yaml, "plugins.paper-teleports", true, "排隊的外掛傳送對象時，細節和 Paper 相同：teleportAsync 會讓騎乘中的先下來，載著乘客的玩家不能換世界，已經離線的不觸發事件；玩家因傳送而下來時不會多一次傳送事件。teleportAsync 傳送的當下會停住其他區域。關閉時不停住，但這些情況的結果和 Paper 不同。"),
+            bool(yaml, "plugins.paper-ownership", true, "排隊的外掛輪到自己執行時，用 isOwnedByCurrentRegion 或 isGlobalTickThread 詢問都會得到「是」，和 Paper 的主執行緒相同；有些外掛得到「否」就不做事。關閉時得到真正的答案，別的區域的玩家與位置是「否」。"),
+            bool(yaml, "plugins.stopping-access", true, "關閉伺服器、停用外掛的時候，標示支援的外掛也和在 Paper 上一樣可以存取所有區域與全域的資料，不論哪一種外掛，停用時要求下一個 tick 執行的工作都當場做完。這時所有區域都已經停止，不會有別人同時存取。關閉時與 Folia 相同，外掛停用時排的工作會被拒絕或不會執行，可能來不及存檔。"),
             bool(yaml, "plugins.async-access", true, "排隊執行的外掛在自己的執行緒或非同步工作裡，可以像在 Paper 上一樣讀寫實體、讀取方塊與修改世界設定。修改方塊、傳送、上下載具、丟出物品、打開或關閉畫面、加入與移除實體仍會丟出例外。標示支援的外掛用 BukkitScheduler 排的非同步工作，以及被排隊外掛的非同步工作呼叫時，也一樣。關閉時和 Folia 一樣，全部丟出例外。"),
             bool(yaml, "plugins.adaptive-queue", true, "主機很忙、執行緒醒得慢時，排隊的外掛先讓醒著的執行緒使用執行權，等得更久才指定給等最久的人，免得每次都在等人醒來。要等多久才指定，會依實際情況從 1 毫秒最多放寬到 30 毫秒。關閉時固定是 1 毫秒。"),
             bool(yaml, "plugins.folia-brand", true, "外掛詢問伺服器是否和 Folia 相容時回答是，這類外掛才會使用支援多區域的寫法。關閉時不承認，和沿用 Folia 但改了名稱的伺服器相同。"),
@@ -263,7 +275,8 @@ public final class LightConeConfig {
             bool(yaml, "memory.lazy-containers", true, "區塊載入時，箱子、木桶與界伏盒的物品先壓縮保留，第一次有人用到才解析，存檔內容不變。關閉時與 Folia 相同，載入時就解析。")
         );
         this.travel = new Travel(
-            bool(yaml, "travel.keep-open-screens", true, "玩家傳送到同一個世界的其他區域時，開著的畫面、游標與合成格的物品都照原版保留。關閉時與 Folia 相同，傳送前一律關閉。")
+            bool(yaml, "travel.keep-open-screens", true, "玩家傳送到同一個世界的其他區域時，開著的畫面、游標與合成格的物品都照原版保留。關閉時與 Folia 相同，傳送前一律關閉。"),
+            bool(yaml, "travel.paper-respawn", true, "玩家死亡後重生時和 Paper 相同：外掛給的飛行能力會重設，滲漿、織網等死亡時的效果會發生，沒有打開畫面就不會觸發關閉畫面的事件。關閉時與 Folia 相同，保留飛行能力、沒有這些效果，並多一次關閉事件。")
         );
         this.entities = new Entities(
             bool(yaml, "entities.section-boxes", true, "查詢範圍內的實體時，先用連續存放的碰撞範圍排除碰不到的。結果與關閉時相同。"),
@@ -291,7 +304,9 @@ public final class LightConeConfig {
             bool(yaml, "saving.autosave-shared-data", true, "依 bukkit.yml 的 ticks-per.autosave，定期儲存計分板、天氣、時間、襲擊、龍戰這類整個世界共用的資料。關閉時與 Folia 相同，只定期儲存地圖，其他等到正常關機才存；伺服器當機會退回上次開機時的內容。"),
             bool(yaml, "saving.protect-shared-data", true, "共用資料的檔案讀不出來時，先備份再寫入新的內容；寫入失敗時下次再試。關閉時與 Folia 相同，讀不出來的檔案會直接被蓋掉，資料找不回來；某次寫入失敗後可能不再存檔。"),
             bool(yaml, "saving.protect-player-data", true, "玩家的資料檔讀不出來時拒絕登入，檔案保持原樣；進度與統計讀不出來時先備份。關閉時與 Folia 相同，會當成新玩家登入，離線時用空的背包蓋掉原本的資料。"),
-            bool(yaml, "saving.load-without-lock", true, "第一次讀取共用資料時，外掛可以同時讀取別的資料。關閉時與 Folia 相同，這種外掛會遇到 Recursive update 例外，或讓伺服器卡住。")
+            bool(yaml, "saving.load-without-lock", true, "第一次讀取共用資料時，外掛可以同時讀取別的資料。關閉時與 Folia 相同，這種外掛會遇到 Recursive update 例外，或讓伺服器卡住。"),
+            bool(yaml, "saving.fast-shutdown", true, "停服時所有區域都停住之後，用全部的核心壓縮區塊，並同時等待全部的檔案寫入硬碟。存檔內容與關閉時相同。關閉時與 Folia 相同，依 paper-global.yml 的執行緒數壓縮，檔案一次等一個，玩家很分散時會停很久。"),
+            bool(yaml, "saving.players-first-on-shutdown", true, "停服時先存玩家再存區塊，和 Paper 相同。區塊還沒存完就被面板強制結束時，玩家的背包與位置已經存好。關閉時與 Folia 相同，玩家最後才存。")
         );
         this.threads = new Threads(
             bool(yaml, "threads.use-more-cores", true, "paper-global.yml 的 threaded-regions.threads 是自動（-1）時，用四分之三的核心執行區域。關閉時照 Folia 的算法，16 個邏輯核心只開 2 條。"),

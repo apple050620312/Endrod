@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:49:23 +0800
+Subject: [PATCH] Let a closed world end chunk status callbacks
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+等待區塊的回呼途中，所在的世界被卸載時，要讓這個 tick 直接結束，不可以當成一般錯誤記錄後繼續。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+index ce85d8f361b2923fca51a304efe3a304031c22cd..295af6b07a305f357243bcb7c1250c17231829eb 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/NewChunkHolder.java
+@@ -1544,6 +1544,7 @@ public final class NewChunkHolder {
+                 try {
+                     consumer.accept(chunk);
+                 } catch (final Throwable thr) {
++                    lightcone.world.WorldUnloadedException.rethrow(thr); // LightCone - 執行中建立與卸載世界
+                     LOGGER.error("Failed to process chunk status callback", thr);
+                 }
+             }
+@@ -1572,6 +1573,7 @@ public final class NewChunkHolder {
+                 try {
+                     consumer.accept(chunk);
+                 } catch (final Throwable thr) {
++                    lightcone.world.WorldUnloadedException.rethrow(thr); // LightCone - 執行中建立與卸載世界
+                     LOGGER.error("Failed to process chunk status callback", thr);
+                 }
+             }

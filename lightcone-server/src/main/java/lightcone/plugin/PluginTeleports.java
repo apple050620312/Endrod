@@ -139,8 +139,10 @@ public final class PluginTeleports {
     /**
      * 乘坐事件都通過之後呼叫。處理函式可能已經把其中一方傳走、換到別的世界或移除，而且換區域時會換成新的物件，
      * 所以要重新取得兩者再確認一次。
+     *
+     * @param present 觸發事件之前，載具是不是已經在世界裡
      */
-    public static boolean mount(final Entity passenger, final Entity vehicle, final boolean sendEventAndTriggers) {
+    public static boolean mount(final Entity passenger, final Entity vehicle, final boolean present, final boolean sendEventAndTriggers) {
         final org.bukkit.craftbukkit.entity.CraftEntity passengerHandle = passenger.getBukkitEntity();
         final org.bukkit.craftbukkit.entity.CraftEntity vehicleHandle = vehicle.getBukkitEntity();
         Entity rider = passengerHandle.getHandleRaw();
@@ -153,6 +155,10 @@ public final class PluginTeleports {
         }
         Entity ride = vehicleHandle.getHandleRaw();
         if (rider.isRemoved() || ride.isRemoved() || rider.level() != ride.level() || levelOf(rider) != levelOf(ride) || rider.isPassenger()) {
+            return false;
+        }
+        // 處理函式用非同步傳送把其中一方送走，還在途中。這時坐上去，抵達時會因為兩者在不同區域而不能加入世界，連同物品一起消失
+        if (!rider.valid || present && !ride.valid) {
             return false;
         }
         if (!RiderRegions.canRide(rider, ride)) {

@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:32:38 +0800
+Subject: [PATCH] Read blocks while a thread has no region of its own
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+停服與全域執行緒沒有所在區域，讀方塊、取得方塊實體與附近玩家時，自己加的判斷直接使用區域資料，丟出
+NullPointerException。標示支援的外掛在停用時讀方塊就會遇到，例如還有人坐著時的 GSit。
+
+現在沒有區域資料時就當成沒有暫存的方塊，由後面原有的檢查決定能不能讀；停服時列出世界裡所有玩家。
+
+這是修正例外，沒有開關。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index dd0e93f9cef8d05e4e756d5a0446fcb895b6d0a8..54ad6fcfb46821ae51356bacf52a421d01c7a867 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -854,7 +854,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     // LightCone start - 排隊執行的外掛可以在自己的執行緒上讀寫
+     private List<net.minecraft.server.level.ServerPlayer> lightcone$localPlayers() {
+         final io.papermc.paper.threadedregions.RegionizedWorldData data = this.getCurrentWorldData();
+-        if (data == null && lightcone.plugin.AsyncReads.mayApply()) return ((ServerLevel)this).players();
++        if (data == null && (lightcone.plugin.AsyncReads.mayApply() || ca.spottedleaf.moonrise.common.util.TickThread.isShutdownThread())) return ((ServerLevel)this).players(); // 停服時所有區域都已經停止
+         return data.getLocalPlayers();
+     }
+     // LightCone end - 排隊執行的外掛可以在自己的執行緒上讀寫
+@@ -1827,7 +1827,8 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         // Folia end - region threading
+         // Paper start - Perf: Optimize capturedTileEntities lookup
+         net.minecraft.world.level.block.entity.BlockEntity blockEntity;
+-        if (!this.lightcone$worldDataAt(pos).capturedTileEntities.isEmpty() && (blockEntity = this.getCurrentWorldData().capturedTileEntities.get(pos)) != null) { // Folia - region threading
++        final io.papermc.paper.threadedregions.RegionizedWorldData captured = this.lightcone$worldDataAt(pos); // LightCone - 停服與全域執行緒沒有所在區域
++        if (captured != null && !captured.capturedTileEntities.isEmpty() && (blockEntity = captured.capturedTileEntities.get(pos)) != null) { // Folia - region threading // LightCone
+             return blockEntity;
+         }
+         // Paper end - Perf: Optimize capturedTileEntities lookup
+@@ -2132,8 +2133,9 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+ 
+     private boolean lightcone$capturesTreeElsewhere(final BlockPos pos) {
+         // 生成樹木時暫存的方塊只屬於正在生成的那個區域，其他執行緒看到的是實際的方塊
+-        return (ca.spottedleaf.moonrise.common.util.TickThread.isTickThread() || !lightcone.plugin.PluginTiers.isActive())
+-            && this.lightcone$worldDataAt(pos).captureTreeGeneration;
++        if (!ca.spottedleaf.moonrise.common.util.TickThread.isTickThread() && lightcone.plugin.PluginTiers.isActive()) return false;
++        final io.papermc.paper.threadedregions.RegionizedWorldData data = this.lightcone$worldDataAt(pos);
++        return data != null && data.captureTreeGeneration; // 停服與全域執行緒沒有所在區域，由後面的區塊檢查決定能不能讀
+     }
+     // LightCone end - 排隊執行的外掛可以在自己的執行緒上讀取
+ 

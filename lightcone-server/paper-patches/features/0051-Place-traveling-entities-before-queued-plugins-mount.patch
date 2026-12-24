@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:49:24 +0800
+Subject: [PATCH] Place traveling entities before queued plugins mount them
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+排隊的外掛讓傳送途中的實體乘坐時，先放到目的地。單一主執行緒的伺服器上沒有途中的狀態。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 94b70f3759d3b66adfc8e4645b3c3cefef3a8523..c26c64526a8e02ffb00a26d8f8a7058ca0b21383 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -612,7 +612,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+         Preconditions.checkArgument(passenger != null, "Entity passenger cannot be null");
+         Preconditions.checkArgument(!this.equals(passenger), "Entity cannot ride itself.");
+ 
+-        return ((CraftEntity) passenger).getHandle().startRiding(this.getHandle(), true, true);
++        return lightcone.plugin.PluginTeleports.arrive(((CraftEntity) passenger).getHandle()).startRiding(lightcone.plugin.PluginTeleports.arrive(this.getHandle()), true, true); // LightCone - 排隊執行的外掛可以同步傳送
+     }
+ 
+     @Override

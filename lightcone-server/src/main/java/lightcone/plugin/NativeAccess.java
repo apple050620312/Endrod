@@ -5,6 +5,7 @@ import com.mojang.logging.LogUtils;
 import io.papermc.paper.plugin.configuration.PluginMeta;
 import io.papermc.paper.threadedregions.TickRegionScheduler;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -331,7 +332,7 @@ public final class NativeAccess {
 
     /**
      * @param plugin 最靠近的外掛
-     * @param plugins 堆疊上的每一個外掛。工作可能是別的外掛排的，再呼叫函式庫外掛去存取
+     * @param plugins 堆疊上的每一個外掛，最靠近的在最前面。工作可能是別的外掛排的，再呼叫函式庫外掛去存取
      * @param listeners 每一層事件的監聽者屬於哪個外掛。事件裡又觸發事件時，每一層的核心操作都還沒做完
      * @param goal 由生物的行為直接造成時，是哪個外掛的行為；否則是 {@code null}。行為觸發的事件裡的監聽者不算，由 {@link ActionHold} 處理
      * @param brain 和 {@code goal} 相同，由 Brain 的行為或感測器造成
@@ -340,7 +341,7 @@ public final class NativeAccess {
 
         static Caller find() {
             return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).walk(frames -> {
-                final Set<String> plugins = new HashSet<>();
+                final Set<String> plugins = new LinkedHashSet<>();
                 final Set<String> listeners = new HashSet<>();
                 String plugin = null;
                 String where = null;
@@ -394,11 +395,13 @@ public final class NativeAccess {
             BRAINS.add(caller.brain);
             mobsBorrow = true;
         }
-        if (LightConeConfig.get().plugins.suggestQueued() && REPORTED.add(caller.plugin)) {
+        // 標示支援的外掛直接呼叫排隊的外掛，由後者存取時，要改成排隊的是前者
+        final String plugin = caller.plugins.stream().filter(name -> !PluginTiers.isQueuedName(name)).findFirst().orElse(null);
+        if (plugin != null && LightConeConfig.get().plugins.suggestQueued() && REPORTED.add(plugin)) {
             LOGGER.warn("外掛 {} 標示支援區域執行緒，卻在不屬於那個位置的執行緒上存取世界（{}）。Folia 會丟出例外，這裡改成暫時停住其他區域讓它做完。"
                 + "第一次可能仍會看到一次例外，之後它的工作會和排隊執行的外掛輪流執行，次數多時會變慢。請回報給外掛作者。"
                 + "想避免第一次的例外，或它還有功能不正常，可以在 config/lightcone.yml 的 plugins.queued 加入 \"{}\" 後重新啟動，改為排隊執行",
-                caller.plugin, caller.where, caller.plugin);
+                plugin, caller.where, plugin);
         }
     }
 

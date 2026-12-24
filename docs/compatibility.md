@@ -28,9 +28,9 @@ We ran commands and clicked through menus automatically, twice on LightCone and 
 
 - 168 of them gave complete results; for 145 of these, the test actually reached a command or a menu.
 - There were no crashes and no lost or duplicated items in the whole set.
-- 115 of the 168 matched Paper exactly. The other 53 were checked one by one: 32 differ because of timing, randomness or ordering, 8 matched Paper when run again, 11 are differences by design, and 2 are problems on our side, listed under [known problems](#known-problems).
+- 115 of the 168 matched Paper exactly. The other 53 were checked one by one: 32 differ because of timing, randomness or ordering, 8 matched Paper when run again, 11 are differences by design, and 2 were problems on our side that are fixed now: PvPManager could fail to save player data when the server stopped, and IridiumSkyblock created islands much more slowly than on Paper.
 
-Two examples of differences by design: WorldEdit recognises this as a Folia-based server and therefore does not offer `//regen`, and `max-tnt-per-tick` is counted separately in each region, as on Folia, while Paper shares one limit across the whole world.
+An example of a difference by design: `max-tnt-per-tick` is counted separately in each region, as on Folia, while Paper shares one limit across the whole world. Three of the 11, WorldEdit, Towny and SellGUI, differed because they recognised this as a Folia-based server. They now [queue by default](#plugins-that-queue-automatically) and match Paper.
 
 ## 14 large gameplay plugins
 
@@ -53,13 +53,29 @@ The only differences from Paper were random results, ordering, and one extra mes
 
 Older clients can join through ViaVersion, ViaBackwards and ViaRewind. We simulated 1.8, 1.12.2, 1.16.5, 1.20.1 and 1.21.4 clients with a protocol translator: logging in, breaking and placing blocks, using chests, fighting, teleporting and respawning gave the same results as on Paper. Real older game clients have not been tested yet.
 
+## Plugins that queue automatically
+
+Some plugins declare support for region threads but do less, or fail, when they run directly. The 8 we have found so far queue by default and then match Paper:
+
+| Plugin | When it runs directly |
+| --- | --- |
+| ArmorStandEditor | Locked armor stands are not marked with a glow colour |
+| ClearLag++ | Chunks cannot be unloaded, neither with the command nor automatically |
+| DeluxeHub | Vanish and hiding players have no effect on players in other regions |
+| GSit | Fails when players in several regions change pose at the same time, and can then no longer be reloaded or disabled |
+| MythicMobs | Some skills aimed at every player in the world only reach players in the same region |
+| SellGUI | The settings cannot be reloaded with the command |
+| Towny | The permission menu cannot add players |
+| WorldEdit | Editing blocks in other regions has no effect, and it cannot regenerate terrain or remove entities |
+
+The console lists them at startup. `plugins.queue-known` turns this off completely, and `plugins.native` makes single plugins run directly again.
+
+The cost is that other regions wait while these plugins work. When WorldEdit changed about one million blocks at once, the other regions stopped for about 2.6 seconds, close to Paper. Running it directly avoids that, but then it cannot edit other regions. Other plugins may have the same problem.
+
 ## Known problems
 
 - **With many heavy plugins, the whole server stalls for longer than Paper.** With 48 simulated players and 41 plugins, TPS is about the same as on Paper, but the longest stall in each run was 15.6 seconds, compared with 6.9 seconds on Paper. In one earlier run the server stalled for about 37 seconds and 7 players were disconnected. See [Benchmarks](benchmarks.md#with-many-heavy-plugins) for the numbers and the cause. We are working on a fix.
 - The busier the queued plugins are, the longer the other regions wait and the less several cores help. See [design, section 8.6](design.md#86-cost).
-- PvPManager may not save player data when the server stops. The cause is known and the fix will be in the next version.
-- IridiumSkyblock creates islands more slowly than on Paper. The cause is known and the fix will be in the next version.
-- Some MythicMobs skills aimed at every player in the world only reach players in the same region. Adding `MythicMobs` to `plugins.queued` makes them behave as on Paper.
 
 [Section 11.2 of the design](design.md#112-what-plugins-need-to-watch-out-for) lists the differences plugin developers should know about.
 

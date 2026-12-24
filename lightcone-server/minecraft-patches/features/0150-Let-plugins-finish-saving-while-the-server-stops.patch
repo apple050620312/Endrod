@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:28:17 +0800
+Subject: [PATCH] Let plugins finish saving while the server stops
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+停用外掛時由停服執行緒執行，所有區域都已經停止，但標示支援的外掛問 isGlobalTickThread 仍得到「否」，
+於是改排工作；停用中的外掛不能排工作，後面的存檔就沒有做。PvPManager 因此大約一半的機會沒有存玩家資料。
+
+- 停服執行緒停用外掛時，isGlobalTickThread 與 isOwnedByCurrentRegion 對外掛回答「是」，和 Paper 相同。
+  核心自己的判斷不變，啟動時也不變。接在排隊外掛的回答後面，兩者用同一個方法。
+- 停用中的外掛要求下一個 tick 執行的工作當場做完。有些外掛認為全域執行緒不能碰實體，只改回答仍會去排工作。
+  例外由外掛的紀錄器記下，巢狀超過 16 層照一般情況拒絕。
+- 標示支援的外掛停用時也可以存取所有區域，讀寫方塊、生成實體、執行主控台指令不再丟出例外。
+
+關閉方式：config/lightcone.yml 的 plugins.stopping-access 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+index b5fc15fe5cf1fe83d7860c32542931d8b69c35c5..b5d0643d939323d208179659877d0ea201465956 100644
+--- a/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/scheduler/FoliaRegionScheduler.java
+@@ -77,6 +77,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+         Objects.requireNonNull(world, "World may not be null");
+         Objects.requireNonNull(run, "Runnable may not be null");
+ 
++        if (lightcone.plugin.StoppingServer.runNow(plugin, task -> run.run()) != null) return; // LightCone - 停服時外掛的執行緒判斷
+         RegionizedServer.getInstance().taskQueue.queueTickTaskQueue(
+             ((CraftWorld) world).getHandle(), chunkX, chunkZ, wrap(plugin, world, chunkX, chunkZ, run)
+         );
+@@ -84,6 +85,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+ 
+     @Override
+     public ScheduledTask run(final Plugin plugin, final World world, final int chunkX, final int chunkZ, final Consumer<ScheduledTask> task) {
++        final ScheduledTask done = lightcone.plugin.StoppingServer.runNow(plugin, task); if (done != null) return done; // LightCone - 停服時外掛的執行緒判斷
+         return this.runDelayed(plugin, world, chunkX, chunkZ, task, 1);
+     }
+ 
+@@ -103,7 +105,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+ 
+         final LocationScheduledTask ret = new LocationScheduledTask(plugin, world, chunkX, chunkZ, -1, task);
+ 
+-        if (Bukkit.isOwnedByCurrentRegion(world, chunkX, chunkZ)) {
++        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld)world).getHandle(), chunkX, chunkZ)) { // LightCone - 停服時外掛的執行緒判斷
+             scheduleInternalOnRegion(ret, delayTicks);
+         } else {
+             scheduleInternalOffRegion(ret, delayTicks);
+@@ -136,7 +138,7 @@ public final class FoliaRegionScheduler implements RegionScheduler {
+ 
+         final LocationScheduledTask ret = new LocationScheduledTask(plugin, world, chunkX, chunkZ, periodTicks, task);
+ 
+-        if (Bukkit.isOwnedByCurrentRegion(world, chunkX, chunkZ)) {
++        if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(((CraftWorld)world).getHandle(), chunkX, chunkZ)) { // LightCone - 停服時外掛的執行緒判斷
+             scheduleInternalOnRegion(ret, initialDelayTicks);
+         } else {
+             scheduleInternalOffRegion(ret, initialDelayTicks);

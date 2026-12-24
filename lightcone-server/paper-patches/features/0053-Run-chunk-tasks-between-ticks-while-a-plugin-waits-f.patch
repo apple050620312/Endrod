@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:51:49 +0800
+Subject: [PATCH] Run chunk tasks between ticks while a plugin waits for them
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+預設的排程器在兩個 tick 之間不會執行區域收到的工作。載入一個區塊要經過三次區域工作，外掛在背景一個接一個
+載入時，每個區塊都要大約 150 毫秒；Paper 不到 20 毫秒。IridiumSkyblock 建立島嶼因此要 6 到 17 秒，Paper 是
+2 到 6 秒。
+
+現在外掛的執行緒在等區塊，或用 getChunkAtAsync 要區塊時，會先記下是哪個區塊。那個區塊有工作時，由少量另外的
+執行緒馬上執行所在區域的區塊工作。封包、排程與其他工作仍然留給 tick，順序不變；區域該執行 tick 時會立刻讓開。
+沒有外掛在等時不會建立執行緒，排程和以前相同。改完後建立島嶼要 2 到 4 秒。
+
+等待卸載的區塊太多時不再提早執行，退回跟著 tick 進行。卸載只在 tick 進行，外掛不停載入時載入會快過卸載而用完
+記憶體。伺服器啟動時由主執行緒處理區塊，區域開始執行前也不會提早執行。
+
+關閉方式：config/lightcone.yml 的 regions.early-chunk-tasks 設為 false，重新啟動後生效。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index cf8821d9857886a1c22212c0f1015a55d6ace6bb..01469ff4216f8fa618a8bcdbb2f8e0dac16b44fc 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -2154,10 +2154,12 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         }
+         // LightCone end - 排隊執行的外掛
+         final Consumer<Chunk> callback = lightcone.plugin.PluginCalls.callback(cb::accept); // LightCone - 排隊執行的外掛
++        this.world.lightcone$chunkWaits.add(x, z); // LightCone - tick 之間執行區塊工作
+         ca.spottedleaf.moonrise.common.PlatformHooks.get().scheduleChunkLoad(
+             this.getHandle(), x, z, gen, ChunkStatus.FULL, true,
+             urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+             (ChunkAccess chunk) -> {
++                this.world.lightcone$chunkWaits.remove(x, z); // LightCone - tick 之間執行區塊工作
+                 callback.accept(chunk == null ? null : new CraftChunk((net.minecraft.world.level.chunk.LevelChunk)chunk));
+             }
+         );

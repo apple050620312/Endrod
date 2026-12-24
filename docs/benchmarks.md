@@ -148,6 +148,8 @@ The stalls happen because synchronous work queued by LevelledMobs piles up and i
 | Advancement data per player, 200 players online | about 870 KB | about 51 KB |
 | 6,144 containers with ordinary items | 39 MB | 25 MB |
 | 6,144 containers full of enchanted gear, books and shulker boxes | 630 MB | 125 MB |
+| Saving on shutdown with 200 players spread out (8 processors) | about 40 s | about 14 s |
+| The same, but killed 5 seconds after the stop command: players already saved | 0 / 200 | 200 / 200 |
 
 The first two memory rows were measured in a flat world with players standing still. Very little is loaded there, so the totals are much smaller than in the trial run above.
 

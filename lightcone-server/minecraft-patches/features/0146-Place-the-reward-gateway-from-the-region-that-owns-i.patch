@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:49:22 +0800
+Subject: [PATCH] Place the reward gateway from the region that owns it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+擊敗終界龍之後，折躍門產生在離祭壇 96 格的位置。區域設定得比較小時，那裡可能屬於別的區域，祭壇的收尾會停在一半。
+改由擁有那個位置的區域產生。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/level/dimension/end/EnderDragonFight.java b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+index 8449e1f500c84fad8658a8af7f38cb11ff5bdc62..2366cc2a2454745e6527339ea1580adc1ad3821b 100644
+--- a/net/minecraft/world/level/dimension/end/EnderDragonFight.java
++++ b/net/minecraft/world/level/dimension/end/EnderDragonFight.java
+@@ -535,6 +535,16 @@ public class EnderDragonFight extends SavedData {
+     }
+ 
+     public void spawnNewGateway(final BlockPos pos) {
++        // LightCone start - 龍死在別的區域時，回到祭壇所在的區域產生出口與通道 - 區域能涵蓋的範圍設得比較小時，折躍門會在範圍外
++        if (this.level.lightcone$settings.remoteDragonFight && !lightcone.region.BoundaryUpdates.canRun(this.level, pos, 16)) {
++            lightcone.region.BoundaryUpdates.defer(this.level, pos, 16, () -> this.lightcone$placeGateway(pos));
++            return;
++        }
++        this.lightcone$placeGateway(pos);
++    }
++
++    private void lightcone$placeGateway(final BlockPos pos) {
++        // LightCone end - 龍死在別的區域時，回到祭壇所在的區域產生出口與通道
+         this.level.levelEvent(LevelEvent.ANIMATION_END_GATEWAY_SPAWN, pos, 0);
+         this.level
+             .registryAccess()

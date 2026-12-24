@@ -38,6 +38,7 @@ This page lists what is finished and usable today. For the differences from Pape
 - When terrain, entities, data shared by the whole world or player data cannot be read, the file on disk is not overwritten with empty content. If a file is damaged so badly that it has to be rewritten, the whole file is backed up first.
 - A player whose data cannot be read is refused instead of joining as a new player.
 - If saving or disconnecting one player fails, the error is logged and the server keeps running.
+- On shutdown, players are saved before chunks, and every core compresses chunks. With 200 players spread out, this takes about 14 seconds on 8 processors, down from about 40.
 - Data shared by the whole world, such as scoreboards, weather and raids, is saved at the autosave interval.
 
 ## Monitoring and connections

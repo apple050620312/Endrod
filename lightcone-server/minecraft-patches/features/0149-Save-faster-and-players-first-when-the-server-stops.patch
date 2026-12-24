@@ -1,0 +1,269 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:46:15 +0800
+Subject: [PATCH] Save faster and players first when the server stops
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域都停住之後，區塊存檔改用全部的核心壓縮，區域檔先全部寫完再同時等硬碟，不再一次等一個檔案。玩家在區塊之前存檔，存檔途中被強制結束時背包與位置已經存好。開關是 saving.fast-shutdown 與 saving.players-first-on-shutdown，關閉時與 Folia 相同。
+
+同時開啟的區域檔超過上限時會關閉最久沒用的。執行緒拿到檔案之後、使用之前剛好輪到它，寫入、刪除與讀取都會丟出 ClosedChannelException，那個區塊就沒有存到。改成確認還開著才使用，否則重新打開。這一項沒有開關，關掉只會遺失資料。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index d7ee869335ee81585ce573a24093f96007b6c007..0cb44832850b368b5af294723e50cfe60ee75637 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -289,6 +289,15 @@ public final class ChunkHolderManager {
+         }
+ 
+         // kill regionfile cache
++        // LightCone start - 停服時加快存檔
++        if (lightcone.world.ShutdownSaving.active()) {
++            try {
++                lightcone.world.ShutdownSaving.close(java.util.Arrays.stream(MoonriseRegionFileIO.RegionFileType.values()).map(type -> MoonriseRegionFileIO.getControllerFor(this.world, type).getCache()).toList());
++            } catch (final IOException ex) {
++                LOGGER.error("Failed to close regionfile caches for world '" + WorldUtil.getWorldName(this.world) + "'", ex);
++            }
++        } else
++        // LightCone end - 停服時加快存檔
+         for (final MoonriseRegionFileIO.RegionFileType type : MoonriseRegionFileIO.RegionFileType.values()) {
+             try {
+                 MoonriseRegionFileIO.getControllerFor(this.world, type).getCache().close();
+@@ -391,7 +400,7 @@ public final class ChunkHolderManager {
+ 
+         long start = System.nanoTime();
+         long lastLog = start;
+-        final int flushInterval = 200;
++        final int flushInterval = shutdown ? 2 * lightcone.world.ShutdownSaving.pending() : 200; // LightCone - 停服時加快存檔
+         int lastFlush = 0;
+ 
+         int savedChunk = 0;
+@@ -453,6 +462,7 @@ public final class ChunkHolderManager {
+         }
+         if (last && flush) { // Folia - region threading
+             MoonriseRegionFileIO.flush(this.world);
++            if (!shutdown || !lightcone.world.ShutdownSaving.active()) // LightCone - 停服時加快存檔 - 接著就會關閉全部的檔案，那時再等硬碟寫入
+             try {
+                 MoonriseRegionFileIO.flushRegionStorages(this.world);
+             } catch (final IOException ex) {
+@@ -1755,8 +1765,8 @@ public final class ChunkHolderManager {
+             }
+             ++count;
+             try {
+-                if (holder.lightcone$saveUnowned(true) != null && ++saved % 200 == 0) {
+-                    MoonriseRegionFileIO.partialFlush(this.world, 100);
++                if (holder.lightcone$saveUnowned(true) != null && ++saved % (2 * lightcone.world.ShutdownSaving.pending()) == 0) {
++                    MoonriseRegionFileIO.partialFlush(this.world, lightcone.world.ShutdownSaving.pending());
+                 }
+             } catch (final Throwable thr) {
+                 LOGGER.error("Failed to save chunk (" + holder.chunkX + "," + holder.chunkZ + ") in world '" + WorldUtil.getWorldName(this.world) + "'", thr);
+diff --git a/io/papermc/paper/threadedregions/RegionShutdownThread.java b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+index 74363eca77d4d87e9778345c3b0373e52e31f0ab..f5f7360b670bff5fefab23d26c1c4394745e638b 100644
+--- a/io/papermc/paper/threadedregions/RegionShutdownThread.java
++++ b/io/papermc/paper/threadedregions/RegionShutdownThread.java
+@@ -169,6 +169,14 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+     }
+     // LightCone end - 其中一步失敗，後面的資料仍要存檔，程序也要結束
+ 
++    // LightCone start - 停服時加快存檔
++    private void savePlayers() {
++        LOGGER.info("Saving all player data...");
++        attempt("save player data", () -> MinecraftServer.getServer().getPlayerList().saveAll()); // 其中一步失敗，後面的資料仍要存檔，程序也要結束
++        LOGGER.info("Saved all player data");
++    }
++    // LightCone end - 停服時加快存檔
++
+     @Override
+     public final void run() {
+         // await scheduler termination
+@@ -218,6 +226,20 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         for (final ServerPlayer player : MinecraftServer.getServer().getPlayerList().getPlayers()) player.enderPearls.takeAll(); // LightCone - 珍珠只存在玩家的存檔
+         attempt("settle the vehicles of players", () -> lightcone.world.ShutdownRiding.settle(List.copyOf(MinecraftServer.getServer().getPlayerList().getPlayers()))); // LightCone - 停服時多人共乘的載具與坐在玩家身上的實體也要存檔
+ 
++        // LightCone start - 停服時加快存檔
++        attempt("speed up saving", lightcone.world.ShutdownSaving::begin);
++        final boolean playersFirst = lightcone.config.LightConeConfig.get().saving.playersFirst();
++        if (playersFirst) {
++            // 收起畫面會把物品放回背包或丟進世界，所以全部的世界都收完才能存玩家
++            LOGGER.info("Closing player inventories...");
++            for (final ServerLevel world : worlds) {
++                world.regioniser.computeForAllRegionsUnsynchronised(this::closePlayerInventories);
++            }
++            LOGGER.info("Closed player inventories");
++            this.savePlayers();
++        }
++        // LightCone end - 停服時加快存檔
++
+         LOGGER.info("Saving all worlds");
+         for (final ServerLevel world : worlds) { // LightCone - 執行中建立與卸載世界
+             LOGGER.info("Saving world data for world '" + WorldUtil.getWorldName(world) + "'");
+@@ -226,11 +248,13 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+                 regions = new ArrayList<>();
+             world.regioniser.computeForAllRegionsUnsynchronised(regions::add);
+ 
++            if (!playersFirst) { // LightCone - 停服時加快存檔
+             LOGGER.info("Closing player inventories...");
+             for (int i = 0, len = regions.size(); i < len; ++i) {
+                 this.closePlayerInventories(regions.get(i));
+             }
+             LOGGER.info("Closed player inventories");
++            } // LightCone - 停服時加快存檔
+ 
+             LOGGER.info("Saving chunks...");
+             world.moonrise$getChunkTaskScheduler().chunkHolderManager.saveUnownedHoldersForShutdown(regions.isEmpty()); // LightCone - 沒有區域的區塊也要存檔
+@@ -251,9 +275,7 @@ public final class RegionShutdownThread extends ca.spottedleaf.moonrise.common.u
+         attempt("save global world data", () -> MinecraftServer.getServer().saveGlobalData(true)); // LightCone - 其中一步失敗，後面的資料仍要存檔，程序也要結束
+         LOGGER.info("Saved global world data.");
+         // Note: only save after world data and pending teleportations
+-        LOGGER.info("Saving all player data...");
+-        attempt("save player data", () -> MinecraftServer.getServer().getPlayerList().saveAll()); // LightCone - 其中一步失敗，後面的資料仍要存檔，程序也要結束
+-        LOGGER.info("Saved all player data");
++        if (!playersFirst) this.savePlayers(); // LightCone - 停服時加快存檔
+         lightcone.world.LoadFailures.logSummary(); // LightCone - 載入失敗的內容不可以寫回硬碟
+ 
+         lightcone.world.WorldOperations.finishForShutdown(); // LightCone - 執行中建立與卸載世界
+diff --git a/net/minecraft/world/level/chunk/storage/RegionFile.java b/net/minecraft/world/level/chunk/storage/RegionFile.java
+index ccea799dba7ddbf1dbc7e0e7b1e6114ae5c05d01..a0f1e0b92d8ba3cdfe8fdf30ac61b608274a2594 100644
+--- a/net/minecraft/world/level/chunk/storage/RegionFile.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFile.java
+@@ -1021,11 +1021,25 @@ public class RegionFile implements AutoCloseable, ca.spottedleaf.moonrise.patche
+ 
+     @Override
+     public synchronized void close() throws IOException { // Paper - rewrite chunk system; prevent closing the file during recalculation
++        // LightCone start - 停服時加快存檔
++        this.lightcone$close(true);
++    }
++
++    private boolean lightcone$closed; // 由這個物件的鎖保護
++
++    public final boolean lightcone$isClosed() {
++        return this.lightcone$closed;
++    }
++
++    /** @param sync 是否等硬碟寫入。不等的話，呼叫的人之後要自己等 */
++    public final synchronized void lightcone$close(final boolean sync) throws IOException {
++        this.lightcone$closed = true;
++        // LightCone end - 停服時加快存檔
+         try {
+             this.padToFullSector();
+         } finally {
+             try {
+-                this.file.force(true);
++                if (sync) this.file.force(true); // LightCone - 停服時加快存檔
+             } finally {
+                 this.file.close();
+             }
+diff --git a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
+index 187bf1fa7562956f98651ac9dd52b922e1a376f9..3811cdaef4ac8135a9cf790dd5ad1d30051f82a3 100644
+--- a/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
++++ b/net/minecraft/world/level/chunk/storage/RegionFileStorage.java
+@@ -123,40 +123,78 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+     ) throws IOException {
+         final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
+         if (writeData.result() == ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.WriteData.WriteResult.DELETE) {
+-            final RegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
++            // LightCone start - 檔案可能剛好被關閉
++            this.lightcone$use(pos, false, regionFile -> {
+             if (regionFile != null) {
+                 regionFile.clear(pos);
+             } // else: didn't exist
++            return null;
++            });
++            // LightCone end - 檔案可能剛好被關閉
+ 
+             return;
+         }
+ 
+-        writeData.write().run(this.getRegionFile(pos, true));
++        // LightCone start - 檔案可能剛好被關閉
++        this.lightcone$use(pos, true, regionFile -> {
++            writeData.write().run(regionFile);
++            return null;
++        });
++    }
++
++    private interface FileAction<T> {
++        T run(@Nullable RegionFile file) throws IOException;
++    }
++
++    /**
++     * 開著的檔案太多時會關閉最久沒用的，拿到檔案之後、使用之前可能剛好輪到它。確認還開著才使用，否則重新打開。
++     * action 執行時拿著檔案的鎖，裡面不可以再使用這個存放區。
++     */
++    private <T> T lightcone$use(final ChunkPos pos, final boolean create, final FileAction<T> action) throws IOException {
++        RegionFile closed = null;
++        while (true) {
++            final RegionFile file = this.getRegionFile(pos, create);
++            if (file == null) {
++                return action.run(null);
++            }
++            synchronized (file) {
++                if (!file.lightcone$isClosed() || file == closed) { // 重新取得仍是同一個，代表整個世界已經關閉，照常丟出例外
++                    return action.run(file);
++                }
++            }
++            closed = file;
++        }
++    }
++    // LightCone end - 檔案可能剛好被關閉
++
++    // LightCone start - 停服時加快存檔
++    public final synchronized java.util.List<RegionFile> lightcone$openFiles() {
++        return this.regionCache.values().stream().flatMap(Optional::stream).toList();
+     }
++    // LightCone end - 停服時加快存檔
+ 
+     @Override
+     public final ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData moonrise$readData(
+         final int chunkX, final int chunkZ
+     ) throws IOException {
+-        final RegionFile regionFile = this.moonrise$getRegionFileIfExists(chunkX, chunkZ);
+-
+         // retrieve the count after reading under the regionfile lock, so that it matches the header the data was read with
+-        final int recalculateCount;
+-        final DataInputStream input;
+-        if (regionFile == null) {
+-            recalculateCount = 0;
+-            input = null;
+-        } else {
+-            synchronized (regionFile) {
+-                input = regionFile.getChunkDataInputStream(new ChunkPos(chunkX, chunkZ));
+-                // LightCone start - 載入失敗的內容不可以寫回硬碟
+-                if (input == null && regionFile.lightcone$hasContent(new ChunkPos(chunkX, chunkZ))) {
+-                    throw new IOException("Chunk (" + chunkX + ", " + chunkZ + ") in " + regionFile.getPath().getFileName() + " has data that cannot be read");
+-                }
+-                // LightCone end - 載入失敗的內容不可以寫回硬碟
+-                recalculateCount = ((ca.spottedleaf.moonrise.patches.chunk_system.storage.ChunkSystemRegionFile)regionFile).moonrise$getRecalculateCount();
++        // LightCone start - 檔案可能剛好被關閉
++        // 只有這一段拿著檔案的鎖。關閉檔案的順序是先拿存放區的鎖、再拿檔案的鎖，後面的 moonrise$finishRead 也要拿存放區的鎖
++        final ChunkPos pos = new ChunkPos(chunkX, chunkZ);
++        final int[] count = {0};
++        final DataInputStream input = this.lightcone$use(pos, false, regionFile -> {
++            if (regionFile == null) {
++                return null;
+             }
+-        }
++            final DataInputStream stream = regionFile.getChunkDataInputStream(pos);
++            if (stream == null && regionFile.lightcone$hasContent(pos)) { // 載入失敗的內容不可以寫回硬碟
++                throw new IOException("Chunk (" + chunkX + ", " + chunkZ + ") in " + regionFile.getPath().getFileName() + " has data that cannot be read");
++            }
++            count[0] = ((ca.spottedleaf.moonrise.patches.chunk_system.storage.ChunkSystemRegionFile)regionFile).moonrise$getRecalculateCount();
++            return stream;
++        });
++        final int recalculateCount = count[0];
++        // LightCone end - 檔案可能剛好被關閉
+ 
+         if (input == null) {
+             return new ca.spottedleaf.moonrise.patches.chunk_system.io.MoonriseRegionFileIO.RegionDataController.ReadData(
+@@ -265,7 +303,7 @@ public class RegionFileStorage implements AutoCloseable, ca.spottedleaf.moonrise
+             if (this.regionCache.size() >= cacheSize) {
+                 final Optional<RegionFile> evicted = this.regionCache.removeLast();
+                 if (evicted.isPresent()) {
+-                    evicted.get().close();
++                    lightcone.world.ShutdownSaving.evict(evicted.get()); // LightCone - 停服時加快存檔
+                 }
+             }
+ 

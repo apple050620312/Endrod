@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:41:27 +0800
+Subject: [PATCH] Run area chunk loads between ticks too
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+getChunksAtAsync 一次要一整片區塊時，整片一起登記，載入完成才取消，
+做法和單一區塊相同。原本不論大小，每次都要多等大約 150 毫秒。
+
+關閉方式和單一區塊相同：regions.early-chunk-tasks 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+index 01469ff4216f8fa618a8bcdbb2f8e0dac16b44fc..85877c16a15503a8e1a2e5f73325d1168237ce2c 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftWorld.java
+@@ -2183,10 +2183,16 @@ public class CraftWorld extends CraftRegionAccessor implements World {
+         }
+         // LightCone end - 排隊執行的外掛
+         final Consumer<List<ChunkAccess>> callback = lightcone.plugin.PluginCalls.callback(ignored -> cb.run()); // LightCone - 排隊執行的外掛
++        this.world.lightcone$chunkWaits.addAll(minX, minZ, maxX, maxZ); // LightCone - tick 之間執行區塊工作
+         this.getHandle().loadChunks(
+             minX, minZ, maxX, maxZ,
+             urgent ? ca.spottedleaf.concurrentutil.util.Priority.HIGHER : ca.spottedleaf.concurrentutil.util.Priority.NORMAL,
+-            callback // LightCone - 排隊執行的外掛
++            // LightCone start - tick 之間執行區塊工作
++            chunks -> {
++                this.world.lightcone$chunkWaits.removeAll(minX, minZ, maxX, maxZ);
++                callback.accept(chunks); // LightCone - 排隊執行的外掛
++            }
++            // LightCone end - tick 之間執行區塊工作
+         );
+     }
+ 

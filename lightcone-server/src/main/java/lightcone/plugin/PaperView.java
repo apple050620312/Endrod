@@ -149,6 +149,20 @@ public final class PaperView extends ClassLoader implements PluginClassLoader.Ad
             .orElse(false));
     }
 
+    /**
+     * 目前的執行緒對詢問者來說是否擁有所有位置與實體。Paper 的主執行緒擁有全部，所以那裡的外掛常用
+     * {@code isOwnedByCurrentRegion} 決定要不要做，得到 false 就直接放棄。排隊的外掛執行時能存取所有區域，答案也要一樣。
+     *
+     * <p>只在真正的檢查回答 false 之後呼叫。伺服器自己與標示支援的外掛仍然得到真正的答案，停服時停用外掛除外。標示支援的外掛在事件裡直接呼叫
+     * 排隊的外掛時，要靠 {@code plugins.borrow-regions} 才能存取，關閉時就不能回答 true。
+     */
+    public static boolean ownsEverything() {
+        final LightConeConfig.Plugins config = LightConeConfig.get().plugins;
+        return PluginTiers.hasQueued() && config.paperOwnership() && MainThread.isCurrent()
+            && (config.borrowRegions() || !PluginContext.current().suspended) && isPaperCaller()
+            || StoppingServer.ownsEverything();
+    }
+
     /** 只負責轉交詢問的類別。JDK 的類別也算，外掛可能用反射呼叫。 */
     private static boolean isRelay(final Class<?> type) {
         final ClassLoader loader = type.getClassLoader();

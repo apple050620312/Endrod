@@ -53,13 +53,24 @@ public final class PluginTiers {
             return supported;
         }
         final String key = meta.getName().toLowerCase(Locale.ROOT);
-        if (!config.queuedPlugins().contains(key) && (supported || config.nativePlugins().contains(key))) {
-            return true;
+        String missing = null;
+        if (!config.queuedPlugins().contains(key)) {
+            if (config.nativePlugins().contains(key)) {
+                return true;
+            }
+            // 協調器沒有啟用時，執行中載入的外掛不能排隊，照它自己的標示直接執行
+            missing = supported && config.queueKnown() && (active || !sealed) ? KnownPlugins.missing(key) : null;
+            if (supported && missing == null) {
+                return true;
+            }
         }
         if (sealed && !active) {
             throw new IllegalStateException("外掛 " + meta.getName() + " 沒有標示支援區域執行緒，只能在啟動時載入，請重新啟動伺服器");
         }
-        QUEUED.add(meta.getName());
+        if (QUEUED.add(meta.getName()) && missing != null) {
+            LOGGER.info("外掛 {} 標示支援區域執行緒，但直接執行時{}，所以改成排隊執行，和在 Paper 上一樣。想照它的標示直接執行，"
+                + "可以在 config/lightcone.yml 的 plugins.native 加入 \"{}\" 後重新啟動", meta.getName(), missing, meta.getName());
+        }
         commandsOnly = meta.getName().equals(ExclusiveCommands.OWNER) && (commandsOnly || !active);
         active = true;
         return true;

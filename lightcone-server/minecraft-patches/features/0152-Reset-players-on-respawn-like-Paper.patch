@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:32:38 +0800
+Subject: [PATCH] Reset players on respawn like Paper
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Paper 死亡重生時以死亡為由移出世界，再照遊戲模式恢復能力。Folia 改成以換世界為由移出，也少了恢復的步驟，
+所以重生後有三處不同，現在都和 Paper 相同：
+
+- 外掛給的飛行能力沒有重設。DeluxeHub 的二段跳因此在重生後讓玩家可以飛行。
+- 沒有打開畫面，仍多觸發一次原因是 UNLOADED 的 InventoryCloseEvent。
+- 滲漿、織網、蓄風、寄生等死亡時的效果沒有發生，藥效清除事件也比移出世界晚。
+
+關閉方式：config/lightcone.yml 的 travel.paper-respawn 設為 false。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index afeebceeaabdb9973e53734a513ce35def7a1bf5..cbf501e268754e80bb136c5bbaabac833970ed10 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1917,11 +1917,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         EntityTreeNode passengerTree = this.makePassengerTree();
+ 
+         this.isChangingDimension = true;
++        if (!alive) { this.lightcone$endEffects(); this.lightcone$leaveAfterDeath(origin); } else // LightCone - 重生事件
+         if (!credits) origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION); // LightCone - 播放片尾時已經離開世界
+-        // reset player if needed, only after removal from world
+-        if (!alive) {
+-            ServerPlayer.this.reset();
+-        }
+         // must be manually removed from connections, delay until after reset() so that we do not trip any thread checks
+         this.level().getCurrentWorldData().removeConnection(this);
+         lightcone.world.EndCredits.end(this); // LightCone - 恢復終界片尾
+@@ -2018,6 +2015,30 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     /** 死亡處理還沒做完。這時不可以離開目前的世界，後面的步驟還會用到。 */
+     public boolean lightcone$dying;
+ 
++    /** 死亡後正在移出世界。這時和 Paper 一樣不關閉畫面，也就不觸發關閉事件。 */
++    public boolean lightcone$leavingDead;
++
++    /** 死亡時結束藥效，滲漿、織網等效果在死亡的位置發生。Paper 以死亡為由移出世界時會做，這裡是換世界，所以要另外做。 */
++    private void lightcone$endEffects() {
++        if (lightcone.config.LightConeConfig.get().travel.paperRespawn()) {
++            this.triggerOnDeathMobEffects(this.level(), RemovalReason.KILLED);
++        }
++    }
++
++    /** 死亡後移出世界並重設狀態。 */
++    private void lightcone$leaveAfterDeath(final ServerLevel origin) {
++        this.lightcone$leavingDead = lightcone.config.LightConeConfig.get().travel.paperRespawn();
++        try {
++            origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);
++            if (this.lightcone$leavingDead) {
++                this.gameMode.lightcone$resetAbilities();
++            }
++        } finally {
++            this.lightcone$leavingDead = false;
++        }
++        this.reset();
++    }
++
+     /** 進行中的重生。傳送會清掉 lightcone$travel，所以要分開。 */
+     public final java.util.concurrent.atomic.AtomicReference<lightcone.event.RespawnTurn> lightcone$respawning = new java.util.concurrent.atomic.AtomicReference<>();
+ 
+@@ -2029,6 +2050,10 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public boolean lightcone$respawnAt(org.bukkit.Location to, boolean missingBlock, long teleportFlags, java.util.function.Consumer<Entity> complete) {
+         final boolean credits = this.lightcone$creditsPos != null; // 播放片尾時已經離開世界，也不重設狀態
+         if (!credits) {
++            this.lightcone$endEffects();
++            if (!lightcone.event.TravelEvents.intact(this)) {
++                return false;
++            }
+             this.removeVehicle(true);
+             for (final Entity passenger : this.getPassengers()) {
+                 if (!lightcone.event.TravelEvents.intact(this)) {
+@@ -2047,8 +2072,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         this.lightcone$travel = null;
+         this.isChangingDimension = true;
+         if (!credits) {
+-            origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);
+-            this.reset();
++            this.lightcone$leaveAfterDeath(origin);
+         } else {
+             this.wonGame = false;
+         }
+diff --git a/net/minecraft/server/level/ServerPlayerGameMode.java b/net/minecraft/server/level/ServerPlayerGameMode.java
+index 8454f4c4f121fc01003b11204dc2d37d9f8dfb6c..96520e7c621792520b9219d04b2bfa7129875e08 100644
+--- a/net/minecraft/server/level/ServerPlayerGameMode.java
++++ b/net/minecraft/server/level/ServerPlayerGameMode.java
+@@ -103,6 +103,13 @@ public class ServerPlayerGameMode {
+         return event; // Paper - Expand PlayerGameModeChangeEvent
+     }
+ 
++    // LightCone start - 重生事件
++    /** 飛行、無敵等能力恢復成目前遊戲模式的預設值。 */
++    void lightcone$resetAbilities() {
++        this.setGameModeForPlayer(this.gameModeForPlayer, this.previousGameModeForPlayer);
++    }
++    // LightCone end - 重生事件
++
+     protected void setGameModeForPlayer(final GameType gameModeForPlayer, final @Nullable GameType previousGameModeForPlayer) {
+         this.previousGameModeForPlayer = previousGameModeForPlayer;
+         this.gameModeForPlayer = gameModeForPlayer;

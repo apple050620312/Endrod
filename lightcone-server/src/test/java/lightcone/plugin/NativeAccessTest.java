@@ -418,6 +418,23 @@ class NativeAccessTest {
         assertEquals(Set.of("Library", "Inner", "Outer"), field("BORROWERS", Set.class));
     }
 
+    /** 排隊的外掛已經排隊了，要建議改成排隊的是呼叫它的那一個。 */
+    @Test
+    void 由排隊的外掛代為存取時說明的是標示支援的那一個() throws Exception {
+        final Supplier<String> library = named("Library");
+        final Supplier<String> caller = named("Caller");
+        ((Consumer<Supplier<String>>)(Object)caller).accept(library);
+        final Field queued = PluginTiers.class.getDeclaredField("QUEUED");
+        queued.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        final Set<String> names = (Set<String>)queued.get(null);
+        names.add("Library");
+        inUnit(() -> assertEquals("true", caller.get()));
+        assertEquals(Set.of("Caller"), field("REPORTED", Set.class));
+        inUnit(() -> assertEquals("true", library.get())); // 堆疊上只有排隊的外掛
+        assertEquals(Set.of("Caller"), field("REPORTED", Set.class));
+    }
+
     @Test
     void 只在工作裡存取過的外掛不影響它的監聽者() throws Exception {
         final Supplier<String> plugin = plugin();

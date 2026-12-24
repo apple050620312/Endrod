@@ -61,7 +61,7 @@ The defaults behave like vanilla with every optimisation turned on. The [develop
 | Test | Result |
 | --- | --- |
 | Basic actions with 502 public plugins | Of the 479 we could compare, 431 match Paper exactly, 42 differ for reasons unrelated to compatibility, 5 kick the test players and were not really tested, and 1 had a confirmed problem that is fixed now |
-| 174 plugins that affect gameplay, running commands and clicking menus automatically | No crashes and no lost or duplicated items. It found 2 problems on our side, and the fixes will be in the next version |
+| 174 plugins that affect gameplay, running commands and clicking menus automatically | No crashes and no lost or duplicated items. It found 2 problems on our side, and both are fixed |
 | 14 large gameplay plugins, used the way real players would | The only differences from Paper are random results, ordering and one extra message |
 | 5 simulated older clients, from 1.8 to 1.21.4 | Logging in, breaking blocks, chests, fighting, teleporting and respawning match Paper |
 

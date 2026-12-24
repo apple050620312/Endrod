@@ -1,0 +1,349 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:51:49 +0800
+Subject: [PATCH] Run chunk tasks between ticks while a plugin waits for them
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+預設的排程器在兩個 tick 之間不會執行區域收到的工作。載入一個區塊要經過三次區域工作，外掛在背景一個接一個
+載入時，每個區塊都要大約 150 毫秒；Paper 不到 20 毫秒。IridiumSkyblock 建立島嶼因此要 6 到 17 秒，Paper 是
+2 到 6 秒。
+
+現在外掛的執行緒在等區塊，或用 getChunkAtAsync 要區塊時，會先記下是哪個區塊。那個區塊有工作時，由少量另外的
+執行緒馬上執行所在區域的區塊工作。封包、排程與其他工作仍然留給 tick，順序不變；區域該執行 tick 時會立刻讓開。
+沒有外掛在等時不會建立執行緒，排程和以前相同。改完後建立島嶼要 2 到 4 秒。
+
+等待卸載的區塊太多時不再提早執行，退回跟著 tick 進行。卸載只在 tick 進行，外掛不停載入時載入會快過卸載而用完
+記憶體。伺服器啟動時由主執行緒處理區塊，區域開始執行前也不會提早執行。
+
+關閉方式：config/lightcone.yml 的 regions.early-chunk-tasks 設為 false，重新啟動後生效。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java b/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
+index ced4b49ea58be3abb9723077a64a7330e2958eaa..b784e96271bdc31a7a6bc31276de7a73a5e4c1bd 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/queue/ChunkUnloadQueue.java
+@@ -99,6 +99,12 @@ public final class ChunkUnloadQueue {
+         return ret;
+     }
+ 
++    // LightCone start - tick 之間執行區塊工作
++    public int lightcone$sections() {
++        return this.unloadSections.size();
++    }
++    // LightCone end - tick 之間執行區塊工作
++
+     public UnloadSection getSectionUnsynchronized(final int sectionX, final int sectionZ) {
+         return this.unloadSections.get(CoordinateUtils.getChunkKey(sectionX, sectionZ));
+     }
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index 0cb44832850b368b5af294723e50cfe60ee75637..3b9f2387b261a31bbc0c34dd7f71fa552b4e57e2 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -1382,6 +1382,13 @@ public final class ChunkHolderManager {
+     }
+ 
+     // note: never call while inside the chunk system, this will absolutely break everything
++    // LightCone start - tick 之間執行區塊工作
++    /** 載入一個區塊會連帶產生周圍幾百個未完成的區塊，只有 tick 才會卸載。積太多時不可以再加快載入，否則記憶體會用完。 */
++    public boolean lightcone$mayLoadEarly() {
++        return this.unloadQueue.lightcone$sections() < lightcone.schedule.EarlyChunkTasks.MAX_UNLOADING_SECTIONS;
++    }
++    // LightCone end - tick 之間執行區塊工作
++
+     public void processUnloads() {
+         TickThread.ensureTickThread("Cannot unload chunks off-main");
+ 
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
+index 262edd2c9124eb71ff484764ccdeefc576e10c3d..08b7d67cf054bbc19ff0f68cb6cc2c3006f825ce 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkTaskScheduler.java
+@@ -861,6 +861,7 @@ public final class ChunkTaskScheduler {
+         this.world.taskQueueRegionData.pushGlobalChunkTask(() -> {
+             io.papermc.paper.threadedregions.RegionizedServer.getInstance().taskQueue.queueChunkTask(ChunkTaskScheduler.this.world, chunkX, chunkZ, run, priority);
+         });
++        if (this.world.lightcone$chunkWaits.contains(chunkX, chunkZ)) io.papermc.paper.threadedregions.TickRegions.getScheduler().lightcone$passOnGlobalTasks(this.world); // LightCone - tick 之間執行區塊工作
+         return ret;
+     }
+     // Folia end - region threading
+diff --git a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+index 190afe45fec8cbd881db13c11630cf1a57412ee3..f9f2f98c60fb109c81fe63c12da679e363c18635 100644
+--- a/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
++++ b/io/papermc/paper/threadedregions/RegionizedTaskQueue.java
+@@ -315,6 +315,26 @@ public final class RegionizedTaskQueue {
+             }
+         }
+ 
++        // LightCone start - tick 之間執行區塊工作
++        boolean lightcone$hasChunkTasks() {
++            return !this.chunkQueue.isEmpty() || this.worldRegionTaskData.hasGlobalChunkTasks();
++        }
++
++        /** 只執行區塊工作；封包與其他工作留給 tick，順序才不會改變。 */
++        void lightcone$runChunkTasks(final java.util.function.BooleanSupplier canContinue) {
++            do {
++                boolean executed;
++                do {
++                    executed = this.executeChunkTask();
++                    lightcone.command.Functions.runDeferred();
++                    lightcone.plugin.RegionAccess.safepoint();
++                } while (executed && canContinue.getAsBoolean());
++                // 區塊變成完整載入時，才會通知等它的人
++                this.worldRegionTaskData.world.moonrise$getChunkTaskScheduler().chunkHolderManager.processTicketUpdates();
++            } while (this.lightcone$hasChunkTasks() && canContinue.getAsBoolean());
++        }
++        // LightCone end - tick 之間執行區塊工作
++
+         public boolean hasTasks() {
+             return !this.tickTaskQueue.isEmpty() || !this.chunkQueue.isEmpty();
+         }
+@@ -666,6 +686,7 @@ public final class RegionizedTaskQueue {
+                     }
+ 
+                     queue.queue.regionData.setHasTasks();
++                    if (this.isChunkTask && this.world.world.lightcone$chunkWaits.contains(this.chunkX, this.chunkZ)) TickRegions.getScheduler().lightcone$wake(queue.queue.regionData); // LightCone - tick 之間執行區塊工作
+ 
+                     // successfully queued
+                     return true;
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index bda2264857bb1d953a0deac3152e85f7ef3a1e59..8e1aa750913b78fc9d9650fe003df36f36710ddf 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -77,6 +77,7 @@ public final class TickRegionScheduler {
+         switch (schedulerType) {
+             case EDF: {
+                 this.scheduler = new EDFSchedulerThreadPool(initialThreads, threadFactory);
++                if (lightcone.config.LightConeConfig.get().regions.earlyChunkTasks()) this.lightcone$newEarly = () -> new lightcone.schedule.EarlyChunkTasks(initialThreads, threadFactory); // LightCone - tick 之間執行區塊工作
+                 break;
+             }
+             case WORK_STEALING: {
+@@ -92,7 +93,36 @@ public final class TickRegionScheduler {
+         }
+     }
+ 
++    // LightCone start - tick 之間執行區塊工作
++    private java.util.function.Supplier<lightcone.schedule.EarlyChunkTasks> lightcone$newEarly;
++    /** {@code null} 代表設定關閉、排程器自己就會在 tick 之間執行，或區域還沒開始執行：啟動時由主執行緒處理，不可以同時進行。 */
++    private volatile lightcone.schedule.EarlyChunkTasks lightcone$early;
++
++    /** 有外掛在等這個區域的區塊。 */
++    public void lightcone$wake(final TickRegions.TickRegionData region) {
++        if (this.lightcone$early != null && region.world.moonrise$getChunkTaskScheduler().chunkHolderManager.lightcone$mayLoadEarly() && region.lightcone$waking.compareAndSet(false, true)) {
++            this.lightcone$early.submit(() -> {
++                region.lightcone$waking.set(false);
++                region.lightcone$tickHandle().lightcone$runEarly();
++            });
++        }
++    }
++
++    /** 把還不屬於任何區域的區塊工作交給所在的區域。 */
++    public void lightcone$passOnGlobalTasks(final ServerLevel world) {
++        if (this.lightcone$early != null && world.moonrise$getChunkTaskScheduler().chunkHolderManager.lightcone$mayLoadEarly()) {
++            this.lightcone$early.submit(world.taskQueueRegionData::drainGlobalChunkTasks);
++        }
++    }
++
++    private void lightcone$haltAll() {
++        this.scheduler.halt();
++        if (this.lightcone$early != null) this.lightcone$early.halt();
++    }
++    // LightCone end - tick 之間執行區塊工作
++
+     public void start() {
++        if (this.lightcone$newEarly != null) this.lightcone$early = this.lightcone$newEarly.get(); // LightCone - tick 之間執行區塊工作
+         if (this.scheduler instanceof EDFSchedulerThreadPool edfSchedulerThreadPool) {
+             edfSchedulerThreadPool.start();
+         }
+@@ -285,17 +315,20 @@ public final class TickRegionScheduler {
+     }
+ 
+     public boolean halt(final boolean sync, final long maxWaitNS) {
+-        this.scheduler.halt();
++        this.lightcone$haltAll(); // LightCone - tick 之間執行區塊工作
+         lightcone.schedule.RegionHelpers.shutdown(); // LightCone - 輔助執行緒和區域共用核心
+         if (!sync) {
+-            return this.scheduler.getAliveThreads().length == 0;
++            return this.scheduler.getAliveThreads().length == 0 && (this.lightcone$early == null || this.lightcone$early.threads().stream().noneMatch(Thread::isAlive)); // LightCone - tick 之間執行區塊工作
+         }
+ 
+-        return this.scheduler.join(maxWaitNS == 0L ? 0L : Math.max(1L, TimeUnit.NANOSECONDS.toMillis(maxWaitNS)));
++        final long maxWait = maxWaitNS == 0L ? 0L : Math.max(1L, TimeUnit.NANOSECONDS.toMillis(maxWaitNS)); // LightCone - tick 之間執行區塊工作
++        return this.scheduler.join(maxWait) && (this.lightcone$early == null || this.lightcone$early.join(maxWait)); // LightCone - tick 之間執行區塊工作
+     }
+ 
+     void dumpAliveThreadTraces(final String reason) {
+-        for (final Thread thread : this.scheduler.getAliveThreads()) {
++        final java.util.List<Thread> threads = new java.util.ArrayList<>(java.util.List.of(this.scheduler.getAliveThreads())); // LightCone - tick 之間執行區塊工作
++        if (this.lightcone$early != null) threads.addAll(this.lightcone$early.threads()); // LightCone - tick 之間執行區塊工作
++        for (final Thread thread : threads) { // LightCone - tick 之間執行區塊工作
+             if (thread.isAlive()) {
+                 TraceUtil.dumpTraceForThread(thread, reason);
+             }
+@@ -311,7 +344,7 @@ public final class TickRegionScheduler {
+ 
+         // prevent further ticks from occurring
+         // we CANNOT sync, because WE ARE ON A SCHEDULER THREAD
+-        this.scheduler.halt();
++        this.lightcone$haltAll(); // LightCone - tick 之間執行區塊工作
+ 
+         MinecraftServer.getServer().stopServer();
+     }
+@@ -321,7 +354,7 @@ public final class TickRegionScheduler {
+ 
+         // prevent further ticks from occurring
+         // we CANNOT sync, because WE ARE ON A SCHEDULER THREAD
+-        this.scheduler.halt();
++        this.lightcone$haltAll(); // LightCone - tick 之間執行區塊工作
+ 
+         final ChunkPos center = handle.region == null ? null : handle.region.region.getCenterChunk();
+         final ServerLevel world = handle.region == null ? null : handle.region.world;
+@@ -422,6 +455,37 @@ public final class TickRegionScheduler {
+             return this.hasIntermediateTasks();
+         }
+ 
++        // LightCone start - tick 之間執行區塊工作
++        /** 同一個區域的 tick 與提早執行的工作輪流進行。在等外掛的執行權之前取得，持有執行權的外掛不會等這個鎖。 */
++        private final java.util.concurrent.locks.ReentrantLock lightcone$unit = new java.util.concurrent.locks.ReentrantLock();
++        /** 該執行 tick 了，提早執行的工作做完手上這一件就讓開。 */
++        private volatile boolean lightcone$tickDue;
++        /** 只有持有 {@link #lightcone$unit} 時使用。 */
++        protected boolean lightcone$early;
++
++        private static final long LIGHTCONE_EARLY_SLICE_NANOS = TimeUnit.MILLISECONDS.toNanos(5L);
++
++        private void lightcone$runEarly() {
++            if (!this.lightcone$unit.tryLock()) {
++                return; // 正在執行的那一方結束時會再檢查
++            }
++            final long due = this.getScheduledStart();
++            try {
++                final long stop = System.nanoTime() + LIGHTCONE_EARLY_SLICE_NANOS;
++                this.lightcone$early = true;
++                if (!this.runTasks(() -> !this.lightcone$tickDue && System.nanoTime() - stop < 0L && System.nanoTime() - due < 0L)) {
++                    return; // 區域已經停用，重新啟用時會再檢查
++                }
++            } finally {
++                this.lightcone$early = false;
++                this.lightcone$unit.unlock();
++            }
++            if (!this.lightcone$tickDue && System.nanoTime() - due < 0L) {
++                this.region.lightcone$wakeIfAwaited();
++            }
++        }
++        // LightCone end - tick 之間執行區塊工作
++
+         // LightCone start - 排隊執行的外掛
+         // 等待必須在標記區域之前：持有獨占的外掛可能正借用這個區域
+         @Override
+@@ -438,6 +502,23 @@ public final class TickRegionScheduler {
+ 
+         @Override
+         public final boolean runTick() {
++            // LightCone start - tick 之間執行區塊工作
++            if (this.region == null || this.scheduler.lightcone$early == null) {
++                return this.lightcone$runRegisteredTick();
++            }
++            this.lightcone$tickDue = true;
++            this.lightcone$unit.lock();
++            try {
++                this.lightcone$tickDue = false;
++                return this.lightcone$runRegisteredTick();
++            } finally {
++                this.lightcone$unit.unlock();
++                this.region.lightcone$wakeIfAwaited();
++            }
++        }
++
++        private boolean lightcone$runRegisteredTick() {
++            // LightCone end - tick 之間執行區塊工作
+             final boolean registered = !this.cancelled.get() && lightcone.plugin.RegionAccess.beginRegion(this.region == null ? null : this.region.region, this);
+             try {
+                 return this.lightcone$runTick();
+@@ -458,7 +539,7 @@ public final class TickRegionScheduler {
+             final long tickStart = System.nanoTime();
+ 
+             if (!this.tryMarkTicking()) {
+-                if (!this.cancelled.get() && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用
++                if (!this.cancelled.get() && !this.lightcone$early && !lightcone.plugin.RegionAccess.isClosing()) { // LightCone - 停服時可能還被外掛借用；提早執行時區域可能還沒啟用，啟用時會再檢查
+                     throw new IllegalStateException("Scheduled region should be acquirable");
+                 }
+                 // region was killed
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index 0cebfcd13de736fc9378abf708cc0e16b11a8957..dc1b3ecaa61199e5b94031fbb58b5d404b885cdb 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -112,6 +112,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+ 
+         data.tickHandle.checkInitialSchedule();
+         scheduler.scheduleRegion(data.tickHandle);
++        data.lightcone$wakeIfAwaited(); // LightCone - tick 之間執行區塊工作 - 合併或等待期間收到的工作
+     }
+ 
+     @Override
+@@ -211,6 +212,20 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+             this.regionStats = new RegionStats();
+         }
+ 
++        // LightCone start - tick 之間執行區塊工作
++        final AtomicBoolean lightcone$waking = new AtomicBoolean();
++
++        TickRegionScheduler.RegionScheduleHandle lightcone$tickHandle() {
++            return this.tickHandle;
++        }
++
++        void lightcone$wakeIfAwaited() {
++            if (!this.world.lightcone$chunkWaits.isEmpty() && this.taskQueueData.lightcone$hasChunkTasks()) {
++                scheduler.lightcone$wake(this);
++            }
++        }
++        // LightCone end - tick 之間執行區塊工作
++
+         public void setHasTasks() {
+             TickRegions.getScheduler().setHasTasks(this.tickHandle);
+         }
+@@ -497,6 +512,7 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+ 
+         @Override
+         protected void runRegionTasks(final BooleanSupplier canContinue) {
++            if (this.lightcone$early) { this.region.taskQueueData.lightcone$runChunkTasks(canContinue); return; } // LightCone - tick 之間執行區塊工作
+             final ca.spottedleaf.leafprofiler.RegionizedProfiler.Handle profiler = io.papermc.paper.threadedregions.TickRegionScheduler.getProfiler(); // Folia start - profiler
+             profiler.startInBetweenTick(); try { // Folia - profiler
+             final RegionizedTaskQueue.RegionTaskQueueData queue = this.region.taskQueueData;
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 5f0912c7c825cc70a427b32e8131c777e28cf756..67787657bf66be96d1037b67747b9a98af840e58 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -109,6 +109,11 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         }
+         // Folia end - region threading
+         final ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkTaskScheduler chunkTaskScheduler = ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemServerLevel)this.level).moonrise$getChunkTaskScheduler();
++        // LightCone start - tick 之間執行區塊工作
++        final boolean waiting = !ca.spottedleaf.moonrise.common.util.TickThread.isTickThread();
++        if (waiting) this.level.lightcone$chunkWaits.add(chunkX, chunkZ);
++        try {
++        // LightCone end - tick 之間執行區塊工作
+         final CompletableFuture<ChunkAccess> completable = new CompletableFuture<>();
+         chunkTaskScheduler.scheduleChunkLoad(
+             chunkX, chunkZ, toStatus, true, ca.spottedleaf.concurrentutil.util.Priority.BLOCKING,
+@@ -134,6 +139,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         }
+ 
+         return ret;
++        } finally { if (waiting) this.level.lightcone$chunkWaits.remove(chunkX, chunkZ); } // LightCone - tick 之間執行區塊工作
+     }
+ 
+     private ChunkAccess getChunkFallback(final int chunkX, final int chunkZ, final ChunkStatus toStatus,
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index 305635fd6cabb771092a8e871c64f909e99236ea..72db2cce23dfd5cb4322b398999e302d75ae0c65 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -728,6 +728,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         );
+     }
+     public final io.papermc.paper.threadedregions.RegionizedTaskQueue.WorldRegionTaskData taskQueueRegionData = new io.papermc.paper.threadedregions.RegionizedTaskQueue.WorldRegionTaskData(this);
++    public final lightcone.schedule.ChunkWaits lightcone$chunkWaits = new lightcone.schedule.ChunkWaits(); // LightCone - tick 之間執行區塊工作
+ 
+     public final lightcone.handoff.WorldTransits transits = new lightcone.handoff.WorldTransits(); // LightCone - 移動中的實體跨過區域邊界
+ 

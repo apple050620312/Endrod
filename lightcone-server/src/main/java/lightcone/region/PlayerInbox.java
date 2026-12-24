@@ -3,6 +3,7 @@ package lightcone.region;
 import com.mojang.logging.LogUtils;
 import java.util.ArrayDeque;
 import java.util.function.Consumer;
+import lightcone.plugin.ActionHold;
 import lightcone.world.WorldUnloadedException;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
@@ -49,9 +50,10 @@ public final class PlayerInbox {
         }
         for (Consumer<ServerPlayer> action; (action = actions.peek()) != null; actions.remove()) {
             try {
+                ActionHold.beforeAction(ActionHold.ANY); // 做到一半才等的話，重做時先前加過的分數會多算一次
                 action.accept(player);
             } catch (final WorldUnloadedException ex) {
-                this.putBack(actions); // 動作在改變狀態之前等待，這一個還沒有開始做
+                this.putBack(actions); // 動作開始之前的等待丟出的，這一個還沒有開始做
                 throw ex;
             } catch (final Exception ex) {
                 LOGGER.error("處理其他區域交給玩家的結果時發生錯誤", ex);

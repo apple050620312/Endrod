@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:49:23 +0800
+Subject: [PATCH] Do not mount entities that are on the way to another region
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+傳送途中的實體不在世界裡，乘坐檢查把牠當成還沒加入的實體而放行。牠抵達時乘客還在原本的區域，就會被拒絕加入世界，
+連同箱子裡的物品一起消失。標示支援的外掛用 teleportAsync 送走載具後馬上騎上去，或在乘坐事件裡送走時會發生。
+
+- 途中的實體不能乘坐，也不能被乘坐。
+- 乘坐事件之後，再確認兩者仍在世界裡。
+- 登入還原載具時，外掛把載具移到別的區域或移除之後，不再移除載具，由那個區域的區塊存檔。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index a07933d6386fab5ac5d14ae8bf1be60dee11d32f..afeebceeaabdb9973e53734a513ce35def7a1bf5 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -805,6 +805,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+                 if (!this.isPassenger()) {
+                     LOGGER.warn("Couldn't reattach entity to player");
++                    if (vehicle.isRemoved() || !lightcone.region.RiderRegions.canRide(this, vehicle)) return; // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠 - 外掛在加入世界的事件裡把載具搬到別的區域，留在那裡由區塊存檔
+                     vehicle.discard(null); // CraftBukkit - add Bukkit remove cause
+ 
+                     for (Entity entity : vehicle.getIndirectPassengers()) {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 8a7ad7f5370392ae30154e34bdb5786e6c0df4a7..83eb68f5863fdaea4a4305741a90f4038499ff17 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -3555,6 +3555,7 @@ public abstract class Entity
+         }
+ 
+         // LightCone start - 互相乘坐的實體一定在同一個區域
++        if (this.lightcone$arrive != null || entityToRide.lightcone$arrive != null) return false; // 傳送途中的實體會出現在別的區域，坐上去會讓牠抵達時不能加入世界
+         final boolean apart = !lightcone.region.RiderRegions.canRide(this, entityToRide);
+         if (apart && !lightcone.plugin.PluginContext.inPluginCode() && !lightcone.plugin.AsyncReads.isQueuedCaller()) return false; // 排隊的外掛觸發完事件後，會把乘客帶到載具旁邊；在背景呼叫時由下面拒絕
+         // LightCone end - 互相乘坐的實體一定在同一個區域
+@@ -3575,7 +3576,7 @@ public abstract class Entity
+ 
+         if (force || this.canRide(entityToRide) && entityToRide.canAddPassenger(this)) {
+             this.lightcone$denyAsyncRide(entityToRide, "entity mount"); // LightCone - 背景改到一半的乘坐關係會讓區域停止
+-            final boolean fired = this.valid; // LightCone - 事件可能移動或移除兩者
++            final boolean fired = this.valid, present = entityToRide.valid; // LightCone - 事件可能移動或移除兩者
+             if (this.valid) { // Folia - region threading - suppress entire event logic during worldgen
+             // CraftBukkit start
+             if (entityToRide.getBukkitEntity() instanceof org.bukkit.entity.Vehicle vehicle && this instanceof LivingEntity entered) {
+@@ -3600,7 +3601,7 @@ public abstract class Entity
+             // CraftBukkit end
+             } // Folia - region threading - suppress entire event logic during worldgen
+             // LightCone start - 互相乘坐的實體一定在同一個區域
+-            if (fired) return lightcone.plugin.PluginTeleports.mount(this, entityToRide, sendEventAndTriggers);
++            if (fired) return lightcone.plugin.PluginTeleports.mount(this, entityToRide, present, sendEventAndTriggers);
+             if (this.isPassenger()) {
+                 this.stopRiding();
+             }
