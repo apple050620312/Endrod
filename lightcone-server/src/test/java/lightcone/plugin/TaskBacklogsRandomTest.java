@@ -68,6 +68,7 @@ class TaskBacklogsRandomTest {
         LightConeConfig.load(this.dir.resolve("defaults.yml"));
         set("active", true);
         set("commandsOnly", true);
+        set("loaded", true);
     }
 
     @AfterEach
@@ -75,7 +76,7 @@ class TaskBacklogsRandomTest {
         this.background.shutdown();
         set("active", false);
         set("commandsOnly", false);
-        set("scheduledWork", false);
+        set("loaded", false);
     }
 
     private static <T> T onTickThread(final Callable<T> run) throws Exception {

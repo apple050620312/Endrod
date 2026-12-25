@@ -390,9 +390,9 @@ class GoalHoldTest {
                 waiting.set(Thread.currentThread());
                 assertTrue(MobHold.lostBeforeGoals(mob, false));
                 assertTrue(PluginContext.current().retained);
-                assertTrue(NativeAccess.isLent());
+                assertTrue(PluginContext.current().lent);
                 RegionAccess.safepoint();
-                assertFalse(NativeAccess.isLent());
+                assertFalse(PluginContext.current().lent);
             });
         }
     }

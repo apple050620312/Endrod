@@ -62,7 +62,7 @@ public final class CanvasSettings {
 
     public void warnIfBroken() {
         if (this.broken != null) {
-            LOGGER.warn("讀不懂 {}，這次當作沒有這個檔案，也不會改動它：{}", this.broken.file(), this.broken.reason());
+            LOGGER.warn("讀不懂 {}，這次不採用裡面的設定，也不會改動它：{}", this.broken.file(), this.broken.reason());
         }
     }
 

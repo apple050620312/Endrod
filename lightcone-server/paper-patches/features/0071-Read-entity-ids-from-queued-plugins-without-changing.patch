@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 04:41:22 +0800
+Subject: [PATCH] Read entity ids from queued plugins without changing regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+只讀編號，不需要取得實體所在的區域。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+index 855ca574a0c4c3764349cbab0b0b3aa18d06ef5f..3323de28842c86b300698ac2d1e56417a767e147 100644
+--- a/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
++++ b/src/main/java/org/bukkit/craftbukkit/entity/CraftEntity.java
+@@ -463,6 +463,7 @@ public abstract class CraftEntity implements org.bukkit.entity.Entity {
+ 
+     @Override
+     public int getEntityId() {
++        if (lightcone.plugin.PluginContext.inPluginCode()) return this.entity.getId(); // LightCone - 編號不會變，排隊的外掛不必停住實體所在的區域
+         return this.getHandle().getId();
+     }
+ 

@@ -54,10 +54,14 @@
 
 換掉 jar 就能繼續用原本的資料夾，不必轉換世界與玩家資料。CanvasMC 的設定檔只會讀取，不會改寫。換之前先停止伺服器並備份。
 
+- 標示支援區域執行緒的外掛，在 CanvasMC 上收不到 Paper 的傳送、換世界、重生與傳送門事件，指令方塊與資料包函式也沒有作用。換過來之後預設照舊，外掛裡從來沒有執行過的部分才不會突然開始執行。
+- 死亡後一律在主世界重生並保留飛行能力，傳送到遠處時關閉開著的畫面，傳送之前也先關掉別人正在看的物品欄，都和原本相同。
+- 以上這些在[設定說明](configuration.zh-TW.md)裡是 `auto`，啟動時主控台會列出來。想改用原版或 Paper 的做法，就把那一項寫成 `true`。用較早的 LightCone 開過的資料夾，設定檔裡已經寫了 `true`，會當成自己選的，啟動時也會列出來；要和 CanvasMC 相同，請改成 `auto`。
+- 這裡的區域比 CanvasMC 小，在它那裡屬於同一個區域的兩處，這裡可能分開。標示支援區域執行緒的外掛直接讀寫另一邊時，會暫時停住其他區域讓它做完（`plugins.borrow-regions`）；同一個外掛第一次這樣做時，仍可能看到一次例外。
 - 外掛用 `getState()` 讀取箱子、告示牌這類方塊時，CanvasMC 預設直接給世界裡的那一個，Paper 給的是副本。資料夾裡有 `config/canvas-server.yml` 時，LightCone 照它的設定。
 - 還在飛的終界珍珠，CanvasMC 另外存成一個檔案。LightCone 會讀進來，之後和原版一樣存在玩家的存檔。CanvasMC 也會讀玩家的存檔，所以換回去也不會掉。
 - `paper-global.yml` 的 `threaded-regions.scheduler: AFFINITY` 可以留著。LightCone 沒有這個排程器，會改用自己的，並在主控台說明。
-- 寬鬆的連線確認（`networking.purpur-alternative-keepalive`）與減少速度封包（`networking.filter-velocity-packet`）照 CanvasMC 的設定。
+- 寬鬆的連線確認（`networking.purpur-alternative-keepalive`）、減少速度封包（`networking.filter-velocity-packet`）與傳送時的載入畫面（`display-world-load-screen-for-cross-region-transfers`）照 CanvasMC 的設定。
 - 用 CanvasMC 的指令替各個世界設定的視距與模擬距離會照著用。`spigot.yml` 有寫數字的世界照 `spigot.yml`；CanvasMC 不看那個檔案，兩邊不同時會在主控台說明。
 - 木桶或終界箱設成超過 3 列時，LightCone 會停止啟動，不會動到任何檔案，因為多出來的物品會消失。請先在 CanvasMC 拿出那些物品、改回 3 列再換。
 - 其他沒有對應的選項，改過的會在啟動時逐項列在主控台。
@@ -138,7 +142,7 @@
 | Towny | 權限選單不能新增玩家 |
 | WorldEdit | 修改其他區域的方塊沒有作用，也不能重生地形或移除實體 |
 
-啟動時主控台會說明。`plugins.queue-known` 可以整個關閉，`plugins.native` 可以逐一改回直接執行。
+啟動時主控台會說明。`plugins.queue-known` 可以整個關閉，`plugins.native` 可以逐一改回直接執行。從 CanvasMC 換過來時預設關閉。
 
 代價是它們工作時其他區域要等待。WorldEdit 一次修改約 100 萬格時，其他區域停了約 2.6 秒，和 Paper 相近；改回直接執行就不會停，但不能修改其他區域。其他外掛可能還有同樣的情況。
 

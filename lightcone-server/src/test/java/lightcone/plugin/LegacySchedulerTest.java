@@ -68,13 +68,14 @@ class LegacySchedulerTest {
         this.configure(true);
         set("active", true);
         set("commandsOnly", true);
+        set("loaded", true);
     }
 
     @AfterEach
     void stop() throws Exception {
         set("active", false);
         set("commandsOnly", false);
-        set("scheduledWork", false);
+        set("loaded", false);
         final Field scheduled = PluginTiers.class.getDeclaredField("SCHEDULED");
         scheduled.setAccessible(true);
         ((Set<?>)scheduled.get(null)).clear();
@@ -105,7 +106,6 @@ class LegacySchedulerTest {
         this.tick();
         assertEquals(List.of(true, true), seen);
         assertFalse(PluginTiers.isQueued(this.plugin), "其餘程式碼不排隊");
-        assertTrue(PluginTiers.mayReachOthers());
         assertFalse(PluginTiers.hasQueued(), "不可以連累其他標示支援的外掛");
         assertFalse(ActionHold.isActive());
     }

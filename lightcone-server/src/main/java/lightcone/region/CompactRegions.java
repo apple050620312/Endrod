@@ -2,7 +2,9 @@ package lightcone.region;
 
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import ca.spottedleaf.moonrise.common.util.TickThread;
+import io.papermc.paper.configuration.GlobalConfiguration;
 import lightcone.config.LightConeConfig;
+import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -57,6 +59,24 @@ public final class CompactRegions {
 
     public static int teleportReach(final ServerLevel world) {
         return PRECISE_BORDERS ? BoundaryUpdates.reachableChunks(world, TELEPORT_REACH_CHUNKS) : TELEPORT_REACH_CHUNKS;
+    }
+
+    /**
+     * 沒有縮小時，玩家和相隔多少個區塊以內、已經載入的區塊一定屬於同一個區域。從 CanvasMC 換過來時，用這個距離判斷在它那裡算不算
+     * 離開區域。
+     */
+    public static int originalReach(final ServerLevel world) {
+        return originalReach(world.getWorld().getViewDistance(), GlobalConfiguration.get().threadedRegions.gridExponent);
+    }
+
+    /**
+     * 玩家周圍載入到視距外一圈。兩邊都還要算進產生區塊時用到的外圍，再加上會合併的距離：各自留的空 section 與合併半徑。
+     *
+     * @param sectionShift {@code threaded-regions.grid-exponent}
+     */
+    static int originalReach(final int viewDistance, final int sectionShift) {
+        final int shift = Math.clamp(sectionShift, 0, 20); // 再大就超過世界的大小
+        return viewDistance + 1 + 2 * ChunkLevel.RADIUS_AROUND_FULL_CHUNK + (2 * Math.max(1, 8 >> shift) + 1 << shift);
     }
 
     /** 玩家要移動到的位置是否不屬於目前的區域。 */

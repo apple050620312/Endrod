@@ -11,6 +11,7 @@ import io.papermc.paper.threadedregions.TickRegionScheduler;
 import io.papermc.paper.threadedregions.TickRegions.TickRegionData;
 import io.papermc.paper.threadedregions.TickRegions.TickRegionSectionData;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
@@ -20,6 +21,7 @@ import lightcone.plugin.PluginTiers;
 import lightcone.plugin.RegionAccess;
 import net.minecraft.server.level.FullChunkStatus;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.AbortableIterationConsumer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -154,6 +156,39 @@ public final class OwnedQueries {
             return false;
         }
         return true;
+    }
+
+    /**
+     * 同 {@link #mustClip}，用在 Folia 原本沒有檢查、直接讀登記表的入口。外掛會在自己的背景執行緒上這樣查詢，
+     * 沒有這個世界的區域時照 Folia 的方式讀取，不丟例外。
+     */
+    public static boolean mayClip(final ServerLevel world, final AABB box) {
+        return (currentRegion(world) != null || RegionAccess.mayClaim()) && mustClip(world, box);
+    }
+
+    /**
+     * 同 {@link #mustClip}，用在只有外掛會直接呼叫的登記表查詢。標示支援的外掛和在 Folia 上一樣，會得到範圍內所有區域的實體；
+     * 排隊的外掛先停住那些區域。
+     */
+    public static boolean mustClipLookup(final ServerLevel world, final AABB box) {
+        return RegionAccess.mayClaim() && mustClip(world, box);
+    }
+
+    /** 依序處理範圍內的實體，範圍超出目前區域時只處理自己的部分。核心用這個，不直接查登記表。 */
+    public static <T extends Entity> void visit(
+        final ServerLevel world, final EntityTypeTest<Entity, T> type, final AABB box, final AbortableIterationConsumer<T> action
+    ) {
+        if (!mayClip(world, box)) {
+            world.moonrise$getEntityLookup().get(type, box, action);
+            return;
+        }
+        final List<T> found = new ArrayList<>();
+        getEntities(world, type, null, box, null, found, Integer.MAX_VALUE);
+        for (final T entity : found) {
+            if (action.accept(entity).shouldAbort()) {
+                return;
+            }
+        }
     }
 
     /** 只查詢屬於目前區域的區塊。{@code type} 是 null 時不限種類。 */

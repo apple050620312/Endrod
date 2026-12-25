@@ -54,10 +54,14 @@ Differences from CanvasMC that a plugin may run into:
 
 Replace the jar and keep the same server folder. Worlds and player data do not need to be converted, and CanvasMC's configuration files are only read, never changed. Stop the server and make a backup first.
 
+- On CanvasMC, plugins that declare support for region threads do not receive Paper's events for teleports, world changes, respawns and portals, and command blocks and data pack functions do nothing. This stays the same by default after you switch, so that parts of a plugin that have never run do not suddenly start running.
+- Players always respawn in the main world after death and keep their ability to fly, an open screen is closed when they teleport to a distant place, and anyone looking at the inventory of a player or entity has that screen closed before it teleports, also the same as before.
+- All of these are `auto` in the [configuration](configuration.md), and the console lists them at startup. To get the vanilla or Paper behaviour instead, set them to `true`. If an earlier LightCone has already run in the folder, its configuration file says `true`, which counts as your own choice; the console lists these entries too. Change them to `auto` to match CanvasMC.
+- Regions are smaller here, so two places that shared a region on CanvasMC can be in different regions. When a plugin that declares support for region threads reads or changes the other place directly, the other regions stop for a moment so that it can finish (`plugins.borrow-regions`). The first time a plugin does this, it may still see one exception.
 - When a plugin reads a block such as a chest or a sign with `getState()`, CanvasMC gives it the block's own data in the world by default, while Paper gives it a copy. When the folder has `config/canvas-server.yml`, LightCone follows its setting.
 - CanvasMC saves ender pearls that are still flying in a separate file. LightCone reads it, and then keeps the pearls in the player's save file, as in vanilla. CanvasMC reads that file too, so pearls survive the switch in both directions.
 - `threaded-regions.scheduler: AFFINITY` in `paper-global.yml` can stay. LightCone does not have that scheduler, uses its own instead and says so in the console.
-- The lenient connection check (`networking.purpur-alternative-keepalive`) and the reduced velocity packets (`networking.filter-velocity-packet`) follow your CanvasMC settings.
+- The lenient connection check (`networking.purpur-alternative-keepalive`), the reduced velocity packets (`networking.filter-velocity-packet`) and the loading screen during teleports (`display-world-load-screen-for-cross-region-transfers`) follow your CanvasMC settings.
 - View and simulation distances that you set for single worlds with CanvasMC's command are used. Worlds with a number in `spigot.yml` follow `spigot.yml`. CanvasMC does not read these values there, so the console tells you when the two differ.
 - If barrels or ender chests are set to more than 3 rows, LightCone refuses to start and changes no files, because the items in the extra rows would be lost. Take those items out on CanvasMC and set the containers back to 3 rows before you switch.
 - Other options without a counterpart are listed one by one in the console at startup if you changed them.
@@ -138,7 +142,7 @@ Some plugins declare support for region threads but do less, or fail, when they 
 | Towny | The permission menu cannot add players |
 | WorldEdit | Editing blocks in other regions has no effect, and it cannot regenerate terrain or remove entities |
 
-The console lists them at startup. `plugins.queue-known` turns this off completely, and `plugins.native` makes single plugins run directly again.
+The console lists them at startup. `plugins.queue-known` turns this off completely, and `plugins.native` makes single plugins run directly again. It is off by default when you come from CanvasMC.
 
 The cost is that other regions wait while these plugins work. When WorldEdit changed about one million blocks at once, the other regions stopped for about 2.6 seconds, close to Paper. Running it directly avoids that, but then it cannot edit other regions. Other plugins may have the same problem.
 

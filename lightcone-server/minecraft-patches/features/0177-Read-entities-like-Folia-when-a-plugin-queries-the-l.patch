@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 05:33:54 +0800
+Subject: [PATCH] Read entities like Folia when a plugin queries the lookup
+ directly
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+依範圍查詢實體登記表的入口，Folia 沒有檢查執行緒。外掛會在自己的背景執行緒上這樣找目標，多出來的檢查會丟出例外，讓技能失效。
+
+現在沒有這個世界的區域時照 Folia 直接讀取。登記表的查詢只有排隊的外掛需要停住別人；核心自己的查詢改用另一個入口，仍然只處理屬於目前區域的部分。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+index fba85cca3a7025b20357dec76a054f05d6d6ca52..892293d22a32bd2695232a8af95dd54307524021 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+@@ -224,7 +224,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+     @Override
+     public void get(final AABB box, final Consumer<Entity> action) {
+         List<Entity> entities = new ArrayList<>();
+-        if (this.world instanceof net.minecraft.server.level.ServerLevel lightcone$level && lightcone.region.OwnedQueries.mustClip(lightcone$level, box)) lightcone.region.OwnedQueries.getEntities(lightcone$level, null, null, box, null, entities, Integer.MAX_VALUE); else // LightCone - 範圍超出區域時只查自己的部分
++        if (this.world instanceof net.minecraft.server.level.ServerLevel lightcone$level && lightcone.region.OwnedQueries.mustClipLookup(lightcone$level, box)) lightcone.region.OwnedQueries.getEntities(lightcone$level, null, null, box, null, entities, Integer.MAX_VALUE); else // LightCone - 排隊的外掛查詢前先停住範圍內的區域
+         this.getEntities((Entity)null, box, entities, null);
+         for (int i = 0, len = entities.size(); i < len; ++i) {
+             action.accept(entities.get(i));
+@@ -234,7 +234,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+     @Override
+     public <U extends Entity> void get(final EntityTypeTest<Entity, U> filter, final AABB box, final AbortableIterationConsumer<U> action) {
+         List<Entity> entities = new ArrayList<>();
+-        if (this.world instanceof net.minecraft.server.level.ServerLevel lightcone$level && lightcone.region.OwnedQueries.mustClip(lightcone$level, box)) lightcone.region.OwnedQueries.getEntities(lightcone$level, filter, null, box, null, entities, Integer.MAX_VALUE); else // LightCone - 範圍超出區域時只查自己的部分
++        if (this.world instanceof net.minecraft.server.level.ServerLevel lightcone$level && lightcone.region.OwnedQueries.mustClipLookup(lightcone$level, box)) lightcone.region.OwnedQueries.getEntities(lightcone$level, filter, null, box, null, entities, Integer.MAX_VALUE); else // LightCone - 排隊的外掛查詢前先停住範圍內的區域
+         this.getEntities((Entity)null, box, entities, null);
+         for (int i = 0, len = entities.size(); i < len; ++i) {
+             final U casted = filter.tryCast(entities.get(i));
+diff --git a/net/minecraft/world/level/Level.java b/net/minecraft/world/level/Level.java
+index 0e3b5b936ad1680686d6b408506271f64d4052ce..6b93c437242c2833c560810a7203fd2a758e2ef2 100644
+--- a/net/minecraft/world/level/Level.java
++++ b/net/minecraft/world/level/Level.java
+@@ -215,7 +215,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         Profiler.get().incrementCounter("getEntities");
+         final List<T> ret = new java.util.ArrayList<>();
+ 
+-        if (lightcone.region.OwnedQueries.mustClip((ServerLevel)this, boundingBox)) lightcone.region.OwnedQueries.getEntities((ServerLevel)this, EntityTypeTest.forClass(entityClass), null, boundingBox, predicate, ret, Integer.MAX_VALUE); else // LightCone - 範圍超出區域時只查自己的部分
++        if (lightcone.region.OwnedQueries.mayClip((ServerLevel)this, boundingBox)) lightcone.region.OwnedQueries.getEntities((ServerLevel)this, EntityTypeTest.forClass(entityClass), null, boundingBox, predicate, ret, Integer.MAX_VALUE); else // LightCone - 範圍超出區域時只查自己的部分
+         ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel)this).moonrise$getEntityLookup().getEntities(entityClass, null, boundingBox, ret, predicate);
+ 
+         return ret;
+@@ -226,7 +226,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+         Profiler.get().incrementCounter("getEntities");
+         final List<Entity> ret = new java.util.ArrayList<>();
+ 
+-        if (lightcone.region.OwnedQueries.mustClip((ServerLevel)this, box)) lightcone.region.OwnedQueries.getEntities((ServerLevel)this, lightcone.region.OwnedQueries.HARD_COLLIDING, entity, box, predicate, ret, Integer.MAX_VALUE); else // LightCone - 範圍超出區域時只查自己的部分
++        if (lightcone.region.OwnedQueries.mayClip((ServerLevel)this, box)) lightcone.region.OwnedQueries.getEntities((ServerLevel)this, lightcone.region.OwnedQueries.HARD_COLLIDING, entity, box, predicate, ret, Integer.MAX_VALUE); else // LightCone - 範圍超出區域時只查自己的部分
+         ((ca.spottedleaf.moonrise.patches.chunk_system.level.ChunkSystemLevel)this).moonrise$getEntityLookup().getHardCollidingEntities(entity, box, ret, predicate);
+ 
+         return ret;
+@@ -2050,7 +2050,7 @@ public abstract class Level implements LevelAccessor, AutoCloseable, ca.spottedl
+     public <T extends Entity> boolean hasEntities(final EntityTypeTest<Entity, T> type, final AABB bb, final Predicate<? super T> selector) {
+         Profiler.get().incrementCounter("hasEntities");
+         MutableBoolean hasEntities = new MutableBoolean();
+-        this.getEntities().get(type, bb, e -> {
++        lightcone.region.OwnedQueries.visit((ServerLevel)this, type, bb, e -> { // LightCone - 範圍超出區域時只查自己的部分
+             if (selector.test(e)) {
+                 hasEntities.setTrue();
+                 return Continuation.ABORT;

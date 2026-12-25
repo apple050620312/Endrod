@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 05:55:03 +0800
+Subject: [PATCH] Show the loading screen as soon as a player leaves, as
+ CanvasMC does
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+從 CanvasMC 換過來時，玩家一離開原本的區域就先收到重生封包，用戶端立刻顯示載入畫面。放回同一個世界之後補送
+用戶端因此清掉的內容；沒有找到傳送門而回到原地時，先換回原本的世界。其他伺服器預設不變。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 4d07362e176ffad91a788f049bd2d80d85470bf8..27cdfc354cb60020f023ac8aee4500d39f49c469 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1056,6 +1056,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     // LightCone start - 定位列
+     public final lightcone.waypoint.WaypointReceiver lightcone$waypoints = new lightcone.waypoint.WaypointReceiver(new lightcone.waypoint.Waypoints.PlayerViewer(this));
+     public boolean lightcone$movingInWorld;
++    /** 離開之後先讓用戶端顯示載入畫面時，用戶端以為自己在哪個世界。 */
++    public @Nullable ServerLevel lightcone$loading;
+ 
+     /** 從 CanvasMC 換過來時，目的地近到在它那裡不會離開區域，畫面照樣留著。每次跨區域傳送前決定。 */
+     public boolean lightcone$nearby;
+@@ -2174,6 +2176,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+         this.setServerLevel(destination);
+         this.transform(pos, yaw, pitch, velocity);
++        lightcone.compat.CanvasTravel.left(this); // LightCone - 從 CanvasMC 換過來時照它的做法
+ 
+         return this;
+     }
+@@ -2187,6 +2190,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     @Override
+     protected void placeSingleSync(ServerLevel originWorld, ServerLevel destination, EntityTreeNode treeNode, long teleportFlags) {
+         if (destination == originWorld && (teleportFlags & TELEPORT_FLAGS_PLAYER_RESPAWN) == 0L) {
++            lightcone.compat.CanvasTravel.returning(this, destination); // LightCone - 從 CanvasMC 換過來時照它的做法
+             this.unsetRemoved();
+             destination.addDuringTeleport(this);
+ 
+@@ -2197,9 +2201,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             // the player's position clientside
+             lightcone.event.TravelEvents.sendPosition(this, this.position(), teleportFlags); // LightCone - 傳送時保留速度
+             this.connection.resetPosition();
++            lightcone.compat.CanvasTravel.arrived(this); // LightCone - 從 CanvasMC 換過來時照它的做法
+ 
+             this.postChangeDimension();
+         } else {
++            this.lightcone$loading = null; // LightCone - 從 CanvasMC 換過來時照它的做法
+             // Modelled after PlayerList#respawn
+ 
+             // We avoid checking for disconnection here, which means we do not have to add/remove from

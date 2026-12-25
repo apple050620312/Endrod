@@ -1,6 +1,8 @@
 package lightcone.tracker;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.netty.bootstrap.Bootstrap;
 import io.netty.bootstrap.ServerBootstrap;
@@ -10,6 +12,7 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.ChannelPromise;
 import io.netty.channel.DefaultEventLoopGroup;
+import io.netty.channel.EventLoop;
 import io.netty.channel.EventLoopGroup;
 import io.netty.channel.local.LocalAddress;
 import io.netty.channel.local.LocalChannel;
@@ -17,6 +20,7 @@ import io.netty.channel.local.LocalServerChannel;
 import io.papermc.paper.configuration.GlobalConfiguration;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -39,7 +43,7 @@ import org.junit.jupiter.api.Timeout;
 
 /** 玩家在追蹤途中換到別的區域時，兩個區域的執行緒會先後接觸同一個連線。 */
 @Timeout(60)
-class ConnectionBatchTest {
+public class ConnectionBatchTest {
 
     private record Numbered(int number) implements Packet<PacketListener> {
         @Override
@@ -60,7 +64,7 @@ class ConnectionBatchTest {
 
     /** Connection 載入時會讀取全域設定。 */
     @BeforeAll
-    static void configuration() throws ReflectiveOperationException {
+    public static void configuration() throws ReflectiveOperationException {
         if (GlobalConfiguration.get() != null) {
             return;
         }
@@ -125,6 +129,43 @@ class ConnectionBatchTest {
         this.connection.lightcone$closeBatch();
         this.send(4);
         this.assertWritten(1, 2, 3, 4);
+    }
+
+    /** ProtocolLib 這類外掛把連線換成自己的類別，從交給網路執行緒的工作裡找出封包。合併成一個工作的話，它會漏看。 */
+    @Test
+    void 外掛接管的連線每個封包都分開送出() throws Exception {
+        final Channel channel = this.connection.channel;
+        final int[] tasks = {0};
+        final ClassLoader plugin = new ClassLoader(ConnectionBatchTest.class.getClassLoader()) {};
+        final Object loop = Proxy.newProxyInstance(plugin, new Class<?>[] {EventLoop.class}, (proxy, method, args) -> {
+            if (method.getName().equals("execute")) {
+                tasks[0]++;
+            }
+            return method.invoke(channel.eventLoop(), args);
+        });
+        this.connection.channel = (Channel)Proxy.newProxyInstance(plugin, new Class<?>[] {Channel.class},
+            (proxy, method, args) -> method.getName().equals("eventLoop") ? loop : method.invoke(channel, args));
+        this.connection.lightcone$openBatch();
+        this.send(1, 2, 3);
+        assertEquals(0, tasks[0]);
+        this.connection.lightcone$closeBatch();
+        assertEquals(3, tasks[0]);
+        this.assertWritten(1, 2, 3);
+        this.send(4);
+        assertEquals(4, tasks[0]);
+        this.assertWritten(1, 2, 3, 4);
+    }
+
+    @Test
+    void 排好之後別的執行緒送出的封包排在後面() throws Exception {
+        this.connection.lightcone$openBatch();
+        this.send(1, 2);
+        assertTrue(this.connection.lightcone$queueBatch());
+        this.assertWritten(); // 還沒有送出
+        this.onOldRegion(() -> this.send(3));
+        this.connection.lightcone$flushBatch();
+        this.assertWritten(1, 2, 3);
+        assertFalse(this.connection.lightcone$queueBatch());
     }
 
     @Test

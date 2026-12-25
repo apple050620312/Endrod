@@ -10,6 +10,11 @@ public final class WorldSettings {
     /** 讀取一個項目。 */
     interface Source {
         boolean read(String key, boolean fallback, String comment);
+
+        /** 從 CanvasMC 換過來時照它的做法，其他伺服器是 {@code true}。檔案裡寫 auto。 */
+        default boolean readAuto(final String key, final String comment) {
+            return this.read(key, true, comment);
+        }
     }
 
     /** 流浪商人、巡邏隊、夜魅、貓、圍村以整個世界計時 */
@@ -67,7 +72,7 @@ public final class WorldSettings {
         this.stayWithoutPortal = source.read("stay-when-no-nether-portal", true, "另一邊沒有地獄門，也找不到地方建新的門時，留在原地；旁觀者只能使用已經有的門。和原版相同。關閉時會直接送到目的地的座標，可能卡在方塊裡；旁觀者也會建出新的門。");
         this.bonusChest = source.read("bonus-chest", true, "使用 --bonusChest 建立世界時放置獎勵箱。關閉時這個參數沒有作用。");
         this.anchorCharge = source.read("respawn-anchor-uses-charge", true, "在重生錨重生時用掉一格電量，和原版相同。關閉時電量不會減少，重生錨可以無限使用。");
-        this.vanillaRespawnSearch = source.read("vanilla-respawn-search", true, "沒有床或重生錨時，依原版的順序尋找安全的重生位置，並使用指令設定的重生世界。關閉時在範圍內隨機選擇位置，一律重生在主世界。要不要使用重生世界，看的是主世界的這個設定。");
+        this.vanillaRespawnSearch = source.readAuto("vanilla-respawn-search", "沒有床或重生錨時，依原版的順序尋找安全的重生位置，並使用指令設定的重生世界。關閉時在範圍內隨機選擇位置，一律重生在主世界。要不要使用重生世界，看的是主世界的這個設定。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。");
         this.locatorBar = source.read("locator-bar", true, "顯示定位列。關閉時不論遊戲規則怎麼設定，都看不到任何人。");
         this.gatewayFirstUse = source.read("end-gateway-first-use", true, "第一次使用的終界折躍門找到出口後，馬上送走等在門裡的玩家與實體，並記住出口。關閉時第一次只尋找出口，要離開再碰一次才會傳送；落點也會高半格。");
         this.gatewayHoldsPearls = source.read("end-gateway-holds-pearls", true, "折躍門第一次尋找出口時，丟進去的終界珍珠停在門裡等待。關閉時珍珠會直接飛走。需要同時開啟 end-gateway-first-use。");

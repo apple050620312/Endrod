@@ -4,6 +4,8 @@ import com.mojang.logging.LogUtils;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -120,8 +122,9 @@ public final class LightConeConfig {
      *
      * @param keepScreens 傳送到同一個世界的其他區域時，玩家開著的畫面照原版保留
      * @param paperRespawn 死亡後重生時重設的狀態與觸發的事件和 Paper 相同
+     * @param loadingScreen 傳送到遠處或別的世界時，一離開原地就顯示載入畫面
      */
-    public record Travel(boolean keepScreens, boolean paperRespawn) {}
+    public record Travel(boolean keepScreens, boolean paperRespawn, boolean loadingScreen) {}
 
     /**
      * 大量生物時的重複計算。結果都和關閉時相同，{@code targetSearch} 的例外見設定說明。
@@ -147,8 +150,10 @@ public final class LightConeConfig {
      * @param keepRotation 傳送指令沒有指定方向時保留原本的方向
      * @param restart 重新啟動的指令，全部存檔後才結束程序
      * @param blockAndProxiedSenders 所有外掛都可以用方塊與代理發送者執行指令
+     * @param commandBlocks 指令方塊與指令方塊礦車會執行指令
+     * @param functions 資料包可以自己執行函式
      */
-    public record Commands(boolean keepRotation, boolean restart, boolean blockAndProxiedSenders) {}
+    public record Commands(boolean keepRotation, boolean restart, boolean blockAndProxiedSenders, boolean commandBlocks, boolean functions) {}
 
     /**
      * 避免整台伺服器停止的修正。
@@ -188,8 +193,9 @@ public final class LightConeConfig {
      *
      * @param honorPlayerShuffle {@code settings.player-shuffle} 有作用
      * @param joinsPerTick {@code misc.max-joins-per-tick} 是每 tick 的人數，不是同時登入中的人數
+     * @param joinPosition 剛進服時從伺服器放玩家的位置開始檢查移動
      */
-    public record Connections(boolean honorPlayerShuffle, boolean joinsPerTick) {}
+    public record Connections(boolean honorPlayerShuffle, boolean joinsPerTick, boolean joinPosition) {}
 
     /**
      * 和用戶端之間的封包。
@@ -199,8 +205,12 @@ public final class LightConeConfig {
      */
     public record Network(boolean lenientKeepalive, boolean filterVelocity) {}
 
-    /** Folia 不會觸發的事件。 */
-    public record Events(boolean preLogin, boolean spawnLocation, boolean conversations, boolean syncChat) {}
+    /**
+     * Folia 不會觸發的事件。
+     *
+     * @param nativePlugins 標示支援區域執行緒的外掛也收得到，不是只有排隊執行的外掛
+     */
+    public record Events(boolean preLogin, boolean spawnLocation, boolean conversations, boolean syncChat, boolean nativePlugins) {}
 
     /**
      * 伺服器管理協定。
@@ -216,7 +226,13 @@ public final class LightConeConfig {
      * @param canvasData 保留 CanvasMC 存在世界資料夾裡的資料
      * @param fromCanvas 有 CanvasMC 的設定檔，是從 CanvasMC 換過來的伺服器
      */
-    public record Compat(boolean canvasConfig, boolean canvasData, boolean fromCanvas) {}
+    public record Compat(boolean canvasConfig, boolean canvasData, boolean fromCanvas) {
+
+        /** 關閉某個項目時照 CanvasMC 的做法，不是照 Folia。兩者不同的地方才需要問。 */
+        public boolean likeCanvas() {
+            return this.canvasConfig && this.fromCanvas;
+        }
+    }
 
     private static final String WORLDS = "world-settings";
 
@@ -274,11 +290,12 @@ public final class LightConeConfig {
                 CanvasOptions.describe(canvas, worlds).forEach(LOGGER::info);
             }
         }
+        final CanvasDefaults auto = new CanvasDefaults(yaml, this.compat.likeCanvas());
         this.plugins = new Plugins(
             bool(yaml, "plugins.allow-unsupported", true, "允許載入沒有標示支援區域執行緒的外掛。這些外掛會排隊執行，同一時間只有一個在跑。"),
             names(yaml, "plugins.native", "確定支援區域執行緒的外掛名稱，不排隊。填錯會造成資料錯誤。"),
             names(yaml, "plugins.queued", "強制排隊的外掛名稱。標示支援卻出問題時使用。"),
-            bool(yaml, "plugins.queue-known", true, "已經測出標示支援區域執行緒、直接執行時卻會少做事或出錯的外掛，自動改成排隊執行，結果和 Paper 相同。啟動時主控台會列出是哪些外掛與原因；寫在 native 的外掛不受影響。關閉時照外掛自己的標示。"),
+            auto.read("plugins.queue-known", "已經測出標示支援區域執行緒、直接執行時卻會少做事或出錯的外掛，true 是自動改成排隊執行，結果和 Paper 相同，啟動時主控台會列出是哪些外掛與原因；寫在 native 的外掛不受影響。false 是照外掛自己的標示直接執行。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。"),
             integer(yaml, "plugins.slow-warning-millis", 50, 0, 60_000, "外掛單次執行超過幾毫秒就記錄警告。0 代表不記錄。"),
             bool(yaml, "plugins.partial-searches", true, "標示支援的外掛查詢附近的實體時，範圍碰到別的區域也照常查詢，只是結果不包含那裡的實體，並留下記錄；用「附近沒有」決定要不要生成的外掛可能因此多生成。關閉時和 Folia 一樣丟出例外。"),
             bool(yaml, "plugins.shared-main-thread", true, "排隊的外掛不論在哪個區域執行，都看到同一條主執行緒，ThreadLocal 的內容也共用，和 Paper 相同。關閉時看到的是各區域自己的執行緒，自己記住主執行緒的外掛會出錯。"),
@@ -293,7 +310,7 @@ public final class LightConeConfig {
             bool(yaml, "plugins.adaptive-queue", true, "主機很忙、執行緒醒得慢時，排隊的外掛先讓醒著的執行緒使用執行權，等得更久才指定給等最久的人，免得每次都在等人醒來。要等多久才指定，會依實際情況從 1 毫秒最多放寬到 30 毫秒。關閉時固定是 1 毫秒。"),
             bool(yaml, "plugins.folia-brand", true, "外掛詢問伺服器是否和 Folia 相容時回答是，這類外掛才會使用支援多區域的寫法。關閉時不承認，和沿用 Folia 但改了名稱的伺服器相同。"),
             bool(yaml, "plugins.world-metadata", true, "外掛可以在任何執行緒讀寫世界的 metadata。關閉時與 Folia 相同，只有全域區域可以，在玩家或方塊的事件裡使用會丟出例外。"),
-            bool(yaml, "plugins.default-permissions", true, "外掛宣告為所有人都有的權限，也登記給一般玩家。關閉時與 Folia 相同，執行中才加入的這類權限只登記給管理員，一般玩家收不到它的子權限。"),
+            auto.read("plugins.default-permissions", "外掛宣告為所有人都有的權限，也登記給一般玩家。關閉時與 Folia 相同，執行中才加入的這類權限只登記給管理員，一般玩家收不到它的子權限。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。"),
             bool(yaml, "plugins.block-entity-count", true, "外掛可以查詢世界裡會執行的方塊實體（熔爐、漏斗等）數量，結果是接近的數字。關閉時與 Folia 相同，查詢會丟出例外。"),
             bool(yaml, "plugins.owned-chunk-callbacks", true, "外掛在別的執行緒用 getChunkAtAsync 要區塊時，接在後面的動作（thenAccept、thenApply、whenComplete 等）在擁有那個區塊的執行緒執行。關閉時與 Folia 相同，區塊剛好先載入完成時，動作會在外掛自己的執行緒執行，讀取方塊會失敗。"),
             integer(yaml, "plugins.sync-task-limit-millis", 250, 0, 60_000, "所有外掛在同一個 tick 裡的同步工作（BukkitScheduler）合計最多做幾毫秒。超過時，這個 tick 有 100 件以上的外掛開始落後：剩下的延後到之後的 tick，用剩餘的時間分批做，好幾個外掛落後時輪流，並在主控台記錄。不到 100 件的外掛照樣當場做完，所以只有幾件很久的工作時仍會超過。做的時候其他區域仍要停住。落後的外掛做完一個 tick 才前進，它的延遲工作也跟著晚，計時器在每個時間用滿的 tick 最多少輪到一次；自己的工作順序不變，一般工作的件數也不變；不同外掛之間的先後可能改變。每個 tick 新增的工作長期比這個時間多時追不上，延後的件數會一直增加，沒有上限，要調高這個數字或設成 0。停止伺服器時會先做完，最多 30 秒。0 代表不限制，和 Paper 一樣當場做完，工作太多時所有玩家都會停住。"),
@@ -325,8 +342,10 @@ public final class LightConeConfig {
             bool(yaml, "memory.lazy-containers", true, "區塊載入時，箱子、木桶與界伏盒的物品先壓縮保留，第一次有人用到才解析，存檔內容不變。關閉時與 Folia 相同，載入時就解析。")
         );
         this.travel = new Travel(
-            bool(yaml, "travel.keep-open-screens", true, "玩家傳送到同一個世界的其他區域時，開著的畫面、游標與合成格的物品都照原版保留。關閉時與 Folia 相同，傳送前一律關閉。"),
-            bool(yaml, "travel.paper-respawn", true, "玩家死亡後重生、看完終界片尾回到主世界時和 Paper 相同：外掛給的飛行能力會重設，滲漿、織網等死亡時的效果會發生，沒有打開畫面就不會觸發關閉畫面的事件。關閉時與 Folia 相同，保留飛行能力、沒有這些效果，並多一次關閉事件。")
+            auto.read("travel.keep-open-screens", "玩家傳送到同一個世界的其他區域時，true 是開著的畫面、游標與合成格的物品都照原版保留；false 與 Folia 相同，傳送前一律關閉，不通知外掛與用戶端。auto 平常是 true；從 CanvasMC 換過來時照它的做法，傳送到還沒載入的遠處之前關閉，並通知外掛與用戶端。"),
+            auto.read("travel.paper-respawn", "玩家死亡後重生、看完終界片尾回到主世界時和 Paper 相同：外掛給的飛行能力會重設，滲漿、織網等死亡時的效果會發生，沒有打開畫面就不會觸發關閉畫面的事件。關閉時與 Folia 相同，保留飛行能力、沒有這些效果，並多一次關閉事件。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。"),
+            fromCanvas(yaml, "travel.loading-screen", "true 是玩家傳送到遠處或別的世界時，一離開原地就顯示載入畫面，到達後才消失。false 和 Paper、Folia 相同，等目的地準備好才換過去，傳到同一個世界的遠處時沒有載入畫面。傳到附近已經載入的地方時都不顯示。auto 是照 CanvasMC 的 display-world-load-screen-for-cross-region-transfers，沒有它的設定檔時是 false。",
+                canvas, "display-world-load-screen-for-cross-region-transfers", true, false).announce("傳送時先顯示載入畫面", announce)
         );
         this.entities = new Entities(
             bool(yaml, "entities.section-boxes", true, "查詢範圍內的實體時，先用連續存放的碰撞範圍排除碰不到的。結果與關閉時相同。"),
@@ -341,7 +360,9 @@ public final class LightConeConfig {
         this.commands = new Commands(
             bool(yaml, "commands.teleport-keeps-rotation", true, "傳送指令沒有指定方向時，保留玩家原本的方向；傳送到另一個實體時使用對方的方向，和原版相同。關閉時與 Folia 相同，方向會歸零。"),
             bool(yaml, "commands.restart", true, "提供 /restart 指令，全部存檔後才執行 spigot.yml 的 restart-script，並用 messages.restart 踢出玩家。關閉時與 Folia 相同，沒有這個指令；外掛呼叫重新啟動時，可能來不及存檔就結束，遺失最近的進度，也可能卡住不結束。"),
-            bool(yaml, "commands.block-and-proxied-senders", true, "所有外掛都可以用指令方塊或代理的身分執行指令。關閉時只有排隊執行的外掛可以，其他外掛和在 Folia 上一樣收到例外。")
+            bool(yaml, "commands.block-and-proxied-senders", true, "所有外掛都可以用指令方塊或代理的身分執行指令。關閉時只有排隊執行的外掛可以，其他外掛和在 Folia 上一樣收到例外。"),
+            auto.read("commands.command-blocks", "server.properties 的 enable-command-block 開啟時，指令方塊與指令方塊礦車會執行指令。關閉時與 Folia 相同，指令方塊沒有作用。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。"),
+            auto.read("commands.functions", "資料包可以自己執行函式，包括啟動時、每個 tick、進度獎勵、附魔效果與排定的函式。關閉時與 Folia 相同，都不執行；管理員仍可以用 /function 執行。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。")
         );
         this.crashProtection = new CrashProtection(
             bool(yaml, "crash-protection.players-moved-while-tracked", true, "外掛在玩家開始看見某個實體的事件裡把玩家傳走時，伺服器照常執行。關閉時與 Folia 相同，整台伺服器可能因此停止。"),
@@ -364,7 +385,8 @@ public final class LightConeConfig {
         );
         this.connections = new Connections(
             bool(yaml, "connections.honor-player-shuffle", true, "spigot.yml 的 settings.player-shuffle 有作用，依設定的間隔打亂處理玩家的順序。關閉時與 Folia 相同，每個 tick 都打亂。"),
-            bool(yaml, "connections.joins-per-tick", true, "paper-global.yml 的 misc.max-joins-per-tick 是每個 tick 可以登入幾人，和 Paper 相同。關閉時與 Folia 相同，變成同時登入中的人數上限，停在資源包畫面的玩家會擋住其他人。")
+            bool(yaml, "connections.joins-per-tick", true, "paper-global.yml 的 misc.max-joins-per-tick 是每個 tick 可以登入幾人，和 Paper 相同。關閉時與 Folia 相同，變成同時登入中的人數上限，停在資源包畫面的玩家會擋住其他人。"),
+            bool(yaml, "connections.reset-position-on-join", true, "玩家剛進服時，從伺服器放他的位置開始檢查移動。關閉時與 Folia 相同，連線很快的玩家，第一步可能被判成移動太快而拉回原位，主控台會出現 moved too quickly。")
         );
         this.network = new Network(
             fromCanvas(yaml, "network.lenient-keepalive", "伺服器每秒向用戶端確認一次連線。true 是寬鬆的做法：回應的順序不對、重複或晚到都不斷線，連續 30 秒完全沒有有效的回應才斷線，適合網路不穩的玩家。false 和 Paper、Folia 相同，順序不對或認不得的回應會立刻斷線。auto 是照 CanvasMC 的 networking.purpur-alternative-keepalive，沒有它的設定檔時是 false。",
@@ -376,14 +398,33 @@ public final class LightConeConfig {
             bool(yaml, "events.pre-login", true, "玩家登入時觸發舊的 PlayerPreLoginEvent。關閉時與 Folia 相同，不觸發；只用這個事件的封鎖名單或白名單外掛會失效，任何人都進得來。"),
             bool(yaml, "events.spawn-location", true, "玩家加入時觸發 PlayerSpawnLocationEvent，外掛可以決定出現的位置。關閉時與 Folia 相同，不觸發。"),
             bool(yaml, "events.conversations", true, "外掛可以在聊天欄向玩家提問並讀取回答（Conversation API）。關閉時與 Folia 相同，玩家回答時會出錯。"),
-            bool(yaml, "events.sync-chat", true, "玩家聊天時觸發舊的 PlayerChatEvent 與 ChatEvent。關閉時與 Folia 相同，不觸發；只用這些事件的聊天過濾外掛沒有作用。")
+            bool(yaml, "events.sync-chat", true, "玩家聊天時觸發舊的 PlayerChatEvent 與 ChatEvent。關閉時與 Folia 相同，不觸發；只用這些事件的聊天過濾外掛沒有作用。"),
+            auto.read("events.native-plugins", "標示支援區域執行緒的外掛，也收得到 Folia 不觸發的事件：傳送、換世界、重生、傳送門、進服位置、用 unloadWorldAsync 卸載世界，以及上面幾項舊事件。關閉時只有排隊執行的外掛收得到。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同，從來沒有執行過的處理函式才不會突然開始執行。")
         );
         this.managementServer = new ManagementServer(
             bool(yaml, "management-server.run-requests", true, "執行伺服器管理協定（server.properties 的 management-server-enabled）收到的請求。關閉時與 Folia 相同，幾乎所有請求都會失敗。")
         );
-        new WorldSettings((key, fallback, comment) -> bool(yaml, WORLDS + ".default." + key, fallback, comment));
+        final Set<String> autoWorldKeys = new HashSet<>();
+        new WorldSettings(new WorldSettings.Source() {
+            @Override
+            public boolean read(final String key, final boolean fallback, final String comment) {
+                return bool(yaml, WORLDS + ".default." + key, fallback, comment);
+            }
+
+            @Override
+            public boolean readAuto(final String key, final String comment) {
+                autoWorldKeys.add(key);
+                return auto.read(WORLDS + ".default." + key, comment);
+            }
+        });
         yaml.setComments(WORLDS, List.of("可以分世界設定的項目。default 是所有世界的預設值；要讓某個世界不同時，加上世界名稱，只寫要改的項目，例如：", "  minecraft:the_nether:", "    locator-bar: false"));
-        this.checkWorlds();
+        this.checkWorlds(autoWorldKeys);
+        if (!auto.adopted.isEmpty()) {
+            LOGGER.info("從 CanvasMC 換過來，這幾項照它的做法：{}。要改成原版或 Paper 的做法，就在 config/lightcone.yml 寫 true", String.join("、", auto.adopted));
+        }
+        if (!auto.kept.isEmpty()) {
+            LOGGER.info("從 CanvasMC 換過來，但 config/lightcone.yml 裡這幾項寫了 true，所以和原本不同：{}。要照 CanvasMC 的做法，就改成 auto", String.join("、", auto.kept));
+        }
     }
 
     public static LightConeConfig get() {
@@ -396,19 +437,31 @@ public final class LightConeConfig {
      * @param names 這個世界可以用的名稱，前面的優先
      */
     public WorldSettings world(final String... names) {
-        return new WorldSettings((key, fallback, comment) -> {
-            for (final String name : names) {
-                final String path = WORLDS + "." + name + "." + key;
-                if (this.yaml.isSet(path)) {
-                    return bool(this.yaml.get(path), path);
+        return new WorldSettings(new WorldSettings.Source() {
+            private Object chosen(final String key) {
+                for (final String name : names) {
+                    final String path = WORLDS + "." + name + "." + key;
+                    if (LightConeConfig.this.yaml.isSet(path)) {
+                        return LightConeConfig.this.yaml.get(path);
+                    }
                 }
+                return LightConeConfig.this.yaml.get(WORLDS + ".default." + key);
             }
-            return this.yaml.getBoolean(WORLDS + ".default." + key, fallback);
+
+            @Override
+            public boolean read(final String key, final boolean fallback, final String comment) {
+                return this.chosen(key) instanceof final Boolean chosen ? chosen : fallback; // 寫錯的項目在 checkWorlds 就停止啟動了
+            }
+
+            @Override
+            public boolean readAuto(final String key, final String comment) {
+                return this.read(key, !LightConeConfig.this.compat.likeCanvas(), comment);
+            }
         });
     }
 
     /** 啟動時就指出寫錯的項目。世界可能之後才建立，所以不檢查名稱。 */
-    private void checkWorlds() {
+    private void checkWorlds(final Set<String> autoKeys) {
         final ConfigurationSection worlds = this.yaml.getConfigurationSection(WORLDS);
         final Set<String> known = this.yaml.getConfigurationSection(WORLDS + ".default").getKeys(false);
         for (final String path : worlds.getKeys(true)) {
@@ -421,7 +474,11 @@ public final class LightConeConfig {
                 continue; // 只寫了世界名稱，底下還沒有項目
             }
             if (!path.startsWith("default.") && known.contains(key)) {
-                bool(worlds.get(path), WORLDS + "." + path);
+                if (autoKeys.contains(key)) {
+                    chosen(worlds.get(path), WORLDS + "." + path);
+                } else {
+                    bool(worlds.get(path), WORLDS + "." + path);
+                }
             } else if (!known.contains(key)) {
                 LOGGER.warn("config/lightcone.yml 的 {}.{} 不是可以分世界設定的項目，沒有作用", WORLDS, path);
             }
@@ -492,15 +549,56 @@ public final class LightConeConfig {
      */
     private static Choice fromCanvas(final YamlConfiguration yaml, final String path, final String comment, final CanvasSettings canvas,
                                      final String canvasKey, final boolean canvasDefault, final boolean fallback) {
-        final Object value = value(yaml, path, "auto", comment);
+        final Choice chosen = chosen(yaml, path, comment);
+        if (chosen != null) {
+            return chosen;
+        }
+        final Boolean imported = canvas.bool(canvasKey, canvasDefault);
+        return imported == null ? new Choice(fallback, "預設值，和 Paper 相同") : new Choice(imported, "CanvasMC 的 " + CanvasSettings.FILE_NAME);
+    }
+
+    /** CanvasMC 固定照 Folia 那樣做、沒有對應設定的項目。從它換過來的伺服器，外掛與玩家都已經照那個做法運作。 */
+    private static final class CanvasDefaults {
+        private final YamlConfiguration yaml;
+        private final boolean likeCanvas;
+        /** 沒有自己選，所以照 CanvasMC 的項目。 */
+        private final List<String> adopted = new ArrayList<>();
+        /** 檔案裡寫了 true，所以沒有照 CanvasMC 的項目。 */
+        private final List<String> kept = new ArrayList<>();
+
+        private CanvasDefaults(final YamlConfiguration yaml, final boolean likeCanvas) {
+            this.yaml = yaml;
+            this.likeCanvas = likeCanvas;
+        }
+
+        private boolean read(final String path, final String comment) {
+            final Choice chosen = chosen(this.yaml, path, comment);
+            if (chosen != null) {
+                if (this.likeCanvas && chosen.value()) {
+                    this.kept.add(path);
+                }
+                return chosen.value();
+            }
+            if (this.likeCanvas) {
+                this.adopted.add(path);
+            }
+            return !this.likeCanvas;
+        }
+    }
+
+    /** @return 使用者自己選的值；寫 auto 時是 {@code null} */
+    private static Choice chosen(final YamlConfiguration yaml, final String path, final String comment) {
+        return chosen(value(yaml, path, "auto", comment), path);
+    }
+
+    private static Choice chosen(final Object value, final String path) {
         if (value instanceof final Boolean chosen) {
             return new Choice(chosen, "config/lightcone.yml 的 " + path);
         }
         if (!"auto".equals(value)) {
             throw invalid(path, value, " auto、true 或 false");
         }
-        final Boolean imported = canvas.bool(canvasKey, canvasDefault);
-        return imported == null ? new Choice(fallback, "預設值，和 Paper 相同") : new Choice(imported, "CanvasMC 的 " + CanvasSettings.FILE_NAME);
+        return null;
     }
 
     private static boolean bool(final YamlConfiguration yaml, final String path, final boolean fallback, final String comment) {

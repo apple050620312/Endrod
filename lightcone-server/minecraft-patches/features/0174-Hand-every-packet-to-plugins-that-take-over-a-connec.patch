@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 04:41:22 +0800
+Subject: [PATCH] Hand every packet to plugins that take over a connection
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+追蹤時先收集封包，做完、放掉所有玩家之後才逐一交給接管連線的外掛，外掛才看得到每一個封包。
+外掛的監聽器會讓執行緒換到別的區域，交給它前後記下並還原目前的區域。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/network/Connection.java b/net/minecraft/network/Connection.java
+index fa4c33f41cc5ed751ef126cb1b6cb0f6cde55d16..e121ab30da0934ef2c564b6aa992d7057a57c50d 100644
+--- a/net/minecraft/network/Connection.java
++++ b/net/minecraft/network/Connection.java
+@@ -463,27 +463,46 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+         this.lightcone$batch = new lightcone.tracker.PacketBatch();
+     }
+ 
+-    /** 只處理目前執行緒開啟的批次：玩家換區域後，批次可能屬於新區域的執行緒。 */
++    /** 送出收集的封包，途中可能執行外掛的封包監聽器。 */
+     public void lightcone$closeBatch() {
++        if (this.lightcone$queueBatch()) {
++            this.lightcone$flushBatch();
++        }
++    }
++
++    /**
++     * 停止收集，把收集的封包排進等待送出的清單。還不送出，所以不會執行外掛；之後不論哪個執行緒送出的封包都排在後面。
++     *
++     * <p>只處理目前執行緒開啟的批次：玩家換區域後，批次可能屬於新區域的執行緒。
++     *
++     * @return 是否有封包等著 {@link #lightcone$flushBatch()}
++     */
++    public boolean lightcone$queueBatch() {
+         final lightcone.tracker.PacketBatch batch = this.lightcone$batch;
+         if (batch == null || !batch.isOwner()) {
+-            return;
++            return false;
+         }
+         this.lightcone$batch = null;
+         if (batch.size() == 0 || !this.isConnected() && !this.preparing) {
+-            return;
++            return false;
+         }
+         if (batch.needsSeparateSends()) {
+             for (int i = 0, len = batch.size(); i < len; ++i) {
+-                this.send(batch.packet(i), batch.listener(i), true);
++                this.lightcone$queue(batch.packet(i), batch.listener(i), true);
+             }
+-            return;
++            return true;
+         }
+         final net.minecraft.server.level.ServerPlayer player = this.getPlayer();
+         for (int i = 0, len = batch.size(); i < len; ++i) {
+             batch.packet(i).onPacketDispatch(player);
+         }
+         this.pendingActions.add(new WrappedConsumer(connection -> {
++            if (connection.lightcone$isIntercepted()) {
++                for (int i = 0, len = batch.size(); i < len; ++i) {
++                    connection.sendPacket(batch.packet(i), batch.listener(i), true);
++                }
++                return;
++            }
+             connection.sentPackets += batch.size();
+             if (connection.channel.eventLoop().inEventLoop()) {
+                 connection.lightcone$writeBatch(batch);
+@@ -491,6 +510,10 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+                 connection.channel.eventLoop().execute(() -> connection.lightcone$writeBatch(batch));
+             }
+         }));
++        return true;
++    }
++
++    public void lightcone$flushBatch() {
+         this.flushQueue();
+     }
+ 
+@@ -499,6 +522,14 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+             this.doSendPacket(batch.packet(i), batch.listener(i), i == last);
+         }
+     }
++
++    /**
++     * 外掛把連線換成了自己的類別。它從交給網路執行緒的每一件工作裡找出封包，在目前的執行緒上先執行監聽器，所以每個封包都要
++     * 分開交給它。
++     */
++    private boolean lightcone$isIntercepted() {
++        return lightcone.plugin.PluginTiers.isForeign(this.channel);
++    }
+     // LightCone end - 實體追蹤的封包一次送出
+ 
+     public void send(final Packet<?> packet, final @Nullable ChannelFutureListener listener, final boolean flush) {
+@@ -507,11 +538,16 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+         if (batch != null && batch.add(packet, listener)) {
+             return;
+         }
++        if (this.lightcone$queue(packet, listener, flush)) this.flushQueue();
++    }
++
++    /** 排進等待送出的清單。 @return 連線是否還在使用 */
++    private boolean lightcone$queue(final Packet<?> packet, final @Nullable ChannelFutureListener listener, final boolean flush) {
+         // LightCone end - 實體追蹤的封包一次送出
+         // Paper start - Optimize network: Handle oversized packets better
+         final boolean connected = this.isConnected();
+         if (!connected && !this.preparing) {
+-            return;
++            return false; // LightCone - 實體追蹤的封包一次送出
+         }
+ 
+         packet.onPacketDispatch(this.getPlayer());
+@@ -538,9 +574,10 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+                 this.pendingActions.addAll(actions);
+             }
+ 
+-            this.flushQueue();
++            // LightCone - 實體追蹤的封包一次送出；由呼叫者送出
+             // Paper end - Optimize network
+         }
++        return true; // LightCone - 實體追蹤的封包一次送出
+     }
+ 
+     public void runOnceConnected(final Consumer<Connection> action) {
+@@ -598,6 +635,16 @@ public class Connection extends SimpleChannelInboundHandler<Packet<?>> {
+         this.sentPackets++;
+         if (this.channel.eventLoop().inEventLoop()) {
+             this.doSendPacket(packet, listener, flush);
++        // LightCone start - 外掛的封包監聽器可能換到別的區域，核心剩下的步驟要繼續在原本的區域做
++        } else if (this.lightcone$isIntercepted()) {
++            lightcone.tracker.TrackerPass.beforePluginCode();
++            final lightcone.plugin.PluginCalls.Scope held = lightcone.plugin.PluginCalls.held();
++            try {
++                this.channel.eventLoop().execute(() -> this.doSendPacket(packet, listener, flush));
++            } finally {
++                lightcone.plugin.PluginCalls.leave(held);
++            }
++        // LightCone end - 外掛的封包監聽器可能換到別的區域，核心剩下的步驟要繼續在原本的區域做
+         } else {
+             this.channel.eventLoop().execute(() -> this.doSendPacket(packet, listener, flush));
+         }
+diff --git a/net/minecraft/server/level/ChunkMap.java b/net/minecraft/server/level/ChunkMap.java
+index f5f2b912a28a5790e8c389ef9b28cafe6f8e5e8b..29f0fd5276d5fd6ad5f260229929b700586242be 100644
+--- a/net/minecraft/server/level/ChunkMap.java
++++ b/net/minecraft/server/level/ChunkMap.java
+@@ -1132,12 +1132,16 @@ public class ChunkMap extends SimpleRegionStorage implements ChunkHolder.PlayerP
+                 if (queued != null && entity.moonrise$getTrackedEntity() != tracker) continue; // 等待期間換掉了
+                 // LightCone end - 外掛的類別要排隊執行
+                 if (lightcone.plugin.RegionAccess.hasLeft(worldData, entity) || lightconePass != null && lightconePass.hasLeft(entity, worldData.trackerEntities)) continue; // LightCone - 外掛在前面的事件裡把它移到別的區域
+-                if (lightconePass == null || !lightconePass.update(i, tracker)) // LightCone - 平行計算實體追蹤
++                // LightCone start - 平行計算實體追蹤
++                if (lightconePass == null || !lightconePass.update(i, tracker)) {
++                if (lightconePass != null && lightconePass.hasLeft(entity, worldData.trackerEntities)) continue; // 剛才送出收集的封包時，外掛的監聽器把它移走
++                // LightCone end - 平行計算實體追蹤
+                 ((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$tick(nearbyPlayers.getChunk(entity.chunkPosition())); // Folia - region threading
++                } // LightCone - 平行計算實體追蹤
++                if (lightconePass != null) lightconePass.beforeSendChanges(entity); // LightCone - 平行計算實體追蹤
+                 if (lightcone.plugin.RegionAccess.hasLeft(worldData, entity) || lightconePass != null && lightconePass.hasLeft(entity, worldData.trackerEntities)) continue; // LightCone - 送出變更會清掉標記，要留給新的追蹤器送
+                 if (((ca.spottedleaf.moonrise.patches.entity_tracker.EntityTrackerTrackedEntity)tracker).moonrise$hasPlayers()
+                     || ((ca.spottedleaf.moonrise.patches.chunk_system.entity.ChunkSystemEntity)entity).moonrise$getChunkStatus().isOrAfter(FullChunkStatus.ENTITY_TICKING)) {
+-                    if (lightconePass != null) lightconePass.beforeSendChanges(entity); // LightCone - 平行計算實體追蹤
+                     tracker.serverEntity.sendChanges();
+                 }
+                 } finally { lightcone.plugin.PluginCalls.leaveObject(queued, tracker.lightcone$pluginObject()); } // LightCone - 外掛的類別要排隊執行

@@ -87,6 +87,11 @@ public final class PluginContext {
         return ((TickThread)Thread.currentThread()).lightcone$plugins;
     }
 
+    /** 已經有權利存取別的區域，目前區域可能不是 {@link #home}。 */
+    boolean mayRoam() {
+        return this.lent || this.depth != 0 || this.retained;
+    }
+
     public static boolean inPluginCode() {
         return Thread.currentThread() instanceof TickThread thread && thread.lightcone$plugins.depth != 0 && !thread.lightcone$plugins.suspended;
     }

@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 04:41:22 +0800
+Subject: [PATCH] Travel and respawn as on CanvasMC after switching from it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+從 CanvasMC 換過來時，離開區域之前先關閉畫面並通知外掛與用戶端；目的地已載入而且一定在同一個區域時不關。
+沒有床時照它的方式選擇重生位置。指令方塊、進服位置與傳送門事件依設定決定要不要執行。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 9c81f01a49de496aa468e9c21eb19a418554947f..4d07362e176ffad91a788f049bd2d80d85470bf8 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -508,7 +508,11 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public static BlockPos getRandomSpawn(ServerLevel world, net.minecraft.util.RandomSource random) {
+         BlockPos spawn = world.getLevelData().getRespawnData().pos();
+         double radius = Math.max(0.0, world.getGameRules().get(GameRules.RESPAWN_RADIUS).doubleValue());
+-        if (radius <= 0.0) {
++        // LightCone start - 從 CanvasMC 換過來時，選到的範圍和它相同
++        final boolean canvas = lightcone.config.LightConeConfig.get().compat.likeCanvas();
++        final double edge = canvas ? 0.0 : 1.0; // CanvasMC 的範圍沒有多算一格
++        if (radius <= 0.0 && !canvas) {
++        // LightCone end - 從 CanvasMC 換過來時，選到的範圍和它相同
+             return spawn;
+         }
+ 
+@@ -525,8 +529,8 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         double amountX = selectMaxX - selectMinX;
+         double amountZ = selectMaxZ - selectMinZ;
+ 
+-        int selectX = amountX < 1.0 ? Mth.floor(worldBorder.getCenterX()) : (int)Mth.floor((amountX + 1.0) * random.nextDouble() + selectMinX);
+-        int selectZ = amountZ < 1.0 ? Mth.floor(worldBorder.getCenterZ()) : (int)Mth.floor((amountZ + 1.0) * random.nextDouble() + selectMinZ);
++        int selectX = amountX < edge ? Mth.floor(worldBorder.getCenterX()) : (int)Mth.floor((amountX + edge) * random.nextDouble() + selectMinX); // LightCone - 從 CanvasMC 換過來時，選到的範圍和它相同
++        int selectZ = amountZ < edge ? Mth.floor(worldBorder.getCenterZ()) : (int)Mth.floor((amountZ + edge) * random.nextDouble() + selectMinZ); // LightCone - 從 CanvasMC 換過來時，選到的範圍和它相同
+ 
+         return new BlockPos(selectX, 0, selectZ);
+     }
+@@ -537,6 +541,14 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     }
+ 
+     public static BlockPos findSpawnAround(ServerLevel world, BlockPos selected) {
++        // LightCone start - 從 CanvasMC 換過來時，和它一樣先試選到的那一格，否則會偏向西北
++        if (lightcone.config.LightConeConfig.get().compat.likeCanvas()) {
++            final BlockPos exact = PlayerSpawnFinder.getLevelRespawnPos(world, selected.getX(), selected.getZ());
++            if (exact != null && world.noCollision(null, PlayerSpawnFinder.PLAYER_DIMENSIONS.makeBoundingBox(exact.getX() + 0.5, exact.getY(), exact.getZ() + 0.5), true)) {
++                return exact;
++            }
++        }
++        // LightCone end - 從 CanvasMC 換過來時，和它一樣先試選到的那一格
+         // try hard to find, so that we don't attempt another chunk load
+         for (int dz = -SPAWN_RADIUS_SELECTION_SEARCH; dz <= SPAWN_RADIUS_SELECTION_SEARCH; ++dz) {
+             for (int dx = -SPAWN_RADIUS_SELECTION_SEARCH; dx <= SPAWN_RADIUS_SELECTION_SEARCH; ++dx) {
+@@ -1044,6 +1056,9 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     // LightCone start - 定位列
+     public final lightcone.waypoint.WaypointReceiver lightcone$waypoints = new lightcone.waypoint.WaypointReceiver(new lightcone.waypoint.Waypoints.PlayerViewer(this));
+     public boolean lightcone$movingInWorld;
++
++    /** 從 CanvasMC 換過來時，目的地近到在它那裡不會離開區域，畫面照樣留著。每次跨區域傳送前決定。 */
++    public boolean lightcone$nearby;
+     // LightCone end - 定位列
+     public boolean lightcone$keepsScreen; // LightCone - 傳送時保留畫面
+     public volatile lightcone.plugin.SharedInventories.@Nullable Closing lightcone$closing; // LightCone - 傳送時保留畫面
+diff --git a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+index b78d21014367e9d16719e889fa1e301c0efddae1..1f498cadd5fad6e6c5c6f15a96da0d6a71f04091 100644
+--- a/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerLoginPacketListenerImpl.java
+@@ -347,7 +347,7 @@ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener,
+         uniqueId = gameprofile.id();
+         // Paper end - Add more fields to AsyncPlayerPreLoginEvent
+ 
+-        if (lightcone.config.LightConeConfig.get().events.preLogin() && PlayerPreLoginEvent.getHandlerList().getRegisteredListeners().length != 0) { // LightCone - 由全域 tick 觸發
++        if (lightcone.config.LightConeConfig.get().events.preLogin() && lightcone.event.TravelEvents.heard(PlayerPreLoginEvent.getHandlerList())) { // LightCone - 由全域 tick 觸發
+             final PlayerPreLoginEvent event = new PlayerPreLoginEvent(playerName, address, uniqueId);
+             if (asyncEvent.getResult() != PlayerPreLoginEvent.Result.ALLOWED) {
+                 event.disallow(asyncEvent.getResult(), asyncEvent.kickMessage()); // Paper - Adventure
+@@ -355,7 +355,7 @@ public class ServerLoginPacketListenerImpl implements ServerLoginPacketListener,
+             Waitable<PlayerPreLoginEvent.Result> waitable = new Waitable<>() {
+                 @Override
+                 protected PlayerPreLoginEvent.Result evaluate() {
+-                    server.getPluginManager().callEvent(event);
++                    lightcone.event.CanvasEvents.call(event, lightcone.event.CanvasEvents.NONE); // LightCone - 可以只通知排隊執行的外掛
+                     return event.getResult();
+                 }
+             };
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index 3f8235d8467f0e380e6504839f716d47a80be1ac..e1513ab952291480b44079c5e3edf333ae6aa6c5 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -245,7 +245,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+             Vec3 spawnPosition = this.spawnPosition.join();
+             if (this.chunkLoadFuture == null) {
+                 // Paper start - PlayerSpawnLocationEvent
+-                if (lightcone.config.LightConeConfig.get().events.spawnLocation() && this.eventFuture == null && org.spigotmc.event.player.PlayerSpawnLocationEvent.getHandlerList().getRegisteredListeners().length != 0) { // LightCone - 設定階段的連線由全域區域處理，可以直接觸發
++                if (lightcone.config.LightConeConfig.get().events.spawnLocation() && this.eventFuture == null && lightcone.event.TravelEvents.heard(org.spigotmc.event.player.PlayerSpawnLocationEvent.getHandlerList())) { // LightCone - 設定階段的連線由全域區域處理，可以直接觸發
+                     ServerPlayer player;
+                     if (PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents != null) {
+                         player = PrepareSpawnTask.this.listener.connection.savedPlayerForLegacyEvents;
+@@ -262,7 +262,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+                         player.getBukkitEntity(),
+                         org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPosition, this.spawnLevel, this.spawnAngle.x, this.spawnAngle.y)
+                     );
+-                    ev.callEvent();
++                    lightcone.event.CanvasEvents.call(ev, lightcone.event.CanvasEvents.NONE); // LightCone - 可以只通知排隊執行的外掛
+                     spawnPosition = io.papermc.paper.util.MCUtil.toVec3(ev.getSpawnLocation());
+                     if (ev.getSpawnLocation().getWorld() != null) this.spawnLevel = ((org.bukkit.craftbukkit.CraftWorld) ev.getSpawnLocation().getWorld()).getHandle();
+                     this.spawnPosition = CompletableFuture.completedFuture(spawnPosition);
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index c750394f3f1f9dec3b24fcbf2d03c6c809732add..633730cb3c742e54407518ce273c7d85664720e2 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -5014,6 +5014,11 @@ public abstract class Entity
+             }, (final Entity retired) -> lightcone.event.TravelEvents.failed(teleportComplete), 1L);
+         }
+         // LightCone end - 實體正在加入或移出區塊時，等這次操作做完再傳送
++        // LightCone start - 從 CanvasMC 換過來時，離開區域之前先關閉畫面
++        if (!lightcone.plugin.SharedInventories.closeForTravel(this, destination, pos) || this.isPassenger() || !this.canTeleportAsync()) {
++            return false;
++        }
++        // LightCone end - 從 CanvasMC 換過來時，離開區域之前先關閉畫面
+ 
+         EntityTreeNode passengerTree = this.detachPassengers();
+         List<EntityTreeNode> fullPassengerTree = passengerTree.getFullTree();
+@@ -5355,6 +5360,11 @@ public abstract class Entity
+             || !this.canPortalAsync(destination, takePassengers)) {
+             return false;
+         }
++        // LightCone start - 從 CanvasMC 換過來時，離開區域之前先關閉畫面
++        if (!lightcone.plugin.SharedInventories.closeForTravel(this, destination, null) || !this.canPortalAsync(destination, takePassengers)) {
++            return false;
++        }
++        // LightCone end - 從 CanvasMC 換過來時，離開區域之前先關閉畫面
+ 
+         Vec3 initialPosition = this.position();
+         ChunkPos initialPositionChunk = new ChunkPos(
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 5a9755a8f949386b0c01c39191505b1d867440f6..526ceb99fcd2c5038a7b2b1ff49db04b3c37b469 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -4736,12 +4736,12 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 // Paper start - teleport event
+                 if (this instanceof net.minecraft.server.level.ServerPlayer player) {
+                     // player teleport event is called in the underlining code
+-                    if (!lightcone.event.CanvasEvents.expect(org.bukkit.event.player.PlayerTeleportEvent.class, lightcone.event.CanvasEvents.TELEPORT, () -> player.connection.teleport(xx, y, zz, this.getYRot(), this.getXRot(), cause))) { // LightCone - Canvas 的外掛 API
++                    if (!lightcone.event.CanvasEvents.expect(org.bukkit.event.player.PlayerTeleportEvent.class, lightcone.event.CanvasEvents.RANDOM_TELEPORT, () -> player.connection.teleport(xx, y, zz, this.getYRot(), this.getXRot(), cause))) { // LightCone - Canvas 的外掛 API
+                         return net.minecraft.world.entity.LivingEntity.RandomTeleportResult.EVENT_CANCELLED;
+                     }
+                 } else {
+                     org.bukkit.event.entity.EntityTeleportEvent teleport = new org.bukkit.event.entity.EntityTeleportEvent(this.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(this.oldPosition(), this.level()), new org.bukkit.Location(this.level().getWorld(), xx, y, zz));
+-                    lightcone.event.CanvasEvents.call(teleport, lightcone.event.CanvasEvents.TELEPORT); // LightCone - Canvas 的外掛 API
++                    lightcone.event.CanvasEvents.call(teleport, lightcone.event.CanvasEvents.RANDOM_TELEPORT); // LightCone - Canvas 的外掛 API
+                     if (!teleport.isCancelled() && teleport.getTo() != null) { // Paper
+                         org.bukkit.Location to = teleport.getTo();
+                         this.teleportTo(to.getX(), to.getY(), to.getZ());
+diff --git a/net/minecraft/world/level/BaseCommandBlock.java b/net/minecraft/world/level/BaseCommandBlock.java
+index dc6a165d56075b313774ae0ab417c88108b109bb..a5c6449ec1ca6a1fa2769321814097971dd0659f 100644
+--- a/net/minecraft/world/level/BaseCommandBlock.java
++++ b/net/minecraft/world/level/BaseCommandBlock.java
+@@ -95,7 +95,7 @@ public abstract class BaseCommandBlock {
+ 
+     public boolean performCommand(final ServerLevel level) {
+         // LightCone start - 在獨占下執行；連鎖指令方塊與礦車也從這裡進入，外層可能已經取得
+-        if (!lightcone.plugin.ExclusiveCommands.isEnabled()) return false; // Folia - region threading
++        if (!lightcone.plugin.ExclusiveCommands.runsBlocks()) return false; // Folia - region threading
+         if (!level.isCommandBlockEnabled() || StringUtil.isNullOrEmpty(this.command)) return this.lightcone$performCommand(level);
+         this.lightcone$missed = false;
+         final lightcone.plugin.PluginCalls.Scope exclusive;
+diff --git a/net/minecraft/world/level/block/CommandBlock.java b/net/minecraft/world/level/block/CommandBlock.java
+index 249e517f412fb627b8b20dd5478ac0e8f4801e62..e1d7216914a5f18e41ca7e46622f6377763433b5 100644
+--- a/net/minecraft/world/level/block/CommandBlock.java
++++ b/net/minecraft/world/level/block/CommandBlock.java
+@@ -81,7 +81,7 @@ public class CommandBlock extends BaseEntityBlock implements GameMasterBlock {
+     @Override
+     protected void tick(final BlockState state, final ServerLevel level, final BlockPos pos, final RandomSource random) {
+         // LightCone start - 整串連鎖在同一次獨占內執行，中間不會有別的區域插進來
+-        if (!lightcone.plugin.ExclusiveCommands.isEnabled() || !level.isCommandBlockEnabled()) {
++        if (!lightcone.plugin.ExclusiveCommands.runsBlocks() || !level.isCommandBlockEnabled()) {
+             this.lightcone$tick(state, level, pos);
+             return;
+         }
+diff --git a/net/minecraft/world/level/levelgen/feature/EndPlatformFeature.java b/net/minecraft/world/level/levelgen/feature/EndPlatformFeature.java
+index cb11bcf2d08a39347f5d46b6bde719a9052a8c37..3afc9d88627bbb2f30af61da17be0603e60a7a48 100644
+--- a/net/minecraft/world/level/levelgen/feature/EndPlatformFeature.java
++++ b/net/minecraft/world/level/levelgen/feature/EndPlatformFeature.java
+@@ -51,10 +51,10 @@ public record EndPlatformFeature() implements Feature {
+ 
+         // CraftBukkit start
+         // SPIGOT-7746: Entity will only be null during world generation, which is async, so just generate without event
+-        if (entity != null) { // Folia - region threading // LightCone - 傳送門事件
++        if (entity != null && lightcone.event.TravelEvents.heard(org.bukkit.event.world.PortalCreateEvent.getHandlerList())) { // Folia - region threading // LightCone - 傳送門事件
+             org.bukkit.World bworld = newLevel.getLevel().getWorld();
+             org.bukkit.event.world.PortalCreateEvent portalEvent = new org.bukkit.event.world.PortalCreateEvent((java.util.List<org.bukkit.block.BlockState>) (java.util.List) blockList.getSnapshotBlocks(), bworld, entity.getBukkitEntity(), org.bukkit.event.world.PortalCreateEvent.CreateReason.END_PLATFORM);
+-            newLevel.getLevel().getCraftServer().getPluginManager().callEvent(portalEvent);
++            lightcone.event.CanvasEvents.call(portalEvent, lightcone.event.CanvasEvents.NONE); // LightCone - 可以只通知排隊執行的外掛
+             if (portalEvent.isCancelled()) return;
+         }
+ 

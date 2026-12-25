@@ -75,7 +75,7 @@ Minecraft 屬於 Mojang 與 Microsoft。這個 repository 沒有任何完整的 
 
 閱讀這些專案是為了比較做法，沒有取用它們的程式碼。
 
-- [Canvas](https://github.com/CraftCanvasMC/Canvas) 的伺服器端，也是 benchmark 的比較對象之一。它的外掛 API 列在第 2 節。`network.filter-velocity` 哪些實體仍要送出速度，是照它的清單。
+- [Canvas](https://github.com/CraftCanvasMC/Canvas) 的伺服器端，也是 benchmark 的比較對象之一。它的外掛 API 列在第 2 節。`network.filter-velocity` 哪些實體仍要送出速度，是照它的清單；`travel.loading-screen` 是照它的做法。
 - [Purpur](https://github.com/PurpurMC/Purpur)：`network.lenient-keepalive` 的判斷方式來自它的 alternative keepalive。
 - [ShreddedPaper](https://github.com/MultiPaper/ShreddedPaper)、[Luminol](https://github.com/Luminol-Custom-Archived/Luminol)、[Leaf](https://github.com/Winds-Studio/Leaf)。
 - [Async](https://github.com/AxalotLDev/Async)、[C2ME](https://github.com/RelativityMC/C2ME-fabric)、[MCMTFabric](https://github.com/himekifee/MCMTFabric)、[JMT-MCMT](https://github.com/jediminer543/JMT-MCMT)、[DimensionalThreading](https://github.com/WearBlackAllDay/DimensionalThreading)。

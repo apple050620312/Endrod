@@ -464,6 +464,34 @@ class PluginGateTest {
     }
 
     @Test
+    void doesNotBlameABorrowerForTheTimeBeforeIt() throws Exception {
+        AtomicBoolean stop = new AtomicBoolean();
+        Task other = start("乙", () -> {
+            gate.beginRegion("乙");
+            while (!stop.get()) {
+                gate.safepoint();
+                Thread.sleep(1);
+            }
+            gate.endRegion();
+        });
+        gate.beginRegion("甲");
+        gate.enter("排隊");
+        gate.touchForeign("乙");
+        gate.exit();
+        gate.keepToken("原生", 5_000_000_000L);
+        Thread.sleep(300);
+        assertEquals(List.of(), reports);
+        Thread.sleep(1200);
+        assertEquals(1, reports.size(), reports::toString);
+        long millis = Long.parseLong(reports.getFirst().replaceAll("(?s).*已經停住其他區域 (\\d+) ms.*", "$1"));
+        assertTrue(millis < 10_000L, reports::toString);
+        gate.safepoint();
+        stop.set(true);
+        other.join();
+        gate.endRegion();
+    }
+
+    @Test
     void keptTokenCoversLaterEventsOfTheSameUnit() throws Exception {
         AtomicBoolean entered = new AtomicBoolean();
         gate.beginRegion("甲");

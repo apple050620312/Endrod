@@ -75,7 +75,7 @@ Minecraft belongs to Mojang and Microsoft. This repository contains no complete 
 
 We read these projects to compare approaches. No code was taken from them.
 
-- The server side of [Canvas](https://github.com/CraftCanvasMC/Canvas), which is also one of the servers in our benchmark. Its plugin API is listed in section 2. `network.filter-velocity` follows its list of entities that still need velocity packets.
+- The server side of [Canvas](https://github.com/CraftCanvasMC/Canvas), which is also one of the servers in our benchmark. Its plugin API is listed in section 2. `network.filter-velocity` follows its list of entities that still need velocity packets, and `travel.loading-screen` works the way it does there.
 - [Purpur](https://github.com/PurpurMC/Purpur): the rule used by `network.lenient-keepalive` comes from its alternative keepalive.
 - [ShreddedPaper](https://github.com/MultiPaper/ShreddedPaper), [Luminol](https://github.com/Luminol-Custom-Archived/Luminol) and [Leaf](https://github.com/Winds-Studio/Leaf).
 - [Async](https://github.com/AxalotLDev/Async), [C2ME](https://github.com/RelativityMC/C2ME-fabric), [MCMTFabric](https://github.com/himekifee/MCMTFabric), [JMT-MCMT](https://github.com/jediminer543/JMT-MCMT) and [DimensionalThreading](https://github.com/WearBlackAllDay/DimensionalThreading).

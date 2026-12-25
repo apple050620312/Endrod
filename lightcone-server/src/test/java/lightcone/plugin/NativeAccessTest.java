@@ -264,11 +264,10 @@ class NativeAccessTest {
         inUnit(() -> {
             assertEquals("true", plugin.get());
             assertTrue(PluginCalls.GATE.hasToken());
-            assertTrue(NativeAccess.isLent());
-            assertTrue(PluginTiers.mayReachOthers());
+            assertTrue(PluginContext.current().lent);
             RegionAccess.safepoint();
             assertFalse(PluginCalls.GATE.hasToken());
-            assertFalse(NativeAccess.isLent());
+            assertFalse(PluginContext.current().lent);
             assertEquals("true", plugin.get());
         });
     }
@@ -691,7 +690,7 @@ class NativeAccessTest {
     private static Runnable moves(final Supplier<String> plugin, final Object region) throws Exception {
         final RegionizedWorldData data = blank(RegionizedWorldData.class);
         return () -> {
-            assertTrue(NativeAccess.isLent() || plugin.get().equals("true"));
+            assertTrue(PluginContext.current().lent || plugin.get().equals("true"));
             RegionAccess.touch(PluginContext.current(), region);
             TickRegionScheduler.lightcone$switchRegion((ThreadedRegionizer.ThreadedRegion<TickRegions.TickRegionData, TickRegions.TickRegionSectionData>)region, data);
         };

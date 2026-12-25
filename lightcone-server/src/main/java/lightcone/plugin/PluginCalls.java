@@ -88,9 +88,13 @@ public final class PluginCalls {
         return PluginTiers.isQueued(plugin) && TickThread.isTickThread() ? begin(plugin.getName(), false) : held();
     }
 
-    /** 標示支援的外掛取得過別的區域之後，後面的呼叫都要記下當時的區域；還沒取得過就由 {@link NativeAccess#comeBack} 換回來。 */
+    /**
+     * 執行不必排隊的外掛程式碼之前呼叫。這條執行緒已經可以存取別的區域時，外掛換過去之後不會自己換回來，所以要記下目前的區域；
+     * 包括外層是排隊的外掛，以及它結束後仍持有獨占的期間。還沒有任何權利時不必記，由 {@link NativeAccess#comeBack} 換回來。
+     */
     public static Scope held() {
-        return NativeAccess.isLent() ? new Scope(null, false, PluginContext.current().suspended) : null;
+        return Thread.currentThread() instanceof final TickThread thread && thread.lightcone$plugins.mayRoam()
+            ? new Scope(null, false, thread.lightcone$plugins.suspended) : null;
     }
 
     /** 執行外掛之前先停住其他區域。只能用在工作單位剛開始、還沒動到任何狀態，也沒有持有鎖的時候。 */
@@ -126,8 +130,11 @@ public final class PluginCalls {
      * @return 不是 {@code null} 時可能等待過，要重新確認對象還在
      */
     public static Scope enterObject(final Object target) {
-        if (!PluginTiers.hasQueued() && !NativeAccess.isRemembered() || !PluginTiers.isForeign(target) || PluginContext.inPluginCode()) {
+        if (!PluginTiers.hasQueued() && !NativeAccess.isRemembered() || !PluginTiers.isForeign(target)) {
             return null;
+        }
+        if (PluginContext.inPluginCode()) {
+            return held();
         }
         final PluginMeta owner = PluginTiers.ownerOf(target.getClass());
         return NativeAccess.beforeObject(owner) ? new Scope(null, false, PluginContext.current().suspended) : enter(owner);
@@ -135,14 +142,14 @@ public final class PluginCalls {
 
     /** 核心直接呼叫選單，以及選單裡每一格的容器；外掛可以換成自己的子類別。 */
     public static Scope enterMenu(final AbstractContainerMenu menu) {
-        return PluginContext.inPluginCode() ? null : enter(menu.lightcone$pluginOwner());
+        return PluginContext.inPluginCode() ? held() : enter(menu.lightcone$pluginOwner());
     }
 
     /** 和 {@link #leave} 相同，用在 {@link #enterObject} 之後：核心自己的物件不會存取別的區域，不必換回來。 */
     public static void leaveObject(final Scope scope, final Object target) {
         if (scope != null) {
             exit(scope);
-        } else if (NativeAccess.isUsed() && PluginTiers.isForeign(target) && !PluginContext.inPluginCode()) {
+        } else if (PluginTiers.isForeign(target)) {
             NativeAccess.comeBack();
         }
     }

@@ -2,6 +2,7 @@ package lightcone.event;
 
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import lightcone.config.LightConeConfig;
+import lightcone.plugin.PluginTiers;
 import io.canvasmc.canvas.event.EntityPortalAsyncEvent;
 import io.canvasmc.canvas.event.EntityPostPortalAsyncEvent;
 import io.canvasmc.canvas.event.EntityPostTeleportAsyncEvent;
@@ -36,6 +37,9 @@ import org.bukkit.plugin.RegisteredListener;
  *
  * <p>Canvas 在這些路徑上不觸發 Paper 的事件，所以同時監聽兩種的外掛在那裡只會收到一次通知。這裡兩種都會觸發，因此在
  * {@link #call} 與 {@link #expect} 的範圍內，監聽了同一組 Canvas 事件的外掛收不到 Paper 的事件，其他外掛照常。
+ *
+ * <p>這兩個範圍也是 Folia 不觸發 Paper 事件的地方。{@code events.native-plugins} 關閉時，標示支援區域執行緒的外掛和在 Folia 上
+ * 一樣收不到，只通知排隊執行的外掛。
  */
 public final class CanvasEvents {
 
@@ -45,17 +49,32 @@ public final class CanvasEvents {
     public static final int PORTAL = 2;
     public static final int RESPAWN = 4;
     public static final int UNLOAD = 8;
+    /** Folia 會觸發、只有 CanvasMC 不觸發的地方。 */
+    private static final int ON_FOLIA = 16;
+    /** 吃下歌萊果的隨機傳送。 */
+    public static final int RANDOM_TELEPORT = ON_FOLIA | TELEPORT;
+    /** Folia 和 CanvasMC 都做不到的事情，所有外掛都要通知。 */
+    public static final int EVERYONE = 32;
 
     /** 正在觸發的 Paper 事件。只認得同一個事件物件，處理函式裡再觸發的其他事件不受影響。 */
     private static final class Filter {
         private final Class<? extends Event> type;
+        /** 監聽了這幾組 Canvas 事件的外掛不再收 Paper 的事件。 */
         private final int groups;
+        /** 標示支援區域執行緒的外掛收得到。 */
+        private final boolean natives;
         private Event event;
 
         private Filter(final Class<? extends Event> type, final int groups, final Event event) {
+            final LightConeConfig config = LightConeConfig.get();
             this.type = type;
-            this.groups = groups;
+            this.groups = config.plugins.canvasApi() && heard(groups) ? groups : NONE; // 關閉時 Canvas 的事件不會觸發，Paper 的事件就不能少
+            this.natives = config.events.nativePlugins() || (groups & EVERYONE) != 0 || (groups & ON_FOLIA) != 0 && !config.compat.likeCanvas();
             this.event = event;
+        }
+
+        private boolean admits(final Plugin plugin) {
+            return (this.natives || PluginTiers.isQueued(plugin)) && !hears(plugin, this.groups);
         }
 
         private boolean matches(final Event event) {
@@ -86,6 +105,11 @@ public final class CanvasEvents {
         };
     }
 
+    /** 專門支援 Canvas 的外掛都是標示支援的，所以不看 {@code events.native-plugins}。 */
+    private static boolean any(final HandlerList handlers) {
+        return handlers.getRegisteredListeners().length != 0;
+    }
+
     private static boolean hears(final Plugin plugin, final int groups) {
         for (int rest = groups; rest != 0; rest &= rest - 1) {
             for (final HandlerList handlers : handlers(rest & -rest)) {
@@ -102,7 +126,7 @@ public final class CanvasEvents {
     private static boolean heard(final int groups) {
         for (int rest = groups; rest != 0; rest &= rest - 1) {
             for (final HandlerList handlers : handlers(rest & -rest)) {
-                if (TravelEvents.heard(handlers)) {
+                if (any(handlers)) {
                     return true;
                 }
             }
@@ -136,7 +160,7 @@ public final class CanvasEvents {
     }
 
     private static <T> T within(final Filter filter, final Supplier<T> action) {
-        if (!heard(filter.groups) || !enabled()) { // 關閉時 Canvas 的事件不會觸發，Paper 的事件就不能少
+        if (filter.natives && filter.groups == NONE) { // 所有監聽者都收得到
             return action.get();
         }
         final Filter previous = FILTER.get();
@@ -161,7 +185,7 @@ public final class CanvasEvents {
         if (filter == null || !filter.matches(event)) {
             return listeners;
         }
-        return Arrays.stream(listeners).filter(listener -> !hears(listener.getPlugin(), filter.groups)).toArray(RegisteredListener[]::new);
+        return Arrays.stream(listeners).filter(listener -> filter.admits(listener.getPlugin())).toArray(RegisteredListener[]::new);
     }
 
     // ───── 傳送 ─────
@@ -171,7 +195,7 @@ public final class CanvasEvents {
     }
 
     static boolean wantsArrivals() {
-        return TravelEvents.heard(EntityPostTeleportAsyncEvent.getHandlerList()) && enabled();
+        return any(EntityPostTeleportAsyncEvent.getHandlerList()) && enabled();
     }
 
     /**
@@ -180,7 +204,7 @@ public final class CanvasEvents {
      * @return 目的地；被取消時是 {@code null}
      */
     public static Location beforeTeleport(final Entity entity, final Location from, final Location to, final PlayerTeleportEvent.TeleportCause cause) {
-        if (!TravelEvents.heard(EntityTeleportAsyncEvent.getHandlerList())) {
+        if (!any(EntityTeleportAsyncEvent.getHandlerList())) {
             return to;
         }
         final EntityTeleportAsyncEvent event = new EntityTeleportAsyncEvent(entity.getBukkitEntity(), from.clone(), to.clone(), cause);
@@ -286,7 +310,7 @@ public final class CanvasEvents {
      */
     public static ServerLevel beforePortal(final Entity entity, final ServerLevel to, final PortalType type) {
         final ServerLevel origin = (ServerLevel)entity.level();
-        if (!TravelEvents.heard(EntityPortalAsyncEvent.getHandlerList()) || !enabled() || !origin.isAllowedToEnterPortal(to)) {
+        if (!any(EntityPortalAsyncEvent.getHandlerList()) || !enabled() || !origin.isAllowedToEnterPortal(to)) {
             return to;
         }
         final EntityPortalAsyncEvent event = new EntityPortalAsyncEvent(entity.getBukkitEntity(), origin.getWorld(), to.getWorld(), type);
@@ -302,7 +326,7 @@ public final class CanvasEvents {
      * 過門之後的收尾；沒有外掛要知道時是 {@code null}。玩家以外的實體換世界後是新的物件，和傳送一樣不觸發。
      */
     public static Consumer<Entity> afterPortal(final Entity origin, final PortalType type) {
-        if (!TravelEvents.heard(EntityPostPortalAsyncEvent.getHandlerList()) || !enabled()) {
+        if (!any(EntityPostPortalAsyncEvent.getHandlerList()) || !enabled()) {
             return null;
         }
         final ServerLevel from = (ServerLevel)origin.level();
@@ -316,7 +340,7 @@ public final class CanvasEvents {
     // ───── 片尾與重生 ─────
 
     public static boolean wantsCredits() {
-        return TravelEvents.heard(PlayerViewEndCreditsEvent.getHandlerList()) && enabled();
+        return any(PlayerViewEndCreditsEvent.getHandlerList()) && enabled();
     }
 
     /**
@@ -344,7 +368,7 @@ public final class CanvasEvents {
          * @return 重生的位置；外掛沒有改時就是 {@code planned} 這個物件
          */
         public Location choose(final ServerPlayer player, final Location planned) {
-            if (!TravelEvents.heard(PlayerRespawnAsyncEvent.getHandlerList()) || !enabled()) {
+            if (!any(PlayerRespawnAsyncEvent.getHandlerList()) || !enabled()) {
                 return planned;
             }
             final PlayerRespawnAsyncEvent event = new PlayerRespawnAsyncEvent(
@@ -356,7 +380,7 @@ public final class CanvasEvents {
 
         /** 重生完成，其他收尾也做完之後呼叫。 */
         public void finished(final ServerPlayer player, final Location actual) {
-            if (TravelEvents.heard(PlayerPostRespawnAsyncEvent.getHandlerList()) && enabled() && !player.isRemoved() && TickThread.isTickThreadFor(player)) {
+            if (any(PlayerPostRespawnAsyncEvent.getHandlerList()) && enabled() && !player.isRemoved() && TickThread.isTickThreadFor(player)) {
                 new PlayerPostRespawnAsyncEvent(
                     player.getBukkitEntity(), actual.clone(), this.bed, this.anchor, this.missingBlock, this.reason).callEvent();
             }
@@ -371,7 +395,7 @@ public final class CanvasEvents {
      * @return 有沒有外掛取消
      */
     public static boolean refusesUnload(final World world) {
-        if (enabled() && TravelEvents.heard(WorldUnloadAsyncEvent.getHandlerList()) && !new WorldUnloadAsyncEvent(world).callEvent()) {
+        if (enabled() && any(WorldUnloadAsyncEvent.getHandlerList()) && !new WorldUnloadAsyncEvent(world).callEvent()) {
             return true;
         }
         return !call(new WorldUnloadEvent(world), UNLOAD);
@@ -380,7 +404,7 @@ public final class CanvasEvents {
     // ───── 存檔 ─────
 
     public static boolean wantsSaves() {
-        return TravelEvents.heard(PlayerSaveEvent.getHandlerList()) && enabled();
+        return any(PlayerSaveEvent.getHandlerList()) && enabled();
     }
 
     /**

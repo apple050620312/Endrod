@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 04:41:23 +0800
+Subject: [PATCH] Fire the old chat events only when someone should receive
+ them
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+events.native-plugins 關閉時只通知排隊執行的外掛。同步卸載世界的事件仍通知所有外掛。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
+index d4eac48ca1a5fa906d3712f6cda6afe4e920655d..6dfe8efcb4c169b4c0efa760096a46fedb20eb4b 100644
+--- a/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
++++ b/src/main/java/io/papermc/paper/adventure/ChatProcessor.java
+@@ -84,13 +84,13 @@ public final class ChatProcessor {
+             final CraftPlayer player = this.player.getBukkitEntity();
+             final AsyncPlayerChatEvent asyncChatEvent = new AsyncPlayerChatEvent(this.async, player, this.craftbukkit$originalMessage, new LazyPlayerSet(this.server));
+             this.post(asyncChatEvent);
+-            if (SYNC_EVENTS && listenersOnSyncEvent) { // LightCone - 在玩家所在的區域觸發
++            if (SYNC_EVENTS && listenersOnSyncEvent && lightcone.event.TravelEvents.heard(PlayerChatEvent.getHandlerList())) { // LightCone - 在玩家所在的區域觸發
+                 final PlayerChatEvent chatEvent = new PlayerChatEvent(player, asyncChatEvent.getMessage(), asyncChatEvent.getFormat(), asyncChatEvent.getRecipients());
+                 chatEvent.setCancelled(asyncChatEvent.isCancelled()); // propagate cancelled state
+                 if (!this.queueIfAsyncOrRunImmediately(new Waitable<>() { // LightCone - 關閉伺服器時沒有執行就丟棄訊息
+                     @Override
+                     protected Void evaluate() {
+-                        ChatProcessor.this.post(chatEvent);
++                        lightcone.event.CanvasEvents.call(chatEvent, lightcone.event.CanvasEvents.NONE); // LightCone - 可以只通知排隊執行的外掛
+                         return null;
+                     }
+                 })) return; // LightCone - 關閉伺服器時沒有執行就丟棄訊息
+@@ -151,7 +151,7 @@ public final class ChatProcessor {
+         ae.setCancelled(cancelled); // propagate cancelled state
+         this.post(ae);
+         final boolean listenersOnSyncEvent = canYouHearMe(ChatEvent.getHandlerList());
+-        if (SYNC_EVENTS && listenersOnSyncEvent) { // LightCone - 在玩家所在的區域觸發
++        if (SYNC_EVENTS && listenersOnSyncEvent && lightcone.event.TravelEvents.heard(ChatEvent.getHandlerList())) { // LightCone - 在玩家所在的區域觸發
+             this.queueIfAsyncOrRunImmediately(new Waitable<>() {
+                 @Override
+                 protected Void evaluate() {
+@@ -161,7 +161,7 @@ public final class ChatProcessor {
+                     // LightCone end - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
+                     final ChatEvent chatEvent = new ChatEvent(player, ae.viewers(), ae.renderer(), ae.message(), ChatProcessor.this.paper$originalMessage/*, ae.usePreviewComponent()*/, signedMessage);
+                     chatEvent.setCancelled(ae.isCancelled()); // propagate cancelled state
+-                    ChatProcessor.this.post(chatEvent);
++                    lightcone.event.CanvasEvents.call(chatEvent, lightcone.event.CanvasEvents.NONE); // LightCone - 可以只通知排隊執行的外掛
+                     ChatProcessor.this.readModernModifications(chatEvent, renderer);
+                     ChatProcessor.this.complete(chatEvent);
+                     } finally { lightcone.plugin.PluginCalls.leave(queued); } // LightCone - 顯示方式與收訊對象是監聽者交出來的，送出時才執行
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 416c5c80efe22b290b255e1842d47a1559f5be26..6b094592ced3586450de36de74863b2be18542e5 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -1413,7 +1413,7 @@ public final class CraftServer implements Server {
+         }
+ 
+         // LightCone start - 執行中建立與卸載世界 - 每個區域要分開存檔
+-        return lightcone.world.WorldOperations.unload(handle, save, lightcone.event.CanvasEvents.NONE, () -> this.lightcone$forget(handle));
++        return lightcone.world.WorldOperations.unload(handle, save, lightcone.event.CanvasEvents.EVERYONE, () -> this.lightcone$forget(handle));
+     }
+ 
+     /** 從世界清單移除，由卸載流程呼叫。 */

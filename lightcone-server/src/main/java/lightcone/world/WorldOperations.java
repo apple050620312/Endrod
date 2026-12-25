@@ -199,7 +199,7 @@ public final class WorldOperations {
      * <p>可以從這個世界自己的區域呼叫。外掛這次操作剩下的步驟仍會做完，和單一主執行緒的伺服器一樣只留在記憶體，不會存檔；
      * 之後由 {@link WorldUnloadedException} 結束這個區域的 tick。
      *
-     * @param quiet 監聽這些 Canvas 事件組的外掛已經知道了，不再收到 {@code WorldSaveEvent}；{@link CanvasEvents#NONE} 代表都要通知
+     * @param quiet 監聽這些 Canvas 事件組的外掛已經知道了，不再收到 {@code WorldSaveEvent}；{@link CanvasEvents#EVERYONE} 代表都要通知
      * @param remove 從世界清單移除
      * @return 事件處理函式又讓玩家進入這個世界，或關閉伺服器並已經開始存檔時回傳 false，世界維持原狀
      */

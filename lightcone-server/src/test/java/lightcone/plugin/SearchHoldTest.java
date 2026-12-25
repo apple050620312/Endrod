@@ -221,6 +221,38 @@ class SearchHoldTest {
         assertEquals("裁切 true，獨占 false，參照 0", result.get());
     }
 
+    /** 外掛在自己的背景執行緒上直接讀登記表，Folia 不檢查，所以不可以丟例外。 */
+    @Test
+    void 背景執行緒照Folia的方式讀登記表() {
+        final AABB box = Case.SEVERAL.box();
+        assertFalse(OwnedQueries.mayClip(this.world, box));
+        assertFalse(OwnedQueries.mustClipLookup(this.world, box));
+    }
+
+    /** 標示支援的外掛直接讀登記表，和在 Folia 上一樣得到範圍內所有區域的實體；核心自己的查詢只處理自己的部分。 */
+    @Test
+    void 只有排隊的外掛讀登記表時停住別人() throws Exception {
+        final AtomicReference<String> result = new AtomicReference<>();
+        final Thread thread = new TickThread(() -> {
+            final ThreadedRegion<TickRegionData, TickRegionSectionData> mine = this.at(0);
+            RegionAccess.beginRegion(mine, mine);
+            final PluginContext context = PluginContext.current();
+            context.region = mine;
+            final AABB box = Case.SEVERAL.box();
+            final String direct = OwnedQueries.mayClip(this.world, box) + " " + OwnedQueries.mustClipLookup(this.world, box) + " " + context.retained;
+            PluginCalls.GATE.enter("外掛");
+            ++context.depth;
+            final String queued = OwnedQueries.mustClipLookup(this.world, box) + " " + PluginCalls.GATE.isExclusive();
+            --context.depth;
+            PluginCalls.GATE.exit();
+            finish(context, mine);
+            result.set(direct + "｜" + queued);
+        }, "SearchHoldTest");
+        thread.start();
+        thread.join(10_000L);
+        assertEquals("true false false｜false true", result.get());
+    }
+
     private static final class Callbacks implements ThreadedRegionizer.RegionCallbacks<TickRegionData, TickRegionSectionData> {
         @Override public TickRegionSectionData createNewSectionData(final int x, final int z, final int shift) { return null; }
         @Override public TickRegionData createNewData(final ThreadedRegion<TickRegionData, TickRegionSectionData> region) { return null; }

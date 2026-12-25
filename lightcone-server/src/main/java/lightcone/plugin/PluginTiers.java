@@ -36,8 +36,8 @@ public final class PluginTiers {
     private static volatile boolean active;
     /** 協調器只為了原版指令啟用，還沒有載入排隊的外掛。 */
     private static volatile boolean commandsOnly;
-    /** 標示支援的外掛排過同步工作。 */
-    private static volatile boolean scheduledWork;
+    /** 載入過任何外掛，不算原版指令。 */
+    private static volatile boolean loaded;
     /** 區域已經開始執行。之後才第一次載入排隊外掛的話，執行中的區域沒有登記，協調器不知道它們存在。 */
     private static volatile boolean sealed;
 
@@ -49,6 +49,9 @@ public final class PluginTiers {
      * @return 可以載入；false 代表沒有標示支援，而且設定不允許
      */
     public static boolean admit(final PluginMeta meta) {
+        if (!meta.getName().equals(ExclusiveCommands.OWNER)) {
+            loaded = true;
+        }
         final LightConeConfig.Plugins config = LightConeConfig.get().plugins;
         if (!config.canvasApi()) {
             if (meta instanceof final PluginDescriptionFile description) {
@@ -96,11 +99,12 @@ public final class PluginTiers {
     }
 
     /**
-     * 有沒有程式碼能讓一個區域碰到別的區域的物品欄：排隊的外掛、標示支援的外掛排的同步工作，或借用過區域的外掛。只用在需要處理這種結果的地方；
-     * 為了排隊外掛的監聽器、指令與回呼而做的事情用 {@link #hasQueued()}，標示支援的外掛才不會跟著等待。
+     * 有沒有程式碼能讓一個區域碰到別的區域的物品欄。Folia 打開畫面時不檢查主人在哪裡，標示支援的外掛也做得到，所以有任何外掛就要處理。
+     * 只為了排隊外掛的監聽器、指令與回呼而做的事情用 {@link #hasQueued()}，標示支援的外掛才不會跟著等待。協調器沒有啟用時停不住別的區域，照
+     * Folia 直接執行。
      */
     static boolean mayReachOthers() {
-        return hasQueued() || scheduledWork || NativeAccess.isUsed();
+        return active && (loaded || !commandsOnly);
     }
 
     /** 第一個區域開始執行之前呼叫。 */
@@ -130,7 +134,6 @@ public final class PluginTiers {
         if (isQueued(plugin)) {
             return;
         }
-        scheduledWork = true;
         if (SCHEDULED.add(plugin.getName())) {
             LOGGER.info("外掛 {} 標示支援區域執行緒，但仍使用 BukkitScheduler。它的同步工作會停住其他區域再執行", plugin.getName());
         }
@@ -195,7 +198,7 @@ public final class PluginTiers {
     }
 
     /** 物件的類別不是由載入伺服器的載入器載入。每個實體每個 tick 都會呼叫。 */
-    static boolean isForeign(final Object object) {
+    public static boolean isForeign(final Object object) {
         return object.getClass().getClassLoader() != CORE;
     }
 

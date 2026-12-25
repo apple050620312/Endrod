@@ -71,13 +71,14 @@ class TaskBacklogsTest {
         this.limit(0);
         set("active", true);
         set("commandsOnly", true);
+        set("loaded", true);
     }
 
     @AfterEach
     void stop() throws Exception {
         set("active", false);
         set("commandsOnly", false);
-        set("scheduledWork", false);
+        set("loaded", false);
         LightConeConfig.load(this.dir.resolve("defaults.yml"));
     }
 

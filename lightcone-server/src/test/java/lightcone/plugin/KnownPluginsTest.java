@@ -98,6 +98,60 @@ class KnownPluginsTest {
         assertTrue(admit("MythicMobs", false));
     }
 
+    /** @param canvas CanvasMC 設定檔的內容；{@code null} 是沒有這個檔案 */
+    private LightConeConfig.Plugins from(final String canvas, final String own) throws Exception {
+        final Path file = Files.createTempFile(this.dir, "config", ".yml");
+        Files.writeString(file, own);
+        final Path imported = Files.createTempDirectory(this.dir, "canvas").resolve("canvas-server.yml");
+        if (canvas != null) {
+            Files.writeString(imported, canvas);
+        }
+        LightConeConfig.load(file, imported);
+        assertEquals(!own.contains("queue-known"), Files.readString(file).contains("queue-known: auto"));
+        return LightConeConfig.get().plugins;
+    }
+
+    @Test
+    void 從CanvasMC換過來時照它的做法直接執行() throws Exception {
+        final LightConeConfig.Plugins plugins = this.from("server-mod-name: x\n", "");
+        assertEquals(false, plugins.queueKnown());
+        assertEquals(true, plugins.borrowRegions());
+        assertEquals(false, admit("MythicMobs", true));
+        assertTrue(admit("Ordinary", false));
+    }
+
+    @Test
+    void CanvasMC的設定檔壞掉時仍然照它的做法() throws Exception {
+        final LightConeConfig.Plugins plugins = this.from("a: [\n", "");
+        assertEquals(false, plugins.queueKnown());
+        assertEquals(true, plugins.borrowRegions());
+    }
+
+    @Test
+    void 不是從CanvasMC換過來時不變() throws Exception {
+        final LightConeConfig.Plugins plugins = this.from(null, "");
+        assertTrue(plugins.queueKnown());
+        assertTrue(plugins.borrowRegions());
+        assertTrue(admit("MythicMobs", true));
+    }
+
+    @Test
+    void 不讀CanvasMC的設定時不變() throws Exception {
+        final LightConeConfig.Plugins plugins = this.from("server-mod-name: x\n", "compat:\n  canvas-config: false\n");
+        assertTrue(plugins.queueKnown());
+        assertTrue(plugins.borrowRegions());
+    }
+
+    @Test
+    void 自己選的值優先於CanvasMC() throws Exception {
+        final LightConeConfig.Plugins plugins = this.from("server-mod-name: x\n", "plugins:\n  queue-known: true\n  borrow-regions: true\n");
+        assertTrue(plugins.queueKnown());
+        assertTrue(plugins.borrowRegions());
+        assertTrue(admit("MythicMobs", true));
+        assertThrows(IllegalStateException.class, () -> this.configure("queue-known: maybe"));
+        assertThrows(IllegalStateException.class, () -> this.configure("borrow-regions: 3"));
+    }
+
     @Test
     void 協調器沒有啟用時執行中載入的照標示直接執行() throws Exception {
         PluginTiers.seal();

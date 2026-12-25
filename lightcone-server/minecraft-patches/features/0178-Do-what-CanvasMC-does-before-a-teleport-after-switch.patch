@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 05:33:55 +0800
+Subject: [PATCH] Do what CanvasMC does before a teleport after switching from
+ it
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+不論傳到多近的地方，CanvasMC 在傳送之前都先讓生物放棄正在走的路線，並請正在看這個實體的物品欄、或正在和牠交易的人關閉畫面。從它換過來時照做，其他情況不變。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 633730cb3c742e54407518ce273c7d85664720e2..7c6dff39b32dccebed646b4202865516f613e813 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -4959,6 +4959,7 @@ public abstract class Entity
+         this.pendingMotion = null; // 還沒走完的移動不可以從傳送後的位置繼續
+         this.lightcone$deferred = null; // 後一次傳送蓋掉前一次
+         // LightCone end - 傳送事件
++        if (!lightcone.compat.CanvasTravel.prepare(this) || this.isPassenger() || !this.canTeleportAsync()) return false; // LightCone - 從 CanvasMC 換過來時照它的做法
+ 
+         // check for same region
+         if (destination == this.level()

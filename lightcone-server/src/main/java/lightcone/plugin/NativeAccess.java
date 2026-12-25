@@ -551,23 +551,13 @@ public final class NativeAccess {
      * {@link PluginCalls#enter} 與 {@link PluginCalls#enterEvent} 記下當時的區域。
      */
     public static void comeBack() {
-        if (!used || !(Thread.currentThread() instanceof final TickThread thread)) {
+        if (!PluginTiers.isActive() || !(Thread.currentThread() instanceof final TickThread thread)) {
             return;
         }
         final PluginContext context = thread.lightcone$plugins;
-        if (context.lent && context.depth == 0 && context.retained && TickRegionScheduler.getCurrentRegion() != context.home) {
+        if (context.depth == 0 && context.retained && TickRegionScheduler.getCurrentRegion() != context.home) {
             TickRegionScheduler.lightcone$switchRegion(context.home, null);
         }
-    }
-
-    /** 這個工作單位是否已經取得過。 */
-    static boolean isLent() {
-        return used && Thread.currentThread() instanceof final TickThread thread && thread.lightcone$plugins.lent;
-    }
-
-    /** 有沒有外掛取得過別的區域。 */
-    static boolean isUsed() {
-        return used;
     }
 
     /** 是否有外掛會在事件途中等待。 */

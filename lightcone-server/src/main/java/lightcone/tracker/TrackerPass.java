@@ -14,6 +14,7 @@ import lightcone.config.LightConeConfig;
 import lightcone.parallel.ParallelRegion;
 import lightcone.parallel.WorkKind;
 import lightcone.schedule.RegionHelpers;
+import net.minecraft.network.Connection;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -27,7 +28,7 @@ import org.bukkit.event.player.PlayerVelocityEvent;
  * 判斷與更新。篩選結果只決定要不要重新確認，不直接套用。
  *
  * <p>外掛可能在追蹤途中改變可見性，或把玩家傳送到別的區域，所以執行外掛之前就停止收集封包、放掉所有玩家，
- * 剩下的實體一律用原本的方式處理。
+ * 剩下的實體一律用原本的方式處理。送出收集的封包也可能執行外掛的封包監聽器。
  */
 public final class TrackerPass {
 
@@ -111,7 +112,10 @@ public final class TrackerPass {
         this.openBatches();
     }
 
-    /** 更新第 {@code index} 個實體的觀看者；回傳 {@code false} 代表呼叫者要用原本的方式處理。 */
+    /**
+     * 更新第 {@code index} 個實體的觀看者；回傳 {@code false} 代表呼叫者要用原本的方式處理，但要先以 {@link #hasLeft} 確認
+     * 實體還在這個區域。
+     */
     public boolean update(final int index, final ChunkMap.TrackedEntity tracker) {
         if (!this.filtered) {
             // 外掛可能已經改變任何狀態，篩選結果不能再用。
@@ -160,7 +164,7 @@ public final class TrackerPass {
         return !this.filtered && !current.contains(entity);
     }
 
-    /** 送出實體變更之前呼叫。 */
+    /** 送出實體變更之前呼叫，之後要以 {@link #hasLeft} 確認實體還在這個區域。 */
     public void beforeSendChanges(final Entity entity) {
         if (entity.syncVelocity && this.filtered && entity instanceof ServerPlayer && hasListeners(PlayerVelocityEvent.getHandlerList())) {
             this.pluginsMayRun();
@@ -168,11 +172,14 @@ public final class TrackerPass {
     }
 
     public void end() {
-        this.release();
-        // 避免留住已經移除的玩家與區塊。
-        Arrays.fill(this.chunks, 0, this.count, null);
-        Arrays.fill(this.changes, 0, this.count, null);
-        this.count = 0;
+        try {
+            this.release();
+        } finally {
+            // 避免留住已經移除的玩家與區塊。
+            Arrays.fill(this.chunks, 0, this.count, null);
+            Arrays.fill(this.changes, 0, this.count, null);
+            this.count = 0;
+        }
     }
 
     /**
@@ -189,14 +196,31 @@ public final class TrackerPass {
         this.filtered = false;
         final ServerPlayer[] players = this.players;
         this.players = NO_PLAYERS;
+        final Connection[] waiting = new Connection[players.length];
+        int count = 0;
         for (final ServerPlayer player : players) {
             player.lightcone$viewer = null;
-            player.connection.connection.lightcone$closeBatch();
+            final Connection connection = player.connection.connection;
+            if (connection.lightcone$queueBatch()) {
+                waiting[count++] = connection;
+            }
+        }
+        // 外掛的封包監聽器會在這裡執行，所以上面要先處理完所有玩家。
+        for (int i = 0; i < count; ++i) {
+            waiting[i].lightcone$flushBatch();
         }
     }
 
     private void openBatches() {
-        for (final ServerPlayer player : this.players) {
+        final ServerPlayer[] players = this.players;
+        // 還有上一次留下的封包時先送出。途中可能執行外掛而放掉所有玩家，這時不可以再開始收集，否則沒有人負責送出
+        for (final ServerPlayer player : players) {
+            player.connection.connection.lightcone$closeBatch();
+        }
+        if (this.players != players) {
+            return;
+        }
+        for (final ServerPlayer player : players) {
             player.connection.connection.lightcone$openBatch();
         }
     }

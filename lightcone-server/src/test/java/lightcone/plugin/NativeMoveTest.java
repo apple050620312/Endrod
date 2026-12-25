@@ -2,6 +2,7 @@ package lightcone.plugin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +12,10 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.google.common.collect.ImmutableList;
 import lightcone.config.LightConeConfig;
 import lightcone.region.NotOwnedException;
+import lightcone.tracker.ConnectionBatchTest;
+import lightcone.tracker.TrackerPass;
+import io.netty.channel.Channel;
+import io.netty.channel.EventLoop;
 import io.papermc.paper.plugin.provider.classloader.ConfiguredPluginClassLoader;
 import io.papermc.paper.threadedregions.RegionizedData;
 import io.papermc.paper.threadedregions.RegionizedWorldData;
@@ -24,6 +29,7 @@ import it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -34,6 +40,11 @@ import java.util.function.UnaryOperator;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.Connection;
+import net.minecraft.network.PacketListener;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.PacketFlow;
+import net.minecraft.network.protocol.PacketType;
 import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.Bootstrap;
@@ -177,6 +188,7 @@ class NativeMoveTest {
                 entities.add(this.entity);
             }
             put(data, RegionizedWorldData.class, "allEntities", entities);
+            put(data, RegionizedWorldData.class, "lightcone$tracker", new TrackerPass("測試"));
             return data;
         } catch (final Exception e) {
             throw new AssertionError(e);
@@ -342,6 +354,118 @@ class NativeMoveTest {
         });
         this.configure(false);
         this.inRegion(0, () -> assertEquals(false, plugin.apply((Supplier<Object>)() -> RegionAccess.mustVisit(this.world, FAR, 0))));
+    }
+
+    private record Empty() implements Packet<PacketListener> {
+        @Override
+        public PacketType<? extends Packet<PacketListener>> type() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void handle(final PacketListener listener) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    /** 外掛接管的連線：交給網路執行緒之前，先在目前的執行緒執行外掛的監聽器。 */
+    private static Connection intercepted(final Runnable listener) throws Exception {
+        ConnectionBatchTest.configuration();
+        final ClassLoader plugin = new ClassLoader(NativeMoveTest.class.getClassLoader()) {};
+        final Object loop = Proxy.newProxyInstance(plugin, new Class<?>[] {EventLoop.class}, (proxy, method, args) -> switch (method.getName()) {
+            case "inEventLoop" -> false;
+            case "execute" -> {
+                listener.run();
+                yield null;
+            }
+            default -> throw new UnsupportedOperationException(method.getName());
+        });
+        final Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        connection.channel = (Channel)Proxy.newProxyInstance(plugin, new Class<?>[] {Channel.class}, (proxy, method, args) -> switch (method.getName()) {
+            case "isOpen" -> true;
+            case "eventLoop" -> loop;
+            default -> throw new UnsupportedOperationException(method.getName());
+        });
+        connection.preparing = false;
+        return connection;
+    }
+
+    /** 排隊的外掛生成穿著裝備的生物時，核心會在加入世界的途中送出封包。之後的步驟要繼續在原本的區域做。 */
+    @Test
+    void 外掛的封包監聽器換到別的區域之後要換回來() throws Exception {
+        final ThreadedRegion<TickRegionData, TickRegionSectionData> far = this.regions.getRegionAtUnsynchronised(FAR, 0);
+        final int[] heard = {0};
+        final Connection connection = intercepted(() -> {
+            assertTrue(RegionAccess.claim(this.world, FAR, 0));
+            assertSame(far, TickRegionScheduler.getCurrentRegion());
+            heard[0]++;
+        });
+        this.inRegion(0, () -> {
+            final ThreadedRegion<TickRegionData, TickRegionSectionData> home = TickRegionScheduler.getCurrentRegion();
+            final PluginCalls.Scope queued = PluginCalls.begin("排隊", false);
+            connection.send(new Empty());
+            assertSame(home, TickRegionScheduler.getCurrentRegion(), "在排隊的外掛裡");
+            assertTrue(RegionAccess.claim(this.world, FAR, 0));
+            connection.send(new Empty());
+            assertSame(far, TickRegionScheduler.getCurrentRegion(), "外掛自己換過去的不變");
+            PluginCalls.exit(queued);
+            assertSame(home, TickRegionScheduler.getCurrentRegion());
+            connection.send(new Empty()); // 外掛結束了，但獨占保留到這次執行結束
+            assertSame(home, TickRegionScheduler.getCurrentRegion(), "核心還持有獨占");
+        });
+        assertEquals(3, heard[0]);
+    }
+
+    @Test
+    void 標示支援的外掛在途中取得權利之後要換回來() throws Exception {
+        final UnaryOperator<Object> plugin = plugin();
+        final ThreadedRegion<TickRegionData, TickRegionSectionData> far = this.regions.getRegionAtUnsynchronised(FAR, 0);
+        final Connection connection = intercepted(() -> plugin.apply((Supplier<Object>)() -> {
+            assertTrue(NativeAccess.claim(this.world, FAR, 0));
+            assertSame(far, TickRegionScheduler.getCurrentRegion());
+            return null;
+        }));
+        this.inRegion(0, () -> {
+            final ThreadedRegion<TickRegionData, TickRegionSectionData> home = TickRegionScheduler.getCurrentRegion();
+            for (int i = 0; i < 2; i++) { // 第二次已經取得過
+                connection.send(new Empty());
+                assertSame(home, TickRegionScheduler.getCurrentRegion());
+            }
+        });
+    }
+
+    /** 核心在外掛裡執行別的外掛的物件時，剩下的步驟也要在原本的區域做。 */
+    @Test
+    void 在外掛裡執行別的外掛的物件之後要換回來() throws Exception {
+        final Object target = plugin();
+        final ThreadedRegion<TickRegionData, TickRegionSectionData> far = this.regions.getRegionAtUnsynchronised(FAR, 0);
+        this.inRegion(0, () -> {
+            final ThreadedRegion<TickRegionData, TickRegionSectionData> home = TickRegionScheduler.getCurrentRegion();
+            final PluginCalls.Scope queued = PluginCalls.begin("排隊", false);
+            final PluginCalls.Scope scope = PluginCalls.enterObject(target);
+            assertTrue(RegionAccess.claim(this.world, FAR, 0));
+            assertSame(far, TickRegionScheduler.getCurrentRegion());
+            PluginCalls.leaveObject(scope, target);
+            assertSame(home, TickRegionScheduler.getCurrentRegion());
+            assertTrue(PluginContext.inPluginCode());
+            PluginCalls.exit(queued);
+        });
+    }
+
+    /** 沒有記下區域的呼叫裡，別人的監聽器可能替目前的執行緒取得獨占。 */
+    @Test
+    void 途中才由別人取得獨占時也要換回來() throws Exception {
+        this.inRegion(0, () -> {
+            final ThreadedRegion<TickRegionData, TickRegionSectionData> home = TickRegionScheduler.getCurrentRegion();
+            final PluginCalls.Scope held = PluginCalls.held();
+            assertNull(held);
+            final PluginCalls.Scope queued = PluginCalls.begin("排隊", false);
+            assertTrue(RegionAccess.claim(this.world, FAR, 0));
+            PluginCalls.exit(queued);
+            assertTrue(RegionAccess.claim(this.world, FAR, 0));
+            PluginCalls.leave(held);
+            assertSame(home, TickRegionScheduler.getCurrentRegion());
+        });
     }
 
     private void assertUntouched() {

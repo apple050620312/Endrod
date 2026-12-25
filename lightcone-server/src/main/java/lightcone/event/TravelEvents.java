@@ -3,12 +3,14 @@ package lightcone.event;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.destroystokyo.paper.event.entity.EntityTeleportEndGatewayEvent;
 import com.destroystokyo.paper.event.player.PlayerTeleportEndGatewayEvent;
+import lightcone.config.LightConeConfig;
+import lightcone.plugin.PluginContext;
+import lightcone.plugin.PluginTiers;
 import io.papermc.paper.entity.TeleportFlag;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
-import lightcone.plugin.PluginContext;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -28,6 +30,7 @@ import org.bukkit.craftbukkit.entity.CraftEntity;
 import org.bukkit.craftbukkit.util.CraftLocation;
 import org.bukkit.craftbukkit.util.CraftVector;
 import org.bukkit.event.HandlerList;
+import org.bukkit.plugin.RegisteredListener;
 import org.bukkit.event.entity.EntityPortalExitEvent;
 import org.bukkit.event.entity.EntityTeleportEvent;
 import org.bukkit.event.player.PlayerChangedWorldEvent;
@@ -47,8 +50,18 @@ public final class TravelEvents {
 
     private TravelEvents() {}
 
-    static boolean heard(final HandlerList handlers) {
-        return handlers.getRegisteredListeners().length != 0;
+    /** 有沒有外掛要收這個事件。只用在 Folia 不觸發的地方，所以 {@code events.native-plugins} 關閉時只算排隊執行的外掛。 */
+    public static boolean heard(final HandlerList handlers) {
+        final RegisteredListener[] listeners = handlers.getRegisteredListeners();
+        if (listeners.length == 0 || LightConeConfig.get().events.nativePlugins()) {
+            return listeners.length != 0;
+        }
+        for (final RegisteredListener listener : listeners) {
+            if (PluginTiers.isQueued(listener.getPlugin())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** 這次傳送要不要先觸發事件。同步傳送在更早的地方就觸發過了。 */

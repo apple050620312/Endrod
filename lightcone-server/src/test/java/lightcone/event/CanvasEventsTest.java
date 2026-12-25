@@ -42,6 +42,7 @@ class CanvasEventsTest {
         return (Plugin)Proxy.newProxyInstance(CanvasEventsTest.class.getClassLoader(), new Class<?>[] {Plugin.class}, (proxy, method, args) ->
             switch (method.getName()) {
                 case "isEnabled" -> true;
+                case "getName" -> "CanvasEventsTest-" + System.identityHashCode(proxy);
                 case "hashCode" -> System.identityHashCode(proxy);
                 case "equals" -> proxy == args[0];
                 default -> method.getReturnType() == boolean.class ? false : null;
@@ -150,5 +151,81 @@ class CanvasEventsTest {
         assertEquals(CanvasEvents.PORTAL, CanvasEvents.groupOf(Entity.TELEPORT_FLAG_PORTAL));
         assertEquals(CanvasEvents.NONE, CanvasEvents.groupOf(Entity.TELEPORT_FLAG_NO_CANVAS_EVENT));
         assertEquals(CanvasEvents.RESPAWN, CanvasEvents.groupOf(ServerPlayer.TELEPORT_FLAGS_PLAYER_RESPAWN | Entity.TELEPORT_FLAG_LOAD_CHUNK));
+    }
+
+    // ───── 標示支援區域執行緒的外掛要不要收到 Folia 沒有的事件 ─────
+
+    private void load(final String name, final boolean canvas, final String own) throws IOException {
+        final Path folder = Files.createTempDirectory(this.dir, name);
+        if (canvas) {
+            Files.writeString(folder.resolve("canvas-server.yml"), "server-mod-name: x\n");
+        }
+        LightConeConfig.load(Files.writeString(folder.resolve("lightcone.yml"), own));
+    }
+
+    @Test
+    void 從CanvasMC換過來時標示支援的外掛收不到Paper的事件() throws IOException {
+        this.load("swap", true, "");
+        for (final int groups : new int[] {CanvasEvents.NONE, CanvasEvents.TELEPORT, CanvasEvents.PORTAL, CanvasEvents.RESPAWN, CanvasEvents.UNLOAD, CanvasEvents.RANDOM_TELEPORT}) {
+            assertEquals(0, this.during(groups, teleport()).length);
+        }
+        assertSame(this.all, CanvasEvents.select(teleport(), this.all)); // 兩邊都會觸發的事件不受影響
+        assertSame(this.all, this.during(CanvasEvents.EVERYONE, teleport())); // CanvasMC 做不到的事情，外掛沒有別的方法知道
+    }
+
+    @Test
+    void 排隊的外掛照常收到() throws Exception {
+        this.load("swap", true, "");
+        final java.lang.reflect.Field names = lightcone.plugin.PluginTiers.class.getDeclaredField("QUEUED"), active = lightcone.plugin.PluginTiers.class.getDeclaredField("active");
+        names.setAccessible(true);
+        active.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        final java.util.Set<String> queued = (java.util.Set<String>)names.get(null);
+        final boolean before = active.getBoolean(null);
+        queued.add(this.paperOnly.getName());
+        active.setBoolean(null, true);
+        PlayerTeleportEvent.getHandlerList().register(this.onlyPaper);
+        try {
+            assertArrayEquals(new RegisteredListener[] {this.onlyPaper}, this.during(CanvasEvents.TELEPORT, teleport()));
+            assertTrue(TravelEvents.heard(PlayerTeleportEvent.getHandlerList()));
+        } finally {
+            PlayerTeleportEvent.getHandlerList().unregister(this.onlyPaper);
+            active.setBoolean(null, before);
+            queued.remove(this.paperOnly.getName());
+        }
+    }
+
+    /** Folia 吃下歌萊果時會觸發傳送事件，只有 CanvasMC 不觸發。 */
+    @Test
+    void 關閉時照Folia() throws IOException {
+        this.load("off", false, "events:\n  native-plugins: false\n");
+        assertEquals(0, this.during(CanvasEvents.TELEPORT, teleport()).length);
+        assertEquals(0, this.during(CanvasEvents.NONE, teleport()).length);
+        assertSame(this.all, this.during(CanvasEvents.RANDOM_TELEPORT, teleport()));
+        this.listenToCanvas();
+        assertArrayEquals(new RegisteredListener[] {this.onlyPaper}, this.during(CanvasEvents.RANDOM_TELEPORT, teleport()));
+    }
+
+    @Test
+    void 有沒有人要聽也照同樣的規則() throws IOException {
+        PlayerTeleportEvent.getHandlerList().register(this.onlyPaper);
+        try {
+            assertTrue(TravelEvents.heard(PlayerTeleportEvent.getHandlerList()));
+            this.load("swap", true, "");
+            assertFalse(TravelEvents.heard(PlayerTeleportEvent.getHandlerList()));
+            this.load("chosen", true, "events:\n  native-plugins: true\n");
+            assertTrue(TravelEvents.heard(PlayerTeleportEvent.getHandlerList()));
+        } finally {
+            PlayerTeleportEvent.getHandlerList().unregister(this.onlyPaper);
+        }
+    }
+
+    /** Canvas 自己的事件不受影響，否則專門支援 Canvas 的外掛會失效。 */
+    @Test
+    void Canvas的事件照常() throws IOException {
+        this.listenToCanvas();
+        this.load("swap", true, "");
+        assertTrue(CanvasEvents.wantsTeleports());
+        assertTrue(CanvasEvents.wantsArrivals());
     }
 }

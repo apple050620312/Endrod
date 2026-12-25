@@ -5,6 +5,7 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import lightcone.command.CommandTargets;
 import lightcone.command.Functions;
 import lightcone.command.PendingCommands;
+import lightcone.config.LightConeConfig;
 import io.papermc.paper.threadedregions.TickRegionScheduler;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -35,6 +36,11 @@ public final class ExclusiveCommands {
 
     public static boolean isEnabled() {
         return PluginTiers.isActive();
+    }
+
+    /** 指令方塊與指令方塊礦車會執行指令。 */
+    public static boolean runsBlocks() {
+        return isEnabled() && LightConeConfig.get().commands.commandBlocks();
     }
 
     /**

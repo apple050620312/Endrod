@@ -101,19 +101,22 @@ public final class WaypointReceiver {
     }
 
     private void clear(final boolean notify) {
-        if (this.linked != 0 && notify) {
+        final boolean sending = this.linked != 0 && notify;
+        if (sending) {
             for (int i = 0; i < this.links.length; ++i) {
                 if (this.links[i] != null) {
                     this.viewer.send(ClientboundTrackedWaypointPacket.removeWaypoint(this.sources[i].uuid));
                 }
             }
-            this.viewer.sent();
         }
         this.linked = 0;
         // 重新啟用時名單一定不同，才會全部重新檢查
         this.sources = NO_SOURCES;
         this.states = new WaypointState[0];
         this.links = new Link[0];
+        if (sending) {
+            this.viewer.sent(); // 可能執行外掛的封包監聽器，所以放在最後
+        }
     }
 
     public void tick() {

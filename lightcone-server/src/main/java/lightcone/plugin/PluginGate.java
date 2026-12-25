@@ -125,7 +125,7 @@ public final class PluginGate<R> {
         volatile int overtakes;
         /** 這個工作單位裡，每次讓別人前進時自己正在執行什麼。有標示支援的外掛試過存取別的區域才記錄。 */
         final List<StackTraceElement[]> overtaken = new ArrayList<>();
-        /** 不在排隊的外掛裡時，從什麼時候開始停住別人，以及是否已經提醒過。 */
+        /** 等待有上限的外掛從什麼時候開始停住別人，以及是否已經提醒過。沒有上限時不提醒。 */
         long abroadSince;
         boolean reportedLong;
 
@@ -444,7 +444,7 @@ public final class PluginGate<R> {
                 return overtakenBeforeEnter(me);
             }
             if (me.call == null) {
-                me.limit = limitNanos;
+                startLimit(me, limitNanos);
             }
             me.tokenLimit = limitNanos;
             boolean waited = token != me && acquire(me, entry, false);
@@ -557,13 +557,33 @@ public final class PluginGate<R> {
     long replaceLimit(long limitNanos) {
         Slot<R> me = slots.get();
         long previous = me.limit;
-        me.limit = limitNanos;
+        startLimit(me, limitNanos);
         return previous;
     }
 
-    private static void limit(Slot<?> me, long limitNanos) {
+    private void limit(Slot<R> me, long limitNanos) {
         if (me.call == null && me.limit == 0L) {
-            me.limit = limitNanos;
+            startLimit(me, limitNanos);
+        }
+    }
+
+    /** 別人可能早就被排隊的外掛停住，那段時間不算在現在的外掛身上。 */
+    private void startLimit(Slot<R> me, long limitNanos) {
+        if (me.limit == 0L && limitNanos != 0L) {
+            restartBorrow(me);
+        }
+        me.limit = limitNanos;
+    }
+
+    private void restartBorrow(Slot<?> me) {
+        me.abroadSince = threads.nanoTime();
+        me.reportedLong = false;
+    }
+
+    private void goAbroad(Slot<?> me) {
+        if (!me.abroad) {
+            restartBorrow(me);
+            me.abroad = true;
         }
     }
 
@@ -747,7 +767,7 @@ public final class PluginGate<R> {
                     }
                 }
                 me.used = true;
-                me.abroad = true;
+                goAbroad(me);
                 blocked = unfinished(me);
                 if (blocked == null) {
                     return;
@@ -906,11 +926,7 @@ public final class PluginGate<R> {
             }
             markTouched(target);
             me.used = true;
-            if (!me.abroad && me.limit != 0L) {
-                me.abroadSince = threads.nanoTime();
-                me.reportedLong = false;
-            }
-            me.abroad = true;
+            goAbroad(me);
             declare(me, target);
             // 沒有等待就成功時也算有進展，否則關閉伺服器時別人仍當它卡死而不等它
             progress(me);

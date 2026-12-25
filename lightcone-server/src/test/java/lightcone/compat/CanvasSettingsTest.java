@@ -130,6 +130,23 @@ class CanvasSettingsTest {
         assertThrows(IllegalStateException.class, this::load);
     }
 
+    /** CanvasMC 的預設值是顯示，和 Folia 不同，所以沒有寫這一項的檔案也要照做。 */
+    @Test
+    void loadingScreenFollowsCanvas() throws IOException {
+        this.load();
+        assertFalse(LightConeConfig.get().travel.loadingScreen());
+        assertTrue(Files.readString(this.own()).contains("loading-screen: auto"));
+        this.writeCanvas("server-mod-name: Canvas\n");
+        this.load();
+        assertTrue(LightConeConfig.get().travel.loadingScreen());
+        this.writeCanvas("display-world-load-screen-for-cross-region-transfers: false\n");
+        this.load();
+        assertFalse(LightConeConfig.get().travel.loadingScreen());
+        Files.writeString(this.own(), "travel:\n  loading-screen: true\n");
+        this.load();
+        assertTrue(LightConeConfig.get().travel.loadingScreen());
+    }
+
     private void assertNetwork(final boolean lenientKeepalive, final boolean filterVelocity) throws IOException {
         this.load();
         assertEquals(new LightConeConfig.Network(lenientKeepalive, filterVelocity), LightConeConfig.get().network);

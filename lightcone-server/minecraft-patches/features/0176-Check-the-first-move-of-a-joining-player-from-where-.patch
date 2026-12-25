@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 04:41:22 +0800
+Subject: [PATCH] Check the first move of a joining player from where they were
+ placed
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+連線還沒 tick 過就接受傳送時，先重設移動檢查的起點。connections.reset-position-on-join 關閉時和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index d4811e09cbdf83e5da1fcfcba22afadbb141891f..a31c516665e2088efbaf9e0a8718d3d7c6225202 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -885,6 +885,11 @@ public class ServerGamePacketListenerImpl
+             this.lastGoodZ = this.awaitingPositionFromClient.z;
+             this.player.hasChangedDimension();
+             this.awaitingPositionFromClient = null;
++            // LightCone start - 還沒 tick 過時，檢查移動的起點是原點，不是剛才放玩家的位置；一般的移動封包會先重設，這裡也要
++            if (this.tickCount == 0 && lightcone.config.LightConeConfig.get().connections.joinPosition()) {
++                this.resetPosition();
++            }
++            // LightCone end - 還沒 tick 過時，檢查移動的起點是原點
+             this.handlePlayerPositionChange(packet.x(), packet.y(), packet.z(), packet.yRot(), packet.xRot(), false, false);
+         }
+     }

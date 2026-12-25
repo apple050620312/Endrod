@@ -8,6 +8,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.LinkedBlockingQueue;
+import lightcone.config.LightConeConfig;
 import lightcone.plugin.CrossRegionConflictException;
 import lightcone.plugin.ExclusiveCommands;
 import lightcone.plugin.PluginCalls;
@@ -28,12 +29,20 @@ public final class Functions {
 
     private Functions() {}
 
+    /** 資料包可以自己執行函式。管理員輸入的 {@code /function} 不經過這裡。 */
+    private static boolean isEnabled() {
+        return ExclusiveCommands.isEnabled() && LightConeConfig.get().commands.functions();
+    }
+
     /** 全域區域每 tick 呼叫一次：更新 {@code tick freeze} 的狀態，再執行載入函式與每 tick 執行的函式。 */
     public static void tick(final MinecraftServer server) {
         if (!ExclusiveCommands.isEnabled()) {
             return;
         }
         server.tickRateManager().tick();
+        if (!isEnabled()) {
+            return;
+        }
         final ServerFunctionManager functions = server.getFunctions();
         final PluginCalls.Scope scope;
         try {
@@ -52,7 +61,7 @@ public final class Functions {
     /** 執行到期的 {@code schedule}，在更新遊戲時間之後呼叫。一次經過好幾個 tick 時，佇列會依到期時間逐一執行。 */
     public static void tickSchedule(final ServerLevel level) {
         final long now = level.serverLevelData.getGameTime();
-        if (!ExclusiveCommands.isEnabled() || !level.scheduledEvents.lightcone$isDue(now)) {
+        if (!isEnabled() || !level.scheduledEvents.lightcone$isDue(now)) {
             return;
         }
         final PluginCalls.Scope scope;
@@ -80,7 +89,7 @@ public final class Functions {
     }
 
     public static boolean hasTriggers() {
-        return triggers;
+        return triggers && LightConeConfig.get().commands.functions();
     }
 
     /**
@@ -90,7 +99,7 @@ public final class Functions {
      * @param source 執行函式的實體，可以是 null
      */
     public static void run(final Entity source, final Runnable run) {
-        if (!ExclusiveCommands.isEnabled()) {
+        if (!isEnabled()) {
             return;
         }
         if (!PluginContext.inPluginCode() && DEFERRED.isPending()) {

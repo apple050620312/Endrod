@@ -1,6 +1,7 @@
 package lightcone.region;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,10 +11,20 @@ import io.papermc.paper.threadedregions.ThreadedRegionizer.ThreadedRegion;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import java.util.List;
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.server.level.ChunkLevel;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 /** 緩衝 2 個區塊（邊長 2、緩衝 1 個 section）時，區域的歸屬與分合的距離。 */
 class RegionizerDistanceTest {
+
+    @BeforeAll
+    static void bootstrap() {
+        SharedConstants.tryDetectVersion();
+        Bootstrap.bootStrap(); // ChunkLevel 要用到區塊的產生步驟
+    }
 
     private static final class Data implements ThreadedRegionizer.ThreadedRegionData<Data, Section> {
         @Override
@@ -85,5 +96,33 @@ class RegionizerDistanceTest {
             merged.markNotTicking();
             assertNotSame(regions.getRegionAtUnsynchronised(0, 0), regions.getRegionAtUnsynchronised(apart, 0));
         }
+    }
+
+    /** 用沒有縮小時的分組器核對：玩家和這個距離以內載入的區塊一定是同一個區域，再多一個區塊就要看站在 section 的哪裡。 */
+    @Test
+    void originalReachMatchesTheRegionizerWithoutCompactRegions() {
+        for (final int shift : new int[] {2, 3, 4}) {
+            final int reach = CompactRegions.originalReach(2, shift);
+            boolean always = true;
+            for (int at = 0; at < 1 << shift; ++at) {
+                assertTrue(inOneRegion(shift, at, reach), "分區 " + shift + " 位置 " + at);
+                always &= inOneRegion(shift, at, reach + 1);
+            }
+            assertFalse(always, "分區 " + shift);
+        }
+        assertTrue(CompactRegions.originalReach(10, 31) > 1 << 20); // 設定得再大也不會溢位
+    }
+
+    /** 視距 2 的玩家在 {@code at}，相隔 {@code distance} 個區塊的地方有一個載入的區塊。 */
+    private static boolean inOneRegion(final int shift, final int at, final int distance) {
+        final ThreadedRegionizer<Data, Section> regions = new ThreadedRegionizer<>(8, 1.0 / 6.0, Math.max(1, 8 / (1 << shift)), 1, 1, shift, null, new Callbacks());
+        final int around = ChunkLevel.RADIUS_AROUND_FULL_CHUNK;
+        for (int x = -around - 3; x <= around + 3; ++x) {
+            regions.addChunk(at + x, at);
+        }
+        for (int x = -around; x <= around; ++x) {
+            regions.addChunk(at + distance + x, at);
+        }
+        return regions.getRegionAtUnsynchronised(at, at) == regions.getRegionAtUnsynchronised(at + distance, at);
     }
 }
