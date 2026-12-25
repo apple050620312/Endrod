@@ -1,7 +1,10 @@
 package lightcone.event;
 
 import io.papermc.paper.event.entity.EntityInsideBlockEvent;
+import org.bukkit.event.block.BlockFromToEvent;
 import org.bukkit.event.block.BlockPhysicsEvent;
+import org.bukkit.event.block.FluidLevelChangeEvent;
+import org.bukkit.event.entity.EntityInteractEvent;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -17,5 +20,12 @@ class BlockEventsTest {
     @Test
     void noListenerMeansPhysicsEventIsNotHeard() {
         assertEquals(0, BlockPhysicsEvent.getHandlerList().getRegisteredListeners().length);
+    }
+
+    @Test
+    void noListenerMeansInteractAndFluidEventsAreNotHeard() {
+        assertEquals(0, EntityInteractEvent.getHandlerList().getRegisteredListeners().length);
+        assertEquals(0, BlockFromToEvent.getHandlerList().getRegisteredListeners().length);
+        assertEquals(0, FluidLevelChangeEvent.getHandlerList().getRegisteredListeners().length);
     }
 }
