@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 14:28:26 +0000
+Subject: [PATCH] Reuse spawn biome lookups and skip unlistened path and remove
+ events
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+每個 tick 清點生物時，每隻生物都會查一次區塊、一次自然生怪設定，並重算附近玩家的生怪數量。同一格與同一個生態域會重覆查到相同的設定。改成這一輪清點期間重用同一區塊、同一格與同一個生態域的結果。自然生怪設定只有生態域這一層依位置計算時，同一個生態域直接沿用；多了一層依位置計算時，仍逐格查。查到的設定、計入上限的生物與每位玩家的數量都和先前相同。
+
+實體離開世界時會觸發 EntityRemoveFromWorldEvent。生物開始找路時會觸發 EntityPathfindEvent。沒有外掛監聽時，前者不能取消，後者不會被取消。改成先看處理函式清單，沒有人監聽就不建立事件。有人監聽時，觸發時機與取消結果都和先前相同。
+
+這是結果相同的最佳化，預設開啟。沒有外掛監聽、或同一輪清點查到相同設定時，本來就不會多做任何事，所以沒有另外的開關。
+
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index a6ed2144554a1600845ab1e674e9bb0843be7dbe..150eaae978995d3a9bf3041eef4c47df7ff5a017 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -681,13 +681,10 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+         }
+     }
+ 
+-    private void getFullChunk(final long chunkKey, final Consumer<LevelChunk> output) {
++    private @Nullable LevelChunk getFullChunk(final long chunkKey) { // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
+         // Paper start - rewrite chunk system
+         // note: bypass currentlyLoaded from getChunkNow
+-        final LevelChunk fullChunk = this.fullChunks.get(chunkKey);
+-        if (fullChunk != null) {
+-            output.accept(fullChunk);
+-        }
++        return this.fullChunks.get(chunkKey);
+         // Paper end - rewrite chunk system
+     }
+ 
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index ea8be389bd9034d6244dc9a52a5663d76eb42b6a..a3b3aeaf2022f1454cbc640311984134e2ef3510 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -3497,7 +3497,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                 }
+             }
+             // CraftBukkit end
+-            new com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent(entity.getBukkitEntity(), ServerLevel.this.getWorld()).callEvent(); // Paper - fire while valid
++            if (lightcone.event.SpawnEvents.removeFromWorldHeard()) new com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent(entity.getBukkitEntity(), ServerLevel.this.getWorld()).callEvent(); // Paper - fire while valid // LightCone - 沒有外掛監聽時不建立事件
+         }
+ 
+         @Override
+diff --git a/net/minecraft/world/attribute/EnvironmentAttributeSystem.java b/net/minecraft/world/attribute/EnvironmentAttributeSystem.java
+index 8a02c4e45c896711962a798e77298681241a9e8b..165011bc977ef06128aebc3f3f98ba1c5f7e9705 100644
+--- a/net/minecraft/world/attribute/EnvironmentAttributeSystem.java
++++ b/net/minecraft/world/attribute/EnvironmentAttributeSystem.java
+@@ -148,6 +148,23 @@ public class EnvironmentAttributeSystem implements EnvironmentAttributeReader {
+         return (EnvironmentAttributeSystem.ValueSampler<Value>)this.getSamplers().get(attribute); // Folia - region threading
+     }
+ 
++    // LightCone start - 生怪設定只跟生態域有關時，同一個生態域不用重算
++    /** 這個屬性有幾層依位置計算。只有生態域那一層時，同一個生態域的值相同。 */
++    public int lightcone$positionalLayers(final EnvironmentAttribute<?> attribute) {
++        final EnvironmentAttributeSystem.ValueSampler<?> sampler = this.getValueSampler(attribute);
++        if (sampler == null) {
++            return 0;
++        }
++        int count = 0;
++        for (final EnvironmentAttributeLayer<?> layer : sampler.layers) {
++            if (layer instanceof EnvironmentAttributeLayer.Positional) {
++                count++;
++            }
++        }
++        return count;
++    }
++    // LightCone end - 生怪設定只跟生態域有關時，同一個生態域不用重算
++
+     @Override
+     public <Value> Value getDimensionValue(final EnvironmentAttribute<Value> attribute) {
+         if (SharedConstants.IS_RUNNING_IN_IDE && attribute.isPositional()) {
+diff --git a/net/minecraft/world/entity/ai/navigation/PathNavigation.java b/net/minecraft/world/entity/ai/navigation/PathNavigation.java
+index 7ba139cdff2065c6a85e2fc3b0c7e8f75260357e..67d2ae3a024337babd79c52eebd07b07ae752b04 100644
+--- a/net/minecraft/world/entity/ai/navigation/PathNavigation.java
++++ b/net/minecraft/world/entity/ai/navigation/PathNavigation.java
+@@ -174,7 +174,7 @@ public abstract class PathNavigation {
+         // Paper start - EntityPathfindEvent
+         boolean copiedSet = false;
+         for (BlockPos possibleTarget : targets) {
+-            if (!this.mob.level().getWorldBorder().isWithinBounds(possibleTarget) || !this.lightcone$predicting && !new com.destroystokyo.paper.event.entity.EntityPathfindEvent(this.mob.getBukkitEntity(), // Paper - don't path out of world border
++            if (!this.mob.level().getWorldBorder().isWithinBounds(possibleTarget) || !this.lightcone$predicting && lightcone.event.SpawnEvents.pathfindHeard() && !new com.destroystokyo.paper.event.entity.EntityPathfindEvent(this.mob.getBukkitEntity(), // Paper - don't path out of world border // LightCone - 沒有外掛監聽時不建立事件
+                 org.bukkit.craftbukkit.util.CraftLocation.toBukkit(possibleTarget, this.mob.level()), target == null ? null : target.getBukkitEntity()).callEvent()) {
+                 if (!copiedSet) {
+                     copiedSet = true;
+diff --git a/net/minecraft/world/level/NaturalSpawner.java b/net/minecraft/world/level/NaturalSpawner.java
+index 4cf5f832db7f75e8c7f48ac21ab850fc28df5a9a..05c7410a7fde628479911c34b3cfd8ee8f936a7d 100644
+--- a/net/minecraft/world/level/NaturalSpawner.java
++++ b/net/minecraft/world/level/NaturalSpawner.java
+@@ -83,6 +83,14 @@ public final class NaturalSpawner {
+         Iterable<Entity> entities = level.getCurrentWorldData().getLoadedEntities(); // Folia - region threading
+         PotentialCalculator spawnPotential = new PotentialCalculator();
+         Object2IntOpenHashMap<MobCategory> mobCounts = new Object2IntOpenHashMap<>();
++        lightcone.world.SpawnBiomes.begin(level); // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        try { // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        long lastChunkKey = 0L; // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        boolean lastChunkKnown = false; // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        LevelChunk lastChunk = null; // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        ca.spottedleaf.moonrise.common.list.ReferenceList<net.minecraft.server.level.ServerPlayer> lastPlayers = null; // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        ChunkPos lastPlayerChunk = null; // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        boolean lastPlayersKnown = false; // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
+ 
+         for (Entity entity : entities) {
+             if (!(entity instanceof Mob mob && (mob.isPersistenceRequired() || mob.requiresCustomPersistence()))) {
+@@ -96,11 +104,22 @@ public final class NaturalSpawner {
+                     }
+                     // Paper end - Only count natural spawns
+                     BlockPos pos = entity.blockPosition();
+-                    chunkGetter.query(ChunkPos.pack(pos), chunk -> {
+-                        MobSpawnSettings naturalMobSpawns = level.environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, pos);
++                    // LightCone start - 清點生物時重用同一格與同一個生態域的生怪設定
++                    final long chunkKey = ChunkPos.pack(pos);
++                    final LevelChunk chunk;
++                    if (lastChunkKnown && chunkKey == lastChunkKey) {
++                        chunk = lastChunk;
++                    } else {
++                        chunk = chunkGetter.get(chunkKey);
++                        lastChunkKey = chunkKey;
++                        lastChunk = chunk;
++                        lastChunkKnown = true;
++                    }
++                    if (chunk != null) {
++                        MobSpawnSettings naturalMobSpawns = lightcone.world.SpawnBiomes.naturalSpawns(level, pos);
+                         MobSpawnSettings.MobSpawnCost mobSpawnCost = naturalMobSpawns.getMobSpawnCost(entity.getType());
+                         if (mobSpawnCost != null) {
+-                            spawnPotential.addCharge(entity.blockPosition(), mobSpawnCost.charge());
++                            spawnPotential.addCharge(pos, mobSpawnCost.charge());
+                         }
+ 
+                         if (localMobCapCalculator != null && entity instanceof Mob) { // Paper - Optional per player mob spawns
+@@ -109,14 +128,28 @@ public final class NaturalSpawner {
+ 
+                         mobCounts.addTo(category, 1);
+                         // Paper start - Optional per player mob spawns
+-                        if (countMobs) {
+-                            ((ServerLevel) chunk.getLevel()).getChunkSource().chunkMap.updatePlayerMobTypeMap(entity);
++                        if (countMobs && level.paperConfig().entities.spawning.perPlayerMobSpawns) {
++                            final ChunkPos playerChunk = entity.chunkPosition();
++                            if (!lastPlayersKnown || lastPlayerChunk == null || !lastPlayerChunk.equals(playerChunk)) {
++                                lastPlayers = level.moonrise$getNearbyPlayers().getPlayers(playerChunk, ca.spottedleaf.moonrise.common.misc.NearbyPlayers.NearbyMapType.TICK_VIEW_DISTANCE);
++                                lastPlayerChunk = playerChunk;
++                                lastPlayersKnown = true;
++                            }
++                            if (lastPlayers != null) {
++                                final int index = category.ordinal();
++                                final net.minecraft.server.level.ServerPlayer[] backingSet = lastPlayers.getRawDataUnchecked();
++                                for (int i = 0, len = lastPlayers.size(); i < len; i++) {
++                                    ++(backingSet[i].mobCounts[index]);
++                                }
++                            }
+                         }
+                         // Paper end - Optional per player mob spawns
+-                    });
++                    }
++                    // LightCone end - 清點生物時重用同一格與同一個生態域的生怪設定
+                 }
+             }
+         }
++        } finally { lightcone.world.SpawnBiomes.end(); } // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
+ 
+         return new NaturalSpawner.SpawnState(spawnableChunkCount, mobCounts, spawnPotential, localMobCapCalculator);
+     }
+@@ -602,7 +635,7 @@ public final class NaturalSpawner {
+ 
+     @FunctionalInterface
+     public interface ChunkGetter {
+-        void query(final long chunkKey, Consumer<LevelChunk> output);
++        @Nullable LevelChunk get(final long chunkKey); // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
+     }
+ 
+     @FunctionalInterface

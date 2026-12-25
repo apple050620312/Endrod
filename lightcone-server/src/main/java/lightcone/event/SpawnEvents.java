@@ -1,6 +1,8 @@
 package lightcone.event;
 
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
+import com.destroystokyo.paper.event.entity.EntityPathfindEvent;
+import com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent;
 import com.destroystokyo.paper.event.entity.ExperienceOrbMergeEvent;
 import com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent;
 import com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent;
@@ -45,6 +47,16 @@ public final class SpawnEvents {
     /** 有外掛監聽實體已經加入世界。這個事件不能取消。 */
     public static boolean addToWorldHeard() {
         return heard(EntityAddToWorldEvent.getHandlerList());
+    }
+
+    /** 有外掛監聽實體離開世界。這個事件不能取消。 */
+    public static boolean removeFromWorldHeard() {
+        return heard(EntityRemoveFromWorldEvent.getHandlerList());
+    }
+
+    /** 有外掛監聽生物開始找路。沒有人監聽時視為沒有取消。 */
+    public static boolean pathfindHeard() {
+        return heard(EntityPathfindEvent.getHandlerList());
     }
 
     /** 有外掛監聽經驗球合併。沒有人監聽時視為沒有取消。 */

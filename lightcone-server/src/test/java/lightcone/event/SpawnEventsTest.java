@@ -1,6 +1,8 @@
 package lightcone.event;
 
 import com.destroystokyo.paper.event.entity.EntityAddToWorldEvent;
+import com.destroystokyo.paper.event.entity.EntityPathfindEvent;
+import com.destroystokyo.paper.event.entity.EntityRemoveFromWorldEvent;
 import com.destroystokyo.paper.event.entity.ExperienceOrbMergeEvent;
 import com.destroystokyo.paper.event.entity.PhantomPreSpawnEvent;
 import com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent;
@@ -58,5 +60,9 @@ class SpawnEventsTest {
         assertFalse(SpawnEvents.addToWorldHeard());
         assertFalse(SpawnEvents.orbMergeHeard());
         assertFalse(SpawnEvents.naturallySpawnHeard());
+        assertEquals(0, EntityRemoveFromWorldEvent.getHandlerList().getRegisteredListeners().length);
+        assertEquals(0, EntityPathfindEvent.getHandlerList().getRegisteredListeners().length);
+        assertFalse(SpawnEvents.removeFromWorldHeard());
+        assertFalse(SpawnEvents.pathfindHeard());
     }
 }
