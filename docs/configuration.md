@@ -170,6 +170,15 @@ Under `connections` in the file.
 | `honor-player-shuffle` | `true` | `settings.player-shuffle` in `spigot.yml` takes effect, and the order in which players are processed is shuffled at the interval it gives. When off, it is shuffled every tick, as in Folia. |
 | `joins-per-tick` | `true` | `misc.max-joins-per-tick` in `paper-global.yml` is the number of players who can log in per tick, as in Paper. When off, this works as in Folia: it limits how many players can be logging in at the same time, and players waiting on the resource pack screen block others. |
 
+## Network
+
+Under `network` in the file.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `lenient-keepalive` | `auto` | The server checks every connection once per second. `true` is lenient: replies that are out of order, repeated or late do not disconnect the player, who is only disconnected after 30 seconds without any valid reply. This helps players with an unstable connection. `false` works as in Paper and Folia, where a reply that is out of order or unknown disconnects the player at once. `auto` follows `networking.purpur-alternative-keepalive` from CanvasMC, and is `false` when there is no CanvasMC configuration file. |
+| `filter-velocity` | `auto` | With `true`, only dropped items, eyes of ender, squid, shulker bullets and the ender dragon still get separate velocity packets during regular entity updates, which uses less bandwidth. The positions of all other entities are still updated as usual, and so are knockback, fireballs and the velocity sent when an entity first appears. `false` works as in Paper and Folia and sends the velocity of every kind of entity. `auto` follows `networking.filter-velocity-packet` from CanvasMC, and is `false` when there is no CanvasMC configuration file. |
+
 ## Management server
 
 Under `management-server` in the file.
@@ -213,8 +222,8 @@ Under `compat`. These settings do nothing when there are no files from CanvasMC.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `canvas-config` | `true` | When the server folder has CanvasMC's `config/canvas-server.yml`, the settings here that are `auto` follow it, so that plugins keep working the way they did on CanvasMC. The file is only read, never changed. When off, it is not read at all. |
-| `canvas-data` | `true` | Keeps the data that CanvasMC stores in the world folder, so that it can still be read if you switch back. Ender pearls that were still flying when their player left are read at login, and then kept in the player's save file, as in vanilla. The view distance set for each world is left as it is. When off, this data is neither read nor written, and CanvasMC resets the spawn point and difficulty of every world when you switch back. |
+| `canvas-config` | `true` | When the server folder has CanvasMC's `config/canvas-server.yml`, the settings here that are `auto` follow it, so that plugins keep working the way they did on CanvasMC. The file is only read, never changed. Features you lose by switching are listed one by one in the console at startup. If barrels or ender chests are set to more than 3 rows, the server refuses to start, because the items in the extra rows would be lost. When off, the file is not read at all. |
+| `canvas-data` | `true` | Keeps the data that CanvasMC stores in the world folder, so that it can still be read if you switch back. Ender pearls that were still flying when their player left are read at login, and then kept in the player's save file, as in vanilla. The view and simulation distance that CanvasMC stored for each world are used and left as they are. Worlds with a number in `spigot.yml` follow `spigot.yml` instead. When off, this data is neither read nor written, and CanvasMC resets the spawn point and difficulty of every world when you switch back. |
 
 ## Per-world settings
 

@@ -89,17 +89,50 @@ class CanvasSettingsTest {
             this.writeCanvas(damaged);
             assertTrue(this.load(), damaged);
         }
-        this.writeCanvas(new byte[] {'a', ':', ' ', (byte) 0xC3, (byte) 0x28, '\n'});
-        assertTrue(this.load());
         Files.delete(this.canvas());
         Files.createDirectory(this.canvas());
         assertTrue(this.load());
+    }
+
+    /** 編碼不對的註解不可以讓整份檔案失效。 */
+    @Test
+    void readsFilesWithInvalidEncoding() throws IOException {
+        final java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        bytes.write(new byte[] {'#', ' ', (byte) 0xA4, (byte) 0xA4, (byte) 0xC3, (byte) 0x28, '\n'});
+        bytes.write((KEY + "true\nnetworking:\n  filter-velocity-packet: true\n").getBytes(StandardCharsets.UTF_8));
+        this.writeCanvas(bytes.toByteArray());
+        assertTrue(this.load());
+        assertTrue(LightConeConfig.get().network.filterVelocity());
     }
 
     @Test
     void rejectsOtherValuesInOwnFile() throws IOException {
         Files.writeString(this.own(), "plugins:\n  block-state-snapshots: sometimes\n");
         assertThrows(IllegalStateException.class, this::load);
+    }
+
+    @Test
+    void networkOptionsFollowCanvas() throws IOException {
+        this.assertNetwork(false, false);
+        assertTrue(Files.readString(this.own()).contains("lenient-keepalive: auto"));
+        assertTrue(Files.readString(this.own()).contains("filter-velocity: auto"));
+        this.writeCanvas("server-mod-name: Canvas\n");
+        this.assertNetwork(false, false);
+        this.writeCanvas("networking:\n  purpur-alternative-keepalive: true\n");
+        this.assertNetwork(true, false);
+        this.writeCanvas("networking:\n  filter-velocity-packet: true\n");
+        this.assertNetwork(false, true);
+        Files.writeString(this.own(), "network:\n  lenient-keepalive: true\n  filter-velocity: false\n");
+        this.assertNetwork(true, false);
+        Files.writeString(this.own(), "compat:\n  canvas-config: false\n");
+        this.assertNetwork(false, false);
+        Files.writeString(this.own(), "network:\n  filter-velocity: sometimes\n");
+        assertThrows(IllegalStateException.class, this::load);
+    }
+
+    private void assertNetwork(final boolean lenientKeepalive, final boolean filterVelocity) throws IOException {
+        this.load();
+        assertEquals(new LightConeConfig.Network(lenientKeepalive, filterVelocity), LightConeConfig.get().network);
     }
 
     /** 每次載入都確認 CanvasMC 的檔案沒有被動過。 */

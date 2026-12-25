@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:23:19 +0800
+Subject: [PATCH] Add lenient keepalives and a velocity packet filter
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+network.lenient-keepalive 開啟時，任何還在等的編號都算有效，收到後清空等待中的清單，不認得的忽略。
+network.filter-velocity 開啟時，定期同步只替用戶端需要的實體單獨送速度。兩項關閉時和 Paper 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerEntity.java b/net/minecraft/server/level/ServerEntity.java
+index 48eaad3bf8093d921812a126a9414b23d1fd5bf8..8aa17211d3e4ee5555472a41d0b14dc3769c80ff 100644
+--- a/net/minecraft/server/level/ServerEntity.java
++++ b/net/minecraft/server/level/ServerEntity.java
+@@ -208,7 +208,7 @@ public class ServerEntity {
+                                         )
+                                     )
+                                 );
+-                        } else {
++                        } else if (!lightcone.config.LightConeConfig.get().network.filterVelocity() || lightcone.network.VelocityFilter.needed(this.entity, packet != null && packet.hasPosition())) { // LightCone - 只送用得到的速度封包
+                             this.synchronizer.sendToTrackingPlayers(new ClientboundSetEntityMotionPacket(this.entity.getId(), this.lastSentMovement));
+                         }
+                     }
+diff --git a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+index 004db488cf127809c5fc43a9b195c7fa7b6b4651..4556b36ae0fd15c6682b4b85d53a35a7def9c582 100644
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -103,6 +103,14 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+     public void handleKeepAlive(final ServerboundKeepAlivePacket packet) {
+         // Paper start - improve keepalives
+         long now = System.nanoTime();
++        // LightCone start - 寬鬆的連線確認
++        if (lightcone.config.LightConeConfig.get().network.lenientKeepalive()) {
++            if (lightcone.network.LenientKeepAlive.receive(this.keepAlive, packet.getId(), now)) {
++                this.latency = this.keepAlive.pingCalculator5s.getAvgLatencyMS();
++            }
++            return;
++        }
++        // LightCone end - 寬鬆的連線確認
+         io.papermc.paper.util.KeepAlive.PendingKeepAlive pending = this.keepAlive.pendingKeepAlives.peek();
+         if (pending != null && pending.challengeId() == packet.getId()) {
+             this.keepAlive.pendingKeepAlives.remove(pending);

@@ -57,7 +57,10 @@
 - 外掛用 `getState()` 讀取箱子、告示牌這類方塊時，CanvasMC 預設直接給世界裡的那一個，Paper 給的是副本。資料夾裡有 `config/canvas-server.yml` 時，LightCone 照它的設定。
 - 還在飛的終界珍珠，CanvasMC 另外存成一個檔案。LightCone 會讀進來，之後和原版一樣存在玩家的存檔。CanvasMC 也會讀玩家的存檔，所以換回去也不會掉。
 - `paper-global.yml` 的 `threaded-regions.scheduler: AFFINITY` 可以留著。LightCone 沒有這個排程器，會改用自己的，並在主控台說明。
-- CanvasMC 其他獨有的選項還沒有對應，改過的項目換過來就沒有作用。
+- 寬鬆的連線確認（`networking.purpur-alternative-keepalive`）與減少速度封包（`networking.filter-velocity-packet`）照 CanvasMC 的設定。
+- 用 CanvasMC 的指令替各個世界設定的視距與模擬距離會照著用。`spigot.yml` 有寫數字的世界照 `spigot.yml`；CanvasMC 不看那個檔案，兩邊不同時會在主控台說明。
+- 木桶或終界箱設成超過 3 列時，LightCone 會停止啟動，不會動到任何檔案，因為多出來的物品會消失。請先在 CanvasMC 拿出那些物品、改回 3 列再換。
+- 其他沒有對應的選項，改過的會在啟動時逐項列在主控台。
 
 想保留換回去的選擇，要注意 CanvasMC 在每個世界多存了一個欄位，少了它就會重設那個世界的出生點與難度：
 

@@ -170,6 +170,15 @@
 | `honor-player-shuffle` | `true` | `spigot.yml` 的 `settings.player-shuffle` 有作用，依設定的間隔打亂處理玩家的順序。關閉時與 Folia 相同，每個 tick 都打亂。 |
 | `joins-per-tick` | `true` | `paper-global.yml` 的 `misc.max-joins-per-tick` 是每個 tick 可以登入幾人，和 Paper 相同。關閉時與 Folia 相同，變成同時登入中的人數上限，停在資源包畫面的玩家會擋住其他人。 |
 
+## 網路
+
+寫在 `network` 底下。
+
+| 鍵 | 預設 | 說明 |
+| --- | --- | --- |
+| `lenient-keepalive` | `auto` | 伺服器每秒向用戶端確認一次連線。`true` 是寬鬆的做法：回應的順序不對、重複或晚到都不斷線，連續 30 秒完全沒有有效的回應才斷線，適合網路不穩的玩家。`false` 和 Paper、Folia 相同，順序不對或認不得的回應會立刻斷線。`auto` 是照 CanvasMC 的 `networking.purpur-alternative-keepalive`，沒有它的設定檔時是 `false`。 |
+| `filter-velocity` | `auto` | `true` 是定期同步實體時，只有掉落物、終界之眼、魷魚、界伏蚌飛彈與終界龍還會單獨送出速度，流量比較少。其他實體的位置照常同步，擊退、火球與剛出現時的速度也照送。`false` 和 Paper、Folia 相同，每種實體的速度都送。`auto` 是照 CanvasMC 的 `networking.filter-velocity-packet`，沒有它的設定檔時是 `false`。 |
+
 ## 伺服器管理協定
 
 寫在 `management-server` 底下。
@@ -213,8 +222,8 @@
 
 | 鍵 | 預設 | 說明 |
 | --- | --- | --- |
-| `canvas-config` | `true` | 資料夾裡有 CanvasMC 的 `config/canvas-server.yml` 時，這裡設為 `auto` 的項目照它的設定，從 CanvasMC 換過來的外掛才會和原本一樣運作。只讀取，不會改動那個檔案。關閉時完全不看。 |
-| `canvas-data` | `true` | 從 CanvasMC 換過來時，保留它存在世界資料夾裡的資料，換回去時才讀得到。離線玩家還在飛的終界珍珠會在登入時讀進來，之後和原版一樣存在玩家的存檔；每個世界的視距設定原樣留著。關閉時不讀也不寫這些資料，換回 CanvasMC 時，每個世界的出生點與難度會被它重設。 |
+| `canvas-config` | `true` | 資料夾裡有 CanvasMC 的 `config/canvas-server.yml` 時，這裡設為 `auto` 的項目照它的設定，從 CanvasMC 換過來的外掛才會和原本一樣運作。只讀取，不會改動那個檔案。換過來會少掉的功能會在啟動時逐項列在主控台；木桶或終界箱設成超過 3 列時會停止啟動，避免多出來的物品消失。關閉時完全不看。 |
+| `canvas-data` | `true` | 從 CanvasMC 換過來時，保留它存在世界資料夾裡的資料，換回去時才讀得到。離線玩家還在飛的終界珍珠會在登入時讀進來，之後和原版一樣存在玩家的存檔；每個世界的視距與模擬距離會照著用，並原樣留著；`spigot.yml` 有指定數字的世界照 `spigot.yml`。關閉時不讀也不寫這些資料，換回 CanvasMC 時，每個世界的出生點與難度會被它重設。 |
 
 ## 分世界的設定
 

@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:29:17 +0800
+Subject: [PATCH] Keep the CanvasMC distances after reloading spigot.yml
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+/spigot reload 與 Bukkit.reload() 會重算每個世界的 spigotConfig，之後再套用一次。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index ee20cb6111fb499636554f21be032c01bce4f2b1..416c5c80efe22b290b255e1842d47a1559f5be26 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -1045,6 +1045,7 @@ public final class CraftServer implements Server {
+                 }
+             }
+             world.spigotConfig.init(); // Spigot
++            lightcone.compat.CanvasWorld.reapply(world); // LightCone - CanvasMC 每個世界的視距
+         }
+ 
+         Plugin[] pluginClone = pluginManager.getPlugins().clone(); // Paper
+diff --git a/src/main/java/org/spigotmc/SpigotCommand.java b/src/main/java/org/spigotmc/SpigotCommand.java
+index 44e546dae8644ef4fade3cd262af93a3438b8bc9..bc683ddb5ef0392471b20ed7bddab237333e988c 100644
+--- a/src/main/java/org/spigotmc/SpigotCommand.java
++++ b/src/main/java/org/spigotmc/SpigotCommand.java
+@@ -40,6 +40,7 @@ public class SpigotCommand extends Command {
+         org.spigotmc.SpigotConfig.init((File) console.options.valueOf("spigot-settings"));
+         for (ServerLevel world : console.getAllLevels()) {
+             world.spigotConfig.init();
++            lightcone.compat.CanvasWorld.reapply(world); // LightCone - CanvasMC 每個世界的視距
+         }
+         console.server.reloadCount++;
+ 

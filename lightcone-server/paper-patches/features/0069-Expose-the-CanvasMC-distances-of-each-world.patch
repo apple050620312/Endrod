@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:23:19 +0800
+Subject: [PATCH] Expose the CanvasMC distances of each world
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+世界載入時要讀出來套用，存檔的內容不變。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/world/saveddata/PaperLevelOverrides.java b/src/main/java/io/papermc/paper/world/saveddata/PaperLevelOverrides.java
+index f588999e3baa6bb187d2fe2f7a4e29923dfc3bff..4e0e42b203afab43980400482411c33f68efcc52 100644
+--- a/src/main/java/io/papermc/paper/world/saveddata/PaperLevelOverrides.java
++++ b/src/main/java/io/papermc/paper/world/saveddata/PaperLevelOverrides.java
+@@ -43,7 +43,7 @@ public final class PaperLevelOverrides extends SavedData implements ServerLevelD
+     private boolean initialized;
+     private GameType gameType;
+     private LevelSettings.DifficultySettings difficultySettings;
+-    private final java.util.Optional<net.minecraft.nbt.CompoundTag> lightcone$canvasDistance; // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
++    public final java.util.Optional<net.minecraft.nbt.CompoundTag> lightcone$canvasDistance; // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
+     private transient @Nullable PrimaryLevelData rootData;
+     private transient ResourceKey<Level> dimension = Level.OVERWORLD;
+ 

@@ -57,7 +57,10 @@ Replace the jar and keep the same server folder. Worlds and player data do not n
 - When a plugin reads a block such as a chest or a sign with `getState()`, CanvasMC gives it the block's own data in the world by default, while Paper gives it a copy. When the folder has `config/canvas-server.yml`, LightCone follows its setting.
 - CanvasMC saves ender pearls that are still flying in a separate file. LightCone reads it, and then keeps the pearls in the player's save file, as in vanilla. CanvasMC reads that file too, so pearls survive the switch in both directions.
 - `threaded-regions.scheduler: AFFINITY` in `paper-global.yml` can stay. LightCone does not have that scheduler, uses its own instead and says so in the console.
-- CanvasMC's other options have no counterpart yet. The ones you changed do nothing after the switch.
+- The lenient connection check (`networking.purpur-alternative-keepalive`) and the reduced velocity packets (`networking.filter-velocity-packet`) follow your CanvasMC settings.
+- View and simulation distances that you set for single worlds with CanvasMC's command are used. Worlds with a number in `spigot.yml` follow `spigot.yml`. CanvasMC does not read these values there, so the console tells you when the two differ.
+- If barrels or ender chests are set to more than 3 rows, LightCone refuses to start and changes no files, because the items in the extra rows would be lost. Take those items out on CanvasMC and set the containers back to 3 rows before you switch.
+- Other options without a counterpart are listed one by one in the console at startup if you changed them.
 
 If you may want to switch back, note that CanvasMC stores an extra field in every world. When it is missing, CanvasMC resets the spawn point and difficulty of that world:
 

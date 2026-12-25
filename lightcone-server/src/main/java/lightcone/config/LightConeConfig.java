@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
+import lightcone.compat.CanvasOptions;
 import lightcone.compat.CanvasSettings;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
@@ -190,6 +191,14 @@ public final class LightConeConfig {
      */
     public record Connections(boolean honorPlayerShuffle, boolean joinsPerTick) {}
 
+    /**
+     * 和用戶端之間的封包。
+     *
+     * @param lenientKeepalive 連線確認的回應順序不對、重複或晚到時不斷線
+     * @param filterVelocity 只送用戶端用得到的速度封包
+     */
+    public record Network(boolean lenientKeepalive, boolean filterVelocity) {}
+
     /** Folia 不會觸發的事件。 */
     public record Events(boolean preLogin, boolean spawnLocation, boolean conversations, boolean syncChat) {}
 
@@ -230,6 +239,7 @@ public final class LightConeConfig {
     public final Saving saving;
     public final Threads threads;
     public final Connections connections;
+    public final Network network;
     public final Events events;
     public final ManagementServer managementServer;
     private final YamlConfiguration yaml; // 讀完就不再修改，執行中建立的世界也從這裡讀
@@ -250,11 +260,20 @@ public final class LightConeConfig {
             bool(yaml, "regions.wait-for-chunks", true, "結構方塊與拼圖方塊的範圍超出目前的區域時，先載入整個範圍再執行，會晚幾個 tick。關閉時和 Folia 相同，立刻執行，範圍太遠時會失敗。")
         );
         this.compat = new Compat(
-            bool(yaml, "compat.canvas-config", true, "資料夾裡有 CanvasMC 的 config/canvas-server.yml 時，這裡設為 auto 的項目照它的設定，從 CanvasMC 換過來的外掛才會和原本一樣運作。只讀取，不會改動那個檔案。關閉時完全不看。"),
-            bool(yaml, "compat.canvas-data", true, "從 CanvasMC 換過來時，保留它存在世界資料夾裡的資料，換回去時才讀得到。離線玩家還在飛的終界珍珠會在登入時讀進來，之後和原版一樣存在玩家的存檔；每個世界的視距設定原樣留著。關閉時不讀也不寫這些資料，換回 CanvasMC 時，每個世界的出生點與難度會被它重設。"),
+            bool(yaml, "compat.canvas-config", true, "資料夾裡有 CanvasMC 的 config/canvas-server.yml 時，這裡設為 auto 的項目照它的設定，從 CanvasMC 換過來的外掛才會和原本一樣運作。只讀取，不會改動那個檔案。換過來會少掉的功能會在啟動時逐項列在主控台；木桶或終界箱設成超過 3 列時會停止啟動，避免多出來的物品消失。關閉時完全不看。"),
+            bool(yaml, "compat.canvas-data", true, "從 CanvasMC 換過來時，保留它存在世界資料夾裡的資料，換回去時才讀得到。離線玩家還在飛的終界珍珠會在登入時讀進來，之後和原版一樣存在玩家的存檔；每個世界的視距與模擬距離會照著用，並原樣留著；spigot.yml 有指定數字的世界照 spigot.yml。關閉時不讀也不寫這些資料，換回 CanvasMC 時，每個世界的出生點與難度會被它重設。"),
             canvasFile != null && Files.exists(canvasFile)
         );
-        final CanvasSettings canvas = this.compat.canvasConfig() && canvasFile != null ? CanvasSettings.read(canvasFile) : CanvasSettings.NONE;
+        final CanvasSettings canvas = this.compat.canvasConfig() && canvasFile != null ? CanvasSettings.open(canvasFile) : CanvasSettings.NONE;
+        final boolean announce = canvasFile != null; // 還沒讀檔時不說
+        CanvasOptions.checkContainers(canvas, "config/lightcone.yml"); // 還沒有寫入任何檔案
+        canvas.warnIfBroken();
+        if (this.compat.canvasConfig() && this.compat.fromCanvas()) {
+            final CanvasSettings worlds = CanvasSettings.read(canvasFile.resolveSibling(CanvasOptions.WORLDS_FILE_NAME));
+            if (canvas.present() || worlds.present()) { // 其中一個壞掉時，另一個照樣說明
+                CanvasOptions.describe(canvas, worlds).forEach(LOGGER::info);
+            }
+        }
         this.plugins = new Plugins(
             bool(yaml, "plugins.allow-unsupported", true, "允許載入沒有標示支援區域執行緒的外掛。這些外掛會排隊執行，同一時間只有一個在跑。"),
             names(yaml, "plugins.native", "確定支援區域執行緒的外掛名稱，不排隊。填錯會造成資料錯誤。"),
@@ -280,7 +299,7 @@ public final class LightConeConfig {
             integer(yaml, "plugins.sync-task-limit-millis", 250, 0, 60_000, "所有外掛在同一個 tick 裡的同步工作（BukkitScheduler）合計最多做幾毫秒。超過時，這個 tick 有 100 件以上的外掛開始落後：剩下的延後到之後的 tick，用剩餘的時間分批做，好幾個外掛落後時輪流，並在主控台記錄。不到 100 件的外掛照樣當場做完，所以只有幾件很久的工作時仍會超過。做的時候其他區域仍要停住。落後的外掛做完一個 tick 才前進，它的延遲工作也跟著晚，計時器在每個時間用滿的 tick 最多少輪到一次；自己的工作順序不變，一般工作的件數也不變；不同外掛之間的先後可能改變。每個 tick 新增的工作長期比這個時間多時追不上，延後的件數會一直增加，沒有上限，要調高這個數字或設成 0。停止伺服器時會先做完，最多 30 秒。0 代表不限制，和 Paper 一樣當場做完，工作太多時所有玩家都會停住。"),
             bool(yaml, "plugins.region-turns", true, "外掛的同步工作停住所有區域之後，先讓每個區域各走完一個 tick，再開始下一個全域 tick。讓出的時間不會比停住的久，最多 1 秒。平常停住的時間很短，不會多等。關閉時全域 tick 照自己的時間表開始，外掛很重時區域可能一直走不完一個 tick，玩家會一直停住。"),
             bool(yaml, "plugins.canvas-api", true, "提供 CanvasMC 的外掛 API，plugin.yml 或 paper-plugin.yml 寫了 canvas-supported: true 的外掛也算標示支援區域執行緒。排隊執行的外掛看不到這些類別。關閉時和 Folia 相同，標示不算數，所有外掛都找不到這些類別。"),
-            blockStateSnapshots(yaml, canvas, canvasFile != null)
+            blockStateSnapshots(yaml, canvas, announce)
         );
         this.parallel = new Parallel(
             bool(yaml, "parallel.enabled", true, "把單一區域內的唯讀計算分給閒置的執行緒。"),
@@ -346,6 +365,12 @@ public final class LightConeConfig {
         this.connections = new Connections(
             bool(yaml, "connections.honor-player-shuffle", true, "spigot.yml 的 settings.player-shuffle 有作用，依設定的間隔打亂處理玩家的順序。關閉時與 Folia 相同，每個 tick 都打亂。"),
             bool(yaml, "connections.joins-per-tick", true, "paper-global.yml 的 misc.max-joins-per-tick 是每個 tick 可以登入幾人，和 Paper 相同。關閉時與 Folia 相同，變成同時登入中的人數上限，停在資源包畫面的玩家會擋住其他人。")
+        );
+        this.network = new Network(
+            fromCanvas(yaml, "network.lenient-keepalive", "伺服器每秒向用戶端確認一次連線。true 是寬鬆的做法：回應的順序不對、重複或晚到都不斷線，連續 30 秒完全沒有有效的回應才斷線，適合網路不穩的玩家。false 和 Paper、Folia 相同，順序不對或認不得的回應會立刻斷線。auto 是照 CanvasMC 的 networking.purpur-alternative-keepalive，沒有它的設定檔時是 false。",
+                canvas, "networking.purpur-alternative-keepalive", false, false).announce("寬鬆的連線確認", announce),
+            fromCanvas(yaml, "network.filter-velocity", "true 是定期同步實體時，只有掉落物、終界之眼、魷魚、界伏蚌飛彈與終界龍還會單獨送出速度，流量比較少。其他實體的位置照常同步，擊退、火球與剛出現時的速度也照送。false 和 Paper、Folia 相同，每種實體的速度都送。auto 是照 CanvasMC 的 networking.filter-velocity-packet，沒有它的設定檔時是 false。",
+                canvas, "networking.filter-velocity-packet", false, false).announce("只送用得到的速度封包", announce)
         );
         this.events = new Events(
             bool(yaml, "events.pre-login", true, "玩家登入時觸發舊的 PlayerPreLoginEvent。關閉時與 Folia 相同，不觸發；只用這個事件的封鎖名單或白名單外掛會失效，任何人都進得來。"),
@@ -439,30 +464,43 @@ public final class LightConeConfig {
         blockStateSnapshots = loaded.plugins.blockStateSnapshots();
     }
 
-    /**
-     * 寫進檔案的預設值是 auto，才分得出使用者有沒有自己選。
-     *
-     * @param announce 在主控台說明採用哪個來源；還沒讀檔時不說
-     */
     private static boolean blockStateSnapshots(final YamlConfiguration yaml, final CanvasSettings canvas, final boolean announce) {
-        final String path = "plugins.block-state-snapshots";
-        final Object value = value(yaml, path, "auto", "外掛用 getState() 讀取箱子、告示牌、生怪磚這類方塊時，true 是給副本，和 Paper、Folia 相同，外掛改完要呼叫 update() 才會生效；false 是直接給世界裡的那一個，和 CanvasMC 的預設相同，改了立刻生效。auto 是照 CanvasMC 的 config/canvas-server.yml，沒有那個檔案時給副本。");
-        final boolean snapshots;
-        final String source;
+        final Choice choice = fromCanvas(yaml, "plugins.block-state-snapshots", "外掛用 getState() 讀取箱子、告示牌、生怪磚這類方塊時，true 是給副本，和 Paper、Folia 相同，外掛改完要呼叫 update() 才會生效；false 是直接給世界裡的那一個，和 CanvasMC 的預設相同，改了立刻生效。auto 是照 CanvasMC 的 config/canvas-server.yml，沒有那個檔案時給副本。",
+            canvas, "tile-entity-snapshot-creation", false, true);
+        if (announce) {
+            LOGGER.info("外掛讀取方塊資料時給{}（依據：{}）", choice.value() ? "副本" : "世界裡的方塊實體", choice.source());
+        }
+        return choice.value();
+    }
+
+    /** @param source 給使用者看的依據 */
+    private record Choice(boolean value, String source) {
+
+        private boolean announce(final String name, final boolean announce) {
+            if (announce && this.value) {
+                LOGGER.info("{}：開啟（依據：{}）", name, this.source);
+            }
+            return this.value;
+        }
+    }
+
+    /**
+     * 可以照 CanvasMC 設定的項目。寫進檔案的預設值是 auto，才分得出使用者有沒有自己選。
+     *
+     * @param canvasDefault CanvasMC 的檔案裡沒有這一項時，它使用的值
+     * @param fallback 沒有 CanvasMC 的設定檔時使用的值，和 Paper 相同
+     */
+    private static Choice fromCanvas(final YamlConfiguration yaml, final String path, final String comment, final CanvasSettings canvas,
+                                     final String canvasKey, final boolean canvasDefault, final boolean fallback) {
+        final Object value = value(yaml, path, "auto", comment);
         if (value instanceof final Boolean chosen) {
-            snapshots = chosen;
-            source = "config/lightcone.yml 的 " + path;
-        } else if ("auto".equals(value)) {
-            final Boolean imported = canvas.bool("tile-entity-snapshot-creation", false);
-            snapshots = imported == null || imported;
-            source = imported == null ? "預設值，和 Paper 相同" : "CanvasMC 的 " + CanvasSettings.FILE_NAME;
-        } else {
+            return new Choice(chosen, "config/lightcone.yml 的 " + path);
+        }
+        if (!"auto".equals(value)) {
             throw invalid(path, value, " auto、true 或 false");
         }
-        if (announce) {
-            LOGGER.info("外掛讀取方塊資料時給{}（依據：{}）", snapshots ? "副本" : "世界裡的方塊實體", source);
-        }
-        return snapshots;
+        final Boolean imported = canvas.bool(canvasKey, canvasDefault);
+        return imported == null ? new Choice(fallback, "預設值，和 Paper 相同") : new Choice(imported, "CanvasMC 的 " + CanvasSettings.FILE_NAME);
     }
 
     private static boolean bool(final YamlConfiguration yaml, final String path, final boolean fallback, final String comment) {

@@ -7,7 +7,7 @@ import lightcone.config.LightConeConfig;
 import net.minecraft.nbt.CompoundTag;
 
 /**
- * CanvasMC 存在每個世界 {@code level_overrides.dat} 裡的視距設定。這裡不採用，只原樣留著。
+ * CanvasMC 存在每個世界 {@code level_overrides.dat} 裡的視距設定。存檔時原樣留著，由 {@link CanvasWorld} 套用。
  *
  * <p>CanvasMC 把它當成必填，少了就整份讀不出來，會把世界當成新的，重新選出生點與難度。
  */

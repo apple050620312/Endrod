@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 00:23:19 +0800
+Subject: [PATCH] Stop before loading anything when CanvasMC containers are
+ larger
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+木桶或終界箱超過 3 列時，在載入世界與玩家之前結束，結束代碼是 1。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
+index bd49c4986923f07d2cfc1ddcf6b57ecd64ce3787..cfea2deb368389e8342e5d06858f9e340709eca6 100644
+--- a/net/minecraft/server/Main.java
++++ b/net/minecraft/server/Main.java
+@@ -110,7 +110,15 @@ public class Main {
+                 JvmProfiler.INSTANCE.start(Environment.SERVER);
+             }
+ 
++            try { // LightCone - 設定檔
+             lightcone.config.LightConeConfig.load(((File) options.valueOf("paper-settings-directory")).toPath().resolve("lightcone.yml"), Path.of("config", lightcone.compat.CanvasSettings.FILE_NAME)); // LightCone - 設定檔
++            // LightCone start - 設定檔 - 還沒有載入世界，直接結束
++            } catch (final lightcone.compat.CanvasContainerException ex) {
++                ex.getMessage().lines().forEach(LOGGER::error);
++                org.apache.logging.log4j.LogManager.shutdown();
++                System.exit(1);
++            }
++            // LightCone end - 設定檔
+             lightcone.plugin.ExclusiveCommands.activate(); // LightCone - 要在建立指令表之前決定哪些指令可以用
+             io.papermc.paper.plugin.PluginInitializerManager.load(options); // Paper
+             Bootstrap.bootStrap();
