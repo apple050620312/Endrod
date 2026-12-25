@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 14:48:44 +0000
+Subject: [PATCH] Move block shapes by block position, test one fluid box, and
+ reuse unchanged sign tags
+
+實體檢查碰到的方塊、快樂幽靈找路時，原本先把方塊座標包成向量，再平移碰撞形狀。方塊座標本身就能平移，結果和先包成向量相同。
+
+液體碰撞每次只檢查一個盒子，原本仍先做成只有一項的清單。改成直接檢查這一個盒子。移動碰撞只問有沒有碰到，不再為了這個問題建立交點。碰到與否和先前相同。
+
+告示牌每次送給客戶端都重新存一次更新資料。文字、上蠟與外掛資料都沒變時，改成重用上一次存好的內容，每次仍交出一份複本。讀檔、套用元件或標記已變更時丟掉快取。外掛資料不是空的時候不快取，因為那份資料可以直接被改。交出的標籤和重新存檔相同。
+
+這是結果相同的最佳化，預設開啟。平移後的形狀、碰撞結果與告示牌標籤本來就不會換成別的內容，所以沒有另外的開關。
+
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 2a239cd8bcf03a79dbaf4e0e031ace2e6272721b..544174d651cca3b354f516b6851e551f578842c3 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -2036,7 +2036,7 @@ public abstract class Entity
+                 } else {
+                     VoxelShape intersectShape = state.getEntityInsideCollisionShape(this.level(), blockIntersection, this);
+                     boolean insideBlock = intersectShape == Shapes.block()
+-                        || this.collidedWithShapeMovingFrom(from, to, intersectShape.move(new Vec3(blockIntersection)).toAabbs());
++                        || this.collidedWithShapeMovingFrom(from, to, intersectShape.move(blockIntersection).toAabbs()); // LightCone - 方塊座標不必先包成向量
+                     boolean insideFluid = this.collidedWithFluid(state.getFluidState(), blockIntersection, from, to);
+                     if ((insideBlock || insideFluid) && visitedBlocks.add(blockIntersection.asLong())) {
+                         if (insideBlock) {
+@@ -2094,15 +2094,21 @@ public abstract class Entity
+ 
+     public boolean collidedWithFluid(final FluidState fluidState, final BlockPos blockPos, final Vec3 from, final Vec3 to) {
+         AABB fluidAABB = fluidState.getAABB(this.level(), blockPos);
+-        return fluidAABB != null && this.collidedWithShapeMovingFrom(from, to, List.of(fluidAABB));
++        return fluidAABB != null && this.collidedWithShapeMovingFrom(from, to, fluidAABB); // LightCone - 單一液體盒不必先做成清單
+     }
+ 
+     public boolean collidedWithShapeMovingFrom(final Vec3 from, final Vec3 to, final List<AABB> aabbs) {
+         AABB boundingBoxAtFrom = this.makeBoundingBox(from);
+         Vec3 travelVector = to.subtract(from);
+-        return boundingBoxAtFrom.collidedAlongVector(travelVector, aabbs);
++        return lightcone.entity.ShapeCollisions.collidedAlongVector(boundingBoxAtFrom, travelVector, aabbs); // LightCone - 只問有沒有碰到，不建立交點
+     }
+ 
++    public boolean collidedWithShapeMovingFrom(final Vec3 from, final Vec3 to, final AABB aabb) { // LightCone - 單一液體盒不必先做成清單
++        AABB boundingBoxAtFrom = this.makeBoundingBox(from); // LightCone - 單一液體盒不必先做成清單
++        Vec3 travelVector = to.subtract(from); // LightCone - 單一液體盒不必先做成清單
++        return lightcone.entity.ShapeCollisions.collidedAlongVector(boundingBoxAtFrom, travelVector, aabb); // LightCone - 單一液體盒不必先做成清單
++    } // LightCone - 單一液體盒不必先做成清單
++
+     protected void onInsideBlock(final BlockState state) {
+     }
+ 
+diff --git a/net/minecraft/world/entity/monster/Ghast.java b/net/minecraft/world/entity/monster/Ghast.java
+index 04f7b2b5900b03df1e012335c4100b8e8bdac28c..9b1583a760a5d73663b3774477d53c08a89723c7 100644
+--- a/net/minecraft/world/entity/monster/Ghast.java
++++ b/net/minecraft/world/entity/monster/Ghast.java
+@@ -304,7 +304,7 @@ public class Ghast extends Mob implements Enemy {
+ 
+             boolean preciseBlockCollisions = start != null && end != null;
+             boolean pathNoCollisions = preciseBlockCollisions
+-                ? !this.mob.collidedWithShapeMovingFrom(start, end, state.getCollisionShape(level, pos).move(new Vec3(pos)).toAabbs())
++                ? !this.mob.collidedWithShapeMovingFrom(start, end, state.getCollisionShape(level, pos).move(pos).toAabbs()) // LightCone - 方塊座標不必先包成向量
+                 : state.getCollisionShape(level, pos).isEmpty();
+             if (!this.careful) {
+                 return pathNoCollisions;
+diff --git a/net/minecraft/world/level/block/entity/SignBlockEntity.java b/net/minecraft/world/level/block/entity/SignBlockEntity.java
+index 19cc33503f303c6965c02f37b81531955350706f..10f0a6c2e677706707f88dde4b2e06e3e572a7c0 100644
+--- a/net/minecraft/world/level/block/entity/SignBlockEntity.java
++++ b/net/minecraft/world/level/block/entity/SignBlockEntity.java
+@@ -51,6 +51,7 @@ public class SignBlockEntity extends BlockEntity {
+     private SignText backText = SignText.EMPTY;
+     private boolean isWaxed = false;
+     public boolean allowOpFeatures = false;
++    private final lightcone.block.SignUpdateTags lightcone$updateTags = new lightcone.block.SignUpdateTags(); // LightCone - 內容沒變時重用告示牌的更新資料
+ 
+     public SignBlockEntity(final BlockPos worldPosition, final BlockState blockState) {
+         this(BlockEntityTypes.SIGN, worldPosition, blockState);
+@@ -113,6 +114,7 @@ public class SignBlockEntity extends BlockEntity {
+         this.frontText = input.read("front_text", SignText.CODEC).map(this::resolveLines).orElse(SignText.EMPTY);
+         this.backText = input.read("back_text", SignText.CODEC).map(this::resolveLines).orElse(SignText.EMPTY);
+         this.isWaxed = input.getBooleanOr("is_waxed", false);
++        this.lightcone$updateTags.clear(); // LightCone - 內容沒變時重用告示牌的更新資料
+     }
+ 
+     private SignText resolveLines(final SignText data) {
+@@ -325,9 +327,15 @@ public class SignBlockEntity extends BlockEntity {
+ 
+     @Override
+     public CompoundTag getUpdateTag(final HolderLookup.Provider registries) {
+-        return this.saveCustomOnly(registries);
++        return this.lightcone$updateTags.get(registries, this.allowOpFeatures, this.persistentDataContainer.isEmpty(), () -> this.saveCustomOnly(registries)); // LightCone - 內容沒變時重用告示牌的更新資料
+     }
+ 
++    @Override
++    public void setChanged() { // LightCone - 內容沒變時重用告示牌的更新資料
++        this.lightcone$updateTags.clear(); // LightCone - 內容沒變時重用告示牌的更新資料
++        super.setChanged(); // LightCone - 內容沒變時重用告示牌的更新資料
++    } // LightCone - 內容沒變時重用告示牌的更新資料
++
+     public void setAllowedPlayerEditor(final @Nullable UUID playerUUID) {
+         this.playerWhoMayEdit = playerUUID;
+     }
+@@ -388,6 +396,7 @@ public class SignBlockEntity extends BlockEntity {
+         this.frontText = components.getOrDefault(DataComponents.SIGN_TEXT_FRONT, SignText.EMPTY);
+         this.backText = components.getOrDefault(DataComponents.SIGN_TEXT_BACK, SignText.EMPTY);
+         this.isWaxed = components.get(DataComponents.WAXED) != null;
++        this.lightcone$updateTags.clear(); // LightCone - 內容沒變時重用告示牌的更新資料
+     }
+ 
+     @Override
