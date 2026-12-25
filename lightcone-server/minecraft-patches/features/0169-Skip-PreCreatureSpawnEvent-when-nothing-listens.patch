@@ -1,0 +1,150 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 08:34:46 +0000
+Subject: [PATCH] Skip PreCreatureSpawnEvent when nothing listens
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+原版找生怪位置時，每個嘗試都會建立並觸發 PreCreatureSpawnEvent。沒有外掛監聽時，這個事件不會被取消，也不會中止後續嘗試。改成先看處理函式清單，沒有人監聽就不建立事件。有人監聽時，觸發的位置、次數與取消結果都和先前相同。
+
+PreSpawnerSpawnEvent 和 PreCreatureSpawnEvent 共用處理函式清單，生怪磚走同一條判斷。
+
+這是結果相同的最佳化，預設開啟。沒有外掛監聽時本來就不會多做任何事，所以沒有另外的開關。
+
+diff --git a/net/minecraft/util/SpawnUtil.java b/net/minecraft/util/SpawnUtil.java
+index 625ee78221324ce4959770fe36e4334d057cbc74..20586369efdf01e4bdc6a4fdaca5f6cbb4caea33 100644
+--- a/net/minecraft/util/SpawnUtil.java
++++ b/net/minecraft/util/SpawnUtil.java
+@@ -57,20 +57,22 @@ public class SpawnUtil {
+                 && moveToPossibleSpawnPosition(level, spawnRangeY, searchPos, strategy)
+                 && (!checkCollisions || level.noCollision(entityType.getSpawnAABB(searchPos.getX() + 0.5, searchPos.getY(), searchPos.getZ() + 0.5)))) {
+                 // Paper start - PreCreatureSpawnEvent
+-                final com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent event = new com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent(
+-                    org.bukkit.craftbukkit.util.CraftLocation.toBukkit(start, level),
+-                    org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(entityType),
+-                    reason
+-                );
+-                if (!event.callEvent()) {
+-                    if (event.shouldAbortSpawn()) {
+-                        if (onAbort != null) {
+-                            onAbort.run();
++                if (lightcone.event.SpawnEvents.preCreatureHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                    final com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent event = new com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent(
++                        org.bukkit.craftbukkit.util.CraftLocation.toBukkit(start, level),
++                        org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(entityType),
++                        reason
++                    );
++                    if (!event.callEvent()) {
++                        if (event.shouldAbortSpawn()) {
++                            if (onAbort != null) {
++                                onAbort.run();
++                            }
++                            return Optional.empty();
+                         }
+-                        return Optional.empty();
++                        break;
+                     }
+-                    break;
+-                }
++                } // LightCone - 沒有外掛監聽時不建立事件
+                 // Paper end - PreCreatureSpawnEvent
+                 T mob = (T)entityType.create(level, null, searchPos, spawnReason, false, false);
+                 if (mob != null) {
+diff --git a/net/minecraft/world/entity/EntityType.java b/net/minecraft/world/entity/EntityType.java
+index 1dd323e48ac85e607051026b16170aab63f11415..99cc27d3055b938da70d752b6cf14820d2e6a414 100644
+--- a/net/minecraft/world/entity/EntityType.java
++++ b/net/minecraft/world/entity/EntityType.java
+@@ -241,14 +241,16 @@ public class EntityType<T extends Entity> implements EntityTypeTest<Entity, T>,
+     ) {
+         // CraftBukkit end
+         // Paper start - PreCreatureSpawnEvent
+-        com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent event = new com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent(
+-            org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPos, level),
+-            org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(this),
+-            creatureSpawnReason
+-        );
+-        if (!event.callEvent()) {
+-            return null;
+-        }
++        if (lightcone.event.SpawnEvents.preCreatureHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++            com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent event = new com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent(
++                org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPos, level),
++                org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(this),
++                creatureSpawnReason
++            );
++            if (!event.callEvent()) {
++                return null;
++            }
++        } // LightCone - 沒有外掛監聽時不建立事件
+         // Paper end - PreCreatureSpawnEvent
+         T entity = this.create(level, postSpawnConfig, spawnPos, spawnReason, tryMoveDown, movedUp);
+         if (entity != null) {
+diff --git a/net/minecraft/world/level/BaseSpawner.java b/net/minecraft/world/level/BaseSpawner.java
+index a60f2f0f1d0a4a7e104a5aedad592bea56066da2..1dfb7a865f009b01bf788a54e70755fd2cf0f474 100644
+--- a/net/minecraft/world/level/BaseSpawner.java
++++ b/net/minecraft/world/level/BaseSpawner.java
+@@ -170,18 +170,20 @@ public abstract class BaseSpawner {
+                             }
+ 
+                             // Paper start - PreCreatureSpawnEvent
+-                            com.destroystokyo.paper.event.entity.PreSpawnerSpawnEvent event = new com.destroystokyo.paper.event.entity.PreSpawnerSpawnEvent(
+-                                org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPos, level),
+-                                org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(entityType.get()),
+-                                org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level)
+-                            );
+-                            if (!event.callEvent()) {
+-                                delay = true;
+-                                if (event.shouldAbortSpawn()) {
+-                                    break;
++                            if (lightcone.event.SpawnEvents.preCreatureHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                                com.destroystokyo.paper.event.entity.PreSpawnerSpawnEvent event = new com.destroystokyo.paper.event.entity.PreSpawnerSpawnEvent(
++                                    org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPos, level),
++                                    org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(entityType.get()),
++                                    org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level)
++                                );
++                                if (!event.callEvent()) {
++                                    delay = true;
++                                    if (event.shouldAbortSpawn()) {
++                                        break;
++                                    }
++                                    continue;
+                                 }
+-                                continue;
+-                            }
++                            } // LightCone - 沒有外掛監聽時不建立事件
+                             // Paper end - PreCreatureSpawnEvent
+ 
+                             Entity entity = EntityType.loadEntityRecursive(input, level, EntitySpawnReason.SPAWNER, e -> {
+diff --git a/net/minecraft/world/level/NaturalSpawner.java b/net/minecraft/world/level/NaturalSpawner.java
+index c5e394660e5d9c954b3e83f03052a64484b55e9b..4cf5f832db7f75e8c7f48ac21ab850fc28df5a9a 100644
+--- a/net/minecraft/world/level/NaturalSpawner.java
++++ b/net/minecraft/world/level/NaturalSpawner.java
+@@ -385,16 +385,18 @@ public final class NaturalSpawner {
+     ) {
+         // Paper start - PreCreatureSpawnEvent
+         EntityType<?> type = currentSpawnData.type();
+-        com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent event = new com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent(
+-                org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level),
+-                org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(type), org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.NATURAL
+-        );
+-        if (!event.callEvent()) {
+-            if (event.shouldAbortSpawn()) {
+-                return PreSpawnStatus.ABORT;
++        if (lightcone.event.SpawnEvents.preCreatureHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++            com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent event = new com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent(
++                    org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level),
++                    org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(type), org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.NATURAL
++            );
++            if (!event.callEvent()) {
++                if (event.shouldAbortSpawn()) {
++                    return PreSpawnStatus.ABORT;
++                }
++                return PreSpawnStatus.CANCELLED;
+             }
+-            return PreSpawnStatus.CANCELLED;
+-        }
++        } // LightCone - 沒有外掛監聽時不建立事件
+         final boolean success = type.getCategory() != MobCategory.MISC
+         // Paper end - PreCreatureSpawnEvent
+             && (type.canSpawnFarFromPlayer() || !(nearestPlayerDistanceSqr > type.getCategory().getDespawnDistance() * type.getCategory().getDespawnDistance()))
