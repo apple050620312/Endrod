@@ -1,0 +1,637 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 09:06:24 +0000
+Subject: [PATCH] Skip hot entity, fluid, and interact events when nothing
+ listens
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+姿勢改變、推動、擊退、玩家速度、載具更新與碰撞、液體流動與高度、實體踩方塊，每次都會建立事件。沒有外掛監聽時，這些事件不會被取消，也不會改數值。改成先看處理函式清單，沒有人監聽就不建立事件。有人監聽時，觸發位置、取消與改過的數值都和先前相同。
+
+擊退要同時看舊的與 Paper 的處理函式清單，因為工廠兩種事件都會觸發。推動事件和 Paper 的擊退事件共用清單。載具撞實體與撞方塊共用 VehicleCollisionEvent 的清單。
+
+這是結果相同的最佳化，預設開啟。沒有外掛監聽時本來就不會多做任何事，所以沒有另外的開關。
+
+
+diff --git a/net/minecraft/server/level/ServerEntity.java b/net/minecraft/server/level/ServerEntity.java
+index 48eaad3bf8093d921812a126a9414b23d1fd5bf8..fb397aafe7200badc287b6d1ff648e1f7482f3ea 100644
+--- a/net/minecraft/server/level/ServerEntity.java
++++ b/net/minecraft/server/level/ServerEntity.java
+@@ -247,16 +247,8 @@ public class ServerEntity {
+             // CraftBukkit start - Create PlayerVelocity event
+             boolean cancelled = false;
+ 
+-            if (this.entity instanceof ServerPlayer) {
+-                org.bukkit.entity.Player player = (org.bukkit.entity.Player) this.entity.getBukkitEntity();
+-                org.bukkit.util.Vector velocity = player.getVelocity();
+-
+-                org.bukkit.event.player.PlayerVelocityEvent event = new org.bukkit.event.player.PlayerVelocityEvent(player, velocity.clone());
+-                if (!event.callEvent()) {
+-                    cancelled = true;
+-                } else if (!velocity.equals(event.getVelocity())) {
+-                    player.setVelocity(event.getVelocity());
+-                }
++            if (this.entity instanceof ServerPlayer serverPlayer) {
++                cancelled = lightcone.event.EntityEvents.playerVelocityCancelled(serverPlayer, serverPlayer.getBukkitEntity().getVelocity()); // LightCone - 沒有外掛監聽時不建立事件
+             }
+ 
+             if (cancelled) {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index c750394f3f1f9dec3b24fcbf2d03c6c809732add..30b5660b044e8affb548fd0ae0cdd5566559d8f1 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -863,7 +863,7 @@ public abstract class Entity
+             return;
+         }
+         if (!this.generation) {
+-            this.level.getCraftServer().getPluginManager().callEvent(new org.bukkit.event.entity.EntityPoseChangeEvent(this.getBukkitEntity(), org.bukkit.entity.Pose.values()[pose.ordinal()]));
++            lightcone.event.EntityEvents.poseChanged(this, pose); // LightCone - 沒有外掛監聽時不建立事件
+         }
+         // CraftBukkit end
+         this.entityData.set(DATA_POSE, pose);
+@@ -1375,7 +1375,7 @@ public abstract class Entity
+                     this.restituteMovementAfterCollisions(effectState, xCollision, zCollision, movement);
+                 }
+                 // CraftBukkit start
+-                if (this.horizontalCollision && this.getBukkitEntity() instanceof org.bukkit.entity.Vehicle) {
++                if (this.horizontalCollision && lightcone.event.EntityEvents.vehicleCollisionHeard() && this.getBukkitEntity() instanceof org.bukkit.entity.Vehicle) { // LightCone - 沒有外掛監聽時不建立事件
+                     org.bukkit.entity.Vehicle vehicle = (org.bukkit.entity.Vehicle) this.getBukkitEntity();
+                     org.bukkit.block.Block block = this.level.getWorld().getBlockAt(Mth.floor(this.getX()), Mth.floor(this.getY()), Mth.floor(this.getZ()));
+ 
+@@ -1390,8 +1390,7 @@ public abstract class Entity
+                     }
+ 
+                     if (!block.getType().isAir()) {
+-                        org.bukkit.event.vehicle.VehicleBlockCollisionEvent event = new org.bukkit.event.vehicle.VehicleBlockCollisionEvent(vehicle, block, org.bukkit.craftbukkit.util.CraftVector.toBukkit(originalMovement)); // Paper - Expose pre-collision velocity
+-                        event.callEvent();
++                        lightcone.event.EntityEvents.vehicleHitBlock(vehicle, block, originalMovement); // LightCone - 沒有外掛監聽時不建立事件 // Paper - Expose pre-collision velocity
+                     }
+                 }
+                 // CraftBukkit end
+@@ -2636,11 +2635,10 @@ public abstract class Entity
+             // Paper start - Add EntityKnockbackByEntityEvent and EntityPushedByEntityAttackEvent
+             org.bukkit.util.Vector delta = new org.bukkit.util.Vector(xa, ya, za);
+             if (pushingEntity != null) {
+-                io.papermc.paper.event.entity.EntityPushedByEntityAttackEvent event = new io.papermc.paper.event.entity.EntityPushedByEntityAttackEvent(this.getBukkitEntity(), io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.PUSH, pushingEntity.getBukkitEntity(), delta);
+-                if (!event.callEvent()) {
++                delta = lightcone.event.EntityEvents.pushedBy(this, pushingEntity, xa, ya, za); // LightCone - 沒有外掛監聽時不建立事件
++                if (delta == null) {
+                     return;
+                 }
+-                delta = event.getKnockback();
+             }
+             this.setDeltaMovement(this.getDeltaMovement().add(delta.getX(), delta.getY(), delta.getZ()));
+             // Paper end - Add EntityKnockbackByEntityEvent and EntityPushedByEntityAttackEvent
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 5a9755a8f949386b0c01c39191505b1d867440f6..7fa3aeb31fa0d17e992b24cd01da88015116c098 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -2211,13 +2211,13 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             );
+             // Paper start - knockback events
+             Vec3 knockback = targetMovement.subtract(deltaMovement);
+-            io.papermc.paper.event.entity.EntityKnockbackEvent event = CraftEventFactory.callEntityKnockbackEvent(this.getBukkitEntity(), attacker, attacker, eventCause, power, knockback);
+-            if (event.isCancelled()) {
++            Vec3 applied = lightcone.event.EntityEvents.knockback(this.getBukkitEntity(), attacker, attacker, eventCause, power, knockback); // LightCone - 沒有外掛監聽時不建立事件
++            if (applied == null) {
+                 return;
+             }
+ 
+             this.needsSync = true;
+-            this.setDeltaMovement(deltaMovement.add(event.getKnockback().getX(), event.getKnockback().getY(), event.getKnockback().getZ()));
++            this.setDeltaMovement(deltaMovement.add(applied.x, applied.y, applied.z));
+             // Paper end - knockback events
+         }
+     }
+diff --git a/net/minecraft/world/entity/ai/behavior/InteractWithDoor.java b/net/minecraft/world/entity/ai/behavior/InteractWithDoor.java
+index 8ab7f9d3ae6f4fd4dbad9a7149f0db96d19d3909..d7b50ea35552aacd8d30c336e2db8ea598e261e9 100644
+--- a/net/minecraft/world/entity/ai/behavior/InteractWithDoor.java
++++ b/net/minecraft/world/entity/ai/behavior/InteractWithDoor.java
+@@ -57,8 +57,7 @@ public class InteractWithDoor {
+                                 DoorBlock fromBlock = (DoorBlock)fromState.getBlock();
+                                 if (!fromBlock.isOpen(fromState)) {
+                                     // CraftBukkit start - entities opening doors
+-                                    org.bukkit.event.entity.EntityInteractEvent event = new org.bukkit.event.entity.EntityInteractEvent(body.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(body.level(), fromPos));
+-                                    if (!event.callEvent()) {
++                                    if (!lightcone.event.BlockEvents.interactAllowed(body, body.level(), fromPos)) { // LightCone - 沒有外掛監聽時不建立事件
+                                         return false;
+                                     }
+                                     // CraftBukkit end - entities opening doors
+@@ -74,8 +73,7 @@ public class InteractWithDoor {
+                                 DoorBlock door = (DoorBlock)toState.getBlock();
+                                 if (!door.isOpen(toState)) {
+                                     // CraftBukkit start - entities opening doors
+-                                    org.bukkit.event.entity.EntityInteractEvent event = new org.bukkit.event.entity.EntityInteractEvent(body.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(body.level(), toPos));
+-                                    if (!event.callEvent()) {
++                                    if (!lightcone.event.BlockEvents.interactAllowed(body, body.level(), toPos)) { // LightCone - 沒有外掛監聽時不建立事件
+                                         return false;
+                                     }
+                                     // CraftBukkit end - entities opening doors
+diff --git a/net/minecraft/world/entity/monster/cubemob/SulfurCube.java b/net/minecraft/world/entity/monster/cubemob/SulfurCube.java
+index 64ae5aeb69cbec8590c2246b312939fdebf1d59c..e353601e99f38b6d486369be8317b06bc87bd9a0 100644
+--- a/net/minecraft/world/entity/monster/cubemob/SulfurCube.java
++++ b/net/minecraft/world/entity/monster/cubemob/SulfurCube.java
+@@ -970,10 +970,10 @@ public class SulfurCube extends AbstractCubeMob implements Bucketable, Shearable
+                 deltaMovement.x - horizontalKnockback.x, deltaMovement.y + verticalPower * 1.2, deltaMovement.z - horizontalKnockback.z
+             );
+             Vec3 knockback = targetMovement.subtract(deltaMovement);
+-            io.papermc.paper.event.entity.EntityKnockbackEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityKnockbackEvent(this.getBukkitEntity(), attacker, attacker, eventCause, power, knockback);
+-            if (!event.isCancelled()) {
++            Vec3 applied = lightcone.event.EntityEvents.knockback(this.getBukkitEntity(), attacker, attacker, eventCause, power, knockback); // LightCone - 沒有外掛監聽時不建立事件
++            if (applied != null) {
+                 this.needsSync = true;
+-                this.setDeltaMovement(deltaMovement.add(event.getKnockback().getX(), event.getKnockback().getY(), event.getKnockback().getZ()));
++                this.setDeltaMovement(deltaMovement.add(applied.x, applied.y, applied.z));
+             }
+             // Paper end - knockback events
+             this.playSound(hitSound.value());
+diff --git a/net/minecraft/world/entity/player/Player.java b/net/minecraft/world/entity/player/Player.java
+index 6fcbb52b036aead0d24969ea3863166f2ab34295..8cf4e995669c969c29abdc187b37235ae1d70e79 100644
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -1301,17 +1301,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+         if (entity instanceof ServerPlayer serverPlayer && entity.syncVelocity) {
+             // CraftBukkit start - Add Velocity Event
+             boolean cancelled = false;
+-            org.bukkit.entity.Player player = (org.bukkit.entity.Player) entity.getBukkitEntity();
+-            org.bukkit.util.Vector velocity = org.bukkit.craftbukkit.util.CraftVector.toBukkit(oldMovement);
+-
+-            org.bukkit.event.player.PlayerVelocityEvent event = new org.bukkit.event.player.PlayerVelocityEvent(player, velocity.clone());
+-            this.level().getCraftServer().getPluginManager().callEvent(event);
+-
+-            if (event.isCancelled()) {
+-                cancelled = true;
+-            } else if (!velocity.equals(event.getVelocity())) {
+-                player.setVelocity(event.getVelocity());
+-            }
++            cancelled = lightcone.event.EntityEvents.playerVelocityCancelled(serverPlayer, org.bukkit.craftbukkit.util.CraftVector.toBukkit(oldMovement)); // LightCone - 沒有外掛監聽時不建立事件
+ 
+             if (!cancelled) {
+             serverPlayer.connection.send(new ClientboundSetEntityMotionPacket(entity));
+diff --git a/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java b/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
+index 6c9ec44a46b6f40a2b8b008cc50c0cafe5e909e6..bae3bfc73bf17f706c7cd966f8df13e878ee66fd 100644
+--- a/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
++++ b/net/minecraft/world/entity/vehicle/boat/AbstractBoat.java
+@@ -191,11 +191,7 @@ public abstract class AbstractBoat extends VehicleEntity implements Leashable {
+             if (entity.getBoundingBox().minY < this.getBoundingBox().maxY) {
+                 // CraftBukkit start
+                 if (!this.isPassengerOfSameVehicle(entity)) {
+-                    org.bukkit.event.vehicle.VehicleEntityCollisionEvent event = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                        (org.bukkit.entity.Vehicle) this.getBukkitEntity(),
+-                        entity.getBukkitEntity()
+-                    );
+-                    if (!event.callEvent()) return;
++                    if (!lightcone.event.EntityEvents.vehicleHitsEntity(this, entity)) return; // LightCone - 沒有外掛監聽時不建立事件
+                 }
+                 // CraftBukkit end
+                 super.push(entity);
+@@ -203,11 +199,7 @@ public abstract class AbstractBoat extends VehicleEntity implements Leashable {
+         } else if (entity.getBoundingBox().minY <= this.getBoundingBox().minY) {
+             // CraftBukkit start
+             if (!this.isPassengerOfSameVehicle(entity)) {
+-                org.bukkit.event.vehicle.VehicleEntityCollisionEvent event = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                    (org.bukkit.entity.Vehicle) this.getBukkitEntity(),
+-                    entity.getBukkitEntity()
+-                );
+-                if (!event.callEvent()) return;
++                if (!lightcone.event.EntityEvents.vehicleHitsEntity(this, entity)) return; // LightCone - 沒有外掛監聽時不建立事件
+             }
+             // CraftBukkit end
+             super.push(entity);
+@@ -280,11 +272,10 @@ public abstract class AbstractBoat extends VehicleEntity implements Leashable {
+         org.bukkit.Location to = org.bukkit.craftbukkit.util.CraftLocation.toBukkit(this.position(), this.level(), this.getYRot(), this.getXRot());
+         org.bukkit.entity.Vehicle vehicle = (org.bukkit.entity.Vehicle) this.getBukkitEntity();
+ 
+-        new org.bukkit.event.vehicle.VehicleUpdateEvent(vehicle).callEvent();
++        lightcone.event.EntityEvents.vehicleUpdated(vehicle); // LightCone - 沒有外掛監聽時不建立事件
+ 
+         if (this.lastLocation != null && !this.lastLocation.equals(to)) {
+-            org.bukkit.event.vehicle.VehicleMoveEvent event = new org.bukkit.event.vehicle.VehicleMoveEvent(vehicle, this.lastLocation, to);
+-            event.callEvent();
++            lightcone.event.EntityEvents.vehicleMoved(vehicle, this.lastLocation, to); // LightCone - 沒有外掛監聽時不建立事件
+         }
+         this.lastLocation = vehicle.getLocation();
+         // CraftBukkit end
+diff --git a/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java b/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
+index db16f4802235646d3e20eebf417951391f3193e8..77fa4b1eb233f6c96b8ae8da10184496b43bae6c 100644
+--- a/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
++++ b/net/minecraft/world/entity/vehicle/minecart/AbstractMinecart.java
+@@ -179,8 +179,7 @@ public abstract class AbstractMinecart extends VehicleEntity {
+             return false;
+         }
+ 
+-        org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent((org.bukkit.entity.Vehicle) this.getBukkitEntity(), entity.getBukkitEntity());
+-        return collisionEvent.callEvent();
++        return lightcone.event.EntityEvents.vehicleHitsEntity(this, entity); // LightCone - 沒有外掛監聽時不建立事件
+         // Paper end - fix VehicleEntityCollisionEvent not called when colliding with player
+     }
+ 
+@@ -316,10 +315,10 @@ public abstract class AbstractMinecart extends VehicleEntity {
+         org.bukkit.Location to = org.bukkit.craftbukkit.util.CraftLocation.toBukkit(this.position(), this.level(), this.getYRot(), this.getXRot());
+         org.bukkit.entity.Vehicle vehicle = (org.bukkit.entity.Vehicle) this.getBukkitEntity();
+ 
+-        new org.bukkit.event.vehicle.VehicleUpdateEvent(vehicle).callEvent();
++        lightcone.event.EntityEvents.vehicleUpdated(vehicle); // LightCone - 沒有外掛監聽時不建立事件
+ 
+         if (!from.equals(to)) {
+-            new org.bukkit.event.vehicle.VehicleMoveEvent(vehicle, from, to).callEvent();
++            lightcone.event.EntityEvents.vehicleMoved(vehicle, from, to); // LightCone - 沒有外掛監聽時不建立事件
+         }
+         // CraftBukkit end
+         this.updateFluidInteraction();
+@@ -570,11 +569,7 @@ public abstract class AbstractMinecart extends VehicleEntity {
+                     if (io.papermc.paper.event.entity.EntityCollideWithEntityEvent.getHandlerList().getRegisteredListeners().length != 0 &&
+                             !new io.papermc.paper.event.entity.EntityCollideWithEntityEvent(this.getBukkitEntity(), entity.getBukkitEntity()).callEvent()) return;
+ 
+-                    org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                        (org.bukkit.entity.Vehicle) this.getBukkitEntity(),
+-                        entity.getBukkitEntity()
+-                    );
+-                    if (!collisionEvent.callEvent()) return;
++                    if (!lightcone.event.EntityEvents.vehicleHitsEntity(this, entity)) return; // LightCone - 沒有外掛監聽時不建立事件
+                     // Paper end - Collision Events
+                     double xa = entity.getX() - this.getX();
+                     double za = entity.getZ() - this.getZ();
+diff --git a/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java b/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
+index 3248471d5dca5d46a24b1cc3a2507db09f120131..d327f4996f4d5990506a193b2a547f29a0c3ee63 100644
+--- a/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
++++ b/net/minecraft/world/entity/vehicle/minecart/NewMinecartBehavior.java
+@@ -531,11 +531,7 @@ public class NewMinecartBehavior extends MinecartBehavior {
+                         && !this.minecart.isVehicle()
+                         && !entity.isPassenger()) {
+                         // CraftBukkit start
+-                        org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                            (org.bukkit.entity.Vehicle) this.minecart.getBukkitEntity(),
+-                            entity.getBukkitEntity()
+-                        );
+-                        if (!collisionEvent.callEvent()) continue;
++                        if (!lightcone.event.EntityEvents.vehicleHitsEntity(this.minecart, entity)) continue; // LightCone - 沒有外掛監聽時不建立事件
+                         // CraftBukkit end
+                         boolean pickedUp = entity.startRiding(this.minecart);
+                         if (pickedUp) {
+@@ -562,11 +558,7 @@ public class NewMinecartBehavior extends MinecartBehavior {
+                         || entity.isPassenger()) {
+                         // CraftBukkit start
+                         if (!this.minecart.isPassengerOfSameVehicle(entity)) {
+-                            org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                                (org.bukkit.entity.Vehicle) this.minecart.getBukkitEntity(),
+-                                entity.getBukkitEntity()
+-                            );
+-                            if (!collisionEvent.callEvent()) {
++                            if (!lightcone.event.EntityEvents.vehicleHitsEntity(this.minecart, entity)) { // LightCone - 沒有外掛監聽時不建立事件
+                                 continue;
+                             }
+                         }
+@@ -580,11 +572,7 @@ public class NewMinecartBehavior extends MinecartBehavior {
+             for (Entity entity : this.level().getEntities(this.minecart, hitbox)) {
+                 if (!this.minecart.hasPassenger(entity) && entity.isPushable() && entity instanceof AbstractMinecart) {
+                     // CraftBukkit start
+-                    org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                        (org.bukkit.entity.Vehicle) this.minecart.getBukkitEntity(),
+-                        entity.getBukkitEntity()
+-                    );
+-                    if (!collisionEvent.callEvent()) {
++                    if (!lightcone.event.EntityEvents.vehicleHitsEntity(this.minecart, entity)) { // LightCone - 沒有外掛監聽時不建立事件
+                         continue;
+                     }
+                     // CraftBukkit end
+diff --git a/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java b/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
+index 876c85d004f83b9dbf1e6dc5a8986b5ebfc218e6..05c5ca70833b9e7fddab5027f9ec8b32e405616c 100644
+--- a/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
++++ b/net/minecraft/world/entity/vehicle/minecart/OldMinecartBehavior.java
+@@ -368,19 +368,13 @@ public class OldMinecartBehavior extends MinecartBehavior {
+                         && !this.minecart.isVehicle()
+                         && !entity.isPassenger()) {
+                         // CraftBukkit start
+-                        org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                            (org.bukkit.entity.Vehicle) this.minecart.getBukkitEntity(), entity.getBukkitEntity()
+-                        );
+-                        if (!collisionEvent.callEvent()) continue;
++                        if (!lightcone.event.EntityEvents.vehicleHitsEntity(this.minecart, entity)) continue; // LightCone - 沒有外掛監聽時不建立事件
+                         // CraftBukkit end
+                         entity.startRiding(this.minecart);
+                     } else {
+                         // CraftBukkit start
+                         if (!this.minecart.isPassengerOfSameVehicle(entity)) {
+-                            org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                                (org.bukkit.entity.Vehicle) this.minecart.getBukkitEntity(), entity.getBukkitEntity()
+-                            );
+-                            if (!collisionEvent.callEvent()) continue;
++                            if (!lightcone.event.EntityEvents.vehicleHitsEntity(this.minecart, entity)) continue; // LightCone - 沒有外掛監聽時不建立事件
+                         }
+                         // CraftBukkit end
+                         lightcone.plugin.PluginEntities.push(entity, this.minecart); // LightCone - 外掛的類別要排隊執行
+@@ -391,10 +385,7 @@ public class OldMinecartBehavior extends MinecartBehavior {
+             for (Entity entity : this.level().getEntities(this.minecart, hitbox)) {
+                 if (!this.minecart.hasPassenger(entity) && entity.isPushable() && entity instanceof AbstractMinecart) {
+                     // CraftBukkit start
+-                    org.bukkit.event.vehicle.VehicleEntityCollisionEvent collisionEvent = new org.bukkit.event.vehicle.VehicleEntityCollisionEvent(
+-                        (org.bukkit.entity.Vehicle) this.minecart.getBukkitEntity(), entity.getBukkitEntity()
+-                    );
+-                    if (!collisionEvent.callEvent()) continue;
++                    if (!lightcone.event.EntityEvents.vehicleHitsEntity(this.minecart, entity)) continue; // LightCone - 沒有外掛監聽時不建立事件
+                     // CraftBukkit end
+                     lightcone.plugin.PluginEntities.push(entity, this.minecart); // LightCone - 外掛的類別要排隊執行
+                 }
+diff --git a/net/minecraft/world/level/ServerExplosion.java b/net/minecraft/world/level/ServerExplosion.java
+index 7f6fc13993affa807a69c24ace889007d1606549..0f12e88b07d7693ef1619301d782108b691f652d 100644
+--- a/net/minecraft/world/level/ServerExplosion.java
++++ b/net/minecraft/world/level/ServerExplosion.java
+@@ -536,8 +536,8 @@ public class ServerExplosion implements Explosion {
+                         // CraftBukkit start - Call EntityKnockbackEvent
+                         if (entity instanceof LivingEntity livingEntity) {
+                             // Paper start - knockback events
+-                            io.papermc.paper.event.entity.EntityKnockbackEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityKnockbackEvent(livingEntity.getBukkitEntity(), this.source, this.damageSource.getEntity() != null ? this.damageSource.getEntity() : this.source, io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.EXPLOSION, knockbackPower, knockback);
+-                            knockback = event.isCancelled() ? Vec3.ZERO : org.bukkit.craftbukkit.util.CraftVector.toVec3(event.getKnockback());
++                            Vec3 applied = lightcone.event.EntityEvents.knockback(livingEntity.getBukkitEntity(), this.source, this.damageSource.getEntity() != null ? this.damageSource.getEntity() : this.source, io.papermc.paper.event.entity.EntityKnockbackEvent.Cause.EXPLOSION, knockbackPower, knockback); // LightCone - 沒有外掛監聽時不建立事件
++                            knockback = applied == null ? Vec3.ZERO : applied;
+                             // Paper end - knockback events
+                         }
+                         // CraftBukkit end
+diff --git a/net/minecraft/world/level/block/BigDripleafBlock.java b/net/minecraft/world/level/block/BigDripleafBlock.java
+index a5890de8e800b5b379e0e4a702cfd72202070a44..592885af5c4af560b9c98a6b326ea458e0c5a778 100644
+--- a/net/minecraft/world/level/block/BigDripleafBlock.java
++++ b/net/minecraft/world/level/block/BigDripleafBlock.java
+@@ -193,15 +193,11 @@ public class BigDripleafBlock extends HorizontalDirectionalBlock implements Simp
+         if (!level.isClientSide()) {
+             if (state.getValue(TILT) == Tilt.NONE && canEntityTilt(pos, entity) && !level.hasNeighborSignal(pos)) {
+                 // CraftBukkit start - tilt dripleaf
+-                org.bukkit.event.Cancellable cancellable;
+                 if (entity instanceof net.minecraft.world.entity.player.Player player) {
+-                    cancellable = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(player, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null);
+-                } else {
+-                    cancellable = new org.bukkit.event.entity.EntityInteractEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos));
+-                    level.getCraftServer().getPluginManager().callEvent((org.bukkit.event.entity.EntityInteractEvent) cancellable);
+-                }
+-
+-                if (cancellable.isCancelled()) {
++                    if (org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(player, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null).isCancelled()) {
++                        return;
++                    }
++                } else if (!lightcone.event.BlockEvents.interactAllowed(entity, level, pos)) { // LightCone - 沒有外掛監聽時不建立事件
+                     return;
+                 }
+                 // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+diff --git a/net/minecraft/world/level/block/ButtonBlock.java b/net/minecraft/world/level/block/ButtonBlock.java
+index 968feec71670fb827fac66c3bbcfac5a33b1b131..45c86227a53e749b68aa64059c8ec5728fcf1d45 100644
+--- a/net/minecraft/world/level/block/ButtonBlock.java
++++ b/net/minecraft/world/level/block/ButtonBlock.java
+@@ -175,8 +175,7 @@ public class ButtonBlock extends FaceAttachedHorizontalDirectionalBlock {
+         // CraftBukkit start - Call interact event when arrows turn on wooden buttons
+         if (wasPressed != shouldBePressed && shouldBePressed) {
+             org.bukkit.block.Block block = org.bukkit.craftbukkit.block.CraftBlock.at(level, pos);
+-            org.bukkit.event.entity.EntityInteractEvent event = new org.bukkit.event.entity.EntityInteractEvent(firstArrow.getBukkitEntity(), block);
+-            if (!event.callEvent()) {
++            if (!lightcone.event.BlockEvents.interactAllowed(firstArrow, block)) { // LightCone - 沒有外掛監聽時不建立事件
+                 return;
+             }
+         }
+diff --git a/net/minecraft/world/level/block/DragonEggBlock.java b/net/minecraft/world/level/block/DragonEggBlock.java
+index 4c24150f0920813dbb4c5be631e8dbb0adc6c33d..53885819ba6f050a1fb19d307ad47a65a642ac95 100644
+--- a/net/minecraft/world/level/block/DragonEggBlock.java
++++ b/net/minecraft/world/level/block/DragonEggBlock.java
+@@ -59,12 +59,12 @@ public class DragonEggBlock extends FallingBlock {
+                     // CraftBukkit start
+                     org.bukkit.block.Block from = org.bukkit.craftbukkit.block.CraftBlock.at(level, pos);
+                     org.bukkit.block.Block to = org.bukkit.craftbukkit.block.CraftBlock.at(level, testPos);
+-                    org.bukkit.event.block.BlockFromToEvent event = new org.bukkit.event.block.BlockFromToEvent(from, to);
+-                    if (!event.callEvent()) {
++                    to = lightcone.event.BlockEvents.fromTo(from, to); // LightCone - 沒有外掛監聽時不建立事件
++                    if (to == null) {
+                         return;
+                     }
+ 
+-                    testPos = new BlockPos(event.getToBlock().getX(), event.getToBlock().getY(), event.getToBlock().getZ());
++                    testPos = new BlockPos(to.getX(), to.getY(), to.getZ());
+                     // CraftBukkit end
+                     int packedDiff = BlockUtil.packDifferenceInPosition(pos, testPos, 16, 8, 16);
+                     level.levelEvent(LevelEvent.PARTICLES_DRAGON_EGG_TELEPORT, pos, packedDiff);
+diff --git a/net/minecraft/world/level/block/FarmlandBlock.java b/net/minecraft/world/level/block/FarmlandBlock.java
+index 8ee923a2ad7594428bdc8667c074d2914e5b43a5..d131eb33691e61851f2a7c089ed7b86deb6cfb43 100644
+--- a/net/minecraft/world/level/block/FarmlandBlock.java
++++ b/net/minecraft/world/level/block/FarmlandBlock.java
+@@ -112,15 +112,11 @@ public class FarmlandBlock extends Block {
+             if (canTrample && entity.getBbWidth() * entity.getBbWidth() * entity.getBbHeight() > 0.512F) {
+                 final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+                 // CraftBukkit start - Interact soil
+-                org.bukkit.event.Cancellable cancellable;
+                 if (entity instanceof Player) {
+-                    cancellable = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent((Player) entity, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null);
+-                } else {
+-                    cancellable = new org.bukkit.event.entity.EntityInteractEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos));
+-                    level.getCraftServer().getPluginManager().callEvent((org.bukkit.event.entity.EntityInteractEvent) cancellable);
+-                }
+-
+-                if (cancellable.isCancelled()) {
++                    if (org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent((Player) entity, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null).isCancelled()) {
++                        return;
++                    }
++                } else if (!lightcone.event.BlockEvents.interactAllowed(entity, level, pos)) { // LightCone - 沒有外掛監聽時不建立事件
+                     return;
+                 }
+                 // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+diff --git a/net/minecraft/world/level/block/PressurePlateBlock.java b/net/minecraft/world/level/block/PressurePlateBlock.java
+index 0812ce7966807001d75561905d2437b48790f2ff..d9ea4b66286d2fe27025c4cc8012b99551476bb7 100644
+--- a/net/minecraft/world/level/block/PressurePlateBlock.java
++++ b/net/minecraft/world/level/block/PressurePlateBlock.java
+@@ -38,17 +38,15 @@ public class PressurePlateBlock extends BasePressurePlateBlock {
+         // CraftBukkit start - Call interact event when turning on a pressure plate
+         for (Entity entity : getEntities(level, PressurePlateBlock.TOUCH_AABB.move(pos), entityClass)) {
+             if (this.getSignalForState(level.getBlockState(pos)) == 0) {
+-                org.bukkit.event.Cancellable cancellable;
+-
++                boolean cancelled;
+                 if (entity instanceof net.minecraft.world.entity.player.Player player) {
+-                    cancellable = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(player, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null);
++                    cancelled = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(player, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null).isCancelled();
+                 } else {
+-                    cancellable = new org.bukkit.event.entity.EntityInteractEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos));
+-                    level.getCraftServer().getPluginManager().callEvent((org.bukkit.event.entity.EntityInteractEvent) cancellable);
++                    cancelled = !lightcone.event.BlockEvents.interactAllowed(entity, level, pos); // LightCone - 沒有外掛監聽時不建立事件
+                 }
+ 
+                 // We only want to block turning the plate on if all events are cancelled
+-                if (cancellable.isCancelled()) {
++                if (cancelled) {
+                     continue;
+                 }
+             }
+diff --git a/net/minecraft/world/level/block/RedStoneOreBlock.java b/net/minecraft/world/level/block/RedStoneOreBlock.java
+index 1fef950aaf04e68cd536b1c2b7635178629ab73f..fd67c70ed90110d83c8f12fbaad6b4ebbcbb942f 100644
+--- a/net/minecraft/world/level/block/RedStoneOreBlock.java
++++ b/net/minecraft/world/level/block/RedStoneOreBlock.java
+@@ -45,8 +45,7 @@ public class RedStoneOreBlock extends Block {
+                     interact(level.getBlockState(pos), level, pos, entity); // add entity
+                 }
+             } else {
+-                org.bukkit.event.entity.EntityInteractEvent event = new org.bukkit.event.entity.EntityInteractEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos));
+-                if (event.callEvent() && !org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, onState)) { // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++                if (lightcone.event.BlockEvents.interactAllowed(entity, level, pos) && !org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, onState)) { // LightCone - 沒有外掛監聽時不建立事件；等待外掛期間方塊變了，就不可以把舊的狀態寫回
+                     interact(level.getBlockState(pos), level, pos, entity); // add entity
+                 }
+             }
+diff --git a/net/minecraft/world/level/block/SculkSensorBlock.java b/net/minecraft/world/level/block/SculkSensorBlock.java
+index b612a551a75f3399218cd538d5d28986eb9be498..c0bba5c4c27761d6f30b340bf57625b89946631a 100644
+--- a/net/minecraft/world/level/block/SculkSensorBlock.java
++++ b/net/minecraft/world/level/block/SculkSensorBlock.java
+@@ -97,14 +97,11 @@ public class SculkSensorBlock extends BaseEntityBlock implements SimpleWaterlogg
+             && level instanceof ServerLevel serverLevel
+             && sculkSensor.getVibrationUser().canReceiveVibration(serverLevel, pos, GameEvent.STEP, GameEvent.Context.of(onState))) {
+             // CraftBukkit start
+-            org.bukkit.event.Cancellable cancellable;
+             if (entity instanceof net.minecraft.world.entity.player.Player player) {
+-                cancellable = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(player, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null);
+-            } else {
+-                cancellable = new org.bukkit.event.entity.EntityInteractEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos));
+-                level.getCraftServer().getPluginManager().callEvent((org.bukkit.event.entity.EntityInteractEvent) cancellable);
+-            }
+-            if (cancellable.isCancelled()) {
++                if (org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(player, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null).isCancelled()) {
++                    return;
++                }
++            } else if (!lightcone.event.BlockEvents.interactAllowed(entity, level, pos)) { // LightCone - 沒有外掛監聽時不建立事件
+                 return;
+             }
+             // CraftBukkit end
+diff --git a/net/minecraft/world/level/block/TripWireBlock.java b/net/minecraft/world/level/block/TripWireBlock.java
+index 53ba2445eb1ed46c727ff54dd89a9c1fe23c5aae..c3cc7312e5b2982a6a430f7a151603351ca19b03 100644
+--- a/net/minecraft/world/level/block/TripWireBlock.java
++++ b/net/minecraft/world/level/block/TripWireBlock.java
+@@ -208,25 +208,23 @@ public class TripWireBlock extends Block {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         // CraftBukkit start - Call interact even when triggering connected tripwire
+         if (wasPressed != shouldBePressed && shouldBePressed && state.getValue(TripWireBlock.ATTACHED)) {
+-            org.bukkit.plugin.PluginManager manager = level.getCraftServer().getPluginManager();
+             org.bukkit.block.Block block = org.bukkit.craftbukkit.block.CraftBlock.at(level, pos);
+             boolean allowed = false;
+ 
+             // If all the events are cancelled block the tripwire trigger, else allow
+             for (Object object : entities) {
+                 if (object != null) {
+-                    org.bukkit.event.Cancellable cancellable;
++                    boolean cancelled;
+ 
+                     if (object instanceof Player) {
+-                        cancellable = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent((Player) object, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null);
++                        cancelled = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent((Player) object, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null).isCancelled();
+                     } else if (object instanceof Entity) {
+-                        cancellable = new org.bukkit.event.entity.EntityInteractEvent(((Entity) object).getBukkitEntity(), block);
+-                        manager.callEvent((org.bukkit.event.entity.EntityInteractEvent) cancellable);
++                        cancelled = !lightcone.event.BlockEvents.interactAllowed((Entity) object, block); // LightCone - 沒有外掛監聽時不建立事件
+                     } else {
+                         continue;
+                     }
+ 
+-                    if (!cancellable.isCancelled()) {
++                    if (!cancelled) {
+                         allowed = true;
+                         break;
+                     }
+diff --git a/net/minecraft/world/level/block/TurtleEggBlock.java b/net/minecraft/world/level/block/TurtleEggBlock.java
+index 7f9a2c92bab6b849330a83e9efcc34d7d500583e..6990c34911b435ba8869514a626363bd6c15b472 100644
+--- a/net/minecraft/world/level/block/TurtleEggBlock.java
++++ b/net/minecraft/world/level/block/TurtleEggBlock.java
+@@ -71,15 +71,11 @@ public class TurtleEggBlock extends Block {
+             && level.getRandom().nextInt(randomness) == 0) {
+             final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+             // CraftBukkit start - Step on eggs
+-            org.bukkit.event.Cancellable cancellable;
+             if (entity instanceof Player) {
+-                cancellable = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent((Player) entity, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null);
+-            } else {
+-                cancellable = new org.bukkit.event.entity.EntityInteractEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos));
+-                level.getCraftServer().getPluginManager().callEvent((org.bukkit.event.entity.EntityInteractEvent) cancellable);
+-            }
+-
+-            if (cancellable.isCancelled()) {
++                if (org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent((Player) entity, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null).isCancelled()) {
++                    return;
++                }
++            } else if (!lightcone.event.BlockEvents.interactAllowed(entity, level, pos)) { // LightCone - 沒有外掛監聽時不建立事件
+                 return;
+             }
+             // CraftBukkit end
+diff --git a/net/minecraft/world/level/block/WeightedPressurePlateBlock.java b/net/minecraft/world/level/block/WeightedPressurePlateBlock.java
+index 47e5291925e1a7ee69d120b79651c71a856d15d5..a4d9f4a2043ee94829423c1fc1773f59e4f997c3 100644
+--- a/net/minecraft/world/level/block/WeightedPressurePlateBlock.java
++++ b/net/minecraft/world/level/block/WeightedPressurePlateBlock.java
+@@ -27,17 +27,15 @@ public class WeightedPressurePlateBlock extends BasePressurePlateBlock {
+         // int min = Math.min(getEntityCount(level, TOUCH_AABB.move(pos), Entity.class), this.maxWeight);
+         int count = 0;
+         for (Entity entity : getEntities(level, TOUCH_AABB.move(pos), Entity.class)) {
+-            org.bukkit.event.Cancellable cancellable;
+-
++            boolean cancelled;
+             if (entity instanceof net.minecraft.world.entity.player.Player player) {
+-                cancellable = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(player, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null);
++                cancelled = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerInteractEvent(player, org.bukkit.event.block.Action.PHYSICAL, pos, null, null, null).isCancelled();
+             } else {
+-                cancellable = new org.bukkit.event.entity.EntityInteractEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos));
+-                level.getCraftServer().getPluginManager().callEvent((org.bukkit.event.entity.EntityInteractEvent) cancellable);
++                cancelled = !lightcone.event.BlockEvents.interactAllowed(entity, level, pos); // LightCone - 沒有外掛監聽時不建立事件
+             }
+ 
+             // We only want to block turning the plate on if all events are cancelled
+-            if (!cancellable.isCancelled()) {
++            if (!cancelled) {
+                 count++;
+             }
+         }
+diff --git a/net/minecraft/world/level/material/FlowingFluid.java b/net/minecraft/world/level/material/FlowingFluid.java
+index 3b54796d5750469bda913df8b4ca6040766a18ca..134c2b3e52cde5f142973563564b1be91a4392de 100644
+--- a/net/minecraft/world/level/material/FlowingFluid.java
++++ b/net/minecraft/world/level/material/FlowingFluid.java
+@@ -200,11 +200,7 @@ public abstract class FlowingFluid extends Fluid {
+                     }
+                     // LightCone end - 流動或擴散之前先取得外掛權杖，等待過就重新計算
+                     // CraftBukkit start
+-                    org.bukkit.block.Block source = org.bukkit.craftbukkit.block.CraftBlock.at(level, pos);
+-                    org.bukkit.event.block.BlockFromToEvent event = new org.bukkit.event.block.BlockFromToEvent(source, org.bukkit.block.BlockFace.DOWN);
+-                    level.getCraftServer().getPluginManager().callEvent(event);
+-
+-                    if (event.isCancelled()) {
++                    if (!lightcone.event.BlockEvents.fromToAllowed(level, pos, org.bukkit.block.BlockFace.DOWN)) { // LightCone - 沒有外掛監聽時不建立事件
+                         return;
+                     }
+                     // CraftBukkit end
+@@ -251,11 +247,7 @@ public abstract class FlowingFluid extends Fluid {
+                 final BlockState neighborState = level.getBlockStateIfLoaded(neighborPos); // Paper - Prevent chunk loading from fluid flowing
+                 if (neighborState == null) continue; // Paper - Prevent chunk loading from fluid flowing
+                 // CraftBukkit start
+-                org.bukkit.block.Block source = org.bukkit.craftbukkit.block.CraftBlock.at(level, pos);
+-                org.bukkit.event.block.BlockFromToEvent event = new org.bukkit.event.block.BlockFromToEvent(source, org.bukkit.craftbukkit.block.CraftBlock.notchToBlockFace(spread));
+-                level.getCraftServer().getPluginManager().callEvent(event);
+-
+-                if (event.isCancelled()) {
++                if (!lightcone.event.BlockEvents.fromToAllowed(level, pos, org.bukkit.craftbukkit.block.CraftBlock.notchToBlockFace(spread))) { // LightCone - 沒有外掛監聽時不建立事件
+                     continue;
+                 }
+                 // CraftBukkit end
+@@ -548,22 +540,20 @@ public abstract class FlowingFluid extends Fluid {
+                 fluidState = newFluidState;
+                 blockState = Blocks.AIR.defaultBlockState();
+                 // CraftBukkit start
+-                org.bukkit.event.block.FluidLevelChangeEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callFluidLevelChangeEvent(level, pos, blockState);
+-                if (event.isCancelled()) {
++                blockState = lightcone.event.BlockEvents.fluidLevel(level, pos, blockState); // LightCone - 沒有外掛監聽時不建立事件
++                if (blockState == null) {
+                     return;
+                 }
+-                blockState = ((org.bukkit.craftbukkit.block.data.CraftBlockData) event.getNewData()).getState();
+                 // CraftBukkit end
+                 level.setBlockAndUpdate(pos, blockState);
+             } else if (newFluidState != fluidState) {
+                 fluidState = newFluidState;
+                 blockState = fluidState.createLegacyBlock();
+                 // CraftBukkit start
+-                org.bukkit.event.block.FluidLevelChangeEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callFluidLevelChangeEvent(level, pos, blockState);
+-                if (event.isCancelled()) {
++                blockState = lightcone.event.BlockEvents.fluidLevel(level, pos, blockState); // LightCone - 沒有外掛監聽時不建立事件
++                if (blockState == null) {
+                     return;
+                 }
+-                blockState = ((org.bukkit.craftbukkit.block.data.CraftBlockData) event.getNewData()).getState();
+                 // CraftBukkit end
+                 level.setBlockAndUpdate(pos, blockState);
+                 level.scheduleTick(pos, fluidState.getType(), tickDelay);

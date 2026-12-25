@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 14:18:32 +0000
+Subject: [PATCH] Skip spawn, grow, form, and spread events when nothing
+ listens
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+實體加入世界前會觸發 CreatureSpawnEvent、ItemSpawnEvent、ProjectileLaunchEvent、VehicleCreateEvent、LightningStrikeEvent 或 EntitySpawnEvent。經驗球合併會觸發 ExperienceOrbMergeEvent。方塊生長、形成與蔓延會建立快照並觸發事件。沒有外掛監聽時，這些事件不會被取消，方塊仍會照原本的快照寫入。改成先看處理函式清單，沒有人監聽就不建立事件。沒有人監聽蔓延、生長與形成時，仍用同一份快照寫入方塊。有人監聽時，觸發位置、取消、等待後的方塊比對與寫入結果都和先前相同。
+
+CreatureSpawnEvent、ItemSpawnEvent 與 ProjectileLaunchEvent 沒有自己的處理函式清單，和 EntitySpawnEvent 共用。EntityBlockFormEvent 沒有自己的清單，和 BlockFormEvent 共用。BlockGrowEvent 與 BlockSpreadEvent 各有自己的清單。
+
+這是結果相同的最佳化，預設開啟。沒有外掛監聽時本來就不會多做任何事，所以沒有另外的開關。
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+index c0bbb05317bb12ff9d4cfcb783694a0c4ea618a3..3e4d85b4040034d7913526e4ca22b382d0ddc55f 100644
+--- a/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
++++ b/src/main/java/org/bukkit/craftbukkit/event/CraftEventFactory.java
+@@ -735,14 +735,14 @@ public class CraftEventFactory {
+ 
+         org.bukkit.event.Cancellable event = null;
+         if (entity instanceof net.minecraft.world.entity.LivingEntity && !(entity instanceof ServerPlayer)) {
+-            event = callCreatureSpawnEvent((net.minecraft.world.entity.LivingEntity) entity, spawnReason);
++            if (lightcone.event.SpawnEvents.entitySpawnHeard()) event = callCreatureSpawnEvent((net.minecraft.world.entity.LivingEntity) entity, spawnReason); // LightCone - 沒有外掛監聽時不建立事件
+         } else if (entity instanceof ItemEntity) {
+-            event = callItemSpawnEvent((ItemEntity) entity);
++            if (lightcone.event.SpawnEvents.entitySpawnHeard()) event = callItemSpawnEvent((ItemEntity) entity); // LightCone - 沒有外掛監聽時不建立事件
+         } else if (entity.getBukkitEntity() instanceof org.bukkit.entity.Projectile) {
+             // Not all projectiles extend EntityProjectile, so check for Bukkit interface instead
+-            event = callProjectileLaunchEvent(entity);
++            if (lightcone.event.SpawnEvents.entitySpawnHeard()) event = callProjectileLaunchEvent(entity); // LightCone - 沒有外掛監聽時不建立事件
+         } else if (entity.getBukkitEntity() instanceof org.bukkit.entity.Vehicle) {
+-            event = callVehicleCreateEvent(entity);
++            if (lightcone.event.SpawnEvents.vehicleCreateHeard()) event = callVehicleCreateEvent(entity); // LightCone - 沒有外掛監聽時不建立事件
+         } else if (entity.getBukkitEntity() instanceof org.bukkit.entity.LightningStrike) {
+             LightningStrikeEvent.Cause cause = switch (spawnReason) {
+                 case COMMAND -> LightningStrikeEvent.Cause.COMMAND;
+@@ -754,9 +754,9 @@ public class CraftEventFactory {
+             if (cause == LightningStrikeEvent.Cause.UNKNOWN && spawnReason == SpawnReason.DEFAULT) {
+                 return true;
+             }
+-            event = callLightningStrikeEvent((LightningStrike) entity.getBukkitEntity(), cause);
++            if (lightcone.event.SpawnEvents.lightningStrikeHeard()) event = callLightningStrikeEvent((LightningStrike) entity.getBukkitEntity(), cause); // LightCone - 沒有外掛監聽時不建立事件
+         } else if (!(entity instanceof ServerPlayer)) {
+-            event = callEntitySpawnEvent(entity);
++            if (lightcone.event.SpawnEvents.entitySpawnHeard()) event = callEntitySpawnEvent(entity); // LightCone - 沒有外掛監聽時不建立事件
+         }
+ 
+         if (event != null && (event.isCancelled() || entity.isRemoved())) {
+@@ -784,7 +784,7 @@ public class CraftEventFactory {
+                 for (Entity e : entities) {
+                     if (e instanceof net.minecraft.world.entity.ExperienceOrb loopItem) {
+                         // Paper start
+-                        if (!loopItem.isRemoved() && xp.count == loopItem.count && (mergeUnconditionally || loopItem.getValue() < maxValue) && new com.destroystokyo.paper.event.entity.ExperienceOrbMergeEvent((org.bukkit.entity.ExperienceOrb) entity.getBukkitEntity(), (org.bukkit.entity.ExperienceOrb) loopItem.getBukkitEntity()).callEvent()) { // Paper - ExperienceOrbMergeEvent
++                        if (!loopItem.isRemoved() && xp.count == loopItem.count && (mergeUnconditionally || loopItem.getValue() < maxValue) && (!lightcone.event.SpawnEvents.orbMergeHeard() || new com.destroystokyo.paper.event.entity.ExperienceOrbMergeEvent((org.bukkit.entity.ExperienceOrb) entity.getBukkitEntity(), (org.bukkit.entity.ExperienceOrb) loopItem.getBukkitEntity()).callEvent())) { // Paper - ExperienceOrbMergeEvent // LightCone - 沒有外掛監聽時不建立事件
+                             long newTotal = (long)xp.getValue() + (long)loopItem.getValue();
+                             if ((int) newTotal < 0) continue; // Overflow
+                             if (!mergeUnconditionally && newTotal > maxValue) {
+@@ -1014,7 +1014,12 @@ public class CraftEventFactory {
+         }
+ 
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, target);
+-        final net.minecraft.world.level.block.state.BlockState sourceBefore = BlockSpreadEvent.getHandlerList().getRegisteredListeners().length == 0 ? null : stateBefore(level, source); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
++        if (!lightcone.event.BlockEvents.spreadHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++            snapshot.setBlock(state);
++            boolean result = snapshot.place(flags);
++            return !checkSetResult || result;
++        }
++        final net.minecraft.world.level.block.state.BlockState sourceBefore = stateBefore(level, source); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(state);
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+@@ -1345,6 +1350,11 @@ public class CraftEventFactory {
+ 
+     public static boolean handleBlockGrowEvent(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @net.minecraft.world.level.block.Block.UpdateFlags int flags) {
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, pos);
++        if (!lightcone.event.BlockEvents.growHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++            snapshot.setBlock(state);
++            snapshot.place(flags);
++            return true;
++        }
+         final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(state);
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+@@ -2097,6 +2107,11 @@ public class CraftEventFactory {
+ 
+     public static boolean handleBlockFormEvent(Level level, BlockPos pos, net.minecraft.world.level.block.state.BlockState state, @net.minecraft.world.level.block.Block.UpdateFlags int flags, @Nullable Entity entity, boolean checkSetResult) {
+         CraftBlockState snapshot = CraftBlockStates.getBlockState(level, pos);
++        if (!lightcone.event.BlockEvents.formHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++            snapshot.setBlock(state);
++            boolean result = snapshot.place(flags);
++            return !checkSetResult || result;
++        }
+         final net.minecraft.world.level.block.state.BlockState before = snapshot.getHandle(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         snapshot.setBlock(state);
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回

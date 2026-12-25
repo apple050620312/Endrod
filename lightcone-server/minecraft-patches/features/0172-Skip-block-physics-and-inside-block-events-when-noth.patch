@@ -1,0 +1,364 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 08:53:57 +0000
+Subject: [PATCH] Skip block physics and inside-block events when nothing
+ listens
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+鄰居更新每次都會建立 BlockPhysicsEvent。Paper 已經用 hasPhysicsEvent 在其他路徑上略過，鄰居更新這條沒有。沒有外掛監聽時，事件不會被取消，方塊照常更新。改成和同一區域其他路徑一樣，沒有人監聽就不建立事件。
+
+實體進入方塊時，每個相關方塊都會建立 EntityInsideBlockEvent。沒有外掛監聽時同樣不會被取消。改成先看處理函式清單，沒有人監聽就不建立事件。有人監聽時，觸發位置與取消結果都和先前相同。
+
+這是結果相同的最佳化，預設開啟。沒有外掛監聽時本來就不會多做任何事，所以沒有另外的開關。
+
+diff --git a/net/minecraft/world/level/block/BaseFireBlock.java b/net/minecraft/world/level/block/BaseFireBlock.java
+index d90d1ab4ef150bd4e493246a4f97cab75de59b11..ee00cf9c5ef09a107218e68c348e67c31d4f6377 100644
+--- a/net/minecraft/world/level/block/BaseFireBlock.java
++++ b/net/minecraft/world/level/block/BaseFireBlock.java
+@@ -133,7 +133,7 @@ public abstract class BaseFireBlock extends Block {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         final BlockPos savedPos = pos.immutable(); // Paper - track fire contact
+         effectApplier.apply(InsideBlockEffectType.CLEAR_FREEZE);
+         effectApplier.apply(InsideBlockEffectType.FIRE_IGNITE);
+diff --git a/net/minecraft/world/level/block/BasePressurePlateBlock.java b/net/minecraft/world/level/block/BasePressurePlateBlock.java
+index bd2f0be1d64c90ea736043f721e34f6a7a317506..06f427fdf6cac9975eac3df1b368509ffef18a08 100644
+--- a/net/minecraft/world/level/block/BasePressurePlateBlock.java
++++ b/net/minecraft/world/level/block/BasePressurePlateBlock.java
+@@ -87,7 +87,7 @@ public abstract class BasePressurePlateBlock extends Block {
+         final boolean isPrecise
+     ) {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (!level.isClientSide()) {
+             // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+             if (org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, state)) {
+diff --git a/net/minecraft/world/level/block/BigDripleafBlock.java b/net/minecraft/world/level/block/BigDripleafBlock.java
+index c9e8b8037a5c7a041fee68b36bcb61ae06b0698a..a5890de8e800b5b379e0e4a702cfd72202070a44 100644
+--- a/net/minecraft/world/level/block/BigDripleafBlock.java
++++ b/net/minecraft/world/level/block/BigDripleafBlock.java
+@@ -189,7 +189,7 @@ public class BigDripleafBlock extends HorizontalDirectionalBlock implements Simp
+         final boolean isPrecise
+     ) {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (!level.isClientSide()) {
+             if (state.getValue(TILT) == Tilt.NONE && canEntityTilt(pos, entity) && !level.hasNeighborSignal(pos)) {
+                 // CraftBukkit start - tilt dripleaf
+diff --git a/net/minecraft/world/level/block/BubbleColumnBlock.java b/net/minecraft/world/level/block/BubbleColumnBlock.java
+index fe681350e8044e6a032d6dd2435c325e51c74423..5d973eacbea2b28435c6c5eaa8d5d042f29d5a23 100644
+--- a/net/minecraft/world/level/block/BubbleColumnBlock.java
++++ b/net/minecraft/world/level/block/BubbleColumnBlock.java
+@@ -51,7 +51,7 @@ public class BubbleColumnBlock extends Block implements BucketPickup {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (isPrecise) {
+             BlockState stateAbove = level.getBlockState(pos.above());
+             boolean nothingAbove = stateAbove.getCollisionShape(level, pos).isEmpty() && stateAbove.getFluidState().isEmpty();
+diff --git a/net/minecraft/world/level/block/ButtonBlock.java b/net/minecraft/world/level/block/ButtonBlock.java
+index 2ae07327de5ccfaac3f1fb3aa7d878745a174312..968feec71670fb827fac66c3bbcfac5a33b1b131 100644
+--- a/net/minecraft/world/level/block/ButtonBlock.java
++++ b/net/minecraft/world/level/block/ButtonBlock.java
+@@ -154,7 +154,7 @@ public class ButtonBlock extends FaceAttachedHorizontalDirectionalBlock {
+         final boolean isPrecise
+     ) {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         if (org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, state)) {
+             return;
+diff --git a/net/minecraft/world/level/block/CactusBlock.java b/net/minecraft/world/level/block/CactusBlock.java
+index a6a7dab3fb1d6b7268af4470b7a40261064bccce..3e5657e6ba2c18cfcdd8d18d34fa89061b023699 100644
+--- a/net/minecraft/world/level/block/CactusBlock.java
++++ b/net/minecraft/world/level/block/CactusBlock.java
+@@ -135,7 +135,7 @@ public class CactusBlock extends Block {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         entity.hurt(level.damageSources().cactus().eventBlockDamager(level, pos), 1.0F); // CraftBukkit
+     }
+ 
+diff --git a/net/minecraft/world/level/block/CampfireBlock.java b/net/minecraft/world/level/block/CampfireBlock.java
+index 59c9a2890dc1bda4c28394c0aac9c0d315b1c4af..7ce7f852ef7803d18b88d45bcce2606c2731062a 100644
+--- a/net/minecraft/world/level/block/CampfireBlock.java
++++ b/net/minecraft/world/level/block/CampfireBlock.java
+@@ -117,7 +117,7 @@ public class CampfireBlock extends BaseEntityBlock implements SimpleWaterloggedB
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (state.getValue(LIT) && entity instanceof LivingEntity) {
+             entity.hurt(level.damageSources().campfire().eventBlockDamager(level, pos), this.fireDamage); // CraftBukkit
+         }
+diff --git a/net/minecraft/world/level/block/CropBlock.java b/net/minecraft/world/level/block/CropBlock.java
+index 4b77ff6b917d230dcfc3c622d31b31744735830c..cb9b3128a9c885114b8834cc53a52c7b3b047b1b 100644
+--- a/net/minecraft/world/level/block/CropBlock.java
++++ b/net/minecraft/world/level/block/CropBlock.java
+@@ -170,7 +170,7 @@ public class CropBlock extends VegetationBlock implements BonemealableBlock {
+         final boolean isPrecise
+     ) {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         if (org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, state)) {
+             return;
+diff --git a/net/minecraft/world/level/block/DetectorRailBlock.java b/net/minecraft/world/level/block/DetectorRailBlock.java
+index 7445da2a9c65e438ea8532ac8409e4cd9d9080c0..2190350b03f41db397349417180d12fb94588888 100644
+--- a/net/minecraft/world/level/block/DetectorRailBlock.java
++++ b/net/minecraft/world/level/block/DetectorRailBlock.java
+@@ -56,7 +56,7 @@ public class DetectorRailBlock extends BaseRailBlock {
+         final boolean isPrecise
+     ) {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (!level.isClientSide()) {
+             // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+             if (org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, state)) {
+diff --git a/net/minecraft/world/level/block/EndGatewayBlock.java b/net/minecraft/world/level/block/EndGatewayBlock.java
+index 5a9c461e7800c359c77213de2abe753211d1332e..97cfb3762e16ec25a569b4b120062be8a386aa0e 100644
+--- a/net/minecraft/world/level/block/EndGatewayBlock.java
++++ b/net/minecraft/world/level/block/EndGatewayBlock.java
+@@ -90,7 +90,7 @@ public class EndGatewayBlock extends BaseEntityBlock implements Portal {
+         final net.minecraft.world.phys.Vec3 before = entity.position();
+         final int mark = lightcone.plugin.ActionHold.mark();
+         // LightCone end - 等外掛時狀態不可以被改掉
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (entity.canUsePortal(false)
+             && !level.isClientSide()
+             && level.getBlockEntity(pos) instanceof TheEndGatewayBlockEntity endGatewayBlockEntity
+diff --git a/net/minecraft/world/level/block/EndPortalBlock.java b/net/minecraft/world/level/block/EndPortalBlock.java
+index 78cd09ce053cea3f499cccac420bd81a3dafff18..7b6dead5d213fcbe6e6973cb340e7280232623f2 100644
+--- a/net/minecraft/world/level/block/EndPortalBlock.java
++++ b/net/minecraft/world/level/block/EndPortalBlock.java
+@@ -68,7 +68,7 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+         }
+         final int mark = lightcone.plugin.ActionHold.mark();
+         // LightCone end - 等外掛時狀態不可以被改掉
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (entity.canUsePortal(false)) {
+             // CraftBukkit start - Entity in portal
+             org.bukkit.event.entity.EntityPortalEnterEvent event = new org.bukkit.event.entity.EntityPortalEnterEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level), org.bukkit.PortalType.ENDER); // Paper - add portal type
+diff --git a/net/minecraft/world/level/block/EyeblossomBlock.java b/net/minecraft/world/level/block/EyeblossomBlock.java
+index 8e920d01ef669056751b021b7d0eb80c803078ee..bebd45f0e8d800c19f4198a1bef69ff4e08718fb 100644
+--- a/net/minecraft/world/level/block/EyeblossomBlock.java
++++ b/net/minecraft/world/level/block/EyeblossomBlock.java
+@@ -94,7 +94,7 @@ public class EyeblossomBlock extends FlowerBlock {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (!level.isClientSide()
+             && level.getDifficulty() != Difficulty.PEACEFUL
+             && entity instanceof Bee bee
+diff --git a/net/minecraft/world/level/block/FrogspawnBlock.java b/net/minecraft/world/level/block/FrogspawnBlock.java
+index 12f455ef06ef7f3f2cc66c0a223861572203cacc..871897edd0bee51b34fd190fcaf71c389786c3a2 100644
+--- a/net/minecraft/world/level/block/FrogspawnBlock.java
++++ b/net/minecraft/world/level/block/FrogspawnBlock.java
+@@ -93,7 +93,7 @@ public class FrogspawnBlock extends Block {
+         final boolean isPrecise
+     ) {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         if (org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, state)) {
+             return;
+diff --git a/net/minecraft/world/level/block/HoneyBlock.java b/net/minecraft/world/level/block/HoneyBlock.java
+index 183d91ac31223c49deb39e40d354efc85f141e13..e929beadff0d16d4177cb29e9722579095fc5cf0 100644
+--- a/net/minecraft/world/level/block/HoneyBlock.java
++++ b/net/minecraft/world/level/block/HoneyBlock.java
+@@ -63,7 +63,7 @@ public class HoneyBlock extends HalfTransparentBlock {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (this.isSlidingDown(pos, entity)) {
+             this.maybeDoSlideAchievement(entity, pos);
+             this.doSlideMovement(entity);
+diff --git a/net/minecraft/world/level/block/HopperBlock.java b/net/minecraft/world/level/block/HopperBlock.java
+index ad67a0826d5e3ec217b2b22af3068a171256e908..a2c61304ea9f6b0509080948cb4e5f480cd5143a 100644
+--- a/net/minecraft/world/level/block/HopperBlock.java
++++ b/net/minecraft/world/level/block/HopperBlock.java
+@@ -173,7 +173,7 @@ public class HopperBlock extends BaseEntityBlock {
+             return;
+         }
+         // LightCone end - 通知外掛之前先取得權杖；等待期間掉落物或漏斗不在了就放棄
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (level.getBlockEntity(pos) instanceof HopperBlockEntity hopperBlockEntity) {
+             HopperBlockEntity.entityInside(level, pos, state, entity, hopperBlockEntity);
+         }
+diff --git a/net/minecraft/world/level/block/LavaCauldronBlock.java b/net/minecraft/world/level/block/LavaCauldronBlock.java
+index b61841798d1add88b246027680d60443a98a3e6b..f943697614ccb12999c2deae08b744173187e041 100644
+--- a/net/minecraft/world/level/block/LavaCauldronBlock.java
++++ b/net/minecraft/world/level/block/LavaCauldronBlock.java
+@@ -45,7 +45,7 @@ public class LavaCauldronBlock extends AbstractCauldronBlock {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         BlockPos savedPos = pos.immutable(); // Paper - track lava contact
+         effectApplier.apply(InsideBlockEffectType.CLEAR_FREEZE);
+         effectApplier.apply(InsideBlockEffectType.LAVA_IGNITE);
+diff --git a/net/minecraft/world/level/block/LayeredCauldronBlock.java b/net/minecraft/world/level/block/LayeredCauldronBlock.java
+index 285ebd3df9c76d122ff220f17c9e40bc2d83afc5..d5a98c29a4e1579bd19306390f7a600824a92de4 100644
+--- a/net/minecraft/world/level/block/LayeredCauldronBlock.java
++++ b/net/minecraft/world/level/block/LayeredCauldronBlock.java
+@@ -75,7 +75,7 @@ public class LayeredCauldronBlock extends AbstractCauldronBlock {
+         final boolean isPrecise
+     ) {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         if (org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, state)) {
+             return;
+diff --git a/net/minecraft/world/level/block/LilyPadBlock.java b/net/minecraft/world/level/block/LilyPadBlock.java
+index f5ba7ab6ad29bca14c159b1d650784b2053d7566..74a1e3e42da1a9f38546d228272c88d438bc4365 100644
+--- a/net/minecraft/world/level/block/LilyPadBlock.java
++++ b/net/minecraft/world/level/block/LilyPadBlock.java
+@@ -33,7 +33,7 @@ public class LilyPadBlock extends VegetationBlock {
+         final boolean isPrecise
+     ) {
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         if (org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, state)) {
+             return;
+diff --git a/net/minecraft/world/level/block/NetherPortalBlock.java b/net/minecraft/world/level/block/NetherPortalBlock.java
+index 8878acd35eadd32b874ae06c73092b1b1f615624..d9d4bec7830292965ea5a661d0f20695c9e4191d 100644
+--- a/net/minecraft/world/level/block/NetherPortalBlock.java
++++ b/net/minecraft/world/level/block/NetherPortalBlock.java
+@@ -118,7 +118,7 @@ public class NetherPortalBlock extends Block implements Portal {
+         final net.minecraft.world.phys.Vec3 before = entity.position();
+         final int mark = lightcone.plugin.ActionHold.mark();
+         // LightCone end - 等外掛時狀態不可以被改掉
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (entity.canUsePortal(false)) {
+             // CraftBukkit start - Entity in portal
+             org.bukkit.event.entity.EntityPortalEnterEvent event = new org.bukkit.event.entity.EntityPortalEnterEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level), org.bukkit.PortalType.NETHER); // Paper - add portal type
+diff --git a/net/minecraft/world/level/block/PitcherCropBlock.java b/net/minecraft/world/level/block/PitcherCropBlock.java
+index 50aec4eff3fcba109c09153ad0707a70ad627a52..1da9a9ee323596f3fa582c0bd9061e6db3ee6b77 100644
+--- a/net/minecraft/world/level/block/PitcherCropBlock.java
++++ b/net/minecraft/world/level/block/PitcherCropBlock.java
+@@ -118,7 +118,7 @@ public class PitcherCropBlock extends DoublePlantBlock implements BonemealableBl
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (level instanceof ServerLevel serverLevel && entity instanceof Ravager && serverLevel.getGameRules().get(GameRules.MOB_GRIEFING)) {
+             serverLevel.destroyBlock(pos, true, entity);
+         }
+diff --git a/net/minecraft/world/level/block/PowderSnowBlock.java b/net/minecraft/world/level/block/PowderSnowBlock.java
+index dde1ea064880a0f767b75a2b00f4077fd36ca562..647b8792cf3b1da9ed80ce4b04ef56ce65e43584 100644
+--- a/net/minecraft/world/level/block/PowderSnowBlock.java
++++ b/net/minecraft/world/level/block/PowderSnowBlock.java
+@@ -63,7 +63,7 @@ public class PowderSnowBlock extends Block implements BucketPickup {
+     ) {
+         // Paper start - Add EntityInsideBlockEvent
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) {
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { // LightCone - 沒有外掛監聽時不建立事件
+             if (entity instanceof net.minecraft.server.level.ServerPlayer player) {
+                 player.resendPossiblyDesyncedDataValues(java.util.List.of(net.minecraft.world.entity.Entity.DATA_TICKS_FROZEN), player); // prevent desync on cancelled event
+             }
+diff --git a/net/minecraft/world/level/block/SweetBerryBushBlock.java b/net/minecraft/world/level/block/SweetBerryBushBlock.java
+index 3865af609541eb29056fb1eaa915840b60f83dcb..86f348a897d6b9aaaf8f619eb51d68a1c0983625 100644
+--- a/net/minecraft/world/level/block/SweetBerryBushBlock.java
++++ b/net/minecraft/world/level/block/SweetBerryBushBlock.java
+@@ -80,7 +80,7 @@ public class SweetBerryBushBlock extends VegetationBlock implements Bonemealable
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (entity instanceof LivingEntity && !entity.is(EntityTypes.FOX) && !entity.is(EntityTypes.BEE)) {
+             entity.makeStuckInBlock(state, new Vec3(0.8F, 0.75, 0.8F));
+             if (level instanceof ServerLevel serverLevel && state.getValue(AGE) != 0) {
+diff --git a/net/minecraft/world/level/block/TripWireBlock.java b/net/minecraft/world/level/block/TripWireBlock.java
+index 5d9b4d058a0be25ccedae04bc8d3cad19046c03b..53ba2445eb1ed46c727ff54dd89a9c1fe23c5aae 100644
+--- a/net/minecraft/world/level/block/TripWireBlock.java
++++ b/net/minecraft/world/level/block/TripWireBlock.java
+@@ -165,7 +165,7 @@ public class TripWireBlock extends Block {
+     ) {
+         if (io.papermc.paper.configuration.GlobalConfiguration.get().blockUpdates.disableTripwireUpdates) return; // Paper - prevent tripwires from detecting collision
+         final int mark = lightcone.plugin.ActionHold.mark(); // LightCone - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         // LightCone start - 等待外掛期間方塊變了，就不可以把舊的狀態寫回
+         if (org.bukkit.craftbukkit.event.CraftEventFactory.changedWhileWaiting(mark, level, pos, state)) {
+             return;
+diff --git a/net/minecraft/world/level/block/WebBlock.java b/net/minecraft/world/level/block/WebBlock.java
+index b5e9b2e0737ff7b14b7e85c0fe8af99c672acf51..8dba62609668c5762e162445f1bb5db68ef16d9a 100644
+--- a/net/minecraft/world/level/block/WebBlock.java
++++ b/net/minecraft/world/level/block/WebBlock.java
+@@ -24,7 +24,7 @@ public class WebBlock extends Block {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         Vec3 speedMultiplier = new Vec3(0.25, 0.05F, 0.25);
+         if (entity instanceof LivingEntity livingEntity && livingEntity.hasEffect(MobEffects.WEAVING)) {
+             speedMultiplier = new Vec3(0.5, 0.25, 0.5);
+diff --git a/net/minecraft/world/level/block/WitherRoseBlock.java b/net/minecraft/world/level/block/WitherRoseBlock.java
+index 13b0c601902c79b5a766d8b956e54e184cb78d3a..7bc30c4d6fe383f474de86482642def0d608101b 100644
+--- a/net/minecraft/world/level/block/WitherRoseBlock.java
++++ b/net/minecraft/world/level/block/WitherRoseBlock.java
+@@ -61,7 +61,7 @@ public class WitherRoseBlock extends FlowerBlock {
+         final InsideBlockEffectApplier effectApplier,
+         final boolean isPrecise
+     ) {
+-        if (!new io.papermc.paper.event.entity.EntityInsideBlockEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.block.CraftBlock.at(level, pos)).callEvent()) { return; } // Paper - Add EntityInsideBlockEvent
++        if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (level instanceof ServerLevel serverLevel
+             && !entity.lightcone$leftRegion() // LightCone - 處理函式把玩家傳走後就不可以再動他
+             && level.getDifficulty() != Difficulty.PEACEFUL
+diff --git a/net/minecraft/world/level/redstone/NeighborUpdater.java b/net/minecraft/world/level/redstone/NeighborUpdater.java
+index d0d2030667dead9a76532b144581e479a76acd0b..a16b91b88f0f6eb06607458a342f9f551218ff37 100644
+--- a/net/minecraft/world/level/redstone/NeighborUpdater.java
++++ b/net/minecraft/world/level/redstone/NeighborUpdater.java
+@@ -92,12 +92,14 @@ public interface NeighborUpdater {
+         // LightCone end - 等待過就用目前的方塊，不可以用等待前讀到的狀態
+         try {
+             // CraftBukkit start
+-            org.bukkit.event.block.BlockPhysicsEvent event = new org.bukkit.event.block.BlockPhysicsEvent(org.bukkit.craftbukkit.block.CraftBlock.at(level, pos), state.asBlockData(), org.bukkit.craftbukkit.block.CraftBlock.at(level, sourcePos)); // Paper - Add source block to BlockPhysicsEvent
+-            level.getCraftServer().getPluginManager().callEvent(event);
++            if (level.getCurrentWorldData().hasPhysicsEvent) { // LightCone - 沒有外掛監聽時不建立事件 // Paper - BlockPhysicsEvent
++                org.bukkit.event.block.BlockPhysicsEvent event = new org.bukkit.event.block.BlockPhysicsEvent(org.bukkit.craftbukkit.block.CraftBlock.at(level, pos), state.asBlockData(), org.bukkit.craftbukkit.block.CraftBlock.at(level, sourcePos)); // Paper - Add source block to BlockPhysicsEvent
++                level.getCraftServer().getPluginManager().callEvent(event);
+ 
+-            if (event.isCancelled()) {
+-                return;
+-            }
++                if (event.isCancelled()) {
++                    return;
++                }
++            } // LightCone - 沒有外掛監聽時不建立事件
+             // CraftBukkit end
+             state.handleNeighborChanged(level, pos, changedBlock, orientation, movedByPiston);
+             // Spigot start

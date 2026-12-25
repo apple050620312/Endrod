@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 14:34:25 +0000
+Subject: [PATCH] Skip idle village distance propagation and share completed
+ reads
+
+每個區域每個 tick 都會傳播村莊距離。沒有來源變更時，傳播本來就是空的，但所有區域仍排在同一把全世界的鎖上。玩家分散時，很多區域會同時來搶這把鎖。
+
+改成來源變更時記下還要傳播。沒有待傳播的變更時，tick 直接返回，不再搶鎖。查詢村莊距離時，先讓已經完成的來源變更傳播完，再讀距離。沒有待傳播的變更時，多條區域執行緒可以同時讀。讀到的距離、是否靠近村莊，以及突襲與巡邏的判定，都和先傳播再讀相同。
+
+這是結果相同的最佳化，預設開啟。沒有村莊來源變更時，本來就不會改距離，所以沒有另外的開關。
+
+diff --git a/net/minecraft/world/entity/ai/village/poi/PoiManager.java b/net/minecraft/world/entity/ai/village/poi/PoiManager.java
+index 5128fe01817a2020cc50ba30b1bbc11a67380ef0..d4070d00cab4527a43d7cc517661cebc9ea31981 100644
+--- a/net/minecraft/world/entity/ai/village/poi/PoiManager.java
++++ b/net/minecraft/world/entity/ai/village/poi/PoiManager.java
+@@ -52,6 +52,7 @@ public class PoiManager extends SectionStorage<PoiSection, PoiSection.Packed> im
+     // the vanilla tracker needs to be replaced because it does not support level removes, and we need level removes
+     // to support poi unloading
+     private final ca.spottedleaf.moonrise.common.misc.Delayed26WayDistancePropagator3D villageDistanceTracker = new ca.spottedleaf.moonrise.common.misc.Delayed26WayDistancePropagator3D();
++    private final lightcone.world.VillageDistances lightcone$villageDistances = new lightcone.world.VillageDistances(); // LightCone - 沒有變更時不傳播村莊距離
+ 
+     private static final int POI_DATA_SOURCE = 7;
+ 
+@@ -60,13 +61,13 @@ public class PoiManager extends SectionStorage<PoiSection, PoiSection.Packed> im
+     }
+ 
+     private void updateDistanceTracking(long section) {
+-        synchronized (this.villageDistanceTracker) { // Folia - region threading
++        this.lightcone$villageDistances.update(() -> { // LightCone - 沒有變更時不傳播村莊距離
+         if (this.isVillageCenter(section)) {
+             this.villageDistanceTracker.setSource(section, POI_DATA_SOURCE);
+         } else {
+             this.villageDistanceTracker.removeSource(section);
+         }
+-        } // Folia - region threading
++        }); // LightCone - 沒有變更時不傳播村莊距離
+     }
+ 
+     @Override
+@@ -440,12 +441,9 @@ public class PoiManager extends SectionStorage<PoiSection, PoiSection.Packed> im
+     }
+ 
+     public int sectionsToVillage(final SectionPos sectionPos) {
+-        synchronized (this.villageDistanceTracker) { // Folia - region threading
+         // Paper start - rewrite chunk system
+-        this.villageDistanceTracker.propagateUpdates();
+-        return convertBetweenLevels(this.villageDistanceTracker.getLevel(ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkSectionKey(sectionPos)));
++        return this.lightcone$villageDistances.read(this.villageDistanceTracker::propagateUpdates, () -> convertBetweenLevels(this.villageDistanceTracker.getLevel(ca.spottedleaf.moonrise.common.util.CoordinateUtils.getChunkSectionKey(sectionPos)))); // LightCone - 沒有變更時不傳播村莊距離
+         // Paper end - rewrite chunk system
+-        } // Folia - region threading
+     }
+ 
+     private boolean isVillageCenter(final long sectionPos) {
+@@ -456,9 +454,7 @@ public class PoiManager extends SectionStorage<PoiSection, PoiSection.Packed> im
+ 
+     @Override
+     public void tick(final BooleanSupplier haveTime) {
+-        synchronized (this.villageDistanceTracker) { // Folia - region threading
+-        this.villageDistanceTracker.propagateUpdates(); // Paper - rewrite chunk system
+-        } // Folia - region threading
++        this.lightcone$villageDistances.tick(this.villageDistanceTracker::propagateUpdates); // LightCone - 沒有變更時不傳播村莊距離
+     }
+ 
+     @Override

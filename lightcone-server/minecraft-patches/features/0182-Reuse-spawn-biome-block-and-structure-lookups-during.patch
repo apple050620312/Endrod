@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 19:17:02 +0000
+Subject: [PATCH] Reuse spawn biome, block, and structure lookups during
+ natural spawning
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+每個 tick 自然生怪時，每一次嘗試都會重查生態域、生怪設定、方塊與建築參照。建築參照原本每次都走區塊備援查詢，而且每次都再包一層對照表。改成這一輪清點與生怪期間，同一格重用生態域與生怪設定，位置在目前這個已載入區塊裡時直接讀方塊與載入狀態，已載入區塊的建築參照也重用。外掛跑過之後丟掉這些結果，下一格重新查。生怪位置、亂數、事件與取消結果都和先前相同。
+
+這是結果相同的最佳化，預設開啟。查到的生態域、方塊、建築參照與生怪清單本來就不會換成別的結果，所以沒有另外的開關。
+
+
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index 150eaae978995d3a9bf3041eef4c47df7ff5a017..0c0712beb07e1937141c74f5a7c9181c512897ca 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -620,7 +620,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+                 int chunkRange = Math.min(level.spigotConfig.mobSpawnRange, player.getBukkitEntity().getViewDistance());
+                 chunkRange = Math.min(chunkRange, 8);
+                 player.playerNaturallySpawnedEvent = new com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent(player.getBukkitEntity(), (byte) chunkRange);
+-                if (lightcone.event.SpawnEvents.naturallySpawnHeard()) player.playerNaturallySpawnedEvent.callEvent(); // LightCone - 沒有外掛監聽時不觸發事件，半徑維持原值
++                if (lightcone.event.SpawnEvents.naturallySpawnHeard()) { player.playerNaturallySpawnedEvent.callEvent(); lightcone.world.SpawnPass.pluginRan(); } // LightCone - 沒有外掛監聽時不觸發事件，半徑維持原值；外掛跑過就重查
+             }
+             // Paper end - PlayerNaturallySpawnCreaturesEvent
+             boolean spawnPersistent = this.level.ticksPerSpawnCategory.getLong(org.bukkit.entity.SpawnCategory.ANIMAL) != 0L && this.level.getRedstoneGameTime() % this.level.ticksPerSpawnCategory.getLong(org.bukkit.entity.SpawnCategory.ANIMAL) == 0L; // CraftBukkit // Folia - region threading
+@@ -653,6 +653,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+             } finally { foliaProfiler.stopTimer(ca.spottedleaf.leafprofiler.LProfilerRegistry.SPAWN_TICK); } // Folia - profiler
+         } finally {
+             spawningChunks.clear();
++            lightcone.world.SpawnPass.end(); // LightCone - 這一輪生怪結束，丟掉快取
+         }
+ 
+         profiler.popPush("tickTickingChunks");
+diff --git a/net/minecraft/world/level/NaturalSpawner.java b/net/minecraft/world/level/NaturalSpawner.java
+index 05c7410a7fde628479911c34b3cfd8ee8f936a7d..3f608111e9311dac51a336b329e3bf092603aac2 100644
+--- a/net/minecraft/world/level/NaturalSpawner.java
++++ b/net/minecraft/world/level/NaturalSpawner.java
+@@ -6,7 +6,6 @@ import it.unimi.dsi.fastutil.objects.Object2IntMaps;
+ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+ import java.util.ArrayList;
+ import java.util.List;
+-import java.util.Objects;
+ import java.util.Optional;
+ import java.util.function.Consumer;
+ import java.util.stream.Stream;
+@@ -46,7 +45,6 @@ import net.minecraft.world.level.gamerules.GameRules;
+ import net.minecraft.world.level.levelgen.Heightmap;
+ import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
+ import net.minecraft.world.level.levelgen.structure.Structure;
+-import net.minecraft.world.level.levelgen.structure.structures.NetherFortressStructure;
+ import net.minecraft.world.level.material.FluidState;
+ import net.minecraft.world.level.storage.LevelData;
+ import net.minecraft.world.phys.Vec3;
+@@ -83,7 +81,7 @@ public final class NaturalSpawner {
+         Iterable<Entity> entities = level.getCurrentWorldData().getLoadedEntities(); // Folia - region threading
+         PotentialCalculator spawnPotential = new PotentialCalculator();
+         Object2IntOpenHashMap<MobCategory> mobCounts = new Object2IntOpenHashMap<>();
+-        lightcone.world.SpawnBiomes.begin(level); // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        lightcone.world.SpawnPass.begin(level); // LightCone - 這一輪生怪重用同一格的生態域、方塊與建築參照
+         try { // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
+         long lastChunkKey = 0L; // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
+         boolean lastChunkKnown = false; // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
+@@ -149,7 +147,7 @@ public final class NaturalSpawner {
+                 }
+             }
+         }
+-        } finally { lightcone.world.SpawnBiomes.end(); } // LightCone - 清點生物時重用同一格與同一個生態域的生怪設定
++        } catch (final RuntimeException | Error failure) { lightcone.world.SpawnPass.end(); throw failure; } // LightCone - 清點失敗時丟掉這一輪的快取
+ 
+         return new NaturalSpawner.SpawnState(spawnableChunkCount, mobCounts, spawnPotential, localMobCapCalculator);
+     }
+@@ -293,7 +291,7 @@ public final class NaturalSpawner {
+         StructureManager structureManager = level.structureManager();
+         ChunkGenerator generator = level.getChunkSource().getGenerator();
+         int yStart = start.getY();
+-        BlockState state = level.getBlockStateIfLoadedAndInBounds(start); // Paper - don't load chunks for mob spawn
++        BlockState state = lightcone.world.SpawnPass.startState(level, chunk, start); // Paper - don't load chunks for mob spawn // LightCone - 起點在這個區塊裡時直接讀方塊
+         if (state != null && !state.isRedstoneConductor(chunk, start)) { // Paper - don't load chunks for mob spawn
+             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+             int clusterSize = 0;
+@@ -316,7 +314,7 @@ public final class NaturalSpawner {
+                     Player nearestPlayer = level.getNearestPlayer(xx, yStart, zz, -1.0, false);
+                     if (nearestPlayer != null) {
+                         double nearestPlayerDistanceSqr = nearestPlayer.distanceToSqr(xx, yStart, zz);
+-                        if (level.isLoadedAndInBounds(pos) && isRightDistanceToPlayerAndSpawnPoint(level, chunk, pos, nearestPlayerDistanceSqr)) { // Paper - don't load chunks for mob spawn
++                        if (lightcone.world.SpawnPass.loadedAndInBounds(level, chunk, pos) && isRightDistanceToPlayerAndSpawnPoint(level, chunk, pos, nearestPlayerDistanceSqr)) { // Paper - don't load chunks for mob spawn // LightCone - 位置在這個區塊裡時不再重查區塊
+                             if (currentSpawnData == null) {
+                                 Optional<MobSpawnSettings.SpawnerData> nextSpawnData = getRandomSpawnMobAt(
+                                     level, structureManager, generator, mobCategory, level.random, pos
+@@ -352,6 +350,7 @@ public final class NaturalSpawner {
+                                     groupData = mob.finalizeSpawn(
+                                         level, level.getCurrentDifficultyAt(mob.blockPosition()), EntitySpawnReason.NATURAL, groupData
+                                     );
++                                    if (lightcone.plugin.PluginTiers.hasQueued()) lightcone.world.SpawnPass.pluginRan(); // LightCone - 外掛可能改過世界，下一格重新查
+                                     // CraftBukkit start
+                                     // SPIGOT-7045: Give ocelot babies back their special spawn reason. Note: This is the only modification required as ocelots count as monsters which means they only spawn during normal chunk ticking and do not spawn during chunk generation as starter mobs.
+                                     level.addFreshEntityWithPassengers(mob, (mob instanceof net.minecraft.world.entity.animal.feline.Ocelot && !((org.bukkit.entity.Ageable) mob.getBukkitEntity()).isAdult()) ? org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.OCELOT_BABY : org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.NATURAL);
+@@ -395,8 +394,7 @@ public final class NaturalSpawner {
+             return false;
+         }
+ 
+-        ChunkPos chunkPos = ChunkPos.containing(pos);
+-        return Objects.equals(chunkPos, chunk.getPos()) || level.canSpawnEntitiesInChunk(chunkPos);
++        return lightcone.world.SpawnPass.sameChunkOrSpawnable(level, chunk, pos); // LightCone - 區塊判斷和先前相同
+     }
+ 
+     // Paper start - PreCreatureSpawnEvent
+@@ -424,11 +422,13 @@ public final class NaturalSpawner {
+                     org.bukkit.craftbukkit.entity.CraftEntityType.minecraftToBukkit(type), org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.NATURAL
+             );
+             if (!event.callEvent()) {
++                lightcone.world.SpawnPass.pluginRan(); // LightCone - 外掛可能改過世界，下一格重新查
+                 if (event.shouldAbortSpawn()) {
+                     return PreSpawnStatus.ABORT;
+                 }
+                 return PreSpawnStatus.CANCELLED;
+             }
++            lightcone.world.SpawnPass.pluginRan(); // LightCone - 外掛可能改過世界，下一格重新查
+         } // LightCone - 沒有外掛監聽時不建立事件
+         final boolean success = type.getCategory() != MobCategory.MISC
+         // Paper end - PreCreatureSpawnEvent
+@@ -473,7 +473,7 @@ public final class NaturalSpawner {
+         final RandomSource random,
+         final BlockPos pos
+     ) {
+-        Holder<Biome> biome = level.getBiome(pos);
++        Holder<Biome> biome = lightcone.world.SpawnPass.biome(level, pos); // LightCone - 同一格重用生態域
+         return mobCategory == MobCategory.WATER_AMBIENT && biome.is(BiomeTags.REDUCED_WATER_AMBIENT_SPAWNS) && random.nextFloat() < 0.98F
+             ? Optional.empty()
+             : mobsAt(level, structureManager, generator, mobCategory, pos).getRandom(random);
+@@ -493,9 +493,7 @@ public final class NaturalSpawner {
+     private static WeightedList<MobSpawnSettings.SpawnerData> mobsAt(
+         final ServerLevel level, final StructureManager structureManager, final ChunkGenerator generator, final MobCategory mobCategory, final BlockPos pos
+     ) {
+-        return isInNetherFortressBounds(pos, level, mobCategory, structureManager)
+-            ? NetherFortressStructure.FORTRESS_ENEMIES
+-            : generator.getMobsAt(level, structureManager, mobCategory, pos);
++        return lightcone.world.SpawnPass.mobsAt(level, structureManager, generator, mobCategory, pos); // LightCone - 已載入區塊重用建築參照與生怪清單
+     }
+ 
+     public static boolean isInNetherFortressBounds(
+@@ -670,7 +668,7 @@ public final class NaturalSpawner {
+         private boolean canSpawn(final EntityType<?> type, final Level level, final BlockPos testPos, final ChunkAccess chunk) {
+             this.lastCheckedPos = testPos;
+             this.lastCheckedType = type;
+-            MobSpawnSettings naturalMobSpawns = level.environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, testPos);
++            MobSpawnSettings naturalMobSpawns = level instanceof ServerLevel serverLevel ? lightcone.world.SpawnPass.naturalSpawns(serverLevel, testPos) : level.environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, testPos); // LightCone - 這一輪生怪重用同一格的設定
+             MobSpawnSettings.MobSpawnCost mobSpawnCost = naturalMobSpawns.getMobSpawnCost(type);
+             if (mobSpawnCost == null) {
+                 this.lastCharge = 0.0;
+@@ -690,7 +688,7 @@ public final class NaturalSpawner {
+             if (pos.equals(this.lastCheckedPos) && type == this.lastCheckedType) {
+                 charge = this.lastCharge;
+             } else {
+-                MobSpawnSettings naturalMobSpawns = mob.level().environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, pos);
++                MobSpawnSettings naturalMobSpawns = mob.level() instanceof ServerLevel serverLevel ? lightcone.world.SpawnPass.naturalSpawns(serverLevel, pos) : mob.level().environmentAttributes().getValue(EnvironmentAttributes.NATURAL_MOB_SPAWNS, pos); // LightCone - 這一輪生怪重用同一格的設定
+                 MobSpawnSettings.MobSpawnCost mobSpawnCost = naturalMobSpawns.getMobSpawnCost(type);
+                 if (mobSpawnCost != null) {
+                     charge = mobSpawnCost.charge();
