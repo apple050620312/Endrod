@@ -58,13 +58,12 @@ LightCone queues plugins because, in our tests, static analysis could not prove 
 | Less memory for advancements and recipes | Yes, BetterRecipeMemory (3, 7) | Yes. Triggers are shared by all players, and a player's own progress is only created when it is needed. Together with the other memory savings, 200 players online take 185 MB less |
 | A chunk that failed to load does not overwrite good data | Yes, ChunkGuardAgent (7) | Yes, and entities, data shared by the whole world and player data are covered too |
 | Data shared between servers | Yes, such as payments between servers (4) | No. The goal is a single server process, which does not need it |
-| Player-weighted TPS and similar metrics | Yes, with published charts of the production servers (6) | The same metrics are defined, but so far there are only [trial numbers](benchmarks.md) |
+| Player-weighted TPS and similar metrics | Yes, with published charts of the production servers (6) | Yes, with the same metrics and a published [comparison with Paper, Folia and Canvas](benchmarks.md) |
 
 ## What comes next, in order
 
 1. Fix the remaining differences between plugins on LightCone and on Paper.
 2. Make the light cone variable in size.
 3. Assign cores by load.
-4. Run a proper performance comparison with Paper, Folia and Canvas on the same machine.
 
 If something here is wrong, please open an issue and we will correct it.

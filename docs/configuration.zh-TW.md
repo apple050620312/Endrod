@@ -69,6 +69,7 @@
 | `adaptive-queue` | `true` | 主機很忙、執行緒醒得慢時，排隊的外掛先讓醒著的執行緒使用執行權，等得更久才指定給等最久的人，免得每次都在等人醒來。要等多久才指定，會依實際情況從 1 毫秒最多放寬到 30 毫秒。關閉時固定是 1 毫秒。 |
 | `folia-brand` | `true` | 外掛詢問伺服器是否和 Folia 相容時回答是，這類外掛才會使用支援多區域的寫法。關閉時不承認，和沿用 Folia 但改了名稱的伺服器相同。 |
 | `canvas-api` | `true` | 提供 [CanvasMC 的外掛 API](compatibility.zh-TW.md#canvasmc-的外掛-api)，標示 `canvas-supported: true` 的外掛也算標示支援區域執行緒。標示支援的外掛可以在啟動時與全域排程裡建立世界。排隊的外掛看不到這些類別。關閉時與 Folia 相同，標示不算數，所有外掛都找不到這些類別。 |
+| `block-state-snapshots` | `auto` | 外掛用 `getState()` 讀取箱子、告示牌、生怪磚這類方塊時，`true` 是給副本，和 Paper、Folia 相同，外掛改完要呼叫 `update()` 才會生效；`false` 是直接給世界裡的那一個，和 CanvasMC 的預設相同，改了立刻生效。`auto` 是照 CanvasMC 的 `config/canvas-server.yml`，沒有那個檔案時給副本。 |
 | `world-metadata` | `true` | 外掛可以在任何執行緒讀寫世界的 metadata。關閉時與 Folia 相同，只有全域區域可以，在玩家或方塊的事件裡使用會丟出例外。 |
 | `default-permissions` | `true` | 外掛宣告為所有人都有的權限，也登記給一般玩家。關閉時與 Folia 相同，執行中才加入的這類權限只登記給管理員，一般玩家收不到它的子權限。 |
 | `block-entity-count` | `true` | 外掛可以查詢世界裡會執行的方塊實體（熔爐、漏斗等）數量，結果是接近的數字。關閉時與 Folia 相同，查詢會丟出例外。 |
@@ -205,6 +206,15 @@
 | `load-without-lock` | `true` | 第一次讀取共用資料時，外掛可以同時讀取別的資料。關閉時與 Folia 相同，這種外掛會遇到 Recursive update 例外，或讓伺服器卡住。 |
 | `fast-shutdown` | `true` | 停止伺服器時，等所有區域都停住，就用全部的核心壓縮區塊，並同時等待全部的檔案寫入硬碟。存檔內容不受影響。停用這項設定時與 Folia 相同，依 `paper-global.yml` 的執行緒數壓縮，檔案一次等一個，玩家很分散時會停很久。 |
 | `players-first-on-shutdown` | `true` | 停止伺服器時先存玩家再存區塊，和 Paper 相同。區塊還沒存完就被面板強制結束時，玩家的背包與位置已經存好；這時背包會比世界新，物品可能多一份或少一份。停用這項設定時與 Folia 相同，玩家最後才存，強制結束時可能全部沒有存到。 |
+
+## 從 CanvasMC 換過來
+
+寫在 `compat` 底下。沒有 CanvasMC 的檔案時，這些設定都沒有作用。怎麼換見[相容性](compatibility.zh-TW.md#從-canvasmc-換過來)。
+
+| 鍵 | 預設 | 說明 |
+| --- | --- | --- |
+| `canvas-config` | `true` | 資料夾裡有 CanvasMC 的 `config/canvas-server.yml` 時，這裡設為 `auto` 的項目照它的設定，從 CanvasMC 換過來的外掛才會和原本一樣運作。只讀取，不會改動那個檔案。關閉時完全不看。 |
+| `canvas-data` | `true` | 從 CanvasMC 換過來時，保留它存在世界資料夾裡的資料，換回去時才讀得到。離線玩家還在飛的終界珍珠會在登入時讀進來，之後和原版一樣存在玩家的存檔；每個世界的視距設定原樣留著。關閉時不讀也不寫這些資料，換回 CanvasMC 時，每個世界的出生點與難度會被它重設。 |
 
 ## 分世界的設定
 

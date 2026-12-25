@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:11:52 +0800
+Subject: [PATCH] Let getState return the live block entity when configured
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Block.getState() 與 CraftBlockStates.getBlockState(Block) 依 plugins.block-state-snapshots
+決定給副本或本體。設為 true 時和 Paper、Folia 相同，一律給副本。
+背景執行緒不論設定都給副本，因為本體只能在擁有它的區域修改。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/block/CraftBlockStates.java b/src/main/java/org/bukkit/craftbukkit/block/CraftBlockStates.java
+index a238403918013160ea7aabc3fa2f6a6fca0bf9d5..20311c07390f17f6616d43cc6dc2642bb2958e79 100644
+--- a/src/main/java/org/bukkit/craftbukkit/block/CraftBlockStates.java
++++ b/src/main/java/org/bukkit/craftbukkit/block/CraftBlockStates.java
+@@ -192,8 +192,15 @@ public final class CraftBlockStates {
+         return CraftBlockStates.getFactory(null, blockEntityType).blockStateType;
+     }
+ 
++    // LightCone start - 可以直接給本體
++    /** 背景執行緒一律給副本：本體只能在擁有它的區域修改。 */
++    public static boolean lightcone$useSnapshots() {
++        return lightcone.config.LightConeConfig.blockStateSnapshots() || lightcone.plugin.AsyncReads.mayApply();
++    }
++    // LightCone end - 可以直接給本體
++
+     public static BlockState getBlockState(Block block) {
+-        return CraftBlockStates.getBlockState(block, true);
++        return CraftBlockStates.getBlockState(block, CraftBlockStates.lightcone$useSnapshots()); // LightCone - 可以直接給本體
+     }
+ 
+     public static BlockState getBlockState(Block block, boolean useSnapshot) {

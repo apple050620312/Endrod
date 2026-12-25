@@ -50,6 +50,20 @@ Differences from CanvasMC that a plugin may run into:
 - All regions stop for a moment while a world is unloaded. Do not wait on a region thread for the global thread to create or unload a world, because the two wait for each other. LightCone usually gives up after about a second and explains why. If a plugin that takes turns keeps accessing other regions at the same time, the wait lasts until the plugin's own time limit, and other regions stop during that time as well.
 - The lowest tick rate of a region is 1. CanvasMC goes down to 0.01.
 
+## Coming from CanvasMC
+
+Replace the jar and keep the same server folder. Worlds and player data do not need to be converted, and CanvasMC's configuration files are only read, never changed. Stop the server and make a backup first.
+
+- When a plugin reads a block such as a chest or a sign with `getState()`, CanvasMC gives it the block's own data in the world by default, while Paper gives it a copy. When the folder has `config/canvas-server.yml`, LightCone follows its setting.
+- CanvasMC saves ender pearls that are still flying in a separate file. LightCone reads it, and then keeps the pearls in the player's save file, as in vanilla. CanvasMC reads that file too, so pearls survive the switch in both directions.
+- `threaded-regions.scheduler: AFFINITY` in `paper-global.yml` can stay. LightCone does not have that scheduler, uses its own instead and says so in the console.
+- CanvasMC's other options have no counterpart yet. The ones you changed do nothing after the switch.
+
+If you may want to switch back, note that CanvasMC stores an extra field in every world. When it is missing, CanvasMC resets the spawn point and difficulty of that world:
+
+- Keep `config/canvas-server.yml`. LightCone adds the field to new worlds only when it sees this file.
+- Older versions of LightCone, without the `compat.canvas-data` setting, lose the field. Before switching back, load every world they opened with a current version and stop the server normally once.
+
 ## Basic actions with 502 public plugins
 
 The actions compared line by line are logging in, running commands, breaking and placing blocks, using chests and hoppers, fighting, teleporting, entering the Nether, and dying and respawning.
@@ -127,7 +141,7 @@ The cost is that other regions wait while these plugins work. When WorldEdit cha
 
 ## Known problems
 
-- **With many heavy plugins, the whole server stalls for longer than Paper.** With 48 simulated players and 41 plugins, TPS is about the same as on Paper, but the longest stall in each run was 15.6 seconds, compared with 6.9 seconds on Paper. In one earlier run the server stalled for about 37 seconds and 7 players were disconnected. See [Benchmarks](benchmarks.md#with-many-heavy-plugins) for the numbers and the cause. We are working on a fix.
+- **Many heavy plugins still make the server lag.** With 48 simulated players and 41 plugins it runs at 8.0 TPS, compared with 3.3 on Paper. When a plugin queues too many synchronous tasks at once, they are done in batches and only that plugin falls behind. A single long task cannot be split, so every region waits for it. See [Benchmarks](benchmarks.md#with-many-heavy-plugins) for the numbers.
 - The busier the queued plugins are, the longer the other regions wait and the less several cores help. See [design, section 8.6](design.md#86-cost).
 
 [Section 11.2 of the design](design.md#112-what-plugins-need-to-watch-out-for) lists the differences plugin developers should know about.
