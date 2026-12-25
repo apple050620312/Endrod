@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 15:11:49 +0000
+Subject: [PATCH] Walk intersected blocks directly instead of allocating
+ iterators
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+實體移動時會走訪碰到的方塊。原本每次都建立迭代器，再逐格交出同一個可變座標。改成用同一個順序直接走訪：幾乎沒移動時先動 x，再動 y，最後動 z；有移動時依移動方向決定起點與軸的先後。處理函式停下的位置、交出的座標，以及回傳的步數都和先前相同。
+
+這是結果相同的最佳化，預設開啟。走訪順序與停下的位置本來就不會換成別的結果，所以沒有另外的開關。
+
+
+diff --git a/net/minecraft/world/level/BlockGetter.java b/net/minecraft/world/level/BlockGetter.java
+index 2a4c928281c7e455d6f210aeb599881855d328f8..f28f4b84056af69119c1df2fb10870ff2e7de4a6 100644
+--- a/net/minecraft/world/level/BlockGetter.java
++++ b/net/minecraft/world/level/BlockGetter.java
+@@ -209,22 +209,19 @@ public interface BlockGetter extends LevelHeightAccessor {
+     static boolean forEachBlockIntersectedBetween(final Vec3 from, final Vec3 to, final AABB aabbAtTarget, final BlockGetter.BlockStepVisitor visitor) {
+         Vec3 travel = to.subtract(from);
+         if (travel.lengthSqr() < Mth.square(1.0E-5F)) {
+-            for (BlockPos blockPos : BlockPos.betweenClosed(aabbAtTarget)) {
+-                if (!visitor.visit(blockPos, 0)) {
+-                    return false;
+-                }
+-            }
+-
+-            return true;
++            return lightcone.world.BlockSteps.visitClosed(aabbAtTarget, blockPos -> visitor.visit(blockPos, 0)); // LightCone - 幾乎沒移動時直接走訪方塊
+         } else {
+             LongSet visitedBlocks = new LongOpenHashSet();
+ 
+-            for (BlockPos blockPos : BlockPos.betweenCornersInDirection(aabbAtTarget.move(travel.scale(-1.0)), travel)) {
++            if (!lightcone.world.BlockSteps.visitCorners(aabbAtTarget.move(travel.scale(-1.0)), travel, blockPos -> { // LightCone - 移動時直接走訪方塊
+                 if (!visitor.visit(blockPos, 0)) {
+                     return false;
+                 }
+ 
+                 visitedBlocks.add(blockPos.asLong());
++                return true;
++            })) {
++                return false;
+             }
+ 
+             int iterations = addCollisionsAlongTravel(visitedBlocks, travel, aabbAtTarget, visitor);
+@@ -232,10 +229,10 @@ public interface BlockGetter extends LevelHeightAccessor {
+                 return false;
+             }
+ 
+-            for (BlockPos blockPos : BlockPos.betweenCornersInDirection(aabbAtTarget, travel)) {
+-                if (visitedBlocks.add(blockPos.asLong()) && !visitor.visit(blockPos, iterations + 1)) {
+-                    return false;
+-                }
++            if (!lightcone.world.BlockSteps.visitCorners(aabbAtTarget, travel, blockPos -> { // LightCone - 移動時直接走訪方塊
++                return !(visitedBlocks.add(blockPos.asLong()) && !visitor.visit(blockPos, iterations + 1));
++            })) {
++                return false;
+             }
+ 
+             return true;
+@@ -308,12 +305,15 @@ public interface BlockGetter extends LevelHeightAccessor {
+                 int oppositeCornerZ = Mth.floor(cornerHitZ - boxSizeZ * cornerDir.getZ());
+                 int currentIteration = iterations;
+ 
+-                for (BlockPos pos : BlockPos.betweenCornersInDirection(
+-                    cornerVisitedBlockX, cornerVisitedBlockY, cornerVisitedBlockZ, oppositeCornerX, oppositeCornerY, oppositeCornerZ, deltaMove
+-                )) {
+-                    if (visitedBlocks.add(pos.asLong()) && !visitor.visit(pos, currentIteration)) {
+-                        return -1;
++                if (!lightcone.world.BlockSteps.visitCorners( // LightCone - 移動時直接走訪方塊
++                    cornerVisitedBlockX, cornerVisitedBlockY, cornerVisitedBlockZ, oppositeCornerX, oppositeCornerY, oppositeCornerZ, deltaMove, pos -> {
++                        if (visitedBlocks.add(pos.asLong()) && !visitor.visit(pos, currentIteration)) {
++                            return false;
++                        }
++                        return true;
+                     }
++                )) {
++                    return -1;
+                 }
+             }
+         }
