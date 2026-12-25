@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 14:40:41 +0000
+Subject: [PATCH] Skip unchanged slot copies, reuse inside-block steps, and
+ walk village sections directly
+
+打開的物品欄每個 tick 都會比對每一格。沒有變的格子本來就不會通知監聽者，也不會送給客戶端，但先前仍先準備一份複本。改成先比對，沒變就不複製。有變的格子仍先通知監聽者，再送給客戶端，送出的內容和先前相同。
+
+實體移動時會檢查碰到的方塊，每次都配置一個計數器。改成重用實體上的計數，檢查結束後還原。重入時外層的步數也不會被蓋掉。回傳的步數和先前相同。
+
+生物找更靠近村莊的分段時，原本用串流走訪。改成用同一個順序直接走訪：先動 x，再動 y，最後動 z。距離一樣時留下先走到的分段。選到的分段和先前相同。
+
+這是結果相同的最佳化，預設開啟。沒有變的格子、沒有重入的檢查，以及選到的村莊分段，本來就不會換成別的結果，所以沒有另外的開關。
+
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 485e68f70b698d387590e96146a89fb95217cb22..2a239cd8bcf03a79dbaf4e0e031ace2e6272721b 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -287,6 +287,7 @@ public abstract class Entity
+     // LightCone start - 分段內的碰撞範圍陣列
+     public lightcone.entity.@Nullable SectionBoxes lightcone$boxes;
+     public int lightcone$boxIndex; // 加入時的位置，之後可能已經往前移
++    private int lightcone$insideBlockStep; // LightCone - 檢查方塊時不再每次配置計數器
+     // LightCone end - 分段內的碰撞範圍陣列
+     public boolean onGround;
+     public boolean horizontalCollision;
+@@ -2003,7 +2004,9 @@ public abstract class Entity
+         boolean movedFar = from.distanceToSqr(to) > Mth.square(0.9999900000002526);
+         boolean debugEntityBlockIntersections = this.level instanceof ServerLevel serverLevel
+             && serverLevel.getServer().debugSubscribers().hasAnySubscriberFor(DebugSubscriptions.ENTITY_BLOCK_INTERSECTIONS);
+-        AtomicInteger iterations = new AtomicInteger();
++        final int lightcone$previousStep = this.lightcone$insideBlockStep; // LightCone - 檢查方塊時不再每次配置計數器
++        this.lightcone$insideBlockStep = 0; // LightCone - 檢查方塊時不再每次配置計數器
++        try { // LightCone - 檢查方塊時不再每次配置計數器
+         BlockGetter.forEachBlockIntersectedBetween(
+             from,
+             to,
+@@ -2022,7 +2025,7 @@ public abstract class Entity
+                     return false;
+                 }
+                 // Folia end - region threading
+-                iterations.set(iteration);
++                this.lightcone$insideBlockStep = iteration; // LightCone - 檢查方塊時不再每次配置計數器
+                 BlockState state = this.level().getBlockState(blockIntersection);
+                 if (state.isAir()) {
+                     if (debugEntityBlockIntersections) {
+@@ -2070,7 +2073,10 @@ public abstract class Entity
+                 }
+             }
+         );
+-        return iterations.get() + 1;
++        return this.lightcone$insideBlockStep + 1; // LightCone - 檢查方塊時不再每次配置計數器
++        } finally { // LightCone - 檢查方塊時不再每次配置計數器
++            this.lightcone$insideBlockStep = lightcone$previousStep; // LightCone - 檢查方塊時不再每次配置計數器
++        } // LightCone - 檢查方塊時不再每次配置計數器
+     }
+ 
+     private void debugBlockIntersection(final ServerLevel level, final BlockPos pos, final boolean insideBlock, final boolean insideFluid) {
+diff --git a/net/minecraft/world/entity/ai/behavior/BehaviorUtils.java b/net/minecraft/world/entity/ai/behavior/BehaviorUtils.java
+index f744ecd20dc70786311a7162b52aa4ceca0717db..2e58f1559e9689c9dab3dc99577a768d230dc8ec 100644
+--- a/net/minecraft/world/entity/ai/behavior/BehaviorUtils.java
++++ b/net/minecraft/world/entity/ai/behavior/BehaviorUtils.java
+@@ -1,6 +1,5 @@
+ package net.minecraft.world.entity.ai.behavior;
+ 
+-import java.util.Comparator;
+ import java.util.Optional;
+ import java.util.UUID;
+ import java.util.function.Predicate;
+@@ -113,11 +112,7 @@ public class BehaviorUtils {
+     }
+ 
+     public static SectionPos findSectionClosestToVillage(final ServerLevel level, final SectionPos center, final int radius) {
+-        int distToVillage = level.sectionsToVillage(center);
+-        return SectionPos.cube(center, radius)
+-            .filter(s -> level.sectionsToVillage(s) < distToVillage)
+-            .min(Comparator.comparingInt(level::sectionsToVillage))
+-            .orElse(center);
++        return lightcone.entity.VillageSections.closest(level, center, radius); // LightCone - 靠近村莊的分段改成直接走訪
+     }
+ 
+     public static boolean isWithinAttackRange(final Mob body, final LivingEntity target, final int projectileAttackRangeMargin) {
+diff --git a/net/minecraft/world/inventory/AbstractContainerMenu.java b/net/minecraft/world/inventory/AbstractContainerMenu.java
+index c37ceee3c3641c5fcf5a6dd6eb88abbac895ea1b..7267dab5ad5fca355768d167a481151f269592d0 100644
+--- a/net/minecraft/world/inventory/AbstractContainerMenu.java
++++ b/net/minecraft/world/inventory/AbstractContainerMenu.java
+@@ -315,9 +315,20 @@ public abstract class AbstractContainerMenu {
+         // LightCone end - 不同區域的玩家可以同時打開同一個物品欄
+         for (int i = 0; i < this.slots.size(); i++) {
+             ItemStack current = this.slots.get(i).getItem();
+-            Supplier<ItemStack> currentCopy = Suppliers.memoize(current::copy);
+-            this.triggerSlotListeners(i, current, currentCopy);
+-            this.synchronizeSlotToRemote(i, current, currentCopy);
++            // LightCone start - 沒變的格子不先複製
++            // 先通知監聽者，再比對送給客戶端的格子，順序和先前相同
++            final boolean localChanged = !ItemStack.matches(this.lastSlots.get(i), current);
++            Supplier<ItemStack> currentCopy = localChanged ? Suppliers.memoize(current::copy) : null;
++            if (localChanged) {
++                this.triggerSlotListeners(i, current, currentCopy);
++            }
++            if (!this.suppressRemoteUpdates && !this.remoteSlots.get(i).matches(current)) {
++                if (currentCopy == null) {
++                    currentCopy = Suppliers.memoize(current::copy);
++                }
++                this.synchronizeSlotToRemote(i, current, currentCopy, true);
++            }
++            // LightCone end - 沒變的格子不先複製
+         }
+ 
+         this.synchronizeCarriedToRemote();
+@@ -378,9 +389,13 @@ public abstract class AbstractContainerMenu {
+     }
+ 
+     public void synchronizeSlotToRemote(final int i, final ItemStack current, final Supplier<ItemStack> currentCopy) {
++        this.synchronizeSlotToRemote(i, current, currentCopy, false); // LightCone - 沒變的格子不先複製
++    }
++
++    private void synchronizeSlotToRemote(final int i, final ItemStack current, final Supplier<ItemStack> currentCopy, final boolean alreadyChecked) { // LightCone - 沒變的格子不先複製
+         if (!this.suppressRemoteUpdates) {
+             RemoteSlot remoteExpected = this.remoteSlots.get(i);
+-            if (!remoteExpected.matches(current)) {
++            if (alreadyChecked || !remoteExpected.matches(current)) { // LightCone - 沒變的格子不先複製
+                 remoteExpected.force(current);
+                 if (this.synchronizer != null) {
+                     this.synchronizer.sendSlotChange(this, i, currentCopy.get());
