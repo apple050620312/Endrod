@@ -91,4 +91,85 @@ public final class BlockEvents {
         final FluidLevelChangeEvent event = CraftEventFactory.callFluidLevelChangeEvent(level, pos, proposed);
         return event.isCancelled() ? null : ((CraftBlockData) event.getNewData()).getState();
     }
+
+    /** 樹葉自然消失。沒有人監聽時視為沒有取消。 */
+    public static boolean leavesDecayAllowed(final Level level, final BlockPos pos) {
+        if (!heard(org.bukkit.event.block.LeavesDecayEvent.getHandlerList())) {
+            return true;
+        }
+        final org.bukkit.event.block.LeavesDecayEvent event = new org.bukkit.event.block.LeavesDecayEvent(CraftBlock.at(level, pos));
+        level.getCraftServer().getPluginManager().callEvent(event);
+        return !event.isCancelled();
+    }
+
+    /**
+     * 能否在這裡放置方塊。沒有人監聽時沿用原本的判斷。
+     */
+    public static boolean canBuild(
+        final Level level,
+        final BlockPos pos,
+        final org.bukkit.entity.@Nullable Player player,
+        final BlockState state,
+        final boolean canBuild,
+        final org.bukkit.inventory.EquipmentSlot hand
+    ) {
+        if (!heard(org.bukkit.event.block.BlockCanBuildEvent.getHandlerList())) {
+            return canBuild;
+        }
+        final org.bukkit.event.block.BlockCanBuildEvent event = new org.bukkit.event.block.BlockCanBuildEvent(
+            CraftBlock.at(level, pos), player, state.asBlockData(), canBuild, hand
+        );
+        level.getCraftServer().getPluginManager().callEvent(event);
+        return event.isBuildable();
+    }
+
+    /**
+     * 方塊收到遊戲事件。沒有人監聽時沿用原本的取消狀態。
+     *
+     * @return 這次接收被取消
+     */
+    public static boolean receiveGameEventCancelled(
+        final net.minecraft.server.level.ServerLevel level,
+        final net.minecraft.core.Holder<net.minecraft.world.level.gameevent.GameEvent> event,
+        final BlockPos destination,
+        final Entity source,
+        final boolean defaultCancel
+    ) {
+        if (!heard(org.bukkit.event.block.BlockReceiveGameEvent.getHandlerList())) {
+            return defaultCancel;
+        }
+        final org.bukkit.event.block.BlockReceiveGameEvent bukkit = new org.bukkit.event.block.BlockReceiveGameEvent(
+            org.bukkit.craftbukkit.CraftGameEvent.minecraftHolderToBukkit(event),
+            CraftBlock.at(level, destination),
+            source == null ? null : source.getBukkitEntity()
+        );
+        bukkit.setCancelled(defaultCancel);
+        level.getCraftServer().getPluginManager().callEvent(bukkit);
+        return bukkit.isCancelled();
+    }
+
+    /**
+     * 遊戲事件送出前。沒有人監聽時沿用原本的半徑。
+     *
+     * @return 要使用的半徑；取消時是 null
+     */
+    public static @Nullable Integer gameEventRadius(
+        final net.minecraft.server.level.ServerLevel level,
+        final net.minecraft.core.Holder<net.minecraft.world.level.gameevent.GameEvent> gameEvent,
+        final BlockPos center,
+        final Entity source,
+        final int radius
+    ) {
+        if (!heard(org.bukkit.event.world.GenericGameEvent.getHandlerList())) {
+            return radius;
+        }
+        final org.bukkit.event.world.GenericGameEvent apiEvent = new org.bukkit.event.world.GenericGameEvent(
+            org.bukkit.craftbukkit.CraftGameEvent.minecraftHolderToBukkit(gameEvent),
+            org.bukkit.craftbukkit.util.CraftLocation.toBukkit(center, level),
+            source == null ? null : source.getBukkitEntity(),
+            radius,
+            !org.bukkit.Bukkit.isPrimaryThread()
+        );
+        return apiEvent.callEvent() ? apiEvent.getRadius() : null;
+    }
 }

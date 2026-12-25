@@ -1,0 +1,832 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 09:27:22 +0000
+Subject: [PATCH] Skip movement, target, and game events when nothing listens
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+玩家移動、跳躍、移動失敗、鎖定目標、燃燒、遊戲事件、傳送門、樹葉消失、放置判斷、裝備與護甲改變、飢餓消耗、游泳與滑翔，每次都會建立事件。沒有外掛監聽時，這些事件不會被取消，也不會改數值。改成先看處理函式清單，沒有人監聽就不建立事件。有人監聽時，觸發位置、取消、改過的目標、燃燒時間、遊戲事件半徑與移動結果都和先前相同。
+
+PhantomPreSpawnEvent 和 PreCreatureSpawnEvent 共用處理函式清單。EntityCombustByBlockEvent、EntityCombustByEntityEvent 共用 EntityCombustEvent 的清單。EntityTargetLivingEntityEvent 共用 EntityTargetEvent 的清單。PlayerTeleportEvent 有自己的清單，玩家移動只看 PlayerMoveEvent。
+
+這是結果相同的最佳化，預設開啟。沒有外掛監聽時本來就不會多做任何事，所以沒有另外的開關。
+
+diff --git a/net/minecraft/server/network/ServerGamePacketListenerImpl.java b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+index d4811e09cbdf83e5da1fcfcba22afadbb141891f..bb969b5d7692a6f5e8d1aa9e149b2cb06fc4deda 100644
+--- a/net/minecraft/server/network/ServerGamePacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerGamePacketListenerImpl.java
+@@ -735,7 +735,6 @@ public class ServerGamePacketListenerImpl
+                 // this prevents desync and ensures that all passengers have the correct rider-adjusted position
+                 vehicle.repositionAllPassengers(false);
+                 // Folia end - move to positionRider
+-                org.bukkit.entity.Player player = this.getCraftPlayer();
+                 if (!this.hasMoved) {
+                     this.lastPosX = startX;
+                     this.lastPosY = startY;
+@@ -744,20 +743,27 @@ public class ServerGamePacketListenerImpl
+                     this.lastXRot = startXRot;
+                     this.hasMoved = true;
+                 }
+-                Location from = new Location(player.getWorld(), this.lastPosX, this.lastPosY, this.lastPosZ, this.lastYRot, this.lastXRot); // Get the Players previous Event location.
+-                Location to = new Location(player.getWorld(), targetX, targetY, targetZ, targetYRot, targetXRot);
+ 
+                 // Prevent 40 event-calls for less than a single pixel of movement >.>
+-                double delta = Mth.square(this.lastPosX - to.getX()) + Mth.square(this.lastPosY - to.getY()) + Mth.square(this.lastPosZ - to.getZ());
+-                float deltaAngle = Math.abs(Mth.wrapDegrees(this.lastYRot - to.getYaw())) + Math.abs(this.lastXRot - to.getPitch());
++                double delta = Mth.square(this.lastPosX - targetX) + Mth.square(this.lastPosY - targetY) + Mth.square(this.lastPosZ - targetZ);
++                float deltaAngle = Math.abs(Mth.wrapDegrees(this.lastYRot - targetYRot)) + Math.abs(this.lastXRot - targetXRot);
+ 
+                 if ((delta > 1.0F / 256 || deltaAngle > 10.0F) && !this.player.isImmobile()) {
+-                    this.lastPosX = to.getX();
+-                    this.lastPosY = to.getY();
+-                    this.lastPosZ = to.getZ();
+-                    this.lastYRot = to.getYaw();
+-                    this.lastXRot = to.getPitch();
+-
++                    final double eventFromX = this.lastPosX;
++                    final double eventFromY = this.lastPosY;
++                    final double eventFromZ = this.lastPosZ;
++                    final float eventFromYaw = this.lastYRot;
++                    final float eventFromPitch = this.lastXRot;
++                    this.lastPosX = targetX;
++                    this.lastPosY = targetY;
++                    this.lastPosZ = targetZ;
++                    this.lastYRot = targetYRot;
++                    this.lastXRot = targetXRot;
++
++                    if (lightcone.event.EntityEvents.playerMoveHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                    org.bukkit.entity.Player player = this.getCraftPlayer();
++                    Location from = new Location(player.getWorld(), eventFromX, eventFromY, eventFromZ, eventFromYaw, eventFromPitch); // Get the Players previous Event location.
++                    Location to = new Location(player.getWorld(), targetX, targetY, targetZ, targetYRot, targetXRot);
+                     Location oldTo = to.clone();
+                     PlayerMoveEvent event = new PlayerMoveEvent(player, from, to);
+                     this.cserver.getPluginManager().callEvent(event);
+@@ -783,6 +789,7 @@ public class ServerGamePacketListenerImpl
+                         this.justTeleported = false;
+                         return;
+                     }
++                    } // LightCone - 沒有外掛監聽時不建立事件
+                 }
+                 // CraftBukkit end
+                 this.player.level().getChunkSource().move(this.player);
+@@ -1707,6 +1714,10 @@ public class ServerGamePacketListenerImpl
+                     // Paper start - Prevent moving into unloaded chunks
+                     if (this.player.level().paperConfig().chunks.preventMovingIntoUnloadedChunks && (this.player.getX() != targetX || this.player.getZ() != targetZ) && !level.areChunksLoadedForMove(this.player.getBoundingBox().expandTowards(new Vec3(targetX, targetY, targetZ).subtract(this.player.position())))) {
+                         // Paper start - Add fail move event
++                        if (!lightcone.event.EntityEvents.failMoveHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                            this.internalTeleport(PositionMoveRotation.of(this.player), Collections.emptySet());
++                            return;
++                        }
+                         io.papermc.paper.event.player.PlayerFailMoveEvent event = fireFailMove(io.papermc.paper.event.player.PlayerFailMoveEvent.FailReason.MOVED_INTO_UNLOADED_CHUNK,
+                             targetX, targetY, targetZ, targetYRot, targetXRot, false);
+                         if (!event.isAllowed()) {
+@@ -1721,6 +1732,11 @@ public class ServerGamePacketListenerImpl
+                         float metersPerTick = isFallFlying ? 300.0F : 100.0F;
+                         if (movedDist - expectedDist > Math.max(metersPerTick, Mth.square(org.spigotmc.SpigotConfig.movedTooQuicklyMultiplier * (float) deltaPackets * speed))) { // CraftBukkit - moved to quickly multiplier
+                             // Paper start - Add fail move event
++                            if (!lightcone.event.EntityEvents.failMoveHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                            LOGGER.warn("{} moved too quickly! {},{},{}", this.player.getPlainTextName(), xDist, yDist, zDist);
++                            this.teleport(this.player.getX(), this.player.getY(), this.player.getZ(), this.player.getYRot(), this.player.getXRot());
++                            return;
++                            }
+                             io.papermc.paper.event.player.PlayerFailMoveEvent event = fireFailMove(io.papermc.paper.event.player.PlayerFailMoveEvent.FailReason.MOVED_TOO_QUICKLY,
+                                 targetX, targetY, targetZ, targetYRot, targetXRot, true);
+                             if (!event.isAllowed()) {
+@@ -1741,6 +1757,9 @@ public class ServerGamePacketListenerImpl
+                 boolean movedUpwards = yDist > 0.0;
+                 if (this.player.onGround() && !isOnGround && movedUpwards) {
+                     // Paper start - Add PlayerJumpEvent
++                    if (!lightcone.event.EntityEvents.playerJumpHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                        this.player.jumpFromGround();
++                    } else {
+                     org.bukkit.entity.Player player = this.getCraftPlayer();
+                     Location from = new Location(player.getWorld(), this.lastPosX, this.lastPosY, this.lastPosZ, this.lastYRot, this.lastXRot); // Get the Players previous Event location.
+                     Location to = new Location(player.getWorld(), targetX, targetY, targetZ, targetYRot, targetXRot);
+@@ -1755,6 +1774,7 @@ public class ServerGamePacketListenerImpl
+                         this.internalTeleport(new PositionMoveRotation(org.bukkit.craftbukkit.util.CraftLocation.toVec3(from), Vec3.ZERO, from.getYaw(), from.getPitch()), Collections.emptySet());
+                         return;
+                     }
++                    } // LightCone - 沒有外掛監聽時不建立事件
+                     // Paper end - Add PlayerJumpEvent
+                 }
+ 
+@@ -1789,6 +1809,10 @@ public class ServerGamePacketListenerImpl
+                     && !this.player.isSpectator()
+                     && !this.player.isInPostImpulseGraceTime()) {
+                     // Paper start - Add fail move event
++                    if (!lightcone.event.EntityEvents.failMoveHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                        movedWrongly = true;
++                    LOGGER.warn("{} moved wrongly!", this.player.getPlainTextName());
++                    } else {
+                     io.papermc.paper.event.player.PlayerFailMoveEvent event = fireFailMove(io.papermc.paper.event.player.PlayerFailMoveEvent.FailReason.MOVED_WRONGLY,
+                         targetX, targetY, targetZ, targetYRot, targetXRot, true);
+                     if (!event.isAllowed()) {
+@@ -1797,6 +1821,7 @@ public class ServerGamePacketListenerImpl
+                     // Paper end - Add fail move event
+                     LOGGER.warn("{} moved wrongly!", this.player.getPlainTextName());
+                     } // Paper - Add fail move event
++                    } // LightCone - 沒有外掛監聽時不建立事件
+                 }
+ 
+                 if (this.player.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+@@ -1812,7 +1837,7 @@ public class ServerGamePacketListenerImpl
+                     } // else: no collision at all detected, why do we care?
+                 }
+                 // Paper end - optimise out extra getCubes
+-                if (!allowMovement) {
++                if (!allowMovement && lightcone.event.EntityEvents.failMoveHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+                     io.papermc.paper.event.player.PlayerFailMoveEvent event = fireFailMove(io.papermc.paper.event.player.PlayerFailMoveEvent.FailReason.CLIPPED_INTO_BLOCK,
+                         targetX, targetY, targetZ, targetYRot, targetXRot, false);
+                     if (event.isAllowed()) {
+@@ -1826,7 +1851,6 @@ public class ServerGamePacketListenerImpl
+                     // Reset to old location first
+                     this.player.absSnapTo(startX, startY, startZ, startYRot, startXRot);
+ 
+-                    org.bukkit.entity.Player player = this.getCraftPlayer();
+                     if (!this.hasMoved) {
+                         this.lastPosX = startX;
+                         this.lastPosY = startY;
+@@ -1835,20 +1859,27 @@ public class ServerGamePacketListenerImpl
+                         this.lastXRot = startXRot;
+                         this.hasMoved = true;
+                     }
+-                    Location from = new Location(player.getWorld(), this.lastPosX, this.lastPosY, this.lastPosZ, this.lastYRot, this.lastXRot); // Get the Players previous Event location.
+-                    Location to = new Location(player.getWorld(), targetX, targetY, targetZ, targetYRot, targetXRot);
+ 
+                     // Prevent 40 event-calls for less than a single pixel of movement >.>
+-                    double delta = Mth.square(this.lastPosX - to.getX()) + Mth.square(this.lastPosY - to.getY()) + Mth.square(this.lastPosZ - to.getZ());
+-                    float deltaAngle = Math.abs(Mth.wrapDegrees(this.lastYRot - to.getYaw())) + Math.abs(this.lastXRot - to.getPitch());
++                    double delta = Mth.square(this.lastPosX - targetX) + Mth.square(this.lastPosY - targetY) + Mth.square(this.lastPosZ - targetZ);
++                    float deltaAngle = Math.abs(Mth.wrapDegrees(this.lastYRot - targetYRot)) + Math.abs(this.lastXRot - targetXRot);
+ 
+                     if ((delta > 1.0F / 256 || deltaAngle > 10.0F) && !this.player.isImmobile()) {
+-                        this.lastPosX = to.getX();
+-                        this.lastPosY = to.getY();
+-                        this.lastPosZ = to.getZ();
+-                        this.lastYRot = to.getYaw();
+-                        this.lastXRot = to.getPitch();
+-
++                        final double eventFromX = this.lastPosX;
++                        final double eventFromY = this.lastPosY;
++                        final double eventFromZ = this.lastPosZ;
++                        final float eventFromYaw = this.lastYRot;
++                        final float eventFromPitch = this.lastXRot;
++                        this.lastPosX = targetX;
++                        this.lastPosY = targetY;
++                        this.lastPosZ = targetZ;
++                        this.lastYRot = targetYRot;
++                        this.lastXRot = targetXRot;
++
++                        if (lightcone.event.EntityEvents.playerMoveHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                        org.bukkit.entity.Player player = this.getCraftPlayer();
++                        Location from = new Location(player.getWorld(), eventFromX, eventFromY, eventFromZ, eventFromYaw, eventFromPitch); // Get the Players previous Event location.
++                        Location to = new Location(player.getWorld(), targetX, targetY, targetZ, targetYRot, targetXRot);
+                         Location oldTo = to.clone();
+                         PlayerMoveEvent event = new PlayerMoveEvent(player, from, to);
+                         this.cserver.getPluginManager().callEvent(event);
+@@ -1874,6 +1905,7 @@ public class ServerGamePacketListenerImpl
+                             this.justTeleported = false;
+                             return;
+                         }
++                        } // LightCone - 沒有外掛監聽時不建立事件
+                     }
+                     // Paper end
+                     this.player.absSnapTo(targetX, targetY, targetZ, targetYRot, targetXRot);
+diff --git a/net/minecraft/world/effect/SaturationMobEffect.java b/net/minecraft/world/effect/SaturationMobEffect.java
+index e02de87a739bbc315a82e0978ac6aa2e2f1d5827..07489bb37d18d3438615d586f9d43dcce37909b4 100644
+--- a/net/minecraft/world/effect/SaturationMobEffect.java
++++ b/net/minecraft/world/effect/SaturationMobEffect.java
+@@ -14,9 +14,9 @@ class SaturationMobEffect extends InstantaneousMobEffect {
+         if (mob instanceof Player player) {
+             // CraftBukkit start
+             int oldFoodLevel = player.getFoodData().getFoodLevel();
+-            org.bukkit.event.entity.FoodLevelChangeEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callFoodLevelChangeEvent(player, amplification + 1 + oldFoodLevel);
+-            if (!event.isCancelled()) {
+-                player.getFoodData().eat(event.getFoodLevel() - oldFoodLevel, 1.0F);
++            final Integer lightcone$food = lightcone.event.EntityEvents.foodLevel(player, amplification + 1 + oldFoodLevel, null); // LightCone - 沒有外掛監聽時不建立事件
++            if (lightcone$food != null) {
++                player.getFoodData().eat(lightcone$food - oldFoodLevel, 1.0F);
+             }
+ 
+             ((org.bukkit.craftbukkit.entity.CraftPlayer) player.getBukkitEntity()).sendHealthUpdate();
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 30b5660b044e8affb548fd0ae0cdd5566559d8f1..485e68f70b698d387590e96146a89fb95217cb22 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -1114,6 +1114,9 @@ public abstract class Entity
+             // CraftBukkit start - Fallen in lava TODO: this event spams!
+             if (this instanceof net.minecraft.world.entity.LivingEntity && this.remainingFireTicks <= 0) {
+                 // not on fire yet
++                if (!lightcone.event.EntityEvents.combustHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                    this.igniteForSeconds(15.0F, false);
++                } else {
+                 org.bukkit.block.Block damager = pos == null ? null : org.bukkit.craftbukkit.block.CraftBlock.at(this.level, pos);
+                 org.bukkit.entity.Entity damagee = this.getBukkitEntity();
+                 org.bukkit.event.entity.EntityCombustEvent combustEvent = new org.bukkit.event.entity.EntityCombustByBlockEvent(damager, damagee, 15.0F);
+@@ -1121,6 +1124,7 @@ public abstract class Entity
+                 if (combustEvent.callEvent()) {
+                     this.igniteForSeconds(combustEvent.getDuration(), false);
+                 }
++                } // LightCone - 沒有外掛監聽時不建立事件
+             } else {
+                 // This will be called every single tick the entity is in lava, so don't throw an event
+                 this.igniteForSeconds(15.0F, false);
+@@ -1158,7 +1162,7 @@ public abstract class Entity
+     }
+ 
+     public final void igniteForSeconds(float numberOfSeconds, final boolean callEvent) {
+-        if (callEvent) {
++        if (callEvent && lightcone.event.EntityEvents.combustHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+             org.bukkit.event.entity.EntityCombustEvent event = new org.bukkit.event.entity.EntityCombustEvent(this.getBukkitEntity(), numberOfSeconds);
+             if (!event.callEvent()) {
+                 return;
+@@ -4033,7 +4037,7 @@ public abstract class Entity
+     public void setSwimming(final boolean swimming) {
+         // CraftBukkit start
+         if (this.valid && this.isSwimming() != swimming && this instanceof net.minecraft.world.entity.LivingEntity) {
+-            if (org.bukkit.craftbukkit.event.CraftEventFactory.callToggleSwimEvent((net.minecraft.world.entity.LivingEntity) this, swimming).isCancelled()) {
++            if (!lightcone.event.EntityEvents.swimAllowed((net.minecraft.world.entity.LivingEntity) this, swimming)) { // LightCone - 沒有外掛監聽時不建立事件
+                 return;
+             }
+         }
+@@ -4173,6 +4177,9 @@ public abstract class Entity
+         // CraftBukkit end
+         if (this.remainingFireTicks == 0) {
+             // CraftBukkit start - Call a combust event when lightning strikes
++            if (!lightcone.event.EntityEvents.combustHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                this.igniteForSeconds(8.0F, false);
++            } else {
+             org.bukkit.event.entity.EntityCombustByEntityEvent entityCombustEvent = new org.bukkit.event.entity.EntityCombustByEntityEvent(stormBukkitEntity, thisBukkitEntity, 8.0F);
+             pluginManager.callEvent(entityCombustEvent);
+             if (!entityCombustEvent.isCancelled()) {
+@@ -4182,6 +4189,7 @@ public abstract class Entity
+                 this.setRemainingFireTicks(this.remainingFireTicks - 1);
+                 // Paper end - fix EntityCombustEvent cancellation
+             }
++            } // LightCone - 沒有外掛監聽時不建立事件
+             // CraftBukkit end
+         }
+ 
+diff --git a/net/minecraft/world/entity/ExperienceOrb.java b/net/minecraft/world/entity/ExperienceOrb.java
+index ea5a09d07757a1925544fce9e6a45556eea10ac0..3a3dbc81ed2b6b442aa23886fd81db7b1af336f6 100644
+--- a/net/minecraft/world/entity/ExperienceOrb.java
++++ b/net/minecraft/world/entity/ExperienceOrb.java
+@@ -225,6 +225,7 @@ public class ExperienceOrb extends Entity {
+         // CraftBukkit start
+         boolean cancelled = false;
+         if (this.followingPlayer != prevTarget) {
++            if (lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+             org.bukkit.event.entity.EntityTargetLivingEntityEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(
+                 this, this.followingPlayer, (this.followingPlayer != null) ? org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_PLAYER : org.bukkit.event.entity.EntityTargetEvent.TargetReason.FORGOT_TARGET
+             );
+@@ -236,6 +237,7 @@ public class ExperienceOrb extends Entity {
+             } else {
+                 this.followingPlayer = (target instanceof Player) ? (Player) target : null;
+             }
++            } // LightCone - 沒有外掛監聽時不建立事件
+         }
+ 
+         if (this.followingPlayer != null && !cancelled) {
+diff --git a/net/minecraft/world/entity/LivingEntity.java b/net/minecraft/world/entity/LivingEntity.java
+index 7fa3aeb31fa0d17e992b24cd01da88015116c098..485a20b7485e26ba50e3213fc31ad768f5d364c9 100644
+--- a/net/minecraft/world/entity/LivingEntity.java
++++ b/net/minecraft/world/entity/LivingEntity.java
+@@ -3350,7 +3350,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+     }
+ 
+     public void stopFallFlying() {
+-        if (!org.bukkit.craftbukkit.event.CraftEventFactory.callToggleGlideEvent(this, false).isCancelled()) { // Paper
++        if (lightcone.event.EntityEvents.glideAllowed(this, false)) { // LightCone - 沒有外掛監聽時不建立事件 // Paper
+         this.setSharedFlag(Entity.FLAG_FALL_FLYING, true);
+         this.setSharedFlag(Entity.FLAG_FALL_FLYING, false);
+         } // Paper
+@@ -3726,7 +3726,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 final org.bukkit.inventory.ItemStack oldItem = CraftItemStack.asBukkitCopy(previous);
+                 final org.bukkit.inventory.ItemStack newItem = CraftItemStack.asBukkitCopy(current);
+                 if (this instanceof ServerPlayer && slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
+-                    new com.destroystokyo.paper.event.player.PlayerArmorChangeEvent((org.bukkit.entity.Player)this.getBukkitEntity(), com.destroystokyo.paper.event.player.PlayerArmorChangeEvent.SlotType.valueOf(slot.name()), oldItem, newItem).callEvent();
++                    lightcone.event.EntityEvents.armorChanged((ServerPlayer) this, com.destroystokyo.paper.event.player.PlayerArmorChangeEvent.SlotType.valueOf(slot.name()), oldItem, newItem); // LightCone - 沒有外掛監聽時不建立事件
+                 }
+                 // Paper end - EntityEquipmentChangedEvent, PlayerArmorChangeEvent
+                 if (changedItems == null) {
+@@ -3761,7 +3761,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+                 }
+             }
+ 
+-            new io.papermc.paper.event.entity.EntityEquipmentChangedEvent(this.getBukkitEntity(), equipmentChanges).callEvent(); // Paper - EntityEquipmentChangedEvent
++            lightcone.event.EntityEvents.equipmentChanged(this, equipmentChanges); // LightCone - 沒有外掛監聽時不建立事件 // Paper - EntityEquipmentChangedEvent
+         }
+ 
+         return changedItems;
+@@ -3881,7 +3881,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+             if (!inWaterAndHasFluidHeight || this.onGround() && !(fluidHeight > fluidJumpThreshold)) {
+                 if (!this.isInLava() || this.onGround() && this.isInShallowFluid(FluidTags.LAVA)) {
+                     if ((this.onGround() || inWaterAndHasFluidHeight && fluidHeight <= fluidJumpThreshold) && this.noJumpDelay == 0) {
+-                        if (new com.destroystokyo.paper.event.entity.EntityJumpEvent(this.getBukkitEntity()).callEvent()) { // Paper - Entity Jump API
++                        if (lightcone.event.EntityEvents.jumpAllowed(this)) { // LightCone - 沒有外掛監聽時不建立事件 // Paper - Entity Jump API
+                         this.jumpFromGround();
+                         this.noJumpDelay = 10;
+                         } else { this.setJumping(false); } // Paper - Entity Jump API; setJumping(false) stops a potential loop
+@@ -3990,7 +3990,7 @@ public abstract class LivingEntity extends Entity implements Attackable, Waypoin
+         this.checkFallDistanceAccumulation();
+         if (!this.level().isClientSide()) {
+             if (!this.canGlide()) {
+-                if (this.getSharedFlag(Entity.FLAG_FALL_FLYING) && !CraftEventFactory.callToggleGlideEvent(this, false).isCancelled()) // CraftBukkit
++                if (this.getSharedFlag(Entity.FLAG_FALL_FLYING) && lightcone.event.EntityEvents.glideAllowed(this, false)) // LightCone - 沒有外掛監聽時不建立事件 // CraftBukkit
+                 this.setSharedFlag(Entity.FLAG_FALL_FLYING, false);
+                 return;
+             }
+diff --git a/net/minecraft/world/entity/Mob.java b/net/minecraft/world/entity/Mob.java
+index 00b0b248d7d75aa6d9733960cf6763152cc93cbb..e78a07fbbd59dbed6a4f4bb5a776b0f53a167c09 100644
+--- a/net/minecraft/world/entity/Mob.java
++++ b/net/minecraft/world/entity/Mob.java
+@@ -337,6 +337,7 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+             if (reason == EntityTargetEvent.TargetReason.UNKNOWN) {
+                 this.level().getCraftServer().getLogger().log(java.util.logging.Level.WARNING, "Unknown target reason, please report on the issue tracker", new Exception());
+             }
++            if (lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+             org.bukkit.event.entity.EntityTargetLivingEntityEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(this, target, reason);
+             if (event.isCancelled()) {
+                 return false;
+@@ -350,6 +351,7 @@ public abstract class Mob extends LivingEntity implements Targeting, EquipmentUs
+             } else {
+                 target = null;
+             }
++            } // LightCone - 沒有外掛監聽時不建立事件
+         }
+         this.target = target;
+         return true;
+diff --git a/net/minecraft/world/entity/ai/behavior/BabyFollowAdult.java b/net/minecraft/world/entity/ai/behavior/BabyFollowAdult.java
+index 801ba5da1fa5fb8b2fc6e76053cf150c040f455a..de2aeb738e040c9f4bdcc6a51bba96d9df04d50e 100644
+--- a/net/minecraft/world/entity/ai/behavior/BabyFollowAdult.java
++++ b/net/minecraft/world/entity/ai/behavior/BabyFollowAdult.java
+@@ -29,6 +29,7 @@ public class BabyFollowAdult {
+                             LivingEntity adult = i.get(nearestAdult);
+                             if (body.closerThan(adult, followRange.maxInclusive() + 1) && !body.closerThan(adult, followRange.minInclusive())) {
+                                 // CraftBukkit start
++                                if (lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+                                 org.bukkit.event.entity.EntityTargetLivingEntityEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(body, adult, org.bukkit.event.entity.EntityTargetEvent.TargetReason.FOLLOW_LEADER);
+                                 if (event.isCancelled()) {
+                                     return false;
+@@ -38,6 +39,7 @@ public class BabyFollowAdult {
+                                     return true;
+                                 }
+                                 adult = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) event.getTarget()).getHandle();
++                                } // LightCone - 沒有外掛監聽時不建立事件
+                                 // CraftBukkit end
+                                 WalkTarget target = new WalkTarget(
+                                     new EntityTracker(adult, targetEye, targetEye), speedModifier.apply(body), followRange.minInclusive() - 1
+diff --git a/net/minecraft/world/entity/ai/behavior/GoToWantedItem.java b/net/minecraft/world/entity/ai/behavior/GoToWantedItem.java
+index aff2db230f992b1cd139de0997497322f0efc419..18c01841297dec18e0b48e2e6426572cf3c55485 100644
+--- a/net/minecraft/world/entity/ai/behavior/GoToWantedItem.java
++++ b/net/minecraft/world/entity/ai/behavior/GoToWantedItem.java
+@@ -39,6 +39,7 @@ public class GoToWantedItem {
+                                 && body.canPickUpLoot()) {
+                                 // CraftBukkit start
+                                 if (body instanceof net.minecraft.world.entity.animal.allay.Allay) {
++                                    if (lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+                                     org.bukkit.event.entity.EntityTargetEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetEvent(body, item, org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_ENTITY);
+ 
+                                     if (event.isCancelled()) {
+@@ -50,6 +51,7 @@ public class GoToWantedItem {
+                                     }
+ 
+                                     item = targetItem.getHandle();
++                                    } // LightCone - 沒有外掛監聽時不建立事件
+                                 }
+                                 // CraftBukkit end
+                                 WalkTarget target = new WalkTarget(new EntityTracker(item, false), speedModifier, 0);
+diff --git a/net/minecraft/world/entity/ai/behavior/PrepareRamNearestTarget.java b/net/minecraft/world/entity/ai/behavior/PrepareRamNearestTarget.java
+index 818d7882a4d7001a9d8f90516b7368e89a5689a0..bc9c9dce13a30430ca5b1985e84f34c5a25d52e0 100644
+--- a/net/minecraft/world/entity/ai/behavior/PrepareRamNearestTarget.java
++++ b/net/minecraft/world/entity/ai/behavior/PrepareRamNearestTarget.java
+@@ -76,11 +76,13 @@ public class PrepareRamNearestTarget<E extends PathfinderMob> extends Behavior<E
+             .flatMap(livingEntities -> livingEntities.findClosest(entity -> this.ramTargeting.test(level, body, entity)))
+             // CraftBukkit start
+             .map((livingEntity) -> {
++                if (lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+                 org.bukkit.event.entity.EntityTargetEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(body, livingEntity, (livingEntity instanceof net.minecraft.server.level.ServerPlayer) ? org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_PLAYER : org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_ENTITY);
+                 if (event.isCancelled() || event.getTarget() == null) {
+                     return null;
+                 }
+                 livingEntity = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) event.getTarget()).getHandle();
++                } // LightCone - 沒有外掛監聽時不建立事件
+                 return livingEntity;
+             })
+             // CraftBukkit end
+diff --git a/net/minecraft/world/entity/ai/behavior/StartAttacking.java b/net/minecraft/world/entity/ai/behavior/StartAttacking.java
+index f28b65e23b58d5d78b77111b2b2596021c298d65..2f404688dda72e81e92fd80db9b74f8f41fb2fc0 100644
+--- a/net/minecraft/world/entity/ai/behavior/StartAttacking.java
++++ b/net/minecraft/world/entity/ai/behavior/StartAttacking.java
+@@ -33,6 +33,7 @@ public class StartAttacking {
+                     }
+ 
+                     // CraftBukkit start
++                    if (lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+                     org.bukkit.event.entity.EntityTargetEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(body, targetEntity, (targetEntity instanceof net.minecraft.server.level.ServerPlayer) ? org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_PLAYER : org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_ENTITY);
+                     if (event.isCancelled()) {
+                         return false;
+@@ -42,6 +43,7 @@ public class StartAttacking {
+                         return true;
+                     }
+                     targetEntity = ((org.bukkit.craftbukkit.entity.CraftLivingEntity) event.getTarget()).getHandle();
++                    } // LightCone - 沒有外掛監聽時不建立事件
+                     // CraftBukkit end
+                     attackTarget.set(targetEntity);
+                     cantReachSince.erase();
+diff --git a/net/minecraft/world/entity/ai/behavior/StopAttackingIfTargetInvalid.java b/net/minecraft/world/entity/ai/behavior/StopAttackingIfTargetInvalid.java
+index 53574a1801344cea3d9ef9b364c411c8ada608dd..543e6714cb4680968722bdc1db93e0da59a7a9ef 100644
+--- a/net/minecraft/world/entity/ai/behavior/StopAttackingIfTargetInvalid.java
++++ b/net/minecraft/world/entity/ai/behavior/StopAttackingIfTargetInvalid.java
+@@ -56,6 +56,7 @@ public class StopAttackingIfTargetInvalid {
+                         }
+                         // Paper end
+                         // CraftBukkit start
++                        if (lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+                         org.bukkit.event.entity.EntityTargetEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(body, null, reason); // Paper
+                         if (event.isCancelled()) {
+                             return false;
+@@ -64,6 +65,7 @@ public class StopAttackingIfTargetInvalid {
+                             body.getBrain().setMemory(MemoryModuleType.ATTACK_TARGET, ((org.bukkit.craftbukkit.entity.CraftLivingEntity) event.getTarget()).getHandle());
+                             return true;
+                         }
++                        } // LightCone - 沒有外掛監聽時不建立事件
+                         // CraftBukkit end
+                         onTargetErased.accept(level, body, target);
+                         attackTarget.erase();
+diff --git a/net/minecraft/world/entity/ai/goal/TemptGoal.java b/net/minecraft/world/entity/ai/goal/TemptGoal.java
+index af2bd8a5cf760792a63dfb9c2370360f288beab6..d559373b2b5e8d57190565bfa18dedca9b61dc01 100644
+--- a/net/minecraft/world/entity/ai/goal/TemptGoal.java
++++ b/net/minecraft/world/entity/ai/goal/TemptGoal.java
+@@ -58,11 +58,13 @@ public class TemptGoal extends Goal {
+                 .getNearestPlayer(this.targetingConditions.range(this.mob.getAttributeValue(Attributes.TEMPT_RANGE)), this.mob);
+             // CraftBukkit start
+             if (this.player != null) {
++                if (lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+                 org.bukkit.event.entity.EntityTargetLivingEntityEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(this.mob, this.player, org.bukkit.event.entity.EntityTargetEvent.TargetReason.TEMPT);
+                 if (event.isCancelled()) {
+                     return false;
+                 }
+                 this.player = (event.getTarget() == null) ? null : ((org.bukkit.craftbukkit.entity.CraftLivingEntity) event.getTarget()).getHandle();
++                } // LightCone - 沒有外掛監聽時不建立事件
+             }
+             // CraftBukkit end
+             return this.player != null;
+diff --git a/net/minecraft/world/entity/ai/sensing/TemptingSensor.java b/net/minecraft/world/entity/ai/sensing/TemptingSensor.java
+index f5a1d35d41167d794409b4a585a7dc0f16ff8d96..960053e6f2393f1014a0598637e7e743d7e9ad5f 100644
+--- a/net/minecraft/world/entity/ai/sensing/TemptingSensor.java
++++ b/net/minecraft/world/entity/ai/sensing/TemptingSensor.java
+@@ -49,6 +49,9 @@ public class TemptingSensor extends Sensor<PathfinderMob> {
+         if (!players.isEmpty()) {
+             Player player = players.get(0);
+             // CraftBukkit start
++            if (!lightcone.event.EntityEvents.targetHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                brain.setMemory(MemoryModuleType.TEMPTING_PLAYER, player);
++            } else {
+             org.bukkit.event.entity.EntityTargetLivingEntityEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(
+                 body, player, org.bukkit.event.entity.EntityTargetEvent.TargetReason.TEMPT
+             );
+@@ -60,6 +63,7 @@ public class TemptingSensor extends Sensor<PathfinderMob> {
+             } else {
+                 brain.eraseMemory(MemoryModuleType.TEMPTING_PLAYER);
+             }
++            } // LightCone - 沒有外掛監聽時不建立事件
+             // CraftBukkit end
+         } else {
+             brain.eraseMemory(MemoryModuleType.TEMPTING_PLAYER);
+diff --git a/net/minecraft/world/entity/boss/wither/WitherBoss.java b/net/minecraft/world/entity/boss/wither/WitherBoss.java
+index 1623ab0cbd67ca96c292e96e25dfe8b256caf648..7f5583ea6e207ef3ed24310bd89e69c1df46c3c6 100644
+--- a/net/minecraft/world/entity/boss/wither/WitherBoss.java
++++ b/net/minecraft/world/entity/boss/wither/WitherBoss.java
+@@ -337,7 +337,7 @@ public class WitherBoss extends Monster implements RangedAttackMob {
+                         );
+                         if (!entities.isEmpty()) {
+                             LivingEntity selected = entities.get(this.random.nextInt(entities.size()));
+-                            if (org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(this, selected, org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_ENTITY).isCancelled()) continue; // CraftBukkit
++                            if (lightcone.event.EntityEvents.targetHeard() && org.bukkit.craftbukkit.event.CraftEventFactory.callEntityTargetLivingEvent(this, selected, org.bukkit.event.entity.EntityTargetEvent.TargetReason.CLOSEST_ENTITY).isCancelled()) continue; // LightCone - 沒有外掛監聽時不建立事件 // CraftBukkit
+                             this.setAlternativeTarget(i, selected.getId());
+                         }
+                     }
+diff --git a/net/minecraft/world/entity/monster/zombie/Zombie.java b/net/minecraft/world/entity/monster/zombie/Zombie.java
+index 071c1fba954486634599eab7843f7ae751ee5be6..fce3daca67ec016a8fb2a8dbf34087ae32311348 100644
+--- a/net/minecraft/world/entity/monster/zombie/Zombie.java
++++ b/net/minecraft/world/entity/monster/zombie/Zombie.java
+@@ -347,10 +347,14 @@ public class Zombie extends Monster {
+             float difficulty = level.getCurrentDifficultyAt(this.blockPosition()).getEffectiveDifficulty();
+             if (this.getMainHandItem().isEmpty() && this.isOnFire() && this.random.nextFloat() < difficulty * 0.3F) {
+                 // CraftBukkit start
++                if (!lightcone.event.EntityEvents.combustHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                    target.igniteForSeconds((float) (2 * (int)difficulty), false);
++                } else {
+                 org.bukkit.event.entity.EntityCombustByEntityEvent event = new org.bukkit.event.entity.EntityCombustByEntityEvent(this.getBukkitEntity(), target.getBukkitEntity(), (float) (2 * (int)difficulty));
+                 if (event.callEvent()) {
+                     target.igniteForSeconds(event.getDuration(), false);
+                 }
++                } // LightCone - 沒有外掛監聽時不建立事件
+                 // CraftBukkit end
+             }
+         }
+diff --git a/net/minecraft/world/entity/player/Player.java b/net/minecraft/world/entity/player/Player.java
+index 8cf4e995669c969c29abdc187b37235ae1d70e79..0789fc8162731d28e991591fdb67d82065b21b31 100644
+--- a/net/minecraft/world/entity/player/Player.java
++++ b/net/minecraft/world/entity/player/Player.java
+@@ -1652,7 +1652,7 @@ public abstract class Player extends Avatar implements ContainerUser {
+ 
+     public void startFallFlying() {
+         // CraftBukkit start
+-        if (!org.bukkit.craftbukkit.event.CraftEventFactory.callToggleGlideEvent(this, true).isCancelled()) {
++        if (lightcone.event.EntityEvents.glideAllowed(this, true)) { // LightCone - 沒有外掛監聽時不建立事件
+         this.setSharedFlag(Entity.FLAG_FALL_FLYING, true);
+         } else {
+             // SPIGOT-5542: must toggle like below
+@@ -1790,9 +1790,9 @@ public abstract class Player extends Avatar implements ContainerUser {
+         if (!this.abilities.invulnerable) {
+             if (!this.level().isClientSide()) {
+                 // CraftBukkit start
+-                org.bukkit.event.entity.EntityExhaustionEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerExhaustionEvent(this, reason, amount);
+-                if (!event.isCancelled()) {
+-                    this.foodData.addExhaustion(event.getExhaustion());
++                final Float lightcone$exhaustion = lightcone.event.EntityEvents.exhaustion(this, reason, amount); // LightCone - 沒有外掛監聽時不建立事件
++                if (lightcone$exhaustion != null) {
++                    this.foodData.addExhaustion(lightcone$exhaustion);
+                 }
+                 // CraftBukkit end
+             }
+diff --git a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
+index c5f4a3b58c804836e5d43f46e39b206301d0df13..e2a76bc6d3555b8fd0b90c7761b2209a752d84fd 100644
+--- a/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
++++ b/net/minecraft/world/entity/projectile/arrow/AbstractArrow.java
+@@ -537,10 +537,14 @@ public abstract class AbstractArrow extends Projectile {
+         int remainingFireTicks = entity.getRemainingFireTicks();
+         if (this.isOnFire()) {
+             // CraftBukkit start
++            if (!lightcone.event.EntityEvents.combustHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                entity.igniteForSeconds(5.0F, false);
++            } else {
+             org.bukkit.event.entity.EntityCombustByEntityEvent combustEvent = new org.bukkit.event.entity.EntityCombustByEntityEvent(this.getBukkitEntity(), entity.getBukkitEntity(), 5.0F);
+             if (combustEvent.callEvent()) {
+                 entity.igniteForSeconds(combustEvent.getDuration(), false);
+             }
++            } // LightCone - 沒有外掛監聽時不建立事件
+             // CraftBukkit end
+         }
+ 
+diff --git a/net/minecraft/world/entity/projectile/hurtingprojectile/SmallFireball.java b/net/minecraft/world/entity/projectile/hurtingprojectile/SmallFireball.java
+index a3ef2fb77a900e2b5218bd6f279979b69e19a973..0b167816d4577d13df68505eb29cc18cd40a4253 100644
+--- a/net/minecraft/world/entity/projectile/hurtingprojectile/SmallFireball.java
++++ b/net/minecraft/world/entity/projectile/hurtingprojectile/SmallFireball.java
+@@ -43,12 +43,16 @@ public class SmallFireball extends Fireball {
+             Entity owner = this.getOwner();
+             int remainingFireTicks = var7.getRemainingFireTicks();
+             // CraftBukkit start - Entity damage by entity event + combust event
++            if (!lightcone.event.EntityEvents.combustHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                var7.igniteForSeconds(5.0F, false);
++            } else {
+             org.bukkit.event.entity.EntityCombustByEntityEvent event = new org.bukkit.event.entity.EntityCombustByEntityEvent(this.getBukkitEntity(), var7.getBukkitEntity(), 5.0F);
+             var7.level().getCraftServer().getPluginManager().callEvent(event);
+ 
+             if (!event.isCancelled()) {
+                 var7.igniteForSeconds(event.getDuration(), false);
+             }
++            } // LightCone - 沒有外掛監聽時不建立事件
+             // CraftBukkit end
+             DamageSource damageSource = this.damageSources().fireball(this, owner);
+             if (!lightcone.plugin.PluginEntities.hurt(var7, serverLevel, damageSource, 5.0F)) { // LightCone - 外掛的類別要排隊執行
+diff --git a/net/minecraft/world/food/FoodData.java b/net/minecraft/world/food/FoodData.java
+index 38ccab90d09c92e6b70d1457931b64fb4e6ff7ec..3afdd89b6f46cfb9f12fa2e2f54ee29a140c7294 100644
+--- a/net/minecraft/world/food/FoodData.java
++++ b/net/minecraft/world/food/FoodData.java
+@@ -37,9 +37,9 @@ public class FoodData {
+     // CraftBukkit start
+     public void eat(FoodProperties foodProperties, net.minecraft.world.item.ItemStack stack, ServerPlayer serverPlayer) {
+         int oldFoodLevel = this.foodLevel;
+-        org.bukkit.event.entity.FoodLevelChangeEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callFoodLevelChangeEvent(serverPlayer, foodProperties.nutrition() + oldFoodLevel, stack);
+-        if (!event.isCancelled()) {
+-            this.add(event.getFoodLevel() - oldFoodLevel, foodProperties.saturation());
++        final Integer lightcone$food = lightcone.event.EntityEvents.foodLevel(serverPlayer, foodProperties.nutrition() + oldFoodLevel, stack); // LightCone - 沒有外掛監聽時不建立事件
++        if (lightcone$food != null) {
++            this.add(lightcone$food - oldFoodLevel, foodProperties.saturation());
+         }
+         serverPlayer.getBukkitEntity().sendHealthUpdate();
+     }
+@@ -54,10 +54,10 @@ public class FoodData {
+                 this.saturationLevel = Math.max(this.saturationLevel - 1.0F, 0.0F);
+             } else if (difficulty != Difficulty.PEACEFUL) {
+                 // CraftBukkit start
+-                org.bukkit.event.entity.FoodLevelChangeEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callFoodLevelChangeEvent(player, Math.max(this.foodLevel - 1, 0));
++                final Integer lightcone$food = lightcone.event.EntityEvents.foodLevel(player, Math.max(this.foodLevel - 1, 0), null); // LightCone - 沒有外掛監聽時不建立事件
+ 
+-                if (!event.isCancelled()) {
+-                    this.foodLevel = event.getFoodLevel();
++                if (lightcone$food != null) {
++                    this.foodLevel = lightcone$food;
+                 }
+ 
+                 player.connection.send(new net.minecraft.network.protocol.game.ClientboundSetHealthPacket(player.getBukkitEntity().getScaledHealth(), this.foodLevel, this.saturationLevel));
+diff --git a/net/minecraft/world/item/BlockItem.java b/net/minecraft/world/item/BlockItem.java
+index 1f953361d1fad02f96cd19b65359f3920373c13c..ad24bd3ba5cf3109c1097afa5f756fc4b1dae610 100644
+--- a/net/minecraft/world/item/BlockItem.java
++++ b/net/minecraft/world/item/BlockItem.java
+@@ -169,13 +169,7 @@ public class BlockItem extends Item {
+             && world.checkEntityCollision(stateForPlacement, player, CollisionContext.placementContext(player), context.getClickedPos(), true); // Paper - Cancel hit for vanished players
+         org.bukkit.entity.Player bukkitPlayer = (context.getPlayer() instanceof ServerPlayer) ? (org.bukkit.entity.Player) context.getPlayer().getBukkitEntity() : null;
+ 
+-        org.bukkit.event.block.BlockCanBuildEvent event = new org.bukkit.event.block.BlockCanBuildEvent(
+-            org.bukkit.craftbukkit.block.CraftBlock.at(world, context.getClickedPos()), bukkitPlayer,
+-            stateForPlacement.asBlockData(), canBuild, org.bukkit.craftbukkit.CraftEquipmentSlot.getHand(context.getHand())
+-        );
+-        world.getCraftServer().getPluginManager().callEvent(event);
+-
+-        return event.isBuildable();
++        return lightcone.event.BlockEvents.canBuild(world, context.getClickedPos(), bukkitPlayer, stateForPlacement, canBuild, org.bukkit.craftbukkit.CraftEquipmentSlot.getHand(context.getHand())); // LightCone - 沒有外掛監聽時不建立事件
+         // CraftBukkit end
+     }
+ 
+diff --git a/net/minecraft/world/item/StandingAndWallBlockItem.java b/net/minecraft/world/item/StandingAndWallBlockItem.java
+index bb352c44fa951367907ebe403c59f03f3c21786f..311c23df33f6e7659283a0ede95e57166406d8d8 100644
+--- a/net/minecraft/world/item/StandingAndWallBlockItem.java
++++ b/net/minecraft/world/item/StandingAndWallBlockItem.java
+@@ -47,10 +47,7 @@ public class StandingAndWallBlockItem extends BlockItem {
+             boolean defaultReturn = level.isUnobstructed(stateForPlacement, pos, CollisionContext.empty());
+             org.bukkit.entity.Player player = (context.getPlayer() instanceof net.minecraft.server.level.ServerPlayer serverPlayer) ? serverPlayer.getBukkitEntity() : null;
+ 
+-            org.bukkit.event.block.BlockCanBuildEvent event = new org.bukkit.event.block.BlockCanBuildEvent(org.bukkit.craftbukkit.block.CraftBlock.at(context.getLevel(), pos), player, stateForPlacement.asBlockData(), defaultReturn, org.bukkit.craftbukkit.CraftEquipmentSlot.getHand(context.getHand())); // Paper - Expose hand in BlockCanBuildEvent
+-            context.getLevel().getCraftServer().getPluginManager().callEvent(event);
+-
+-            return (event.isBuildable()) ? stateForPlacement : null;
++            return lightcone.event.BlockEvents.canBuild(context.getLevel(), pos, player, stateForPlacement, defaultReturn, org.bukkit.craftbukkit.CraftEquipmentSlot.getHand(context.getHand())) ? stateForPlacement : null; // LightCone - 沒有外掛監聽時不建立事件 // Paper - Expose hand in BlockCanBuildEvent
+         } else {
+             return null;
+         }
+diff --git a/net/minecraft/world/item/enchantment/effects/Ignite.java b/net/minecraft/world/item/enchantment/effects/Ignite.java
+index 94cb3d1e130568a0d0792b3dde797b78867a7282..9e01cf99c5b7eb17922b42a057c4a3110d819e1e 100644
+--- a/net/minecraft/world/item/enchantment/effects/Ignite.java
++++ b/net/minecraft/world/item/enchantment/effects/Ignite.java
+@@ -16,6 +16,10 @@ public record Ignite(LevelBasedValue duration) implements EnchantmentEntityEffec
+     @Override
+     public void apply(final ServerLevel serverLevel, final int enchantmentLevel, final EnchantedItemInUse item, final Entity entity, final Vec3 position) {
+         // CraftBukkit start - Call a combust event when somebody hits with a fire enchanted item
++        if (!lightcone.event.EntityEvents.combustHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++            entity.igniteForSeconds(this.duration.calculate(enchantmentLevel), false);
++            return;
++        }
+         org.bukkit.event.entity.EntityCombustEvent entityCombustEvent;
+         if (item.owner() != null) {
+             entityCombustEvent = new org.bukkit.event.entity.EntityCombustByEntityEvent(item.owner().getBukkitEntity(), entity.getBukkitEntity(), this.duration.calculate(enchantmentLevel));
+diff --git a/net/minecraft/world/level/block/BaseFireBlock.java b/net/minecraft/world/level/block/BaseFireBlock.java
+index ee00cf9c5ef09a107218e68c348e67c31d4f6377..d80befb32697ad431f49d3da535283925bf365e8 100644
+--- a/net/minecraft/world/level/block/BaseFireBlock.java
++++ b/net/minecraft/world/level/block/BaseFireBlock.java
+@@ -151,6 +151,9 @@ public abstract class BaseFireBlock extends Block {
+ 
+             if (entity.getRemainingFireTicks() >= 0) {
+                 // CraftBukkit start
++                if (!lightcone.event.EntityEvents.combustHeard()) { // LightCone - 沒有外掛監聽時不建立事件
++                    entity.igniteForSeconds(8.0F, false);
++                } else {
+                 org.bukkit.event.entity.EntityCombustEvent event = new org.bukkit.event.entity.EntityCombustByBlockEvent(org.bukkit.craftbukkit.block.CraftBlock.at(entity.level(), pos), entity.getBukkitEntity(), 8.0F);
+                 entity.level().getCraftServer().getPluginManager().callEvent(event);
+ 
+@@ -161,6 +164,7 @@ public abstract class BaseFireBlock extends Block {
+                     entity.setRemainingFireTicks(entity.getRemainingFireTicks() - 1);
+                     // Paper end - fix EntityCombustEvent cancellation
+                 }
++                } // LightCone - 沒有外掛監聽時不建立事件
+                 // CraftBukkit end
+             }
+         }
+diff --git a/net/minecraft/world/level/block/CakeBlock.java b/net/minecraft/world/level/block/CakeBlock.java
+index 2a0617fa9835ba803e697834c87b77ee3184008d..016b5e25907ab5f2bcfcd834e2b954c3f5f6ba7b 100644
+--- a/net/minecraft/world/level/block/CakeBlock.java
++++ b/net/minecraft/world/level/block/CakeBlock.java
+@@ -109,10 +109,10 @@ public class CakeBlock extends Block {
+         // int bites = state.getValue(BITES); // Paper - move up
+         int oldFoodLevel = player.getFoodData().getFoodLevel();
+ 
+-        org.bukkit.event.entity.FoodLevelChangeEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callFoodLevelChangeEvent(player, 2 + oldFoodLevel);
++        final Integer lightcone$food = lightcone.event.EntityEvents.foodLevel(player, 2 + oldFoodLevel, null); // LightCone - 沒有外掛監聽時不建立事件
+ 
+-        if (!event.isCancelled()) {
+-            player.getFoodData().eat(event.getFoodLevel() - oldFoodLevel, 0.1F);
++        if (lightcone$food != null) {
++            player.getFoodData().eat(lightcone$food - oldFoodLevel, 0.1F);
+         }
+ 
+         ((net.minecraft.server.level.ServerPlayer) player).getBukkitEntity().sendHealthUpdate();
+diff --git a/net/minecraft/world/level/block/EndGatewayBlock.java b/net/minecraft/world/level/block/EndGatewayBlock.java
+index 97cfb3762e16ec25a569b4b120062be8a386aa0e..c6fae922f5c98b790becccf648134c91620c326f 100644
+--- a/net/minecraft/world/level/block/EndGatewayBlock.java
++++ b/net/minecraft/world/level/block/EndGatewayBlock.java
+@@ -96,8 +96,7 @@ public class EndGatewayBlock extends BaseEntityBlock implements Portal {
+             && level.getBlockEntity(pos) instanceof TheEndGatewayBlockEntity endGatewayBlockEntity
+             && !endGatewayBlockEntity.isCoolingDown()) {
+             // Paper start - call EntityPortalEnterEvent
+-            org.bukkit.event.entity.EntityPortalEnterEvent event = new org.bukkit.event.entity.EntityPortalEnterEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level), org.bukkit.PortalType.END_GATEWAY); // Paper - add portal type
+-            if (!event.callEvent()) return;
++            if (!lightcone.event.EntityEvents.portalEnterAllowed(entity, level, pos, org.bukkit.PortalType.END_GATEWAY)) return; // LightCone - 沒有外掛監聽時不建立事件
+             // Paper end - call EntityPortalEnterEvent
+             if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (lightcone.plugin.ActionHold.waitedSince(mark) && EndPortalBlock.lightcone$gone(entity, level, before)) return; // LightCone - 等外掛時狀態不可以被改掉
+diff --git a/net/minecraft/world/level/block/EndPortalBlock.java b/net/minecraft/world/level/block/EndPortalBlock.java
+index 7b6dead5d213fcbe6e6973cb340e7280232623f2..c27526fdb658cbd2ecabac956963caa1f92d488b 100644
+--- a/net/minecraft/world/level/block/EndPortalBlock.java
++++ b/net/minecraft/world/level/block/EndPortalBlock.java
+@@ -71,8 +71,7 @@ public class EndPortalBlock extends BaseEntityBlock implements Portal {
+         if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (entity.canUsePortal(false)) {
+             // CraftBukkit start - Entity in portal
+-            org.bukkit.event.entity.EntityPortalEnterEvent event = new org.bukkit.event.entity.EntityPortalEnterEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level), org.bukkit.PortalType.ENDER); // Paper - add portal type
+-            if (!event.callEvent()) return; // Paper - make cancellable
++            if (!lightcone.event.EntityEvents.portalEnterAllowed(entity, level, pos, org.bukkit.PortalType.ENDER)) return; // LightCone - 沒有外掛監聽時不建立事件 // Paper - make cancellable
+             // CraftBukkit end
+             if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (lightcone.plugin.ActionHold.waitedSince(mark) && lightcone$gone(entity, level, before)) return; // LightCone - 等外掛時狀態不可以被改掉
+diff --git a/net/minecraft/world/level/block/LeavesBlock.java b/net/minecraft/world/level/block/LeavesBlock.java
+index bee2fd9e506872d6c6b6d8c77d787cccba3a928c..ad0ba0e0c8285183f73bbb1a4f7ff2f9d67dd04a 100644
+--- a/net/minecraft/world/level/block/LeavesBlock.java
++++ b/net/minecraft/world/level/block/LeavesBlock.java
+@@ -73,10 +73,7 @@ public class LeavesBlock extends Block implements SimpleWaterloggedBlock {
+             }
+             // LightCone end - 消失之前先取得外掛權杖；等待期間方塊變了就放棄
+             // CraftBukkit start
+-            org.bukkit.event.block.LeavesDecayEvent event = new org.bukkit.event.block.LeavesDecayEvent(org.bukkit.craftbukkit.block.CraftBlock.at(level, pos));
+-            level.getCraftServer().getPluginManager().callEvent(event);
+-
+-            if (event.isCancelled() || !level.getBlockState(pos).is(this)) {
++            if (!lightcone.event.BlockEvents.leavesDecayAllowed(level, pos) || !level.getBlockState(pos).is(this)) { // LightCone - 沒有外掛監聽時不建立事件
+                 return;
+             }
+             // CraftBukkit end
+diff --git a/net/minecraft/world/level/block/NetherPortalBlock.java b/net/minecraft/world/level/block/NetherPortalBlock.java
+index d9d4bec7830292965ea5a661d0f20695c9e4191d..703478537dd90faf0d56a3109ebf3ff009771383 100644
+--- a/net/minecraft/world/level/block/NetherPortalBlock.java
++++ b/net/minecraft/world/level/block/NetherPortalBlock.java
+@@ -121,9 +121,7 @@ public class NetherPortalBlock extends Block implements Portal {
+         if (!lightcone.event.BlockEvents.insideBlockAllowed(entity, level, pos)) { return; } // LightCone - 沒有外掛監聽時不建立事件 // Paper - Add EntityInsideBlockEvent
+         if (entity.canUsePortal(false)) {
+             // CraftBukkit start - Entity in portal
+-            org.bukkit.event.entity.EntityPortalEnterEvent event = new org.bukkit.event.entity.EntityPortalEnterEvent(entity.getBukkitEntity(), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level), org.bukkit.PortalType.NETHER); // Paper - add portal type
+-            level.getCraftServer().getPluginManager().callEvent(event);
+-            if (event.isCancelled()) return; // Paper - make cancellable
++            if (!lightcone.event.EntityEvents.portalEnterAllowed(entity, level, pos, org.bukkit.PortalType.NETHER)) return; // LightCone - 沒有外掛監聽時不建立事件 // Paper - make cancellable
+             // CraftBukkit end
+             if (entity.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
+             if (lightcone.plugin.ActionHold.waitedSince(mark) && EndPortalBlock.lightcone$gone(entity, level, before)) return; // LightCone - 等外掛時狀態不可以被改掉
+diff --git a/net/minecraft/world/level/gameevent/GameEventDispatcher.java b/net/minecraft/world/level/gameevent/GameEventDispatcher.java
+index ae5983e5a173145c44b62f9fb6bb9a0c31924b00..1e9881248022524e556b3177489ad0c6d3cf4b52 100644
+--- a/net/minecraft/world/level/gameevent/GameEventDispatcher.java
++++ b/net/minecraft/world/level/gameevent/GameEventDispatcher.java
+@@ -23,13 +23,11 @@ public class GameEventDispatcher {
+         int radius = gameEvent.value().notificationRadius();
+         BlockPos center = BlockPos.containing(position);
+         // CraftBukkit start
+-        org.bukkit.event.world.GenericGameEvent apiEvent = new org.bukkit.event.world.GenericGameEvent(
+-            org.bukkit.craftbukkit.CraftGameEvent.minecraftHolderToBukkit(gameEvent), org.bukkit.craftbukkit.util.CraftLocation.toBukkit(center, this.level),
+-            (context.sourceEntity() == null) ? null : context.sourceEntity().getBukkitEntity(), radius, !org.bukkit.Bukkit.isPrimaryThread());
+-        if (!apiEvent.callEvent()) {
++        final Integer lightcone$radius = lightcone.event.BlockEvents.gameEventRadius(this.level, gameEvent, center, context.sourceEntity(), radius); // LightCone - 沒有外掛監聽時不建立事件
++        if (lightcone$radius == null) {
+             return;
+         }
+-        radius = apiEvent.getRadius();
++        radius = lightcone$radius;
+         // CraftBukkit end
+         int sectionMinX = SectionPos.blockToSectionCoord(center.getX() - radius);
+         int sectionMinY = SectionPos.blockToSectionCoord(center.getY() - radius);
+diff --git a/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java b/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
+index 33d6f1536dcc81494510b8ee5e96a536392ededa..eaa6715d956a867020d4011a3d57b8437abde911 100644
+--- a/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
++++ b/net/minecraft/world/level/gameevent/vibrations/VibrationSystem.java
+@@ -228,10 +228,7 @@ public interface VibrationSystem {
+             // CraftBukkit start
+             boolean defaultCancel = !user.canReceiveVibration(level, BlockPos.containing(sourcePosition), event, context);
+             Entity entity = context.sourceEntity();
+-            org.bukkit.event.block.BlockReceiveGameEvent event1 = new org.bukkit.event.block.BlockReceiveGameEvent(org.bukkit.craftbukkit.CraftGameEvent.minecraftHolderToBukkit(event), org.bukkit.craftbukkit.block.CraftBlock.at(level, BlockPos.containing(destination)), (entity == null) ? null : entity.getBukkitEntity());
+-            event1.setCancelled(defaultCancel);
+-            level.getCraftServer().getPluginManager().callEvent(event1);
+-            if (event1.isCancelled()) {
++            if (lightcone.event.BlockEvents.receiveGameEventCancelled(level, event, BlockPos.containing(destination), entity, defaultCancel)) { // LightCone - 沒有外掛監聽時不建立事件
+                 // CraftBukkit end
+                 return false;
+             }
+diff --git a/net/minecraft/world/level/levelgen/PhantomSpawner.java b/net/minecraft/world/level/levelgen/PhantomSpawner.java
+index bd41c6f8d12cccc0585a523c008524a81ff90b93..72e5941aec3a403ba0cbad2d3eec7e20e60edbf4 100644
+--- a/net/minecraft/world/level/levelgen/PhantomSpawner.java
++++ b/net/minecraft/world/level/levelgen/PhantomSpawner.java
+@@ -61,6 +61,7 @@ public class PhantomSpawner implements CustomSpawner {
+ 
+                                                 for (int i = 0; i < groupSize; i++) {
+                                                     // Paper start - PhantomPreSpawnEvent
++                                                    if (lightcone.event.SpawnEvents.preCreatureHeard()) { // LightCone - 沒有外掛監聽時不建立事件
+                                                     com.destroystokyo.paper.event.entity.PhantomPreSpawnEvent event = new com.destroystokyo.paper.event.entity.PhantomPreSpawnEvent(org.bukkit.craftbukkit.util.CraftLocation.toBukkit(spawnPos, level), player.getBukkitEntity(), org.bukkit.event.entity.CreatureSpawnEvent.SpawnReason.NATURAL);
+                                                     if (!event.callEvent()) {
+                                                         if (event.shouldAbortSpawn()) {
+@@ -68,6 +69,7 @@ public class PhantomSpawner implements CustomSpawner {
+                                                         }
+                                                         continue;
+                                                     }
++                                                    } // LightCone - 沒有外掛監聽時不建立事件
+                                                     // Paper end - PhantomPreSpawnEvent
+                                                     Phantom phantom = EntityTypes.PHANTOM.create(level, EntitySpawnReason.NATURAL);
+                                                     if (phantom != null) {

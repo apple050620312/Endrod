@@ -24,6 +24,8 @@ import org.jspecify.annotations.Nullable;
  * <p>{@code EntityPushedByEntityAttackEvent} 與兩個 {@code EntityKnockbackByEntityEvent} 都沒有自己的處理函式清單，
  * 分別和 Paper 的 {@code EntityKnockbackEvent}、舊的 {@code EntityKnockbackEvent} 共用。
  * {@code VehicleEntityCollisionEvent} 與 {@code VehicleBlockCollisionEvent} 共用 {@code VehicleCollisionEvent} 的清單。
+ * {@code EntityCombustByBlockEvent}、{@code EntityCombustByEntityEvent} 共用 {@code EntityCombustEvent} 的清單。
+ * {@code EntityTargetLivingEntityEvent} 共用 {@code EntityTargetEvent} 的清單。
  */
 public final class EntityEvents {
 
@@ -147,5 +149,119 @@ public final class EntityEvents {
 
     public static boolean vehicleCollisionHeard() {
         return heard(VehicleCollisionEvent.getHandlerList());
+    }
+
+    /** 跳躍。沒有人監聽時視為沒有取消。 */
+    public static boolean jumpAllowed(final net.minecraft.world.entity.LivingEntity entity) {
+        if (!heard(com.destroystokyo.paper.event.entity.EntityJumpEvent.getHandlerList())) {
+            return true;
+        }
+        return new com.destroystokyo.paper.event.entity.EntityJumpEvent(entity.getBukkitEntity()).callEvent();
+    }
+
+    /** 裝備改變。這個事件不能取消。 */
+    public static void equipmentChanged(
+        final net.minecraft.world.entity.LivingEntity entity,
+        final java.util.Map<org.bukkit.inventory.EquipmentSlot, io.papermc.paper.event.entity.EntityEquipmentChangedEvent.EquipmentChange> changes
+    ) {
+        if (!heard(io.papermc.paper.event.entity.EntityEquipmentChangedEvent.getHandlerList())) {
+            return;
+        }
+        new io.papermc.paper.event.entity.EntityEquipmentChangedEvent(entity.getBukkitEntity(), changes).callEvent();
+    }
+
+    /** 進入傳送門。沒有人監聽時視為沒有取消。 */
+    public static boolean portalEnterAllowed(final Entity entity, final net.minecraft.world.level.Level level, final net.minecraft.core.BlockPos pos, final org.bukkit.PortalType type) {
+        if (!heard(org.bukkit.event.entity.EntityPortalEnterEvent.getHandlerList())) {
+            return true;
+        }
+        return new org.bukkit.event.entity.EntityPortalEnterEvent(
+            entity.getBukkitEntity(),
+            org.bukkit.craftbukkit.util.CraftLocation.toBukkit(pos, level),
+            type
+        ).callEvent();
+    }
+
+    public static boolean combustHeard() {
+        return heard(org.bukkit.event.entity.EntityCombustEvent.getHandlerList());
+    }
+
+    public static boolean targetHeard() {
+        return heard(org.bukkit.event.entity.EntityTargetEvent.getHandlerList());
+    }
+
+    public static boolean playerMoveHeard() {
+        return heard(org.bukkit.event.player.PlayerMoveEvent.getHandlerList());
+    }
+
+    public static boolean playerJumpHeard() {
+        return heard(com.destroystokyo.paper.event.player.PlayerJumpEvent.getHandlerList());
+    }
+
+    public static boolean failMoveHeard() {
+        return heard(io.papermc.paper.event.player.PlayerFailMoveEvent.getHandlerList());
+    }
+
+    /**
+     * 消耗飢餓。沒有人監聽時沿用原本的消耗量。
+     *
+     * @return 要加上的消耗量；取消時是 null
+     */
+    public static @Nullable Float exhaustion(
+        final net.minecraft.world.entity.player.Player player,
+        final org.bukkit.event.entity.EntityExhaustionEvent.ExhaustionReason reason,
+        final float amount
+    ) {
+        if (!heard(org.bukkit.event.entity.EntityExhaustionEvent.getHandlerList())) {
+            return amount;
+        }
+        final org.bukkit.event.entity.EntityExhaustionEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callPlayerExhaustionEvent(player, reason, amount);
+        return event.isCancelled() ? null : event.getExhaustion();
+    }
+
+    /**
+     * 飢餓值改變。沒有人監聽時沿用原本的飢餓值。
+     *
+     * @return 要使用的飢餓值；取消時是 null
+     */
+    public static @Nullable Integer foodLevel(
+        final net.minecraft.world.entity.player.Player player,
+        final int level,
+        final net.minecraft.world.item.@Nullable ItemStack item
+    ) {
+        if (!heard(org.bukkit.event.entity.FoodLevelChangeEvent.getHandlerList())) {
+            return level;
+        }
+        final org.bukkit.event.entity.FoodLevelChangeEvent event = org.bukkit.craftbukkit.event.CraftEventFactory.callFoodLevelChangeEvent(player, level, item);
+        return event.isCancelled() ? null : event.getFoodLevel();
+    }
+
+    /** 游泳狀態改變。沒有人監聽時視為沒有取消。 */
+    public static boolean swimAllowed(final net.minecraft.world.entity.LivingEntity entity, final boolean swimming) {
+        if (!heard(org.bukkit.event.entity.EntityToggleSwimEvent.getHandlerList())) {
+            return true;
+        }
+        return !org.bukkit.craftbukkit.event.CraftEventFactory.callToggleSwimEvent(entity, swimming).isCancelled();
+    }
+
+    /** 滑翔狀態改變。沒有人監聽時視為沒有取消。 */
+    public static boolean glideAllowed(final net.minecraft.world.entity.LivingEntity entity, final boolean gliding) {
+        if (!heard(org.bukkit.event.entity.EntityToggleGlideEvent.getHandlerList())) {
+            return true;
+        }
+        return !org.bukkit.craftbukkit.event.CraftEventFactory.callToggleGlideEvent(entity, gliding).isCancelled();
+    }
+
+    /** 玩家護甲改變。這個事件不能取消。 */
+    public static void armorChanged(
+        final net.minecraft.server.level.ServerPlayer player,
+        final com.destroystokyo.paper.event.player.PlayerArmorChangeEvent.SlotType slot,
+        final org.bukkit.inventory.ItemStack oldItem,
+        final org.bukkit.inventory.ItemStack newItem
+    ) {
+        if (!heard(com.destroystokyo.paper.event.player.PlayerArmorChangeEvent.getHandlerList())) {
+            return;
+        }
+        new com.destroystokyo.paper.event.player.PlayerArmorChangeEvent(player.getBukkitEntity(), slot, oldItem, newItem).callEvent();
     }
 }

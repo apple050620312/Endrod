@@ -1,5 +1,6 @@
 package lightcone.event;
 
+import com.destroystokyo.paper.event.entity.PhantomPreSpawnEvent;
 import com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent;
 import com.destroystokyo.paper.event.entity.PreSpawnerSpawnEvent;
 import org.junit.jupiter.api.Test;
@@ -20,5 +21,10 @@ class SpawnEventsTest {
     @Test
     void spawnerEventSharesTheCreatureSpawnHandlerList() {
         assertSame(PreCreatureSpawnEvent.getHandlerList(), PreSpawnerSpawnEvent.getHandlerList());
+    }
+
+    @Test
+    void phantomEventSharesTheCreatureSpawnHandlerList() {
+        assertSame(PreCreatureSpawnEvent.getHandlerList(), PhantomPreSpawnEvent.getHandlerList());
     }
 }
