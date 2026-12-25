@@ -9,7 +9,10 @@ import org.bukkit.block.BlockFace;
 import org.bukkit.craftbukkit.block.CraftBlock;
 import org.bukkit.craftbukkit.block.data.CraftBlockData;
 import org.bukkit.craftbukkit.event.CraftEventFactory;
+import org.bukkit.event.block.BlockFormEvent;
 import org.bukkit.event.block.BlockFromToEvent;
+import org.bukkit.event.block.BlockGrowEvent;
+import org.bukkit.event.block.BlockSpreadEvent;
 import org.bukkit.event.block.FluidLevelChangeEvent;
 import org.bukkit.event.entity.EntityInteractEvent;
 import org.jspecify.annotations.Nullable;
@@ -146,6 +149,21 @@ public final class BlockEvents {
         bukkit.setCancelled(defaultCancel);
         level.getCraftServer().getPluginManager().callEvent(bukkit);
         return bukkit.isCancelled();
+    }
+
+    /** 有外掛監聽方塊生長。{@code BlockFormEvent} 與 {@code BlockSpreadEvent} 有自己的清單，另外看。 */
+    public static boolean growHeard() {
+        return heard(BlockGrowEvent.getHandlerList());
+    }
+
+    /** 有外掛監聽方塊形成。{@code EntityBlockFormEvent} 沒有自己的清單，和這一份共用。 */
+    public static boolean formHeard() {
+        return heard(BlockFormEvent.getHandlerList());
+    }
+
+    /** 有外掛監聽方塊蔓延。 */
+    public static boolean spreadHeard() {
+        return heard(BlockSpreadEvent.getHandlerList());
     }
 
     /**

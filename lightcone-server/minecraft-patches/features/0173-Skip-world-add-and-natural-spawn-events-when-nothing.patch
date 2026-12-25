@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 14:18:32 +0000
+Subject: [PATCH] Skip world-add and natural spawn events when nothing listens
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+每個 tick，每位本地玩家都會建立並觸發 PlayerNaturallySpawnCreaturesEvent。實體真正加入世界時也會觸發 EntityAddToWorldEvent。沒有外掛監聽時，前者不會改半徑或取消生怪，後者不能取消。改成先看處理函式清單，沒有人監聽就不觸發。玩家生怪事件仍會建立並寫回玩家，半徑維持原本算出來的值，因為區塊生怪把空的事件當成這個玩家不生怪。交接中的實體本來就不觸發加入世界事件。有人監聽時，觸發時機與結果和先前相同。
+
+這是結果相同的最佳化，預設開啟。沒有外掛監聽時本來就不會多做任何事，所以沒有另外的開關。
+
+diff --git a/net/minecraft/server/level/ServerChunkCache.java b/net/minecraft/server/level/ServerChunkCache.java
+index ea305c181bdf679452cbe7a33ef7a71d9dd1bc67..a6ed2144554a1600845ab1e674e9bb0843be7dbe 100644
+--- a/net/minecraft/server/level/ServerChunkCache.java
++++ b/net/minecraft/server/level/ServerChunkCache.java
+@@ -620,7 +620,7 @@ public class ServerChunkCache extends ChunkSource implements ca.spottedleaf.moon
+                 int chunkRange = Math.min(level.spigotConfig.mobSpawnRange, player.getBukkitEntity().getViewDistance());
+                 chunkRange = Math.min(chunkRange, 8);
+                 player.playerNaturallySpawnedEvent = new com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent(player.getBukkitEntity(), (byte) chunkRange);
+-                player.playerNaturallySpawnedEvent.callEvent();
++                if (lightcone.event.SpawnEvents.naturallySpawnHeard()) player.playerNaturallySpawnedEvent.callEvent(); // LightCone - 沒有外掛監聽時不觸發事件，半徑維持原值
+             }
+             // Paper end - PlayerNaturallySpawnCreaturesEvent
+             boolean spawnPersistent = this.level.ticksPerSpawnCategory.getLong(org.bukkit.entity.SpawnCategory.ANIMAL) != 0L && this.level.getRedstoneGameTime() % this.level.ticksPerSpawnCategory.getLong(org.bukkit.entity.SpawnCategory.ANIMAL) == 0L; // CraftBukkit // Folia - region threading
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index f2b130659cadd3c286fe15aa57ae7e7a73c24e6c..ea8be389bd9034d6244dc9a52a5663d76eb42b6a 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -3432,7 +3432,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+                 entity.originWorld = ServerLevel.this.getWorld().getUID();
+             }
+             // Paper end - Entity origin API
+-            if (entity.handoff == null) // LightCone - 交接不是加入世界
++            if (entity.handoff == null && lightcone.event.SpawnEvents.addToWorldHeard()) // LightCone - 交接不是加入世界；沒有外掛監聽時不建立事件
+             new com.destroystokyo.paper.event.entity.EntityAddToWorldEvent(entity.getBukkitEntity(), ServerLevel.this.getWorld()).callEvent(); // Paper - fire while valid
+         }
+ 
