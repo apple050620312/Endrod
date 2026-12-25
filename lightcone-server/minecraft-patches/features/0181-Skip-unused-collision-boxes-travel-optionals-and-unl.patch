@@ -1,0 +1,185 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Cursor Agent <cursoragent@cursor.com>
+Date: Fri, 25 Dec 2026 15:17:25 +0000
+Subject: [PATCH] Skip unused collision boxes, travel optionals, and unlistened
+ item events
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+實體移動時會反覆檢查碰撞與方塊。液體碰撞原本每次先建立一個盒子；改成直接用同一組邊界檢查，碰到與否和先前相同。移動路徑上的交點原本包成 Optional，改成沒打到就回傳空值，交點座標仍用同一段計算。單段移動原本先做成只有一項的清單，改成直接走同一段檢查。快樂幽靈找路時改成用同一個順序直接走訪方塊。
+
+沒有外掛監聽時，物品消失、物品合併與挖掘進度的事件本來就不會被取消，也不會改結果。改成不建立這些事件。
+
+這是結果相同的最佳化，預設開啟。碰撞結果、交點、移動檢查與沒有人取消的事件本來就不會換成別的結果，所以沒有另外的開關。
+
+
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index a3b3aeaf2022f1454cbc640311984134e2ef3510..08698f5953131555b4837a14935c98d4c2e3e655 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -1938,8 +1938,10 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         if (entity != null) {
+             float progressFloat = Mth.clamp(progress, 0, 10) / 10.0f;
+             org.bukkit.craftbukkit.block.CraftBlock bukkitBlock = org.bukkit.craftbukkit.block.CraftBlock.at(this, blockPos);
+-            new io.papermc.paper.event.block.BlockBreakProgressUpdateEvent(bukkitBlock, progressFloat, entity.getBukkitEntity())
+-                .callEvent();
++            if (io.papermc.paper.event.block.BlockBreakProgressUpdateEvent.getHandlerList().getRegisteredListeners().length != 0) { // LightCone - 沒有外掛監聽時不建立事件
++                new io.papermc.paper.event.block.BlockBreakProgressUpdateEvent(bukkitBlock, progressFloat, entity.getBukkitEntity())
++                    .callEvent();
++            } // LightCone - 沒有外掛監聽時不建立事件
+         }
+         // Paper end - Add BlockBreakProgressUpdateEvent
+         for (ServerPlayer player : this.server.getPlayerList().getPlayers()) {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 544174d651cca3b354f516b6851e551f578842c3..b4c46ee92bf14fdbc71aa72e5a419e07e9cf261a 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -1576,7 +1576,42 @@ public abstract class Entity
+     }
+ 
+     public void applyEffectsFromBlocks(final Vec3 from, final Vec3 to) {
+-        this.applyEffectsFromBlocks(List.of(new Entity.Movement(from, to)));
++        if (!this.isAffectedByBlocks()) { // LightCone - 單段移動不必先做成清單
++            return; // LightCone - 單段移動不必先做成清單
++        } // LightCone - 單段移動不必先做成清單
++        if (this.onGround()) { // LightCone - 單段移動不必先做成清單
++            BlockPos effectPos = this.getOnPosLegacy(); // LightCone - 單段移動不必先做成清單
++            BlockState effectState = this.level().getBlockState(effectPos); // LightCone - 單段移動不必先做成清單
++            effectState.getBlock().stepOn(this.level(), effectPos, effectState, this); // LightCone - 單段移動不必先做成清單
++            if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++        } // LightCone - 單段移動不必先做成清單
++        boolean wasOnFire = this.isOnFire(); // LightCone - 單段移動不必先做成清單
++        boolean wasFreezing = this.isFreezing(); // LightCone - 單段移動不必先做成清單
++        int previousRemainingFireTicks = this.getRemainingFireTicks(); // LightCone - 單段移動不必先做成清單
++        LongSet visitedBlocks = this.visitedBlocks; // LightCone - 單段移動不必先做成清單
++        Vec3 delta = to.subtract(from); // LightCone - 單段移動不必先做成清單
++        int maxMovementIterations = 16; // LightCone - 單段移動不必先做成清單
++        if (delta.lengthSqr() > 256.0 && lightcone.handoff.HandoffConfig.ENABLED && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.level, from)) { // LightCone - 從別的區域過來的移動，出發點附近已經檢查過
++            this.checkInsideBlocks(to, to, this.insideEffectCollector, visitedBlocks, 1); // LightCone - 單段移動不必先做成清單
++        } else { // LightCone - 單段移動不必先做成清單
++            maxMovementIterations -= this.checkInsideBlocks(from, to, this.insideEffectCollector, visitedBlocks, 16); // LightCone - 單段移動不必先做成清單
++            if (maxMovementIterations <= 0) { // LightCone - 單段移動不必先做成清單
++                this.checkInsideBlocks(to, to, this.insideEffectCollector, visitedBlocks, 1); // LightCone - 單段移動不必先做成清單
++            } // LightCone - 單段移動不必先做成清單
++        } // LightCone - 單段移動不必先做成清單
++        visitedBlocks.clear(); // LightCone - 單段移動不必先做成清單
++        this.insideEffectCollector.applyAndClear(this); // LightCone - 單段移動不必先做成清單
++        if (this.lightcone$leftRegion()) return; // LightCone - 處理函式把玩家傳走後就不可以再動他
++        if (this.isInRain()) { // LightCone - 單段移動不必先做成清單
++            this.clearFire(); // LightCone - 單段移動不必先做成清單
++        } // LightCone - 單段移動不必先做成清單
++        if (wasOnFire && !this.isOnFire() || wasFreezing && !this.isFreezing()) { // LightCone - 單段移動不必先做成清單
++            this.playEntityOnFireExtinguishedSound(); // LightCone - 單段移動不必先做成清單
++        } // LightCone - 單段移動不必先做成清單
++        boolean wasIgnitedThisTick = this.getRemainingFireTicks() > previousRemainingFireTicks; // LightCone - 單段移動不必先做成清單
++        if (!this.level().isClientSide() && !this.isOnFire() && !wasIgnitedThisTick) { // LightCone - 單段移動不必先做成清單
++            this.setRemainingFireTicks(-this.getFireImmuneTicks()); // LightCone - 單段移動不必先做成清單
++        } // LightCone - 單段移動不必先做成清單
+     }
+ 
+     private void applyEffectsFromBlocks(final List<Entity.Movement> movements) {
+@@ -2093,10 +2128,15 @@ public abstract class Entity
+     }
+ 
+     public boolean collidedWithFluid(final FluidState fluidState, final BlockPos blockPos, final Vec3 from, final Vec3 to) {
+-        AABB fluidAABB = fluidState.getAABB(this.level(), blockPos);
+-        return fluidAABB != null && this.collidedWithShapeMovingFrom(from, to, fluidAABB); // LightCone - 單一液體盒不必先做成清單
++        return lightcone.entity.FluidCollisions.collided(this, fluidState, blockPos, from, to); // LightCone - 液體碰撞不必先建立盒子
+     }
+ 
++    public boolean collidedWithShapeMovingFrom(final Vec3 from, final Vec3 to, final double minX, final double minY, final double minZ, final double maxX, final double maxY, final double maxZ) { // LightCone - 液體碰撞不必先建立盒子
++        AABB boundingBoxAtFrom = this.makeBoundingBox(from); // LightCone - 液體碰撞不必先建立盒子
++        Vec3 travelVector = to.subtract(from); // LightCone - 液體碰撞不必先建立盒子
++        return lightcone.entity.ShapeCollisions.collidedAlongVector(boundingBoxAtFrom, travelVector, minX, minY, minZ, maxX, maxY, maxZ); // LightCone - 液體碰撞不必先建立盒子
++    } // LightCone - 液體碰撞不必先建立盒子
++
+     public boolean collidedWithShapeMovingFrom(final Vec3 from, final Vec3 to, final List<AABB> aabbs) {
+         AABB boundingBoxAtFrom = this.makeBoundingBox(from);
+         Vec3 travelVector = to.subtract(from);
+diff --git a/net/minecraft/world/entity/item/ItemEntity.java b/net/minecraft/world/entity/item/ItemEntity.java
+index 3595be2ee091990060f6dfa00a92f54751b2fab7..2821e90a80cdfb9de95266fbdaa4ca108e68434a 100644
+--- a/net/minecraft/world/entity/item/ItemEntity.java
++++ b/net/minecraft/world/entity/item/ItemEntity.java
+@@ -131,7 +131,7 @@ public class ItemEntity extends Entity implements TraceableEntity {
+ 
+         if (!this.level().isClientSide() && this.age >= this.despawnRate) {// Paper - Alternative item-despawn-rate
+             // CraftBukkit start - fire ItemDespawnEvent
+-            if (org.bukkit.craftbukkit.event.CraftEventFactory.callItemDespawnEvent(this).isCancelled()) {
++            if (lightcone.event.SpawnEvents.itemDespawnHeard() && org.bukkit.craftbukkit.event.CraftEventFactory.callItemDespawnEvent(this).isCancelled()) { // LightCone - 沒有外掛監聽時不建立事件
+                 this.age = 0;
+                 return;
+             }
+@@ -245,7 +245,7 @@ public class ItemEntity extends Entity implements TraceableEntity {
+ 
+             if (!this.level().isClientSide() && this.age >= this.despawnRate) { // Spigot // Paper - Alternative item-despawn-rate
+                 // CraftBukkit start - fire ItemDespawnEvent
+-                if (org.bukkit.craftbukkit.event.CraftEventFactory.callItemDespawnEvent(this).isCancelled()) {
++                if (lightcone.event.SpawnEvents.itemDespawnHeard() && org.bukkit.craftbukkit.event.CraftEventFactory.callItemDespawnEvent(this).isCancelled()) { // LightCone - 沒有外掛監聽時不建立事件
+                     this.age = 0;
+                     return;
+                 }
+@@ -377,7 +377,7 @@ public class ItemEntity extends Entity implements TraceableEntity {
+ 
+     private static void merge(final ItemEntity toItem, final ItemStack toStack, final ItemEntity fromItem, final ItemStack fromStack) {
+         // CraftBukkit start
+-        if (!org.bukkit.craftbukkit.event.CraftEventFactory.callItemMergeEvent(fromItem, toItem)) {
++        if (lightcone.event.SpawnEvents.itemMergeHeard() && !org.bukkit.craftbukkit.event.CraftEventFactory.callItemMergeEvent(fromItem, toItem)) { // LightCone - 沒有外掛監聽時不建立事件
+             return;
+         }
+         // CraftBukkit end
+diff --git a/net/minecraft/world/entity/monster/Ghast.java b/net/minecraft/world/entity/monster/Ghast.java
+index 9b1583a760a5d73663b3774477d53c08a89723c7..e96000f39a29082ed2a0349ab098f981fa8e9f15 100644
+--- a/net/minecraft/world/entity/monster/Ghast.java
++++ b/net/minecraft/world/entity/monster/Ghast.java
+@@ -270,10 +270,8 @@ public class Ghast extends Mob implements Enemy {
+             AABB aabb = this.mob.getBoundingBox();
+             AABB aabbAtDestination = aabb.move(travel);
+             if (this.careful) {
+-                for (BlockPos pos : BlockPos.betweenClosed(aabbAtDestination.inflate(1.0))) {
+-                    if (!this.blockTraversalPossible(this.mob.level(), null, null, pos, false, false)) {
+-                        return false;
+-                    }
++                if (!lightcone.world.BlockSteps.visitClosed(aabbAtDestination.inflate(1.0), pos -> this.blockTraversalPossible(this.mob.level(), null, null, pos, false, false))) { // LightCone - 找路時直接走訪方塊
++                    return false;
+                 }
+             }
+ 
+diff --git a/net/minecraft/world/level/BlockGetter.java b/net/minecraft/world/level/BlockGetter.java
+index f28f4b84056af69119c1df2fb10870ff2e7de4a6..0e00f926824307cf114e883b6f3629bfb772c7b4 100644
+--- a/net/minecraft/world/level/BlockGetter.java
++++ b/net/minecraft/world/level/BlockGetter.java
+@@ -284,7 +284,7 @@ public interface BlockGetter extends LevelHeightAccessor {
+                 tZ += tDeltaZ;
+             }
+ 
+-            Optional<Vec3> hitPointOpt = AABB.clip(
++            Vec3 hitPoint = lightcone.world.TravelClips.hit( // LightCone - 交點不必包成 Optional
+                 cornerVisitedBlockX,
+                 cornerVisitedBlockY,
+                 cornerVisitedBlockZ,
+@@ -294,9 +294,9 @@ public interface BlockGetter extends LevelHeightAccessor {
+                 fromCorner,
+                 toCorner
+             );
+-            if (!hitPointOpt.isEmpty()) {
++            if (hitPoint != null) {
+                 iterations++;
+-                Vec3 hitPoint = hitPointOpt.get();
++
+                 double cornerHitX = Mth.clamp(hitPoint.x, cornerVisitedBlockX + 1.0E-5F, cornerVisitedBlockX + 1.0 - 1.0E-5F);
+                 double cornerHitY = Mth.clamp(hitPoint.y, cornerVisitedBlockY + 1.0E-5F, cornerVisitedBlockY + 1.0 - 1.0E-5F);
+                 double cornerHitZ = Mth.clamp(hitPoint.z, cornerVisitedBlockZ + 1.0E-5F, cornerVisitedBlockZ + 1.0 - 1.0E-5F);
+diff --git a/net/minecraft/world/phys/AABB.java b/net/minecraft/world/phys/AABB.java
+index 0f64620a09ccfc3b96757f82a1d0c7fc37dd60b6..fc9d2654c08e6ac69d8cec4db4b4d6ea53c9e027 100644
+--- a/net/minecraft/world/phys/AABB.java
++++ b/net/minecraft/world/phys/AABB.java
+@@ -325,7 +325,7 @@ public class AABB {
+         return getDirection(aabb.minX, aabb.minY, aabb.minZ, aabb.maxX, aabb.maxY, aabb.maxZ, from, scaleReference, direction, dx, dy, dz);
+     }
+ 
+-    private static @Nullable Direction getDirection(
++    public static @Nullable Direction getDirection( // LightCone - 交點計算改由自己的程式呼叫，結果仍用同一段判斷
+         final double minX,
+         final double minY,
+         final double minZ,

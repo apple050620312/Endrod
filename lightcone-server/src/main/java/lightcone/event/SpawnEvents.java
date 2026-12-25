@@ -7,6 +7,8 @@ import com.destroystokyo.paper.event.entity.ExperienceOrbMergeEvent;
 import com.destroystokyo.paper.event.entity.PlayerNaturallySpawnCreaturesEvent;
 import com.destroystokyo.paper.event.entity.PreCreatureSpawnEvent;
 import org.bukkit.event.entity.EntitySpawnEvent;
+import org.bukkit.event.entity.ItemDespawnEvent;
+import org.bukkit.event.entity.ItemMergeEvent;
 import org.bukkit.event.vehicle.VehicleCreateEvent;
 import org.bukkit.event.weather.LightningStrikeEvent;
 
@@ -67,5 +69,15 @@ public final class SpawnEvents {
     /** 有外掛監聽玩家周圍的自然生怪範圍。沒有人監聽時，半徑維持原本算出來的值。 */
     public static boolean naturallySpawnHeard() {
         return heard(PlayerNaturallySpawnCreaturesEvent.getHandlerList());
+    }
+
+    /** 有外掛監聽物品消失。沒有人監聽時視為沒有取消。 */
+    public static boolean itemDespawnHeard() {
+        return heard(ItemDespawnEvent.getHandlerList());
+    }
+
+    /** 有外掛監聽物品合併。沒有人監聽時視為沒有取消。 */
+    public static boolean itemMergeHeard() {
+        return heard(ItemMergeEvent.getHandlerList());
     }
 }

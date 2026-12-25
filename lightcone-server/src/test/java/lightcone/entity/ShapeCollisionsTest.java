@@ -38,6 +38,11 @@ class ShapeCollisionsTest {
                     final boolean expected = mover.collidedAlongVector(vector, List.of(shape));
                     assertEquals(expected, ShapeCollisions.collidedAlongVector(mover, vector, shape), mover + " " + shape + " " + vector);
                     assertEquals(expected, ShapeCollisions.collidedAlongVector(mover, vector, List.of(shape)), mover + " " + shape + " " + vector);
+                    assertEquals(
+                        expected,
+                        ShapeCollisions.collidedAlongVector(mover, vector, shape.maxX, shape.maxY, shape.maxZ, shape.minX, shape.minY, shape.minZ),
+                        mover + " " + shape + " " + vector
+                    );
                 }
             }
         }
