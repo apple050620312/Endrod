@@ -1,0 +1,9 @@
+name: bench-load
+version: '0.1.0'
+main: io.github.apple050620312.lightcone.benchmark.load.BenchLoadPlugin
+api-version: '26.3'
+folia-supported: true
+description: 布置玩家分散與集中的測試世界，並讓測試玩家做固定的動作
+commands:
+  bench-load:
+    description: 只接受 console 的指令
