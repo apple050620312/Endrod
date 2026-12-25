@@ -1,0 +1,66 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 20:11:52 +0800
+Subject: [PATCH] Accept the AFFINITY scheduler and optional live block states
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+paper-global.yml 的 threaded-regions.scheduler 可以寫 AFFINITY（CanvasMC 的預設值）。
+以前讀不懂，會退回 EDF 並把檔案改寫成 EDF。現在保留原值，執行時使用 EDF 的方式，
+啟動時在主控台說明。
+
+BlockEntity.getOwner() 依 plugins.block-state-snapshots 決定給副本或本體，設為 true 時和 Folia 相同。
+啟動時多讀 config/canvas-server.yml，只讀不寫。compat.canvas-config 設為 false 就完全不看。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/TickRegionScheduler.java b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+index 2984bc8274b8399de67904d3d308e627b5070ce1..4892e5f26641dea5c5cba9aa34f273a053fff579 100644
+--- a/io/papermc/paper/threadedregions/TickRegionScheduler.java
++++ b/io/papermc/paper/threadedregions/TickRegionScheduler.java
+@@ -55,7 +55,8 @@ public final class TickRegionScheduler {
+ 
+     public static enum SchedulerType {
+         EDF,
+-        WORK_STEALING;
++        WORK_STEALING,
++        AFFINITY; // LightCone - CanvasMC 的預設值；要認得，重新存檔時才不會被改成 EDF
+     }
+ 
+     public TickRegionScheduler(final SchedulerType schedulerType, final int initialThreads) {
+@@ -76,6 +77,8 @@ public final class TickRegionScheduler {
+         };
+ 
+         switch (schedulerType) {
++            case AFFINITY: // LightCone - CanvasMC 的排程方式，目前用 EDF 執行
++                LOGGER.info("paper-global.yml 的 threaded-regions.scheduler 是 CanvasMC 的 AFFINITY，目前用 EDF 的方式執行，設定檔保持原樣");
+             case EDF: {
+                 this.scheduler = new EDFSchedulerThreadPool(initialThreads, threadFactory);
+                 if (lightcone.config.LightConeConfig.get().regions.earlyChunkTasks()) this.lightcone$newEarly = () -> new lightcone.schedule.EarlyChunkTasks(initialThreads, threadFactory); // LightCone - tick 之間執行區塊工作
+diff --git a/net/minecraft/server/Main.java b/net/minecraft/server/Main.java
+index d9a0a5593a7ec6660d81bdfd14108df70267ca5d..bd49c4986923f07d2cfc1ddcf6b57ecd64ce3787 100644
+--- a/net/minecraft/server/Main.java
++++ b/net/minecraft/server/Main.java
+@@ -110,7 +110,7 @@ public class Main {
+                 JvmProfiler.INSTANCE.start(Environment.SERVER);
+             }
+ 
+-            lightcone.config.LightConeConfig.load(((File) options.valueOf("paper-settings-directory")).toPath().resolve("lightcone.yml")); // LightCone - 設定檔
++            lightcone.config.LightConeConfig.load(((File) options.valueOf("paper-settings-directory")).toPath().resolve("lightcone.yml"), Path.of("config", lightcone.compat.CanvasSettings.FILE_NAME)); // LightCone - 設定檔
+             lightcone.plugin.ExclusiveCommands.activate(); // LightCone - 要在建立指令表之前決定哪些指令可以用
+             io.papermc.paper.plugin.PluginInitializerManager.load(options); // Paper
+             Bootstrap.bootStrap();
+diff --git a/net/minecraft/world/level/block/entity/BlockEntity.java b/net/minecraft/world/level/block/entity/BlockEntity.java
+index c07eb433c210b0d14d787a24e3bae5470b69f5d3..9b7975622e881cf31f1bc4aee4bb568c93076144 100644
+--- a/net/minecraft/world/level/block/entity/BlockEntity.java
++++ b/net/minecraft/world/level/block/entity/BlockEntity.java
+@@ -382,7 +382,7 @@ public abstract class BlockEntity implements DebugValueSource, TypedInstance<Blo
+ 
+     // CraftBukkit start - add method
+     public org.bukkit.inventory.@Nullable InventoryHolder getOwner() {
+-        return getOwner(true);
++        return getOwner(org.bukkit.craftbukkit.block.CraftBlockStates.lightcone$useSnapshots()); // LightCone - 可以直接給本體
+     }
+ 
+     public org.bukkit.inventory.@Nullable InventoryHolder getOwner(boolean useSnapshot) {

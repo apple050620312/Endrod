@@ -8,9 +8,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
+import lightcone.compat.CanvasSettings;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 
 /**
@@ -66,11 +68,12 @@ public final class LightConeConfig {
      * @param syncTaskLimitMillis 所有外掛每 tick 的同步工作合計最多做幾毫秒，其餘延後；0 代表不限制
      * @param regionTurns 停住所有區域之後，先讓每個區域各走完一個 tick，才開始下一個全域 tick
      * @param canvasApi 提供 Canvas 的外掛 API，並承認 {@code canvas-supported} 標示
+     * @param blockStateSnapshots {@code Block.getState()} 給方塊實體的副本，不是本體
      */
     public record Plugins(boolean allowUnsupported, Set<String> nativePlugins, Set<String> queuedPlugins, boolean queueKnown, int slowWarningMillis, boolean partialSearches,
                           boolean sharedMainThread, boolean legacyScheduler, boolean directCalls, boolean suggestQueued, boolean borrowRegions, boolean paperTeleports, boolean paperOwnership, boolean stoppingAccess,
                           boolean asyncAccess, boolean adaptiveQueue,
-                          boolean foliaBrand, boolean worldMetadata, boolean defaultPermissions, boolean blockEntityCount, boolean ownedChunkCallbacks, int syncTaskLimitMillis, boolean regionTurns, boolean canvasApi) {}
+                          boolean foliaBrand, boolean worldMetadata, boolean defaultPermissions, boolean blockEntityCount, boolean ownedChunkCallbacks, int syncTaskLimitMillis, boolean regionTurns, boolean canvasApi, boolean blockStateSnapshots) {}
 
     /**
      * 單一區域內的平行計算。
@@ -197,11 +200,23 @@ public final class LightConeConfig {
      */
     public record ManagementServer(boolean runRequests) {}
 
+    /**
+     * 從其他伺服器換過來。
+     *
+     * @param canvasConfig 沒有明確設定的項目照 CanvasMC 的設定檔
+     * @param canvasData 保留 CanvasMC 存在世界資料夾裡的資料
+     * @param fromCanvas 有 CanvasMC 的設定檔，是從 CanvasMC 換過來的伺服器
+     */
+    public record Compat(boolean canvasConfig, boolean canvasData, boolean fromCanvas) {}
+
     private static final String WORLDS = "world-settings";
 
-    private static volatile LightConeConfig instance = new LightConeConfig(new YamlConfiguration());
+    private static volatile LightConeConfig instance = new LightConeConfig(new YamlConfiguration(), null);
+    /** 外掛每次讀取方塊都會用到，所以另外放一份。 */
+    private static boolean blockStateSnapshots = instance.plugins.blockStateSnapshots();
 
     public final Regions regions;
+    public final Compat compat;
     public final Plugins plugins;
     public final Parallel parallel;
     public final Handoff handoff;
@@ -219,7 +234,8 @@ public final class LightConeConfig {
     public final ManagementServer managementServer;
     private final YamlConfiguration yaml; // 讀完就不再修改，執行中建立的世界也從這裡讀
 
-    private LightConeConfig(final YamlConfiguration yaml) {
+    /** @param canvasFile CanvasMC 的設定檔；null 代表不讀 */
+    private LightConeConfig(final YamlConfiguration yaml, final @Nullable Path canvasFile) {
         this.yaml = yaml;
         this.regions = new Regions(
             bool(yaml, "regions.compact", true, "只有完整載入的區塊才影響區域大小。關閉時與 Folia 相同。"),
@@ -233,6 +249,12 @@ public final class LightConeConfig {
             bool(yaml, "regions.early-chunk-tasks", true, "外掛等待區塊載入時，在兩個 tick 之間就處理那個區塊，和 Paper 相同。沒有外掛在等的時候不影響排程。關閉時與 Folia 相同，每個區塊要等大約三個 tick。只在伺服器啟動時讀取。"),
             bool(yaml, "regions.wait-for-chunks", true, "結構方塊與拼圖方塊的範圍超出目前的區域時，先載入整個範圍再執行，會晚幾個 tick。關閉時和 Folia 相同，立刻執行，範圍太遠時會失敗。")
         );
+        this.compat = new Compat(
+            bool(yaml, "compat.canvas-config", true, "資料夾裡有 CanvasMC 的 config/canvas-server.yml 時，這裡設為 auto 的項目照它的設定，從 CanvasMC 換過來的外掛才會和原本一樣運作。只讀取，不會改動那個檔案。關閉時完全不看。"),
+            bool(yaml, "compat.canvas-data", true, "從 CanvasMC 換過來時，保留它存在世界資料夾裡的資料，換回去時才讀得到。離線玩家還在飛的終界珍珠會在登入時讀進來，之後和原版一樣存在玩家的存檔；每個世界的視距設定原樣留著。關閉時不讀也不寫這些資料，換回 CanvasMC 時，每個世界的出生點與難度會被它重設。"),
+            canvasFile != null && Files.exists(canvasFile)
+        );
+        final CanvasSettings canvas = this.compat.canvasConfig() && canvasFile != null ? CanvasSettings.read(canvasFile) : CanvasSettings.NONE;
         this.plugins = new Plugins(
             bool(yaml, "plugins.allow-unsupported", true, "允許載入沒有標示支援區域執行緒的外掛。這些外掛會排隊執行，同一時間只有一個在跑。"),
             names(yaml, "plugins.native", "確定支援區域執行緒的外掛名稱，不排隊。填錯會造成資料錯誤。"),
@@ -257,7 +279,8 @@ public final class LightConeConfig {
             bool(yaml, "plugins.owned-chunk-callbacks", true, "外掛在別的執行緒用 getChunkAtAsync 要區塊時，接在後面的動作（thenAccept、thenApply、whenComplete 等）在擁有那個區塊的執行緒執行。關閉時與 Folia 相同，區塊剛好先載入完成時，動作會在外掛自己的執行緒執行，讀取方塊會失敗。"),
             integer(yaml, "plugins.sync-task-limit-millis", 250, 0, 60_000, "所有外掛在同一個 tick 裡的同步工作（BukkitScheduler）合計最多做幾毫秒。超過時，這個 tick 有 100 件以上的外掛開始落後：剩下的延後到之後的 tick，用剩餘的時間分批做，好幾個外掛落後時輪流，並在主控台記錄。不到 100 件的外掛照樣當場做完，所以只有幾件很久的工作時仍會超過。做的時候其他區域仍要停住。落後的外掛做完一個 tick 才前進，它的延遲工作也跟著晚，計時器在每個時間用滿的 tick 最多少輪到一次；自己的工作順序不變，一般工作的件數也不變；不同外掛之間的先後可能改變。每個 tick 新增的工作長期比這個時間多時追不上，延後的件數會一直增加，沒有上限，要調高這個數字或設成 0。停止伺服器時會先做完，最多 30 秒。0 代表不限制，和 Paper 一樣當場做完，工作太多時所有玩家都會停住。"),
             bool(yaml, "plugins.region-turns", true, "外掛的同步工作停住所有區域之後，先讓每個區域各走完一個 tick，再開始下一個全域 tick。讓出的時間不會比停住的久，最多 1 秒。平常停住的時間很短，不會多等。關閉時全域 tick 照自己的時間表開始，外掛很重時區域可能一直走不完一個 tick，玩家會一直停住。"),
-            bool(yaml, "plugins.canvas-api", true, "提供 CanvasMC 的外掛 API，plugin.yml 或 paper-plugin.yml 寫了 canvas-supported: true 的外掛也算標示支援區域執行緒。排隊執行的外掛看不到這些類別。關閉時和 Folia 相同，標示不算數，所有外掛都找不到這些類別。")
+            bool(yaml, "plugins.canvas-api", true, "提供 CanvasMC 的外掛 API，plugin.yml 或 paper-plugin.yml 寫了 canvas-supported: true 的外掛也算標示支援區域執行緒。排隊執行的外掛看不到這些類別。關閉時和 Folia 相同，標示不算數，所有外掛都找不到這些類別。"),
+            blockStateSnapshots(yaml, canvas, canvasFile != null)
         );
         this.parallel = new Parallel(
             bool(yaml, "parallel.enabled", true, "把單一區域內的唯讀計算分給閒置的執行緒。"),
@@ -380,8 +403,18 @@ public final class LightConeConfig {
         }
     }
 
-    /** 讀取設定並把缺少的項目補上預設值。讀取失敗時停止啟動，不可以默默改用預設值。 */
+    /** 外掛沒有指定時，讀取方塊得到方塊實體的副本，不是本體。 */
+    public static boolean blockStateSnapshots() {
+        return blockStateSnapshots;
+    }
+
+    /** CanvasMC 的設定檔在同一個資料夾。 */
     public static void load(final Path file) {
+        load(file, file.resolveSibling(CanvasSettings.FILE_NAME));
+    }
+
+    /** 讀取設定並把缺少的項目補上預設值。讀取失敗時停止啟動，不可以默默改用預設值。 */
+    public static void load(final Path file, final Path canvasFile) {
         final YamlConfiguration yaml = new YamlConfiguration();
         try {
             if (Files.exists(file)) {
@@ -391,7 +424,7 @@ public final class LightConeConfig {
             throw new IllegalStateException("無法讀取 " + file + "，請修正後再啟動", ex);
         }
         final String before = yaml.saveToString();
-        final LightConeConfig loaded = new LightConeConfig(yaml);
+        final LightConeConfig loaded = new LightConeConfig(yaml, canvasFile);
         yaml.options().setHeader(List.of("LightCone 設定。改完要重新啟動伺服器。"));
         final String after = yaml.saveToString();
         if (!after.equals(before)) {
@@ -403,6 +436,33 @@ public final class LightConeConfig {
             }
         }
         instance = loaded;
+        blockStateSnapshots = loaded.plugins.blockStateSnapshots();
+    }
+
+    /**
+     * 寫進檔案的預設值是 auto，才分得出使用者有沒有自己選。
+     *
+     * @param announce 在主控台說明採用哪個來源；還沒讀檔時不說
+     */
+    private static boolean blockStateSnapshots(final YamlConfiguration yaml, final CanvasSettings canvas, final boolean announce) {
+        final String path = "plugins.block-state-snapshots";
+        final Object value = value(yaml, path, "auto", "外掛用 getState() 讀取箱子、告示牌、生怪磚這類方塊時，true 是給副本，和 Paper、Folia 相同，外掛改完要呼叫 update() 才會生效；false 是直接給世界裡的那一個，和 CanvasMC 的預設相同，改了立刻生效。auto 是照 CanvasMC 的 config/canvas-server.yml，沒有那個檔案時給副本。");
+        final boolean snapshots;
+        final String source;
+        if (value instanceof final Boolean chosen) {
+            snapshots = chosen;
+            source = "config/lightcone.yml 的 " + path;
+        } else if ("auto".equals(value)) {
+            final Boolean imported = canvas.bool("tile-entity-snapshot-creation", false);
+            snapshots = imported == null || imported;
+            source = imported == null ? "預設值，和 Paper 相同" : "CanvasMC 的 " + CanvasSettings.FILE_NAME;
+        } else {
+            throw invalid(path, value, " auto、true 或 false");
+        }
+        if (announce) {
+            LOGGER.info("外掛讀取方塊資料時給{}（依據：{}）", snapshots ? "副本" : "世界裡的方塊實體", source);
+        }
+        return snapshots;
     }
 
     private static boolean bool(final YamlConfiguration yaml, final String path, final boolean fallback, final String comment) {

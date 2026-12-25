@@ -1,0 +1,78 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 22:18:36 +0800
+Subject: [PATCH] Keep the CanvasMC distance settings of each world
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+CanvasMC 把 level_overrides.dat 的 Canvas.Distance 當成必填。之前存檔時會丟掉，
+換回 CanvasMC 時整份讀不出來，每個世界的出生點與難度都會重設。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/world/saveddata/PaperLevelOverrides.java b/src/main/java/io/papermc/paper/world/saveddata/PaperLevelOverrides.java
+index 0aba139ace05262464ed79bdbf6a7772964baebf..f588999e3baa6bb187d2fe2f7a4e29923dfc3bff 100644
+--- a/src/main/java/io/papermc/paper/world/saveddata/PaperLevelOverrides.java
++++ b/src/main/java/io/papermc/paper/world/saveddata/PaperLevelOverrides.java
+@@ -28,7 +28,8 @@ public final class PaperLevelOverrides extends SavedData implements ServerLevelD
+         Codec.LONG.fieldOf("game_time").forGetter(levelOverrides -> levelOverrides.gameTime),
+         Codec.BOOL.fieldOf("initialized").forGetter(levelOverrides -> levelOverrides.initialized),
+         LEGACY_GAME_TYPE_CODEC.fieldOf("game_type").forGetter(levelOverrides -> levelOverrides.gameType),
+-        LevelSettings.DifficultySettings.CODEC.fieldOf("difficulty_settings").forGetter(levelOverrides -> levelOverrides.difficultySettings)
++        LevelSettings.DifficultySettings.CODEC.fieldOf("difficulty_settings").forGetter(levelOverrides -> levelOverrides.difficultySettings),
++        lightcone.compat.CanvasDistance.CODEC.forGetter(levelOverrides -> lightcone.compat.CanvasDistance.toWrite(levelOverrides.lightcone$canvasDistance)) // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
+     ).apply(instance, PaperLevelOverrides::new));
+     public static final SavedDataType<PaperLevelOverrides> TYPE = new SavedDataType<>(
+         Identifier.fromNamespaceAndPath(Identifier.PAPER_NAMESPACE, "level_overrides"),
+@@ -42,11 +43,12 @@ public final class PaperLevelOverrides extends SavedData implements ServerLevelD
+     private boolean initialized;
+     private GameType gameType;
+     private LevelSettings.DifficultySettings difficultySettings;
++    private final java.util.Optional<net.minecraft.nbt.CompoundTag> lightcone$canvasDistance; // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
+     private transient @Nullable PrimaryLevelData rootData;
+     private transient ResourceKey<Level> dimension = Level.OVERWORLD;
+ 
+     private PaperLevelOverrides() {
+-        this(RespawnData.DEFAULT, 0L, false, GameType.SURVIVAL, LevelSettings.DifficultySettings.DEFAULT);
++        this(RespawnData.DEFAULT, 0L, false, GameType.SURVIVAL, LevelSettings.DifficultySettings.DEFAULT, java.util.Optional.empty()); // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
+     }
+ 
+     private PaperLevelOverrides(
+@@ -54,13 +56,15 @@ public final class PaperLevelOverrides extends SavedData implements ServerLevelD
+         final long gameTime,
+         final boolean initialized,
+         final GameType gameType,
+-        final LevelSettings.DifficultySettings difficultySettings
++        final LevelSettings.DifficultySettings difficultySettings,
++        final java.util.Optional<net.minecraft.nbt.CompoundTag> canvasDistance // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
+     ) {
+         this.respawnData = respawnData.normalized();
+         this.gameTime = gameTime;
+         this.initialized = initialized;
+         this.gameType = gameType;
+         this.difficultySettings = difficultySettings;
++        this.lightcone$canvasDistance = canvasDistance; // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
+     }
+ 
+     public static PaperLevelOverrides createFromLiveLevelData(final PrimaryLevelData rootData) {
+@@ -69,7 +73,8 @@ public final class PaperLevelOverrides extends SavedData implements ServerLevelD
+             rootData.getGameTime(),
+             false,
+             rootData.getGameType(),
+-            new LevelSettings.DifficultySettings(rootData.getDifficulty(), rootData.isHardcore(), rootData.isDifficultyLocked())
++            new LevelSettings.DifficultySettings(rootData.getDifficulty(), rootData.isHardcore(), rootData.isDifficultyLocked()),
++            java.util.Optional.empty() // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
+         );
+     }
+ 
+@@ -83,7 +88,8 @@ public final class PaperLevelOverrides extends SavedData implements ServerLevelD
+             levelData.get("Time").asLong(0L),
+             levelData.get("initialized").asBoolean(true),
+             GameType.byId(levelData.get("GameType").asInt(GameType.SURVIVAL.getId())),
+-            levelData.get("difficulty_settings").read(LevelSettings.DifficultySettings.CODEC).result().orElse(LevelSettings.DifficultySettings.DEFAULT)
++            levelData.get("difficulty_settings").read(LevelSettings.DifficultySettings.CODEC).result().orElse(LevelSettings.DifficultySettings.DEFAULT),
++            lightcone.compat.CanvasDistance.fromLevelFile(levelData) // LightCone - 保留 CanvasMC 存在世界資料夾裡的資料
+         );
+     }
+ 

@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 22:22:32 +0800
+Subject: [PATCH] Read the ender pearls that CanvasMC saved for offline players
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+CanvasMC 把離線玩家的終界珍珠放在 data/canvas/pearls.dat，不寫進玩家的存檔，換過來之後珍珠會不見。
+登入時把清單裡的珍珠加進讀到的玩家存檔，之後和原版一樣存在那裡。玩家存檔寫入成功之後，才從清單移除並立刻寫檔。
+不寫回清單：CanvasMC 登入時也會讀玩家存檔裡的珍珠，兩邊都有的話，同一顆會載入兩次。
+
+玩家存檔多寫一個標記，表示清單已經處理過，清單還沒寫進硬碟就當機時不會再還原一次。
+外掛自己建立玩家物件來改離線玩家的資料，或玩家還沒有存檔時，清單都保留，下次登入再讀。
+
+啟動時沒有那個檔案就完全不作用，玩家存檔也不會多寫東西。compat.canvas-data 設為 false 就關閉。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/MinecraftServer.java b/net/minecraft/server/MinecraftServer.java
+index b9b3e25f0a90913e01fa6388c542d3026f04193a..6d60363abf332b33d3565154274a6a8880e8059d 100644
+--- a/net/minecraft/server/MinecraftServer.java
++++ b/net/minecraft/server/MinecraftServer.java
+@@ -615,6 +615,7 @@ public abstract class MinecraftServer extends ReentrantBlockableEventLoop<TickTa
+         this.clockManager = this.getDataStorage().computeIfAbsent(ServerClockManager.TYPE);
+         this.clockManager.init(this);
+         this.customBossEvents = this.savedDataStorage.computeIfAbsent(CustomBossEvents.TYPE);
++        lightcone.world.CanvasPearls.load(this.savedDataStorage); // LightCone - 讀取 CanvasMC 存的終界珍珠
+         // Paper - per-level scheduledEvents
+         // CraftBukkit start
+         this.options = options;
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 59daf67f36d1f988ed0c0e6805a8e1867567d4bd..9c81f01a49de496aa468e9c21eb19a418554947f 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -215,6 +215,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     private static final Logger LOGGER = LogUtils.getLogger();
+     public long lastSave = System.nanoTime(); // Paper // Folia - threaded regions - changed to nanoTime
+     public lightcone.world.@Nullable SavedCompanions lightcone$companions; // LightCone - 還原之前存檔，不可以蓋掉存檔裡的載具與珍珠
++    public lightcone.world.CanvasPearls.Login lightcone$pearlList = lightcone.world.CanvasPearls.Login.NONE; // LightCone - 讀取 CanvasMC 存的終界珍珠
+     public boolean lightcone$savedOnLeave; // LightCone - 離線時已經存好的資料不可以再被蓋掉
+     private static final int NEUTRAL_MOB_DEATH_NOTIFICATION_RADII_XZ = 32;
+     private static final int NEUTRAL_MOB_DEATH_NOTIFICATION_RADII_Y = 10;
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index 8fee24c91521c55057b03d45b036240c8f46ef2a..3f8235d8467f0e380e6504839f716d47a80be1ac 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -361,10 +361,12 @@ public class PrepareSpawnTask implements ConfigurationTask {
+             // 從讀取存檔到觸發加入事件之間，別的外掛不可以看到還沒完成加入的玩家
+             lightcone.plugin.ActionHold.beforeUnit(lightcone.plugin.ActionHold.ANY); // LightCone - 等外掛時狀態不可以被改掉
+ 
++            player.lightcone$pearlList = lightcone.world.CanvasPearls.Login.WITHOUT_LIST; // LightCone - 讀取 CanvasMC 存的終界珍珠；沒有存檔的玩家不會走到下面的 restore
+             try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(player.problemPath(), PrepareSpawnTask.LOGGER)) {
+                 Optional<ValueInput> input = PrepareSpawnTask.this.server
+                     .getPlayerList()
+                     .loadPlayerData(PrepareSpawnTask.this.nameAndId)
++                    .map(tag -> lightcone.world.CanvasPearls.restore(player, tag)) // LightCone - 讀取 CanvasMC 存的終界珍珠；要在記下存檔裡的珍珠之前
+                     // CraftBukkit start
+                     .map(tag -> {
+                         org.bukkit.craftbukkit.entity.CraftPlayer craftPlayer = player.getBukkitEntity();
+diff --git a/net/minecraft/world/level/storage/PlayerDataStorage.java b/net/minecraft/world/level/storage/PlayerDataStorage.java
+index e6beaa191955e7f9d506b750a17320da0af8a8da..972042cf171f080a2718b6292441e249e7631d83 100644
+--- a/net/minecraft/world/level/storage/PlayerDataStorage.java
++++ b/net/minecraft/world/level/storage/PlayerDataStorage.java
+@@ -45,16 +45,36 @@ public class PlayerDataStorage {
+             Path playerDirPath = this.playerDir.toPath();
+             Path tmpFile = Files.createTempFile(playerDirPath, player.getStringUUID() + "-", ".dat");
+             CompoundTag dataToStore = output.buildResult();
++            lightcone.world.CanvasPearls.saving(player, dataToStore, () -> this.lightcone$stored(player.getStringUUID())); // LightCone - 讀取 CanvasMC 存的終界珍珠
+             NbtIo.writeCompressed(dataToStore, tmpFile);
+             Path realFile = playerDirPath.resolve(player.getStringUUID() + ".dat");
+             Path oldFile = playerDirPath.resolve(player.getStringUUID() + ".dat_old");
+-            return Util.safeReplaceOrMoveFile(realFile, tmpFile, oldFile, false); // LightCone - 離線時已經存好的資料不可以再被蓋掉
++            final boolean saved = Util.safeReplaceOrMoveFile(realFile, tmpFile, oldFile, false); // LightCone - 離線時已經存好的資料不可以再被蓋掉
++            if (saved) lightcone.world.CanvasPearls.saved(player); // LightCone - 讀取 CanvasMC 存的終界珍珠
++            return saved; // LightCone - 離線時已經存好的資料不可以再被蓋掉
+         } catch (Exception ignored) {
+             LOGGER.warn("Failed to save player data for {}", player.getPlainTextName(), ignored); // Paper - Print exception
+             return false; // LightCone - 離線時已經存好的資料不可以再被蓋掉
+         }
+     }
+ 
++    // LightCone start - 讀取 CanvasMC 存的終界珍珠
++    /** 只讀取，不改名也不備份。主檔讀不出來時和 {@link #load(NameAndId)} 一樣改用上一次的存檔。 */
++    private Optional<CompoundTag> lightcone$stored(final String id) {
++        for (final String suffix : new String[] {".dat", ".dat_old"}) {
++            final Path file = this.playerDir.toPath().resolve(id + suffix);
++            if (Files.isRegularFile(file)) {
++                try {
++                    return Optional.of(this.lightcone$upgrade(NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap())));
++                } catch (final Exception | StackOverflowError ex) {
++                    LOGGER.warn("讀不出玩家資料 {}，存檔時無法保留裡面的終界珍珠", file.getFileName(), ex);
++                }
++            }
++        }
++        return Optional.empty();
++    }
++    // LightCone end - 讀取 CanvasMC 存的終界珍珠
++
+     private void backup(final NameAndId nameAndId, final String suffix) {
+         Path playerDirPath = this.playerDir.toPath();
+         String idString = nameAndId.id().toString();

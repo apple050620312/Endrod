@@ -69,6 +69,7 @@ Under `plugins` in the file.
 | `adaptive-queue` | `true` | When the host is busy and threads are slow to wake up, a plugin that is already awake runs first, and the token is only given directly to the one that has waited longest after a longer wait, so that time is not lost waiting for threads to wake up. That wait adjusts itself between 1 and 30 milliseconds. When off, it is always 1 millisecond. |
 | `folia-brand` | `true` | Answers yes when a plugin asks whether the server is compatible with Folia. Only then do such plugins use code that supports multiple regions. When off, the answer is no, the same as a server that is based on Folia but has a different name. |
 | `canvas-api` | `true` | Provides [CanvasMC's plugin API](compatibility.md#canvasmcs-plugin-api), and treats plugins marked `canvas-supported: true` as supporting region threads. Plugins marked as supporting region threads can create worlds during startup and from the global scheduler. Queued plugins cannot see these classes. When off, this is the same as in Folia: the mark does not count and no plugin can find the classes. |
+| `block-state-snapshots` | `auto` | What a plugin gets from `getState()` for blocks such as chests, signs and spawners. `true` gives a copy, as in Paper and Folia, and changes take effect once the plugin calls `update()`. `false` gives the block's own data in the world, which is CanvasMC's default, and changes take effect at once. `auto` follows CanvasMC's `config/canvas-server.yml`, and gives a copy when there is no such file. |
 | `world-metadata` | `true` | Plugins can read and write world metadata on any thread. When off, only the global region can, as in Folia, and using it in a player or block event throws an exception. |
 | `default-permissions` | `true` | Permissions that a plugin declares as given to everyone are also registered for normal players. When off, this works as in Folia: such permissions added while the server is running are registered only for operators, and normal players do not get their child permissions. |
 | `block-entity-count` | `true` | Plugins can ask how many ticking block entities (furnaces, hoppers and so on) a world has. The result is approximate. When off, asking throws an exception, as in Folia. |
@@ -205,6 +206,15 @@ Under `saving` in the file.
 | `load-without-lock` | `true` | While shared data is being read for the first time, a plugin can read other data at the same time. When off, this works as in Folia: such a plugin gets a Recursive update exception or makes the server hang. |
 | `fast-shutdown` | `true` | On shutdown, once all regions have stopped, every core is used to compress chunks, and all files are waited for at the same time while they are written to disk. The saved content is the same as with this off. When off, this works as in Folia: chunks are compressed with the number of threads set in `paper-global.yml` and files are waited for one by one, which takes long when players are spread out. |
 | `players-first-on-shutdown` | `true` | On shutdown, players are saved before chunks, as on Paper. If a panel kills the server before all chunks are saved, the inventories and positions of the players are already stored. The inventories are then newer than the world, so an item may exist twice or be missing. When off, this works as in Folia: players are saved last, and a forced stop may leave all of them unsaved. |
+
+## Coming from CanvasMC
+
+Under `compat`. These settings do nothing when there are no files from CanvasMC. See [Compatibility](compatibility.md#coming-from-canvasmc) for how to switch.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `canvas-config` | `true` | When the server folder has CanvasMC's `config/canvas-server.yml`, the settings here that are `auto` follow it, so that plugins keep working the way they did on CanvasMC. The file is only read, never changed. When off, it is not read at all. |
+| `canvas-data` | `true` | Keeps the data that CanvasMC stores in the world folder, so that it can still be read if you switch back. Ender pearls that were still flying when their player left are read at login, and then kept in the player's save file, as in vanilla. The view distance set for each world is left as it is. When off, this data is neither read nor written, and CanvasMC resets the spawn point and difficulty of every world when you switch back. |
 
 ## Per-world settings
 
