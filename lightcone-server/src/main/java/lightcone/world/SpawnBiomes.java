@@ -35,6 +35,11 @@ public final class SpawnBiomes {
         cache.clearLookups();
     }
 
+    /** 外掛可能改過生態域。下一格重新查，這一輪的快取仍留著。 */
+    public static void forget() {
+        CACHE.get().clearLookups();
+    }
+
     /** 這個位置的自然生怪設定。沒有開始清點時，直接照原本的方式查。 */
     public static MobSpawnSettings naturalSpawns(final ServerLevel level, final BlockPos pos) {
         final Cache cache = CACHE.get();
