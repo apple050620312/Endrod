@@ -8,17 +8,36 @@ import io.papermc.paper.util.KeepAlive;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
-/** 時間都是假的，每秒送一次，逾時的判斷和 {@code ServerCommonPacketListenerImpl.keepConnectionAlive} 相同。 */
+/** 時間都是假的，步驟和 {@code ServerCommonPacketListenerImpl.keepConnectionAlive} 相同。 */
 class LenientKeepAliveTest {
 
     private final KeepAlive keepAlive = new KeepAlive();
 
     @Test
     void timesOutAfterThirtySecondsWithoutAnyResponse() {
-        for (int second = 0; second <= 30; ++second) {
+        for (int second = 0; second < 30; ++second) {
             assertFalse(this.send(second), "第 " + second + " 秒");
         }
-        assertTrue(this.send(31));
+        assertTrue(this.send(30));
+    }
+
+    /** 區域每 5 秒才執行一次，玩家的回應也要等它執行才讀得到。 */
+    @Test
+    void 區域落後的時間不算在玩家頭上() {
+        for (int turn = 0; turn < 30; ++turn) {
+            assertFalse(this.send(turn * 5), "第 " + turn + " 次");
+        }
+        assertTrue(this.send(30 * 5));
+    }
+
+    @Test
+    void 每秒最多確認一次() {
+        final long start = TimeUnit.SECONDS.toNanos(100L);
+        this.keepAlive.lastKeepAliveTx = start;
+        assertFalse(LenientKeepAlive.isDue(this.keepAlive, start + TimeUnit.MILLISECONDS.toNanos(999L)));
+        assertTrue(LenientKeepAlive.isDue(this.keepAlive, start + TimeUnit.MILLISECONDS.toNanos(1000L)));
+        assertFalse(LenientKeepAlive.isDue(this.keepAlive, start + TimeUnit.MILLISECONDS.toNanos(1500L)));
+        assertTrue(LenientKeepAlive.isDue(this.keepAlive, start + TimeUnit.MILLISECONDS.toNanos(2000L)));
     }
 
     @Test
@@ -28,10 +47,10 @@ class LenientKeepAliveTest {
         }
         assertTrue(this.receive(14, 29.5));
         assertTrue(this.keepAlive.pendingKeepAlives.isEmpty());
-        for (int second = 30; second <= 60; ++second) {
+        for (int second = 30; second < 60; ++second) {
             assertFalse(this.send(second), "第 " + second + " 秒");
         }
-        assertTrue(this.send(61));
+        assertTrue(this.send(60));
     }
 
     @Test
@@ -67,10 +86,13 @@ class LenientKeepAliveTest {
 
     /** @return 是否逾時 */
     private boolean send(final int second) {
-        final long now = TimeUnit.SECONDS.toNanos(second);
-        this.keepAlive.pendingKeepAlives.add(new KeepAlive.PendingKeepAlive(now, second));
-        final KeepAlive.PendingKeepAlive oldest = this.keepAlive.pendingKeepAlives.peek();
-        return oldest != null && now - oldest.txTimeNS() > TimeUnit.SECONDS.toNanos(30L);
+        this.keepAlive.lastKeepAliveTx = TimeUnit.SECONDS.toNanos(second - 1L);
+        assertTrue(LenientKeepAlive.isDue(this.keepAlive, TimeUnit.SECONDS.toNanos(second)));
+        if (LenientKeepAlive.isTimedOut(this.keepAlive, 30_000L)) {
+            return true;
+        }
+        assertEquals(second, LenientKeepAlive.next(this.keepAlive, second));
+        return false;
     }
 
     private boolean receive(final int id, final double second) {

@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 12:00:26 +0800
+Subject: [PATCH] Change tags and scores without stopping other regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+tag 的對象在別的區域時交給它所在的區域，全部做完才回報。scoreboard 的加減與運算先讀再寫，兩個區域同時修改同一筆時會
+少算，所以整段鎖住計分板。實體的標籤改用寫入時複製的集合，別的區域的選擇器與外掛的背景執行緒會同時讀取。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/commands/ScoreboardCommand.java b/net/minecraft/server/commands/ScoreboardCommand.java
+index 533063209d22ddbda0095e329c86d88ab15910fd..fef9132e65a15f6be3417d15e295b78a4dd96b26 100644
+--- a/net/minecraft/server/commands/ScoreboardCommand.java
++++ b/net/minecraft/server/commands/ScoreboardCommand.java
+@@ -545,6 +545,7 @@ public class ScoreboardCommand {
+         Scoreboard scoreboard = source.getServer().getScoreboard();
+         CommandResponseTracker<ScoreHolder> tracker = CommandResponseTracker.create();
+ 
++        synchronized (scoreboard) { // LightCone - 先讀再寫，別的區域可能同時更新
+         for (ScoreHolder target : targets) {
+             ScoreAccess score = scoreboard.getOrCreatePlayerScore(target, targetObjective);
+ 
+@@ -555,6 +556,7 @@ public class ScoreboardCommand {
+ 
+             tracker.track(target, score.get());
+         }
++        } // LightCone - 先讀再寫，別的區域可能同時更新
+ 
+         return tracker.sendFeedback(source, true, CommandResponseTracker.ElementType.ANY, RESPONSE_SCORE_OPERATION, targetObjective);
+     }
+@@ -567,6 +569,7 @@ public class ScoreboardCommand {
+         CommandResponseTracker<ScoreHolder> tracker = CommandResponseTracker.create();
+         Scoreboard scoreboard = source.getServer().getScoreboard();
+ 
++        synchronized (scoreboard) { // LightCone - 先讀再寫，別的區域可能同時更新
+         for (ScoreHolder target : targets) {
+             ScoreAccess score = scoreboard.getOrCreatePlayerScore(target, objective);
+             if (score.locked()) {
+@@ -574,6 +577,7 @@ public class ScoreboardCommand {
+                 tracker.track(target);
+             }
+         }
++        } // LightCone - 先讀再寫，別的區域可能同時更新
+ 
+         return tracker.sendFeedback(source, true, RESPONSE_ENABLE, objective);
+     }
+@@ -650,11 +654,13 @@ public class ScoreboardCommand {
+         CommandResponseTracker<ScoreHolder> tracker = CommandResponseTracker.create();
+         Scoreboard scoreboard = source.getServer().getScoreboard();
+ 
++        synchronized (scoreboard) { // LightCone - 先讀再寫，別的區域可能同時更新
+         for (ScoreHolder target : targets) {
+             ScoreAccess score = scoreboard.getOrCreatePlayerScore(target, objective);
+             score.set(score.get() + value);
+             tracker.track(target, score.get());
+         }
++        } // LightCone - 先讀再寫，別的區域可能同時更新
+ 
+         return tracker.sendFeedback(source, true, CommandResponseTracker.ElementType.ANY, RESPONSE_SCORE_ADD, objective, value);
+     }
+@@ -663,11 +669,13 @@ public class ScoreboardCommand {
+         CommandResponseTracker<ScoreHolder> tracker = CommandResponseTracker.create();
+         Scoreboard scoreboard = source.getServer().getScoreboard();
+ 
++        synchronized (scoreboard) { // LightCone - 先讀再寫，別的區域可能同時更新
+         for (ScoreHolder target : targets) {
+             ScoreAccess score = scoreboard.getOrCreatePlayerScore(target, objective);
+             score.set(score.get() - value);
+             tracker.track(target, score.get());
+         }
++        } // LightCone - 先讀再寫，別的區域可能同時更新
+ 
+         return tracker.sendFeedback(source, true, CommandResponseTracker.ElementType.ANY, RESPONSE_SCORE_REMOVE, objective, value);
+     }
+diff --git a/net/minecraft/server/commands/TagCommand.java b/net/minecraft/server/commands/TagCommand.java
+index 25825d09a219afd38ffd49d87aa4da6675b8bf4e..70510283c4d2f1ac9250f6040233e3d5d005a011 100644
+--- a/net/minecraft/server/commands/TagCommand.java
++++ b/net/minecraft/server/commands/TagCommand.java
+@@ -77,7 +77,21 @@ public class TagCommand {
+         return result;
+     }
+ 
++    // LightCone start - 對象在別的區域時交給它所在的區域，全部做完才回報
++    private static int lightcone$each(
++        final CommandSourceStack source, final Collection<? extends Entity> targets, final java.util.function.Predicate<Entity> change,
++        final CommandResponseTracker.MessagesWithArg<Entity, String> messages, final String name
++    ) {
++        return lightcone.command.EntityBatch.run(source, targets, change::test, done -> {
++            final CommandResponseTracker<Entity> response = CommandResponseTracker.create();
++            done.forEach(each -> response.track(each.target(), each.result().booleanValue()));
++            response.sendFeedback(source, true, messages, name);
++        });
++    }
++    // LightCone end - 對象在別的區域時交給它所在的區域，全部做完才回報
++
+     private static int addTag(final CommandSourceStack source, final Collection<? extends Entity> targets, final String name) throws CommandSyntaxException {
++        if (!lightcone.command.CommandTasks.syncAll(targets)) return lightcone$each(source, targets, entity -> entity.addTag(name), RESPONSE_ADD, name); // LightCone - 對象在別的區域時交給它所在的區域
+         CommandResponseTracker<Entity> response = CommandResponseTracker.create();
+ 
+         for (Entity entity : targets) {
+@@ -88,6 +102,7 @@ public class TagCommand {
+     }
+ 
+     private static int removeTag(final CommandSourceStack source, final Collection<? extends Entity> targets, final String name) throws CommandSyntaxException {
++        if (!lightcone.command.CommandTasks.syncAll(targets)) return lightcone$each(source, targets, entity -> entity.removeTag(name), RESPONSE_REMOVE, name); // LightCone - 對象在別的區域時交給它所在的區域
+         CommandResponseTracker<Entity> response = CommandResponseTracker.create();
+ 
+         for (Entity entity : targets) {
+@@ -98,6 +113,19 @@ public class TagCommand {
+     }
+ 
+     private static int listTags(final CommandSourceStack source, final Collection<? extends Entity> targets) throws CommandSyntaxException {
++        // LightCone start - 對象在別的區域時交給它所在的區域
++        if (!lightcone.command.CommandTasks.syncAll(targets)) {
++            return lightcone.command.EntityBatch.run(source, targets, entity -> Set.copyOf(entity.entityTags()), done -> {
++                final CommandResponseTracker<Entity> response = CommandResponseTracker.create();
++                final Set<String> tags = new HashSet<>();
++                done.forEach(each -> {
++                    tags.addAll(each.result());
++                    response.track(each.target(), each.result().size());
++                });
++                lightcone$reportList(source, response, tags);
++            });
++        }
++        // LightCone end - 對象在別的區域時交給它所在的區域
+         CommandResponseTracker<Entity> response = CommandResponseTracker.create();
+         Set<String> tags = new HashSet<>();
+ 
+@@ -107,12 +135,17 @@ public class TagCommand {
+             response.track(entity, entityTags.size());
+         }
+ 
++        // LightCone start - 對象在別的區域時交給它所在的區域
++        lightcone$reportList(source, response, tags);
++        return tags.size();
++    }
++
++    private static void lightcone$reportList(final CommandSourceStack source, final CommandResponseTracker<Entity> response, final Set<String> tags) throws CommandSyntaxException {
++        // LightCone end - 對象在別的區域時交給它所在的區域
+         if (tags.isEmpty()) {
+             response.sendFeedback(source, false, RESPONSE_NO_TAGS);
+         } else {
+             response.sendFeedback(source, false, RESPONSE_LIST, tags);
+         }
+-
+-        return tags.size();
+-    }
++    } // LightCone - 對象在別的區域時交給它所在的區域
+ }
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 7c6dff39b32dccebed646b4202865516f613e813..101bb2e58b086a42a59a4a5dbf7471d45953e1d7 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -350,7 +350,7 @@ public abstract class Entity
+     protected UUID uuid = Mth.createInsecureUUID(this.random);
+     protected String stringUUID = this.uuid.toString();
+     private boolean hasGlowingTag;
+-    private final Set<String> tags = new io.papermc.paper.util.SizeLimitedSet<>(new it.unimi.dsi.fastutil.objects.ObjectOpenHashSet<>(), MAX_ENTITY_TAG_COUNT); // Paper - fully limit tag size - replace set impl
++    private final Set<String> tags = new io.papermc.paper.util.SizeLimitedSet<>(new java.util.concurrent.CopyOnWriteArraySet<>(), MAX_ENTITY_TAG_COUNT); // Paper - fully limit tag size - replace set impl // LightCone - 別的區域的選擇器與外掛會同時讀取
+     private final double[] pistonDeltas = new double[]{0.0, 0.0, 0.0};
+     private long pistonDeltasGameTime = Long.MIN_VALUE; // Folia - region threading
+     private EntityDimensions dimensions;

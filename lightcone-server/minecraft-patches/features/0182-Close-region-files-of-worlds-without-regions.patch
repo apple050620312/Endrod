@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:20:06 +0800
+Subject: [PATCH] Close region files of worlds without regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+關閉伺服器時，沒有載入任何區塊的世界也要等寫入完成並關閉區域檔。
+
+等寫入、補齊檔案長度與關檔，都在儲存最後一個區域時一起做。世界裡一個區域都沒有時不會執行到那裡，剛卸下的區塊
+只靠程序結束前的寫入，檔尾沒有補齊到 4096 的倍數，也沒有等硬碟確實寫入。縮小區域時已經另外處理，這裡補上關閉
+縮小區域時的情況。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+index cc360948c3d23e6f4854aa1c82441d5975743be9..fbf9fa3ea18f13c013f8b1c8e97944205ef451a9 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/scheduling/ChunkHolderManager.java
+@@ -1763,6 +1763,9 @@ public final class ChunkHolderManager extends lightcone.plugin.AreaLock.TicketFi
+     /** 關閉伺服器或卸載世界時儲存沒有區域的持有者。每個區域只會儲存自己範圍內的持有者。 */
+     public void saveUnownedHoldersForShutdown(final boolean noRegions) {
+         if (!lightcone.region.CompactRegions.enabled()) {
++            if (noRegions) {
++                this.close(false, true, false, true, false); // 沒有漏掉的持有者，只要等寫入完成並關閉檔案
++            }
+             return;
+         }
+         int saved = 0;

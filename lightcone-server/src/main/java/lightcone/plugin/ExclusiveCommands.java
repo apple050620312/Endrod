@@ -11,6 +11,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import org.bukkit.plugin.PluginDescriptionFile;
+import org.jspecify.annotations.Nullable;
 
 /**
  * 會碰到整個世界的原版指令：執行期間停住其他區域，結果和單一主執行緒的伺服器相同。
@@ -74,7 +75,7 @@ public final class ExclusiveCommands {
                 return DIRECT;
             }
             try {
-                final PluginCalls.Scope scope = typed ? enter() : enterHeld();
+                final PluginCalls.Scope scope = typed ? enter(PluginCalls.beginExclusive(OWNER, attempts())) : enterHeld();
                 if (scope != null) {
                     if (Functions.hasLeft(source.getEntity())) { // 等待期間被移到別的區域，並在那裡離線
                         PluginCalls.exit(scope);
@@ -110,13 +111,41 @@ public final class ExclusiveCommands {
         return isEnabled() && TickThread.isTickThread() ? enter(PluginCalls.begin(OWNER, true)) : null;
     }
 
+    /** 有區域還要忙很久時，別人不必陪著停。指令可以晚一點生效時，呼叫的執行緒自己也不等，和 CanvasMC 相同。 */
+    private static StopAttempts attempts() {
+        return LightConeConfig.get().commands.waitForTargets() ? new StopAttempts(null) : StopAttempts.brief();
+    }
+
+    /** 補做延後的指令。沒有做成時要用同一個再試，讓大家停下來的時間才會越來越長。 */
+    public static final class Deferred {
+
+        private @Nullable StopAttempts attempts;
+
+        /**
+         * 和 {@link ExclusiveCommands#enter()} 相同，但有區域還要忙很久時，其他區域照常執行。
+         *
+         * @throws CrossRegionConflictException 現在停不住其他區域，還沒動到任何狀態，要隔一個 tick 再試
+         */
+        public PluginCalls.Scope enter() {
+            if (!isEnabled() || !TickThread.isTickThread()) {
+                return null;
+            }
+            if (this.attempts == null) {
+                this.attempts = attempts();
+            }
+            final PluginCalls.Scope scope = ExclusiveCommands.enter(PluginCalls.beginExclusive(OWNER, this.attempts));
+            this.attempts = null;
+            return scope;
+        }
+    }
+
     /**
      * 和 {@link #enter()} 相同，但有區域一直不停時放棄。替標示支援的外掛停住其他區域時使用：它可能在區域執行緒上等這件事做完。
      *
      * @throws StuckRegionsException 放棄了，還沒動到任何狀態
      */
     public static PluginCalls.Scope enterUnlessStuck() {
-        return isEnabled() && TickThread.isTickThread() ? enter(PluginCalls.beginExclusive(OWNER, new StopPatience())) : null;
+        return isEnabled() && TickThread.isTickThread() ? enter(PluginCalls.beginExclusive(OWNER, new StopAttempts(new StopPatience()))) : null;
     }
 
     /**

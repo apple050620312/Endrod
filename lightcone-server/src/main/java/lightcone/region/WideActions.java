@@ -12,6 +12,7 @@ import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lightcone.config.LightConeConfig;
 import lightcone.plugin.ActionHold;
+import lightcone.schedule.NextTick;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -106,7 +107,7 @@ public final class WideActions {
                 }
             }
             if (again) {
-                this.attempt(loaded, tickets, count + 1);
+                NextTick.region(() -> this.attempt(loaded, tickets, count + 1));
             } else if (wider != null) {
                 this.load(wider);
             }

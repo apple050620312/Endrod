@@ -27,7 +27,7 @@ This page lists what is finished and usable today. For the differences from Pape
 - Plugins can add advancements while the server is running, and the progress of online players does not go backwards.
 - Plugins can create, load and unload worlds while the server is running, for example multi-world, skyblock and minigame plugins. A plugin that declares support for region threads can create worlds during startup and from the global scheduler; to do it anywhere else, add it to `plugins.queued` first.
 - [CanvasMC's plugin API](compatibility.md#canvasmcs-plugin-api) is provided: events for teleports, portals, respawns and saving, changing the tick rate of a single region, and unloading worlds asynchronously.
-- When you come from CanvasMC, behaviour that differs from it is off by default, such as the events that Folia does not fire, command blocks and data pack functions. See [Compatibility](compatibility.md#coming-from-canvasmc).
+- When you come from CanvasMC, behaviour that differs from it is off by default, such as smaller regions, the events that Folia does not fire, command blocks and data pack functions. See [Compatibility](compatibility.md#coming-from-canvasmc).
 
 ## Memory
 
@@ -52,4 +52,4 @@ This page lists what is finished and usable today. For the differences from Pape
 
 The configuration file is `config/lightcone.yml`. Every setting is described in [Configuration](configuration.md). Most of them turn off one behavior that differs from Folia, and the ones that affect gameplay can be set per world.
 
-`regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. `regions.buffer-sections` sets the buffer between regions, the five settings under `entities` and `parallel.pathfinding` turn off the changes to mob computation, and the six settings under `memory` turn off the memory savings one by one. With `plugins.allow-unsupported` turned off, only plugins that declare support are loaded. `plugins.queued` forces the listed plugins to queue. With `worlds.runtime-changes` turned off, worlds cannot be created or unloaded at runtime, as on Folia.
+`regions.compact`, `parallel.entity-tracker` and `handoff.enabled` turn off smaller regions, parallel tracking and cross-region movement. `regions.buffer-sections` sets the buffer between regions, the five settings under `entities` and `parallel.pathfinding` turn off the changes to mob computation, and the seven settings under `memory` turn off the memory savings one by one. With `plugins.allow-unsupported` turned off, only plugins that declare support are loaded. `plugins.queued` forces the listed plugins to queue. With `worlds.runtime-changes` turned off, worlds cannot be created or unloaded at runtime, as on Folia.

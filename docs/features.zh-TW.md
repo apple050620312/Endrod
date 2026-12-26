@@ -27,7 +27,7 @@
 - 外掛可以在執行中加入進度，線上玩家的進度不會倒退。
 - 外掛可以在伺服器執行中建立、載入與卸載世界，例如多世界、空島與小遊戲外掛。標示支援區域執行緒的外掛可以在啟動時與全域排程裡建立世界；要在其他地方建立，先加進 `plugins.queued`。
 - 提供 [CanvasMC 的外掛 API](compatibility.zh-TW.md#canvasmc-的外掛-api)：傳送、傳送門、重生與存檔的事件，調整單一區域的 tick 速率，以及非同步卸載世界。
-- 從 CanvasMC 換過來時，和它不同的做法預設關閉，例如 Folia 不觸發的事件、指令方塊與資料包函式，見[相容性](compatibility.zh-TW.md#從-canvasmc-換過來)。
+- 從 CanvasMC 換過來時，和它不同的做法預設關閉，例如比較小的區域、Folia 不觸發的事件、指令方塊與資料包函式，見[相容性](compatibility.zh-TW.md#從-canvasmc-換過來)。
 
 ## 記憶體
 
@@ -52,4 +52,4 @@
 
 設定檔是 `config/lightcone.yml`，所有項目見[設定說明](configuration.zh-TW.md)。大部分項目用來關閉一項和 Folia 不同的行為，其中和遊戲玩法有關的可以分世界設定。
 
-`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`regions.buffer-sections` 調整區域之間的緩衝，`entities` 底下的五項與 `parallel.pathfinding` 可以關閉生物運算的改動，`memory` 底下的六項可以逐一關閉省記憶體的做法。`plugins.allow-unsupported` 關閉後，只載入標示支援的外掛；`plugins.queued` 可以強制指定的外掛排隊。`worlds.runtime-changes` 關閉後，和 Folia 一樣不能在執行中建立或卸載世界。
+`regions.compact`、`parallel.entity-tracker` 與 `handoff.enabled` 可以分別關閉區域縮小、平行追蹤與跨區移動。`regions.buffer-sections` 調整區域之間的緩衝，`entities` 底下的五項與 `parallel.pathfinding` 可以關閉生物運算的改動，`memory` 底下的七項可以逐一關閉省記憶體的做法。`plugins.allow-unsupported` 關閉後，只載入標示支援的外掛；`plugins.queued` 可以強制指定的外掛排隊。`worlds.runtime-changes` 關閉後，和 Folia 一樣不能在執行中建立或卸載世界。

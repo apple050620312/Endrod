@@ -12,6 +12,7 @@ import lightcone.plugin.CrossRegionConflictException;
 import lightcone.plugin.ExclusiveCommands;
 import lightcone.plugin.PluginCalls;
 import lightcone.plugin.StuckRegionsException;
+import lightcone.schedule.NextTick;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -125,7 +126,7 @@ public final class AsyncUnload {
             LOGGER.warn("沒有卸載世界 {}：{}", this.name(), ex.getMessage()); // 再試也只會讓整台伺服器再停一次
         } catch (final CrossRegionConflictException ex) {
             if (scope == null && ++this.tries < MAX_TRIES) {
-                RegionizedServer.getInstance().addTask(this::run);
+                NextTick.global(() -> RegionizedServer.getInstance().addTask(this::run));
                 return;
             }
             LOGGER.warn("沒有卸載世界 {}：現在不能停住其他區域", this.name(), ex);

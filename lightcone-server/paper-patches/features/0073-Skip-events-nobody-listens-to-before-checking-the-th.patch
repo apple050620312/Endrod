@@ -1,0 +1,24 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:50:28 +0800
+Subject: [PATCH] Skip events nobody listens to before checking the thread
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+從 CanvasMC 換過來時，外掛在錯誤的執行緒觸發沒有人監聽的事件，和它一樣當作沒有發生。有外掛監聽時照樣丟出例外。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+index 9059c1fbca368cbb79e6596865b8df3b48e9b4c0..50819c7105f1f4f3be27faebf919ea3704a6db99 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperEventManager.java
+@@ -34,6 +34,7 @@ class PaperEventManager {
+ 
+     // SimplePluginManager
+     public void callEvent(@NotNull Event event) {
++        if (event.getHandlers().getRegisteredListeners().length == 0 && !lightcone.config.LightConeConfig.get().events.checkUnheard()) return; // LightCone - 沒有外掛監聽的事件
+         if (event.isAsynchronous() && this.server.isPrimaryThread()) {
+             throw new IllegalStateException(event.getEventName() + " may only be triggered asynchronously.");
+         } else if (!event.isAsynchronous() && !this.server.isPrimaryThread() && !this.server.isStopping()) {

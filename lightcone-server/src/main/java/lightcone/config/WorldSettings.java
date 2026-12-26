@@ -66,7 +66,7 @@ public final class WorldSettings {
     public final boolean keepSpawnRange;
 
     WorldSettings(final Source source) {
-        this.specialMobsPerWorld = source.read("special-mobs-per-world", true, "流浪商人、掠奪者巡邏隊、夜魅、貓與殭屍圍村以整個世界計時，和原版相同。關閉時每個區域各自計時，玩家越分散，出現得越頻繁，流浪商人的機率也不會存檔。");
+        this.specialMobsPerWorld = source.readAuto("special-mobs-per-world", "流浪商人、掠奪者巡邏隊、夜魅、貓與殭屍圍村以整個世界計時，和原版相同。關閉時每個區域各自計時，玩家越分散，出現得越頻繁，流浪商人的機率也不會存檔。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。");
         this.pearlsFollowOwner = source.read("ender-pearls-follow-owner", true, "玩家登出時，還在飛的終界珍珠跟著他存檔，下次登入再繼續飛，和原版相同。關閉時珍珠留在世界裡。");
         this.endCredits = source.read("end-credits", true, "玩家第一次從終界的出口離開時播放片尾，和原版相同。關閉時直接回到重生點。片尾只在原版的終界播放，所以只有 minecraft:the_end 的值有作用。");
         this.stayWithoutPortal = source.read("stay-when-no-nether-portal", true, "另一邊沒有地獄門，也找不到地方建新的門時，留在原地；旁觀者只能使用已經有的門。和原版相同。關閉時會直接送到目的地的座標，可能卡在方塊裡；旁觀者也會建出新的門。");
@@ -78,8 +78,8 @@ public final class WorldSettings {
         this.gatewayHoldsPearls = source.read("end-gateway-holds-pearls", true, "折躍門第一次尋找出口時，丟進去的終界珍珠停在門裡等待。關閉時珍珠會直接飛走。需要同時開啟 end-gateway-first-use。");
         this.instantPearls = source.read("instant-ender-pearls", true, "終界珍珠命中的當下就傳送玩家，和平難度不生成終界蟎，和原版相同。關閉時一律晚一個遊戲刻才傳送。");
         this.instantPets = source.read("instant-pet-teleports", true, "寵物追上主人時當下就傳送，和原版相同。關閉時一律晚一個遊戲刻。");
-        this.mobCapWholeWorld = source.read("mob-cap-whole-world", true, "Paper 的 per-player-mob-spawns 關閉時，生怪上限以整個世界計算，和原版相同。關閉時每個區域各有一份上限，怪物總數會隨區域數量增加。");
-        this.despawnWholeWorld = source.read("mob-despawn-whole-world", true, "怪物要不要消失，看的是整個世界最近的玩家，和原版相同。關閉時，附近沒有玩家的區域裡，怪物永遠不會消失。");
+        this.mobCapWholeWorld = source.readAuto("mob-cap-whole-world", "Paper 的 per-player-mob-spawns 關閉時，生怪上限以整個世界計算，和原版相同。關閉時每個區域各有一份上限，怪物總數會隨區域數量增加。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。");
+        this.despawnWholeWorld = source.readAuto("mob-despawn-whole-world", "怪物要不要消失，看的是整個世界最近的玩家，和原版相同。關閉時，附近沒有玩家的區域裡，怪物永遠不會消失。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同。");
         this.spawnersSeeAllPlayers = source.read("spawners-see-all-players", true, "啟動範圍超過 32 格的生怪磚看得到其他區域的玩家。關閉時只看得到同一個區域的玩家。");
         this.borderUpdates = source.read("redstone-across-regions", true, "紅石、鐵軌、絆線與其他方塊更新走到區域邊緣或還沒載入的位置時，交給隔壁處理，不會遺失。關閉時直接丟棄，紅石機器可能卡住。");
         this.remoteCredit = source.read("credit-players-in-other-regions", true, "三叉戟或箭的主人已經走到別的區域時，三叉戟照樣飛回主人手上，擊殺數、分數與進度也照算。關閉時三叉戟不會回來，別人撿得走，擊殺不計。");

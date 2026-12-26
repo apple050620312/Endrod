@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 11:21:49 +0800
+Subject: [PATCH] Release the tasks of retired entities
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+實體消失後，外掛先前排在它身上的工作不會再執行。Folia 通知外掛之後仍把這些工作留在佇列裡，外掛還留著這個實體物件時，
+工作與它抓住的東西也一起留在記憶體。通知完就放掉。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+index eb38708e5fdd37a66ed053479be4093583b0ffb2..1603fb53067ade971dc688844596325ffb964872 100644
+--- a/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
++++ b/src/main/java/io/papermc/paper/threadedregions/EntityScheduler.java
+@@ -154,6 +154,7 @@ public final class EntityScheduler {
+                 retireTask.accept(thisEntity);
+             }
+         }
++        if (lightcone.config.LightConeConfig.get().memory.releaseRetiredTasks()) this.oneTimeDelayed.clear(); // LightCone - 放掉不會再執行的工作
+     }
+ 
+     /**

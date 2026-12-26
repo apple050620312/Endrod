@@ -41,7 +41,7 @@ import org.slf4j.Logger;
  * 伺服器執行中建立與卸載世界。
  *
  * <p>只有持有獨占時才做：其他區域都停住，全域區域也不會走訪世界清單走到一半。獨占保留到目前的工作單位結束，所以
- * 呼叫者可以接著使用新世界。
+ * 呼叫者可以接著使用新世界。例外是 {@link #leavesOthersRunning}：和 CanvasMC 相同，建立時其他區域照常執行。
  */
 public final class WorldOperations {
 
@@ -52,6 +52,36 @@ public final class WorldOperations {
     private static final long SHUTDOWN_WAIT_MINUTES = 5L;
 
     private WorldOperations() {}
+
+    /**
+     * Canvas 讓標示支援的外掛建立世界的時機：啟動期間與全域 tick。目前是這種情況時回傳 true。
+     */
+    private static boolean isNativeTurn() {
+        final LightConeConfig config = LightConeConfig.get();
+        if (!config.plugins.canvasApi() || !config.worlds.runtimeChanges() || PluginContext.inPluginCode()
+            || !TickThread.isTickThread() || TickThread.isShutdownThread()) {
+            return false;
+        }
+        return RegionizedServer.isGlobalTickThread()
+            || TickRegionScheduler.getCurrentRegion() == null && TickRegionScheduler.getCurrentTickingTask() == null;
+    }
+
+    /**
+     * 建立世界時不停住其他區域。世界清單每次都換成新的一份，正在走訪舊清單的區域不受影響；建立與卸載這時都只會在全域執行緒。
+     *
+     * <p>有排隊執行的外掛時不適用：建立期間會觸發事件，它們的監聽者要等權杖，這時別的外掛可能停住全域執行緒，並使用
+     * 建立到一半的世界。
+     */
+    private static boolean leavesOthersRunning() {
+        return !LightConeConfig.get().worlds.stopToCreate() && !PluginTiers.hasQueued() && isNativeTurn();
+    }
+
+    /** 呼叫者不能建立世界時丟出例外。要在做任何事之前呼叫。 */
+    public static void checkCreator() {
+        if (!leavesOthersRunning()) {
+            checkCaller("建立世界");
+        }
+    }
 
     /** 呼叫者拿不到獨占時丟出例外。要在做任何事之前呼叫。 */
     public static void checkCaller(final String action) {
@@ -69,21 +99,15 @@ public final class WorldOperations {
     }
 
     /**
-     * Canvas 讓標示支援的外掛在啟動期間與全域 tick 建立世界。這種外掛沒有停住其他區域的權利，由這裡代為取得。
+     * 標示支援的外掛沒有停住其他區域的權利，建立世界時由這裡代為取得。
      *
      * <p>等待期間別的外掛可能建立同一個世界，所以要在檢查世界清單之前呼叫。
      *
-     * @return 建立完要結束的範圍；不適用，或呼叫者自己就有權利時是 {@code null}
+     * @return 建立完要結束的範圍；不適用、不需要，或呼叫者自己就有權利時是 {@code null}
      * @throws StuckRegionsException 有區域一直停不下來，通常是那裡的外掛正在等這個世界建立
      */
     public static PluginCalls.Scope hold() {
-        final LightConeConfig config = LightConeConfig.get();
-        if (!config.plugins.canvasApi() || !config.worlds.runtimeChanges() || PluginContext.inPluginCode()
-            || !TickThread.isTickThread() || TickThread.isShutdownThread()) {
-            return null;
-        }
-        final boolean starting = TickRegionScheduler.getCurrentRegion() == null && TickRegionScheduler.getCurrentTickingTask() == null;
-        if (!starting && !RegionizedServer.isGlobalTickThread()) {
+        if (!isNativeTurn() || leavesOthersRunning()) {
             return null;
         }
         try {
@@ -94,9 +118,11 @@ public final class WorldOperations {
         }
     }
 
-    /** 停住其他區域後建立世界。期間不屬於任何區域，和啟動時載入世界的環境相同。 */
+    /** 建立世界，除了 {@link #leavesOthersRunning} 之外都先停住其他區域。期間不屬於任何區域，和啟動時載入世界的環境相同。 */
     public static <T> T create(final Supplier<T> work) {
-        stopOthers("建立世界");
+        if (!leavesOthersRunning()) {
+            stopOthers("建立世界");
+        }
         final ThreadedRegion<TickRegionData, TickRegionSectionData> region = TickRegionScheduler.getCurrentRegion();
         final RegionizedWorldData worldData = TickRegionScheduler.getCurrentRegionizedWorldData();
         if (!RUNNING.begin(TickThread.isShutdownThread())) {

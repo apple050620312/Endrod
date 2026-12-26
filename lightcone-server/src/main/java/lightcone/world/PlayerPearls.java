@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import lightcone.schedule.NextTick;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -151,7 +152,7 @@ public final class PlayerPearls {
                 retry.run();
             }, (final Entity retired) -> retry.run(), 1L);
             if (!scheduled) {
-                retry.run();
+                NextTick.region(retry); // 正在離開世界，還沒離開完
             }
             return;
         }

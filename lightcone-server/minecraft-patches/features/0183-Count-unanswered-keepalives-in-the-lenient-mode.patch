@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:50:27 +0800
+Subject: [PATCH] Count unanswered keepalives in the lenient mode
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+寬鬆的連線確認改成計算次數：每秒最多送一次，連續 30 次都沒有有效的回應才斷線。
+
+原本每個 tick 都看等最久的那一個有沒有超過 30 秒。玩家所在的區域落後時，回應也要等它執行才讀得到，伺服器自己落後的
+時間會算在玩家頭上。逾時之後連線還沒關閉的期間，每個 tick 都會再斷線一次並留下紀錄。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+index 4556b36ae0fd15c6682b4b85d53a35a7def9c582..7c731d28b00bb8bd2ea3fcb8e11135656de48051 100644
+--- a/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
++++ b/net/minecraft/server/network/ServerCommonPacketListenerImpl.java
+@@ -267,6 +267,17 @@ public abstract class ServerCommonPacketListenerImpl implements ServerCommonPack
+     protected void keepConnectionAlive() {
+         Profiler.get().push("keepAlive");
+         long now = Util.getMillis();
++        // LightCone start - 寬鬆的連線確認
++        if (lightcone.config.LightConeConfig.get().network.lenientKeepalive()) {
++            if (this.checkIfClosed(now) && lightcone.network.LenientKeepAlive.isDue(this.keepAlive, System.nanoTime())) {
++                if (lightcone.network.LenientKeepAlive.isTimedOut(this.keepAlive, KEEPALIVE_LIMIT)) {
++                    this.disconnect(TIMEOUT_DISCONNECTION_MESSAGE, io.papermc.paper.connection.DisconnectionReason.TIMEOUT);
++                } else {
++                    this.send(new ClientboundKeepAlivePacket(lightcone.network.LenientKeepAlive.next(this.keepAlive, now)));
++                }
++            }
++        } else
++        // LightCone end - 寬鬆的連線確認
+         // Paper start - improve keepalives
+         if (this.checkIfClosed(now)) {
+             long currTime = System.nanoTime();

@@ -12,7 +12,8 @@ import org.slf4j.Logger;
  * 在兩個 tick 之間執行區域的區塊工作。
  *
  * <p>預設的排程器收到新工作時不會提早執行區域，載入一個區塊要經過三次區域工作，也就是三個 tick。外掛在背景一個接一個載入時，
- * 每個都要 150 毫秒；Paper 的主執行緒在 tick 之間就會處理。這裡只在有外掛等區塊時才用到，平常沒有執行緒。
+ * 每個都要 150 毫秒；Paper 的主執行緒在 tick 之間就會處理。平常只在有外掛等區塊時才用到，沒有執行緒；開啟
+ * {@code regions.tasks-between-ticks} 時，玩家的操作與區域的其他工作也在這裡執行。
  */
 public final class EarlyChunkTasks {
 

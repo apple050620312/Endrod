@@ -221,18 +221,23 @@ public final class NativeAccess {
      * 外掛不經過 Bukkit、直接呼叫核心的方法操作別的區域的玩家：先取得他的區域。沒有取得的話，核心會當成他被處理函式
      * 傳走而略過，外掛不會收到例外。
      *
-     * @return 已經取得；這個工作單位裡真的被傳走，或不是外掛呼叫的，回傳 false
+     * <p>不借用區域時照 Folia 的做法往下執行，由核心原本的檢查丟出例外。
+     *
+     * @return 可以往下執行；這個工作單位裡真的被傳走，或不是外掛呼叫的，回傳 false
      */
     static boolean reached(final ServerPlayer player) {
-        if (!PluginTiers.isActive() || !(Thread.currentThread() instanceof final TickThread thread) || !LightConeConfig.get().plugins.borrowRegions()) {
+        if (!(Thread.currentThread() instanceof final TickThread thread)) {
             return false;
         }
         final PluginContext context = thread.lightcone$plugins;
-        if (!context.inUnit || departedNow(context, player.lightcone$departure)) {
+        // 沒有啟用協調器時不區分工作單位，以前的傳送不可以算在這次
+        final boolean active = PluginTiers.isActive();
+        final boolean borrows = active && LightConeConfig.get().plugins.borrowRegions();
+        if (borrows && !context.inUnit || active && departedNow(context, player.lightcone$departure)) {
             return false;
         }
         // 核心自己碰到時不可以取得：對方可能是在等待期間被別人移走的
-        return Caller.find() != null && claim(player) && TickThread.isTickThreadFor(player);
+        return Caller.find() != null && (!borrows || claim(player) && TickThread.isTickThreadFor(player));
     }
 
     /** 玩家是不是在這個工作單位裡離開的。 */

@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 10:50:28 +0800
+Subject: [PATCH] Search selectors in other regions without reading their
+ chunks
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+指令不停住其他區域時，選取範圍超出目前區域的實體改從整個世界的清單裡找，不讀取別的區域的區塊。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/commands/arguments/selector/EntitySelector.java b/net/minecraft/commands/arguments/selector/EntitySelector.java
+index da0edeb0d3d03ae5ea503d37ba5cfb8a618ee4db..cb3e3eec862542657e71bba432f838f3f9bc618c 100644
+--- a/net/minecraft/commands/arguments/selector/EntitySelector.java
++++ b/net/minecraft/commands/arguments/selector/EntitySelector.java
+@@ -205,6 +205,10 @@ public class EntitySelector {
+             // LightCone start - 指令的選取範圍可以涵蓋整個世界
+             if (absoluteAABB != null && lightcone.plugin.ExclusiveCommands.isHeld()) {
+                 level.lightcone$getEntitiesUnchecked(this.type, absoluteAABB, predicate, result, limit);
++            } else if (absoluteAABB != null && !lightcone.config.LightConeConfig.get().commands.waitForTargets()
++                && !ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(level, absoluteAABB)) {
++                // 不停住其他區域時不可以讀取它們的區塊，只能從整個世界的清單裡找
++                level.getEntities(this.type, entity -> entity.getBoundingBox().intersects(absoluteAABB) && predicate.test(entity), result, limit);
+             } else
+             // LightCone end - 指令的選取範圍可以涵蓋整個世界
+             if (absoluteAABB != null) {

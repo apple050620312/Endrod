@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 11:21:49 +0800
+Subject: [PATCH] Let a supported plugin create a world without stopping other
+ regions
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+建立世界前的檢查改由 WorldOperations.checkCreator 決定要不要先停住其他區域。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index 6b094592ced3586450de36de74863b2be18542e5..beebc1c1693549ce79455063f8db486208c91da6 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -1220,7 +1220,7 @@ public final class CraftServer implements Server {
+             }
+         }
+         // LightCone end - Canvas 的外掛 API
+-        lightcone.world.WorldOperations.checkCaller("建立世界"); // LightCone - 執行中建立與卸載世界
++        lightcone.world.WorldOperations.checkCreator(); // LightCone - 執行中建立與卸載世界
+         Preconditions.checkState(this.console.getAllLevels().iterator().hasNext(), "Cannot create additional worlds on STARTUP");
+         //Preconditions.checkState(!this.console.isIteratingOverLevels, "Cannot create a world while worlds are being ticked"); // Paper - Cat - Temp disable. We'll see how this goes.
+         Preconditions.checkArgument(creator != null, "WorldCreator cannot be null");

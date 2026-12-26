@@ -4,6 +4,7 @@ import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.mojang.logging.LogUtils;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.concurrent.TimeUnit;
+import lightcone.schedule.NextTick;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.BlockGetter;
@@ -91,7 +92,7 @@ public final class BoundaryUpdates {
             if (canRun(world, pos, reach)) {
                 run(update, pos);
             } else if (attempt < MAX_ATTEMPTS) {
-                queue(world, pos, reach, update, abandoned, attempt + 1);
+                NextTick.region(() -> queue(world, pos, reach, update, abandoned, attempt + 1));
             } else {
                 final long skipped = LIMIT.acquire("dropped");
                 if (skipped >= 0L) {

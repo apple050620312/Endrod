@@ -17,16 +17,21 @@ public final class LaterRuns {
 
     private final ConcurrentLinkedQueue<Runnable> waiting = new ConcurrentLinkedQueue<>();
     private final Consumer<Runnable> global;
+    private final Consumer<Runnable> nextTick;
     private final Predicate<Runnable> exclusive;
     private final BooleanSupplier closing;
 
     /**
      * @param global 排進全域區域
+     * @param nextTick 隔一個 tick 再排進全域區域；同一個 tick 會把佇列取到空，馬上排回去就沒完沒了
      * @param exclusive 在獨占下執行；現在無法取得獨占時不執行並回傳 false
      * @param closing 伺服器正在停止
      */
-    public LaterRuns(final Consumer<Runnable> global, final Predicate<Runnable> exclusive, final BooleanSupplier closing) {
+    public LaterRuns(
+        final Consumer<Runnable> global, final Consumer<Runnable> nextTick, final Predicate<Runnable> exclusive, final BooleanSupplier closing
+    ) {
         this.global = global;
+        this.nextTick = nextTick;
         this.exclusive = exclusive;
         this.closing = closing;
     }
@@ -39,7 +44,7 @@ public final class LaterRuns {
     private void next() {
         // 關閉伺服器期間不再重排：全域區域會一直重試同一個工作而無法結束
         if (!this.exclusive.test(this::runOne) && !this.closing.getAsBoolean()) {
-            this.global.accept(this::next);
+            this.nextTick.accept(this::next);
         }
     }
 

@@ -45,7 +45,7 @@ class PendingCommandsTest {
     void 轉給全域區域之後輸入的指令也依序執行() {
         final DeferredRuns deferred = new DeferredRuns();
         final AtomicBoolean conflict = new AtomicBoolean(true);
-        final LaterRuns later = new LaterRuns(this.queue::add, run -> {
+        final LaterRuns later = new LaterRuns(this.queue::add, this.queue::add, run -> {
             if (!conflict.get()) {
                 run.run();
             }

@@ -14,6 +14,7 @@ import lightcone.plugin.ExclusiveCommands;
 import lightcone.plugin.PluginCalls;
 import lightcone.plugin.PluginContext;
 import lightcone.plugin.RegionAccess;
+import lightcone.schedule.NextTick;
 import net.minecraft.commands.Commands;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.ServerFunctionManager;
@@ -165,7 +166,7 @@ public final class Functions {
         }
         final PluginCalls.Scope scope;
         try {
-            scope = ExclusiveCommands.enter();
+            scope = new ExclusiveCommands.Deferred().enter();
         } catch (final CrossRegionConflictException ex) {
             passOn();
             return true; // 停住其他區域的途中可能已經等待過
@@ -191,8 +192,17 @@ public final class Functions {
         }
     }
 
-    private static final LaterRuns LATER = new LaterRuns(
-        run -> RegionizedServer.getInstance().addTask(run), Functions::exclusive, RegionAccess::isClosing);
+    private static final LaterRuns LATER = new LaterRuns(Functions::addGlobal, Functions::addNextTick, Functions::exclusive, RegionAccess::isClosing);
+    /** 只由全域區域使用；它停止之後由關閉伺服器的執行緒使用。 */
+    private static final ExclusiveCommands.Deferred STOP = new ExclusiveCommands.Deferred();
+
+    private static void addGlobal(final Runnable run) {
+        RegionizedServer.getInstance().addTask(run);
+    }
+
+    private static void addNextTick(final Runnable run) {
+        NextTick.global(() -> addGlobal(run));
+    }
 
     /** 由全域區域在獨占下執行；仍然不能停住其他區域時再延後，不會漏掉。 */
     public static void later(final Runnable run) {
@@ -217,7 +227,7 @@ public final class Functions {
     private static boolean exclusive(final Runnable run) {
         final PluginCalls.Scope scope;
         try {
-            scope = ExclusiveCommands.enter();
+            scope = STOP.enter();
         } catch (final CrossRegionConflictException ex) {
             return false;
         }
@@ -249,9 +259,9 @@ public final class Functions {
 
         /** 關閉伺服器時不補做：伺服器即將關閉，不需要換上新的資料包。 */
         private void global(final Runnable run) {
-            RegionizedServer.getInstance().addTask(() -> {
+            addGlobal(() -> {
                 if (!exclusive(run) && !RegionAccess.isClosing()) {
-                    this.global(run);
+                    NextTick.global(() -> this.global(run));
                 }
             });
         }

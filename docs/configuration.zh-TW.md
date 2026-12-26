@@ -14,7 +14,7 @@
 
 | 鍵 | 預設 | 說明 |
 | --- | --- | --- |
-| `compact` | `true` | 只有完整載入的區塊才影響區域大小。關閉時與 Folia 相同。 |
+| `compact` | `auto` | 只有完整載入的區塊才影響區域大小，區域比較小，玩家比較不會擠在同一個區域。關閉時與 Folia 相同。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同：縮小之後，外掛直接讀寫幾百格外的位置時，那裡可能不再屬於同一個區域。 |
 | `section-exponent` | `1` | section 邊長是 2 的幾次方個區塊。範圍 0 到 8。 |
 | `buffer-sections` | `1` | 完整載入的範圍外，保留幾個 section 當緩衝。越小越容易分開。換算後不到 2 個區塊時會自動提高；`precise-borders` 關閉時，下限是 5 個區塊。範圍 1 到 16。 |
 | `merge-radius` | `1` | 兩個區域的 section 相距多少以內要合併。範圍 1 到 16。 |
@@ -23,6 +23,7 @@
 | `early-split` | `true` | 兩邊遠到不會再合併時就分開。關閉時和 Folia 一樣，要多離開一段緩衝的距離才分開。 |
 | `skip-failed-tasks` | `true` | 伺服器排定的工作碰到別的區域時，記錄後只放棄那一件；登入與傳送做到一半時會收拾好，必要時請玩家重新連線。關閉時與 Folia 相同，整台伺服器會停止。 |
 | `early-chunk-tasks` | `true` | 外掛等待區塊載入時，在兩個 tick 之間就處理那個區塊，和 Paper 相同。沒有外掛在等的時候不影響排程。關閉時與 Folia 相同，每個區塊要等大約三個 tick。只在伺服器啟動時讀取。 |
+| `tasks-between-ticks` | `auto` | 玩家的操作與交給區域的工作，在兩個 tick 之間就處理，不必等到下一個 tick（最久 50 毫秒）。關閉時與 Folia 預設的 `EDF` 排程相同。`auto` 看 `paper-global.yml` 的 `threaded-regions.scheduler`：`AFFINITY`（CanvasMC 才有）時是 `true`，`EDF` 時是 `false`；`WORK_STEALING` 本來就這樣做，這一項沒有作用。只在伺服器啟動時讀取。 |
 | `wait-for-chunks` | `true` | 結構方塊與拼圖方塊的範圍超出目前的區域時，先載入整個範圍再執行，會晚幾個 tick。關閉時與 Folia 相同，立刻執行，範圍太遠時會失敗。 |
 
 ## 執行緒
@@ -58,10 +59,10 @@
 | `slow-warning-millis` | `50` | 外掛單次執行超過幾毫秒就記錄警告。0 代表不記錄。範圍 0 到 60000。 |
 | `partial-searches` | `true` | 標示支援的外掛查詢附近的實體時，範圍碰到別的區域也照常查詢，只是結果不包含那裡的實體，並留下記錄；用「附近沒有」決定要不要生成的外掛可能因此多生成。關閉時和 Folia 一樣丟出例外。 |
 | `shared-main-thread` | `true` | 排隊的外掛不論在哪個區域執行，都看到同一條主執行緒，`ThreadLocal` 的內容也共用，和 Paper 相同。關閉時看到的是各區域自己的執行緒，自己記住主執行緒的外掛會出錯。 |
-| `legacy-scheduler` | `true` | 標示支援區域執行緒的外掛也可以使用 `BukkitScheduler`，排進去的同步工作會停住其他區域再執行。關閉時和 Folia 相同，呼叫時丟出例外。 |
+| `legacy-scheduler` | `auto` | 標示支援區域執行緒的外掛也可以使用 `BukkitScheduler`，排進去的同步工作會停住其他區域再執行。關閉時和 Folia 相同，呼叫時丟出例外。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同，外掛準備的替代做法才會照常執行。 |
 | `direct-core-calls` | `true` | 排隊的外掛可以在任何地方直接呼叫伺服器核心的方法，例如播放粒子、找最近的玩家、引爆。關閉時和 Folia 相同，不在那個位置的區域裡呼叫會出錯，也只找得到同一個區域的玩家。 |
 | `suggest-queued` | `true` | 標示支援區域執行緒的外掛第一次在錯誤的執行緒讀寫世界時，在主控台說明怎麼處理。只影響訊息。 |
-| `borrow-regions` | `true` | 標示支援區域執行緒的外掛在錯誤的執行緒讀寫世界時，暫時停住其他區域讓它做完。外掛第一次這樣做時可能仍會看到一次例外。之後它的排程工作、指令與事件處理函式，以及這樣做過的那一種生物行為，會和排隊的外掛輪流執行；想避免第一次的例外，就把它加進 `queued`。外掛存取之後如果又等別的區域做完某件事，所有區域會一起停到它放棄為止，主控台會說明是哪個外掛；關閉這一項可以避免。關閉時與 Folia 相同，每次都丟出例外。 |
+| `borrow-regions` | `auto` | 標示支援區域執行緒的外掛在錯誤的執行緒讀寫世界時，暫時停住其他區域讓它做完。外掛第一次這樣做時可能仍會看到一次例外。之後它的排程工作、指令與事件處理函式，以及這樣做過的那一種生物行為，會和排隊的外掛輪流執行；想避免第一次的例外，就把它加進 `queued`。外掛存取之後如果又等別的區域做完某件事，所有區域會一起停到它放棄為止，主控台會說明是哪個外掛；關閉這一項可以避免。關閉時與 Folia 相同，每次都丟出例外。`auto` 平常是 `true`；從 CanvasMC 換過來、而且 `regions.compact` 是 `false` 時是 `false`，和原本相同。 |
 | `paper-teleports` | `true` | 排隊的外掛傳送對象時，細節和 Paper 相同：`teleportAsync` 會讓騎乘中的先下來，載著乘客的玩家不能換世界，已經離線的不觸發事件；玩家因傳送而下來時不會多一次傳送事件。`teleportAsync` 傳送的當下會停住其他區域。關閉時不停住，但這些情況的結果和 Paper 不同。 |
 | `paper-ownership` | `true` | 排隊的外掛輪到自己執行時，用 `isOwnedByCurrentRegion` 或 `isGlobalTickThread` 詢問都會得到「是」，和 Paper 的主執行緒相同；有些外掛得到「否」就不做事。關閉時得到真正的答案，別的區域的玩家與位置是「否」。 |
 | `stopping-access` | `true` | 關閉伺服器、停用外掛的時候，標示支援的外掛也和在 Paper 上一樣可以存取所有區域與全域的資料；不論哪一種外掛，停用時要求下一個 tick 執行的工作和 `teleportAsync` 都當場做完。這時所有區域都已經停止，不會有別人同時存取。關閉時與 Folia 相同，外掛停用時排的工作會被拒絕或不會執行，可能來不及存檔；等待傳送結果的外掛會讓伺服器關不掉。 |
@@ -88,6 +89,7 @@
 | `conversations` | `true` | 外掛可以在聊天欄向玩家提問並讀取回答（Conversation API）。關閉時與 Folia 相同，玩家回答時會出錯。 |
 | `sync-chat` | `true` | 玩家聊天時觸發舊的 `PlayerChatEvent` 與 `ChatEvent`。關閉時與 Folia 相同，不觸發；只用這些事件的聊天過濾外掛沒有作用。 |
 | `native-plugins` | `auto` | 標示支援區域執行緒的外掛，也收得到 Folia 不觸發的事件：傳送、換世界、重生、傳送門、進服位置、自動存檔、用 `unloadWorldAsync` 卸載世界，以及上面幾項舊事件。關閉時只有排隊執行的外掛收得到。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同，從來沒有執行過的處理函式才不會突然開始執行；這時 `/save-all` 與外掛呼叫 `World.save()` 的 `WorldSaveEvent` 也只通知排隊執行的外掛。 |
+| `check-unheard` | `auto` | 外掛在錯誤的執行緒觸發事件，而且沒有任何外掛監聽它時，`true` 和 Paper、Folia 相同，丟出例外；`false` 和 CanvasMC 相同，當作沒有發生。有外掛監聽時一律丟出例外。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同。 |
 
 ## 指令
 
@@ -100,6 +102,7 @@
 | `block-and-proxied-senders` | `true` | 所有外掛都可以用指令方塊或代理的身分執行指令。關閉時只有排隊執行的外掛可以，其他外掛和在 Folia 上一樣收到例外。 |
 | `command-blocks` | `auto` | `server.properties` 的 `enable-command-block` 開啟時，指令方塊與指令方塊礦車會執行指令。關閉時與 Folia 相同，指令方塊沒有作用。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同。 |
 | `functions` | `auto` | 資料包可以自己執行函式，包括啟動時、每個 tick、進度獎勵、附魔效果與排定的函式。關閉時與 Folia 相同，都不執行；管理員仍可以用 `/function` 執行。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同。 |
+| `wait-for-targets` | `auto` | 指令的對象在別的區域時，`true` 是停住所有區域、當場做完，結果和 Paper 相同。`false` 和 CanvasMC 相同，`give`、`effect`、`tp`、`setblock`、`time`、`tag` 這類指令交給對象所在的區域執行，`scoreboard`、`team` 直接修改，前面加上 `execute as`、`execute at`、`execute if entity`、`execute if score` 時也一樣；其他區域不會停下來，但指令結束時對方可能還沒收到。`item`、`data`、`function` 這類指令仍要停住所有區域，有區域正在忙時先讓其他區域繼續執行，過一會再試；這時從 RCON 下的指令會先收到空的回應。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同。 |
 
 ## 跨區移動
 
@@ -129,6 +132,7 @@
 | 鍵 | 預設 | 說明 |
 | --- | --- | --- |
 | `runtime-changes` | `true` | 外掛可以在伺服器執行中建立與卸載世界。期間所有區域會停住。關閉時與 Folia 相同，外掛會收到 `UnsupportedOperationException`。 |
+| `stop-to-create` | `auto` | 標示支援區域執行緒的外掛建立世界時，`true` 是停住所有區域，外掛接著可以直接使用新的世界；`false` 和 CanvasMC 相同，只有全域執行緒在做，其他區域照常執行，外掛要把工作交給新世界的區域。有外掛需要排隊執行時一律停住。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同。 |
 
 ## 時間
 
@@ -164,6 +168,7 @@
 | `skip-unread-ranges` | `true` | 不登記伺服器沒有讀取的三種玩家範圍。只有直接讀取核心內部類別的外掛可能需要關閉；關閉時與 Folia 相同。 |
 | `track-offline-players` | `true` | 記錄離線後仍留在記憶體裡的玩家，用 `/lightcone offline` 查看，可以找出沒有釋放玩家的外掛。只記名稱與時間，不會延長玩家物件留在記憶體的時間。 |
 | `lazy-containers` | `true` | 區塊載入時，箱子、木桶與界伏盒的物品先壓縮保留，第一次有人用到才解析，存檔內容不變。關閉時與 Folia 相同，載入時就解析。 |
+| `release-retired-tasks` | `true` | 實體消失後，外掛先前排在它身上的工作不會再執行，通知外掛之後就放掉。關閉時與 Folia 相同，外掛還留著這個實體時，工作也一起留在記憶體裡。 |
 
 ## 連線
 
@@ -181,7 +186,7 @@
 
 | 鍵 | 預設 | 說明 |
 | --- | --- | --- |
-| `lenient-keepalive` | `auto` | 伺服器每秒向用戶端確認一次連線。`true` 是寬鬆的做法：回應的順序不對、重複或晚到都不斷線，連續 30 秒完全沒有有效的回應才斷線，適合網路不穩的玩家。`false` 和 Paper、Folia 相同，順序不對或認不得的回應會立刻斷線。`auto` 是照 CanvasMC 的 `networking.purpur-alternative-keepalive`，沒有它的設定檔時是 `false`。 |
+| `lenient-keepalive` | `auto` | 伺服器每秒向用戶端確認一次連線。`true` 是寬鬆的做法：回應的順序不對、重複或晚到都不斷線，連續 30 次（平常是 30 秒）都沒有有效的回應才斷線，適合網路不穩的玩家。玩家所在的區域落後時，送出的次數也跟著變少，不會算在玩家頭上。`false` 和 Paper、Folia 相同，順序不對或認不得的回應會立刻斷線。`auto` 是照 CanvasMC 的 `networking.purpur-alternative-keepalive`，沒有它的設定檔時是 `false`。 |
 | `filter-velocity` | `auto` | `true` 是定期同步實體時，只有掉落物、終界之眼、魷魚、界伏蚌飛彈與終界龍還會單獨送出速度，流量比較少。其他實體的位置照常同步，擊退、火球與剛出現時的速度也照送。`false` 和 Paper、Folia 相同，每種實體的速度都送。`auto` 是照 CanvasMC 的 `networking.filter-velocity-packet`，沒有它的設定檔時是 `false`。 |
 
 ## 伺服器管理協定
@@ -247,7 +252,7 @@ world-settings:
 
 | 鍵 | 預設 | 說明 |
 | --- | --- | --- |
-| `special-mobs-per-world` | `true` | 流浪商人、掠奪者巡邏隊、夜魅、貓與殭屍圍村以整個世界計時，和原版相同。關閉時每個區域各自計時，玩家越分散，出現得越頻繁，流浪商人的機率也不會存檔。 |
+| `special-mobs-per-world` | `auto` | 流浪商人、掠奪者巡邏隊、夜魅、貓與殭屍圍村以整個世界計時，和原版相同。關閉時每個區域各自計時，玩家越分散，出現得越頻繁，流浪商人的機率也不會存檔。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同。 |
 | `ender-pearls-follow-owner` | `true` | 玩家登出時，還在飛的終界珍珠跟著他存檔，下次登入再繼續飛，和原版相同。關閉時珍珠留在世界裡。 |
 | `end-credits` | `true` | 玩家第一次從終界的出口離開時播放片尾，和原版相同。關閉時直接回到重生點。片尾只在原版的終界播放，所以只有 `minecraft:the_end` 的值有作用。 |
 | `stay-when-no-nether-portal` | `true` | 另一邊沒有地獄門，也找不到地方建新的門時，留在原地；旁觀者只能使用已經有的門。和原版相同。關閉時會直接送到目的地的座標，可能卡在方塊裡；旁觀者也會建出新的門。 |
@@ -259,8 +264,8 @@ world-settings:
 | `end-gateway-holds-pearls` | `true` | 折躍門第一次尋找出口時，丟進去的終界珍珠停在門裡等待。關閉時珍珠會直接飛走。需要同時開啟 `end-gateway-first-use`。 |
 | `instant-ender-pearls` | `true` | 終界珍珠命中的當下就傳送玩家，和平難度不生成終界蟎，和原版相同。關閉時一律晚一個遊戲刻才傳送。 |
 | `instant-pet-teleports` | `true` | 寵物追上主人時當下就傳送，和原版相同。關閉時一律晚一個遊戲刻。 |
-| `mob-cap-whole-world` | `true` | Paper 的 `per-player-mob-spawns` 關閉時，生怪上限以整個世界計算，和原版相同。關閉時每個區域各有一份上限，怪物總數會隨區域數量增加。 |
-| `mob-despawn-whole-world` | `true` | 怪物要不要消失，看的是整個世界最近的玩家，和原版相同。關閉時，附近沒有玩家的區域裡，怪物永遠不會消失。 |
+| `mob-cap-whole-world` | `auto` | Paper 的 `per-player-mob-spawns` 關閉時，生怪上限以整個世界計算，和原版相同。關閉時每個區域各有一份上限，怪物總數會隨區域數量增加。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同。 |
+| `mob-despawn-whole-world` | `auto` | 怪物要不要消失，看的是整個世界最近的玩家，和原版相同。關閉時，附近沒有玩家的區域裡，怪物永遠不會消失。`auto` 平常是 `true`；從 CanvasMC 換過來時是 `false`，和原本相同。 |
 | `spawners-see-all-players` | `true` | 啟動範圍超過 32 格的生怪磚看得到其他區域的玩家。關閉時只看得到同一個區域的玩家。 |
 | `redstone-across-regions` | `true` | 紅石、鐵軌、絆線與其他方塊更新走到區域邊緣或還沒載入的位置時，交給隔壁處理，不會遺失。關閉時直接丟棄，紅石機器可能卡住。 |
 | `credit-players-in-other-regions` | `true` | 三叉戟或箭的主人已經走到別的區域時，三叉戟照樣飛回主人手上，擊殺數、分數與進度也照算。關閉時三叉戟不會回來，別人撿得走，擊殺不計。 |

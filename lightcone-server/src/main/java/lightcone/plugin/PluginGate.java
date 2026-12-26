@@ -351,6 +351,27 @@ public final class PluginGate<R> {
         return token == slots.get();
     }
 
+    boolean isClosed() {
+        return closed;
+    }
+
+    /** 名單裡是否還有人在執行同一個區域。停在這個類別裡等待的不算。 */
+    boolean anyRunning(List<Running<R>> running) {
+        mutex.lock();
+        try {
+            for (Slot<R> slot : active) {
+                for (Running<R> each : running) {
+                    if (slot.state == State.RUNNING && slot.thread == each.thread() && slot.region == each.region()) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } finally {
+            unlock();
+        }
+    }
+
     /**
      * 工作單位開始之前先取得權杖，保留到單位結束，期間不會有別的外掛程式碼執行。給通知外掛之前就已經改了世界，或
      * 通知之後還有事件要觸發的流程使用，例如玩家加入與離線。

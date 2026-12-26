@@ -10,10 +10,11 @@ import org.junit.jupiter.api.Test;
 class LaterRunsTest {
 
     private final ArrayDeque<Runnable> global = new ArrayDeque<>();
+    private final ArrayDeque<Runnable> nextTick = new ArrayDeque<>();
     private final List<String> done = new ArrayList<>();
     private boolean free = true;
     private boolean closing;
-    private final LaterRuns later = new LaterRuns(this.global::add, run -> {
+    private final LaterRuns later = new LaterRuns(this.global::add, this.nextTick::add, run -> {
         if (this.free) {
             run.run();
         }
@@ -30,12 +31,14 @@ class LaterRunsTest {
     void 不能停住其他區域時下次再做而且順序不變() {
         this.add("甲", "乙");
         this.free = false;
-        this.global.poll().run();
-        assertEquals(List.of(), this.done);
-        this.free = true;
+        // 同一個 tick 會把佇列取到空，馬上重排的話永遠取不完
         while (!this.global.isEmpty()) {
             this.global.poll().run();
         }
+        assertEquals(2, this.nextTick.size());
+        assertEquals(List.of(), this.done);
+        this.free = true;
+        this.nextTick.forEach(Runnable::run);
         assertEquals(List.of("甲", "乙"), this.done);
     }
 

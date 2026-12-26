@@ -195,28 +195,28 @@ public final class PluginCalls {
     }
 
     /**
-     * 停住其他區域，但它們一直不停時放棄。
+     * 停住其他區域，但有區域還要忙很久時先放掉大家，過一會再試。
      *
-     * @throws StuckRegionsException 放棄了
+     * @throws StuckRegionsException 放棄了，只有 {@link StopPatience} 會決定放棄
      * @throws CrossRegionConflictException 正在關閉伺服器
      */
-    static Scope beginExclusive(final String plugin, final StopPatience patience) {
-        return begin(plugin, true, null, patience);
+    static Scope beginExclusive(final String plugin, final StopAttempts attempts) {
+        return begin(plugin, true, null, attempts);
     }
 
     /**
      * @param cause 只在診斷時顯示類別名稱
-     * @param patience 不是 {@code null} 時不會一直等
+     * @param attempts 不是 {@code null} 時不會讓大家一直陪著等
      */
-    private static Scope begin(final String plugin, final boolean exclusive, final Object cause, final StopPatience patience) {
+    private static Scope begin(final String plugin, final boolean exclusive, final Object cause, final StopAttempts attempts) {
         final PluginContext context = PluginContext.current();
         if (context.areaLocks != 0) {
             reportAreaLock(plugin);
         }
         final boolean held = context.depth != 0 || GATE.hasToken();
-        if (patience != null && !GATE.reserve(plugin, patience)) {
+        if (attempts != null && !attempts.reserve(GATE, plugin, held || context.areaLocks != 0)) {
             waited(context, true);
-            throw patience.failure(plugin);
+            throw attempts.failure(plugin);
         }
         if (exclusive) {
             GATE.enterExclusive(plugin);

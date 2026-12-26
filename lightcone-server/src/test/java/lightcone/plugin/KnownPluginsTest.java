@@ -115,7 +115,7 @@ class KnownPluginsTest {
     void 從CanvasMC換過來時照它的做法直接執行() throws Exception {
         final LightConeConfig.Plugins plugins = this.from("server-mod-name: x\n", "");
         assertEquals(false, plugins.queueKnown());
-        assertEquals(true, plugins.borrowRegions());
+        assertEquals(false, plugins.borrowRegions());
         assertEquals(false, admit("MythicMobs", true));
         assertTrue(admit("Ordinary", false));
     }
@@ -124,7 +124,7 @@ class KnownPluginsTest {
     void CanvasMC的設定檔壞掉時仍然照它的做法() throws Exception {
         final LightConeConfig.Plugins plugins = this.from("a: [\n", "");
         assertEquals(false, plugins.queueKnown());
-        assertEquals(true, plugins.borrowRegions());
+        assertEquals(false, plugins.borrowRegions());
     }
 
     @Test

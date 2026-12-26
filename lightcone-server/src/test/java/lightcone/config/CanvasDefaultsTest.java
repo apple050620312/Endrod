@@ -20,8 +20,12 @@ class CanvasDefaultsTest {
     private static final String CANVAS = "server-mod-name: x\n";
 
     /** 不能分世界設定的項目。 */
-    private static final List<String> KEYS = List.of("plugins.queue-known", "plugins.default-permissions",
-        "events.native-plugins", "travel.keep-open-screens", "travel.paper-respawn", "commands.command-blocks", "commands.functions");
+    private static final List<String> KEYS = List.of("regions.compact", "plugins.queue-known", "plugins.default-permissions",
+        "events.native-plugins", "travel.keep-open-screens", "travel.paper-respawn", "commands.command-blocks", "commands.functions",
+        "plugins.legacy-scheduler", "commands.wait-for-targets", "events.check-unheard", "worlds.stop-to-create");
+
+    /** 可以分世界設定的項目。 */
+    private static final List<String> WORLD_KEYS = List.of("special-mobs-per-world", "vanilla-respawn-search", "mob-cap-whole-world", "mob-despawn-whole-world");
 
     @TempDir
     private Path dir;
@@ -33,8 +37,14 @@ class CanvasDefaultsTest {
 
     private static List<Boolean> values() {
         final LightConeConfig config = LightConeConfig.get();
-        return List.of(config.plugins.queueKnown(), config.plugins.defaultPermissions(),
-            config.events.nativePlugins(), config.travel.keepScreens(), config.travel.paperRespawn(), config.commands.commandBlocks(), config.commands.functions());
+        return List.of(config.regions.compact(), config.plugins.queueKnown(), config.plugins.defaultPermissions(),
+            config.events.nativePlugins(), config.travel.keepScreens(), config.travel.paperRespawn(), config.commands.commandBlocks(), config.commands.functions(),
+            config.plugins.legacyScheduler(), config.commands.waitForTargets(), config.events.checkUnheard(), config.worlds.stopToCreate());
+    }
+
+    private static List<Boolean> worldValues(final String... names) {
+        final WorldSettings world = LightConeConfig.get().world(names);
+        return List.of(world.specialMobsPerWorld, world.vanillaRespawnSearch, world.mobCapWholeWorld, world.despawnWholeWorld);
     }
 
     private static boolean respawnSearch(final String... names) {
@@ -69,13 +79,27 @@ class CanvasDefaultsTest {
         assertFalse(respawnSearch("minecraft:overworld", "world"));
     }
 
-    /** 這裡的區域比 CanvasMC 小：在它那裡屬於同一個區域的兩處，這裡可能分開，外掛直接讀寫另一邊要照樣成功。 */
+    /** 區域大小和 CanvasMC 相同時，它會丟出例外的地方這裡也丟。縮小之後，原本屬於同一個區域的兩處可能分開，外掛直接讀寫另一邊仍要成功。 */
     @Test
-    void 從CanvasMC換過來時仍可借用區域() throws IOException {
-        this.load(CANVAS, "");
-        assertTrue(LightConeConfig.get().plugins.borrowRegions());
-        this.load(CANVAS, "plugins:\n  borrow-regions: false\n");
-        assertFalse(LightConeConfig.get().plugins.borrowRegions());
+    void 從CanvasMC換過來時縮小區域才借用() throws IOException {
+        assertFalse(this.borrows(CANVAS, ""));
+        assertTrue(this.borrows(CANVAS, "regions:\n  compact: true\n"));
+        assertFalse(this.borrows(CANVAS, "regions:\n  compact: true\nplugins:\n  borrow-regions: false\n"));
+        assertTrue(this.borrows(CANVAS, "plugins:\n  borrow-regions: true\n"));
+        assertTrue(this.borrows(CANVAS, "compat:\n  canvas-config: false\n"));
+    }
+
+    @Test
+    void 其他伺服器一律借用區域() throws IOException {
+        assertTrue(this.borrows(null, ""));
+        assertTrue(this.borrows(null, "regions:\n  compact: false\n"));
+        assertFalse(this.borrows(null, "plugins:\n  borrow-regions: false\n"));
+        assertThrows(IllegalStateException.class, () -> this.borrows(CANVAS, "plugins:\n  borrow-regions: maybe\n"));
+    }
+
+    private boolean borrows(final String canvas, final String own) throws IOException {
+        this.load(canvas, own);
+        return LightConeConfig.get().plugins.borrowRegions();
     }
 
     @Test
@@ -110,6 +134,20 @@ class CanvasDefaultsTest {
             this.load(CANVAS, key[0] + ":\n  " + key[1] + ": true\n");
             final int chosen = i;
             assertEquals(Stream.iterate(0, n -> n + 1).limit(KEYS.size()).map(n -> n == chosen).toList(), values(), KEYS.get(i));
+        }
+    }
+
+    @Test
+    void 分世界的項目也照它的做法() throws IOException {
+        this.load(CANVAS, "");
+        assertEquals(WORLD_KEYS.stream().map(key -> false).toList(), worldValues("minecraft:overworld", "world"));
+        this.load(null, "");
+        assertEquals(WORLD_KEYS.stream().map(key -> true).toList(), worldValues("minecraft:overworld", "world"));
+        for (int i = 0; i < WORLD_KEYS.size(); i++) {
+            this.load(CANVAS, "world-settings:\n  world_nether:\n    " + WORLD_KEYS.get(i) + ": true\n");
+            final int chosen = i;
+            assertEquals(Stream.iterate(0, n -> n + 1).limit(WORLD_KEYS.size()).map(n -> n == chosen).toList(), worldValues("minecraft:the_nether", "world_nether"), WORLD_KEYS.get(i));
+            assertEquals(WORLD_KEYS.stream().map(key -> false).toList(), worldValues("minecraft:overworld", "world"));
         }
     }
 

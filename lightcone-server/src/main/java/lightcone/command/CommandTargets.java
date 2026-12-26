@@ -1,5 +1,6 @@
 package lightcone.command;
 
+import lightcone.config.LightConeConfig;
 import ca.spottedleaf.moonrise.common.util.CoordinateUtils;
 import ca.spottedleaf.moonrise.common.util.TickThread;
 import com.mojang.brigadier.context.CommandContext;
@@ -7,12 +8,12 @@ import com.mojang.brigadier.context.ParsedCommandNode;
 import com.mojang.brigadier.tree.ArgumentCommandNode;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
+import lightcone.region.CompactRegions;
+import lightcone.world.FullSave;
 import io.papermc.paper.command.brigadier.bukkit.BukkitCommandNode;
 import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.List;
 import java.util.Set;
-import lightcone.region.CompactRegions;
-import lightcone.world.FullSave;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.coordinates.Coordinates;
 import net.minecraft.commands.arguments.coordinates.RotationArgument;
@@ -42,6 +43,14 @@ public final class CommandTargets {
         "advancement", "attribute", "clear", "damage", "effect", "enchant", "experience", "xp", "fill", "fillbiome", "gamemode", "give", "item",
         "kill", "posteffect", "recipe", "ride", "rotate", "setblock", "spawnpoint", "summon", "swing", "tag", "teleport", "tp"
     );
+    /** {@link #TARGETED} 裡，不會自己把工作交給對象所在區域的指令。 */
+    private static final Set<String> UNSCHEDULED = Set.of("item");
+    /** {@link #SHARED} 裡，資料自己會上鎖、任何執行緒都可以改的指令。 */
+    private static final Set<String> LOCKED = Set.of("scoreboard", "team");
+    /** {@code execute} 裡只決定後面的指令由誰、在哪裡執行的部分。 */
+    private static final Set<String> SETTINGS = Set.of("as", "at", "in", "positioned", "rotated", "facing", "anchored", "align", "on");
+    /** {@code execute if} 與 {@code unless} 的條件裡，不必讀取方塊或實體的完整資料就能判斷的。 */
+    private static final Set<String> CONDITIONS = Set.of("entity", "score", "dimension", "loaded");
     /** 選取範圍超過這個寬度時不逐一檢查，直接當成跨區域。 */
     private static final double MAX_SELECTOR_WIDTH = 512.0;
 
@@ -63,6 +72,9 @@ public final class CommandTargets {
 
     /** @param root {@link #root} 的回傳值 */
     public static boolean needsExclusive(final String root, final CommandContext<?> command, final CommandSourceStack source) {
+        if (!LightConeConfig.get().commands.waitForTargets() && isScheduled(root, command)) {
+            return false;
+        }
         if (SHARED.contains(root)) {
             return !root.equals("save-all") || !FullSave.isByRegion();
         }
@@ -106,6 +118,35 @@ public final class CommandTargets {
         }
         return (long)max.getX() - min.getX() > MAX_SELECTOR_WIDTH * 4 || (long)max.getZ() - min.getZ() > MAX_SELECTOR_WIDTH * 4
             || !TickThread.isTickThreadFor(level, min.getX() >> 4, min.getZ() >> 4, max.getX() >> 4, max.getZ() >> 4);
+    }
+
+    /**
+     * 不必停住其他區域的指令：會自己把工作交給對象所在的區域，結束時不等它做完；或資料自己會上鎖。這樣的指令直接執行，
+     * 就和 Folia、CanvasMC 相同。
+     */
+    static boolean isScheduled(final String root, final CommandContext<?> command) {
+        if (!root.equals("execute")) {
+            return LOCKED.contains(root) || !SHARED.contains(root) && !UNSCHEDULED.contains(root);
+        }
+        // 每一段設定轉到下一層，只有第一層前面多一個 execute
+        int index = 1;
+        boolean condition = false;
+        for (CommandContext<?> part = command; part != null; part = part.getChild(), index = 0) {
+            final String name = name(part, index);
+            if (name.equals("run") && part.getChild() != null) {
+                final String next = root(part.getChild());
+                return next == null || isScheduled(next, part.getChild());
+            }
+            condition = (name.equals("if") || name.equals("unless")) && CONDITIONS.contains(name(part, index + 1));
+            if (!condition && !SETTINGS.contains(name)) {
+                return false;
+            }
+        }
+        return condition; // 最後一段是條件時，只回報符不符合
+    }
+
+    private static String name(final CommandContext<?> part, final int index) {
+        return index < part.getNodes().size() ? part.getNodes().get(index).getNode().getName() : "";
     }
 
     private static boolean isDestinationLocal(final EntitySelector selector, final CommandSourceStack source) {
