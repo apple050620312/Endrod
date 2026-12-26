@@ -342,6 +342,7 @@ public final class WorldOperations {
             if (!RegionAccess.claim(world, CoordinateUtils.getChunkX(teleport.to()), CoordinateUtils.getChunkZ(teleport.to()))) {
                 throw new IllegalStateException("無法取得目的地的區域：" + teleport.to());
             }
+            teleport.rootVehicle().lightcone$arrive();
             for (final Entity.EntityTreeNode node : teleport.rootVehicle().getFullTree()) {
                 world.moonrise$getEntityLookup().addEntityForShutdownTeleportComplete(node.root); // 重試時已經放好的不會重複
             }

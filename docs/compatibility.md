@@ -154,6 +154,8 @@ The cost is that other regions wait while these plugins work. When WorldEdit cha
 
 - **Many heavy plugins still make the server lag.** With 48 simulated players and 41 plugins it runs at 8.0 TPS, compared with 3.3 on Paper. When a plugin queues too many synchronous tasks at once, they are done in batches and only that plugin falls behind. A single long task cannot be split, so every region waits for it. See [Benchmarks](benchmarks.md#with-many-heavy-plugins) for the numbers.
 - The busier the queued plugins are, the longer the other regions wait and the less several cores help. See [design, section 8.6](design.md#86-cost).
+- LightCone already does what Folia For All and UniversalFolia do, so you can remove them. Leaving Folia For All in place does not stop the server.
+- A plugin that replaces the server's plugin manager with another class crashes the JVM. The same happens on CanvasMC.
 
 [Section 11.2 of the design](design.md#112-what-plugins-need-to-watch-out-for) lists the differences plugin developers should know about.
 

@@ -174,9 +174,13 @@ public final class LightConeConfig {
      * @param misplacedEntities 把座標不屬於所在區域的實體拉回登記的區塊
      * @param delayTeleports 實體正在加入或移出區塊時，等這次操作做完再傳送
      * @param verifyArrivals 抵達時核對座標與載具，玩家離開後才發生的錯誤只記錄
+     * @param rejectForeignMoves 不屬於目前執行緒的實體不可以被改位置，見 {@link lightcone.region.ForeignMoves}
+     * @param finishRegionChanges 區域合併與分割時碰到錯誤仍要做完，見 {@link lightcone.region.RegionBookkeeping}
+     * @param keepCoreParts 外掛換掉伺服器的排程器時，核心仍用自己的，見 {@link lightcone.plugin.CoreParts}
      */
     public record CrashProtection(boolean playersMovedWhileTracked, boolean playersLeavingWhileTracked, boolean misplacedEntities,
-                                  boolean delayTeleports, boolean verifyArrivals) {}
+                                  boolean delayTeleports, boolean verifyArrivals, boolean rejectForeignMoves,
+                                  boolean finishRegionChanges, boolean keepCoreParts) {}
 
     /**
      * 存檔。
@@ -385,7 +389,10 @@ public final class LightConeConfig {
             bool(yaml, "crash-protection.players-leaving-while-tracked", true, "外掛在同一個事件裡把玩家或實體傳到別的區域後，不再送出那個實體。關閉時與 Folia 相同，玩家畫面上會留下已經不在的實體；實體是裝著地圖的展示框時，整台伺服器會停止。"),
             bool(yaml, "crash-protection.misplaced-entities", true, "實體的座標因為錯誤而指到別的區域時，拉回它所在的區塊並留下紀錄。關閉時與 Folia 相同，這個實體下一次移動會讓整台伺服器停止。"),
             bool(yaml, "crash-protection.delay-teleports", true, "實體正要加入世界、正要換區塊，或玩家還在加入途中時，外掛的傳送延後一個 tick。關閉時與 Folia 相同，整台伺服器會停止。"),
-            bool(yaml, "crash-protection.verify-arrivals", true, "玩家傳送抵達時核對座標與載具，被改掉就改回來；玩家離開後，原本的區域才發生的錯誤只留下紀錄。關閉時與 Folia 相同，這些情況會讓整台伺服器停止，或把玩家踢下線。")
+            bool(yaml, "crash-protection.verify-arrivals", true, "玩家或實體傳送抵達時核對座標與載具，被改掉就改回來；玩家離開後，原本的區域才發生的錯誤只留下紀錄。關閉時與 Folia 相同，這些情況會讓整台伺服器停止，或把玩家踢下線。"),
+            bool(yaml, "crash-protection.reject-foreign-moves", true, "外掛直接改變別的區域的實體，或正在傳送、重生、登入的玩家與實體的位置時，位置維持不變，並在主控台寫出是哪個外掛；Folia 會丟出例外的情況仍會丟出相同的例外。關閉時與 Folia 相同，座標會先被改掉，實體抵達時可能讓整台伺服器停止。"),
+            bool(yaml, "crash-protection.finish-region-changes", true, "區域合併或分割時，有資料搬移失敗，或區域的登記對不起來時，記錄錯誤並把其他資料搬完。關閉時與 Folia 相同，新的區域會沒有登記，當下或之後附近的區塊載入時，整台伺服器會停止。"),
+            bool(yaml, "crash-protection.keep-core-parts", true, "外掛把伺服器的排程器換成自己的時，核心仍使用原本的，外掛拿到的是它換上去的。關閉時核心也會用外掛換上去的，類別不同時整台伺服器會停止，而且可能來不及存檔。")
         );
         this.saving = new Saving(
             bool(yaml, "saving.autosave-shared-data", true, "依 bukkit.yml 的 ticks-per.autosave，定期儲存計分板、天氣、時間、突襲、龍戰這類整個世界共用的資料。關閉時與 Folia 相同，只定期儲存地圖，其他等到正常關機才存；伺服器當機會退回上次開機時的內容。"),

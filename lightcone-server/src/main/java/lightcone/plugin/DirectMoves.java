@@ -37,6 +37,16 @@ import org.bukkit.event.player.PlayerTeleportEvent;
  */
 public final class DirectMoves {
 
+    /** {@link #before} 之後，呼叫者該怎麼做。 */
+    public enum Next {
+        /** 沒有跨區，或不必取得就可以存取兩邊：照原本的方式繼續，由呼叫者確認擁有權。 */
+        CHECK,
+        /** 兩邊的區域都已經取得，目前區域是目的地：直接寫入座標。再確認一次擁有權會換回出發的那一邊。 */
+        WRITE,
+        /** 已經用別的方式處理完，或這次不應該移動：不可以再寫入座標。 */
+        STOP
+    }
+
     private static final int MAX_ROUNDS = 16;
 
     private DirectMoves() {}
@@ -51,23 +61,22 @@ public final class DirectMoves {
     /**
      * 改座標之前先停住兩邊的區域。改了之後才等待的話，這段期間執行的其他外掛會看到座標與登記不一致的實體。
      *
-     * @return 已經用別的方式處理完，或這次不應該移動；呼叫者不可以再改座標
      * @throws lightcone.region.NotOwnedException 現在不能取得兩邊的區域，沒有改變任何狀態
      */
-    public static boolean before(final Entity entity, final double x, final double y, final double z) {
+    public static Next before(final Entity entity, final double x, final double y, final double z) {
         if (!isInWorld(entity) || !(entity.level() instanceof final ServerLevel world)) {
-            return false;
+            return Next.CHECK;
         }
         final int chunkX = Mth.floor(x) >> 4;
         final int chunkZ = Mth.floor(z) >> 4;
         if (!crosses(world, entity, chunkX, chunkZ)) {
-            return false;
+            return Next.CHECK;
         }
         final boolean borrows = NativeAccess.isCalling();
         if (!borrows && !RegionAccess.mayClaim() || !take(entity, world, chunkX, chunkZ, borrows) || !crosses(world, entity, chunkX, chunkZ)) {
-            return false;
+            return Next.CHECK;
         }
-        return borrows ? NativeAccess.perform(() -> move(entity, world, x, y, z)) : move(entity, world, x, y, z);
+        return (borrows ? NativeAccess.perform(() -> move(entity, world, x, y, z)) : move(entity, world, x, y, z)) ? Next.STOP : Next.WRITE;
     }
 
     /**
@@ -107,7 +116,11 @@ public final class DirectMoves {
         return borrows ? NativeAccess.claim(world, chunkX, chunkZ) : RegionAccess.claim(world, chunkX, chunkZ);
     }
 
-    /** 兩邊的區域都已經停住。 */
+    /**
+     * 兩邊的區域都已經停住。
+     *
+     * @return 已經移動完，或這次不應該移動；{@code false} 時由呼叫者寫入座標
+     */
     private static boolean move(final Entity entity, final ServerLevel world, final double x, final double y, final double z) {
         if (entity.isPassenger()) {
             return true; // 載具還在原本的區域。單一主執行緒的伺服器也會在載具下次更新時把它拉回去

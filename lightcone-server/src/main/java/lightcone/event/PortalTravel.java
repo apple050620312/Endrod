@@ -307,6 +307,7 @@ public final class PortalTravel {
         // 關閉伺服器時由原本的區域放回，所以等待期間要留住它
         holders.addTicketAtLevel(TicketType.TELEPORT_HOLD_TICKET, chunk, ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
         final ServerLevel.PendingTeleport waiting = new ServerLevel.PendingTeleport(travelers, from);
+        travelers.lightcone$depart(from);
         origin.pushPendingTeleport(waiting);
         final java.util.concurrent.atomic.AtomicBoolean started = new java.util.concurrent.atomic.AtomicBoolean();
         final Runnable enter = () -> {
@@ -320,6 +321,7 @@ public final class PortalTravel {
                 return; // 關閉伺服器時已經放回原本的世界
             }
             holders.removeTicketAtLevel(TicketType.TELEPORT_HOLD_TICKET, chunk, ChunkHolderManager.MAX_TICKET_LEVEL, ticket);
+            travelers.lightcone$arrive();
             PluginTeleports.arrived(travelers.getFullTree());
             next.run();
         };

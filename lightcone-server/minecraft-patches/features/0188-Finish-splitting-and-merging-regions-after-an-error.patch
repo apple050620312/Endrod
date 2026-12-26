@@ -1,0 +1,236 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:24:10 +0800
+Subject: [PATCH] Finish splitting and merging regions after an error
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+區域分割時，section 已經換到新的區域，搬移資料的途中丟出例外的話，新的區域永遠不會登記。之後附近的區塊載入而併入它時，
+就會出現「Expected to remove ThreadedRegion」，整台伺服器停止。regions.compact 開啟或關閉都會發生。
+
+- 連線、玩家、實體與方塊實體逐一搬移，其他資料各自搬移。其中一筆失敗時記錄錯誤，其他的照常做完，新的區域照常登記。
+- 區域的登記對不起來時，記錄錯誤並繼續移除，不停止伺服器。
+- 新增 crash-protection.finish-region-changes，預設 true；關閉時和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/io/papermc/paper/threadedregions/RegionizedWorldData.java b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+index 195256b501dfdda734570c351c3fd6ac7d3287af..fab3bac2b6c6e6e51fbf4774109f62d503256481 100644
+--- a/io/papermc/paper/threadedregions/RegionizedWorldData.java
++++ b/io/papermc/paper/threadedregions/RegionizedWorldData.java
+@@ -108,17 +108,17 @@ public final class RegionizedWorldData {
+             // time
+             final long fromRedstoneTimeOffset = into.redstoneTime - from.redstoneTime;
+             // entities
+-            for (final ServerPlayer player : from.localPlayers) {
++            for (final ServerPlayer player : from.localPlayers) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 into.localPlayers.add(player);
++                into.nearbyPlayers.addPlayer(player); // LightCone - 合併與分割碰到錯誤時仍要做完 - 沒有登記的話之後移動會出錯，不可以排在別的步驟後面
+                 player.getBukkitEntity().updateRegion(into);
+-                into.nearbyPlayers.addPlayer(player);
+                 keepSpawnRange(from, into, player); // LightCone - 沒有移動的玩家也要保留生怪範圍
+-            }
+-            for (final Entity entity : from.allEntities) {
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", player, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
++            for (final Entity entity : from.allEntities) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 into.allEntities.add(entity);
++                entity.getBukkitEntity().taskScheduler.registerTo(into.entitySchedulerTickList); // LightCone - 合併與分割碰到錯誤時仍要做完 - 沒有登記的話外掛排給它的工作不會執行，先做
+                 entity.updateTicks(fromTickOffset, fromRedstoneTimeOffset);
+-                entity.getBukkitEntity().taskScheduler.registerTo(into.entitySchedulerTickList);
+-            }
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", entity, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
+             into.misplacedEntities.addAll(from.misplacedEntities); // LightCone - 座標不屬於所在區域的實體
+             for (final Entity entity : from.loadedEntities) {
+                 into.loadedEntities.add(entity);
+@@ -133,24 +133,28 @@ public final class RegionizedWorldData {
+             // block ticking
+             into.blockEvents.addAll(from.blockEvents);
+             // ticklists use game time
++            try { // LightCone - 合併與分割碰到錯誤時仍要做完
+             from.blockLevelTicks.merge(into.blockLevelTicks, fromRedstoneTimeOffset);
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", from.blockLevelTicks, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
++            try { // LightCone - 合併與分割碰到錯誤時仍要做完
+             from.fluidLevelTicks.merge(into.fluidLevelTicks, fromRedstoneTimeOffset);
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", from.fluidLevelTicks, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
+ 
+             // tile entity ticking
+-            for (final TickingBlockEntity tileEntityWrapped : from.pendingBlockEntityTickers) {
++            for (final TickingBlockEntity tileEntityWrapped : from.pendingBlockEntityTickers) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 //into.pendingBlockEntityTickers.add(tileEntityWrapped); // LightCone - 合併後維持執行順序，移到下方
+                 final BlockEntity tileEntity = tileEntityWrapped.getTileEntity();
+                 if (tileEntity != null) {
+                     tileEntity.updateTicks(fromTickOffset, fromRedstoneTimeOffset);
+                 }
+-            }
+-            for (final TickingBlockEntity tileEntityWrapped : from.blockEntityTickers) {
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", tileEntityWrapped, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
++            for (final TickingBlockEntity tileEntityWrapped : from.blockEntityTickers) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 //into.blockEntityTickers.add(tileEntityWrapped); // LightCone - 合併後維持執行順序，移到下方
+                 final BlockEntity tileEntity = tileEntityWrapped.getTileEntity();
+                 if (tileEntity != null) {
+                     tileEntity.updateTicks(fromTickOffset, fromRedstoneTimeOffset);
+                 }
+-            }
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", tileEntityWrapped, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
+             // LightCone start - 合併後維持執行順序
+             lightcone.region.TickOrder.merge(into.pendingBlockEntityTickers, from.pendingBlockEntityTickers, TickingBlockEntity::lightcone$tickOrder);
+             lightcone.region.TickOrder.merge(into.blockEntityTickers, from.blockEntityTickers, TickingBlockEntity::lightcone$tickOrder);
+@@ -194,7 +198,7 @@ public final class RegionizedWorldData {
+                           final ReferenceOpenHashSet<RegionizedWorldData> dataSet) {
+             for (final RegionizedWorldData into : dataSet) into.lightcone$steps = from.lightcone$steps; // LightCone - tick step
+             // connections
+-            for (final Connection conn : from.connections) {
++            for (final Connection conn : from.connections) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 final ServerPlayer player = conn.getPlayer();
+                 // LightCone start - 找不到歸屬時不可以拋例外
+                 final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, player, "連線");
+@@ -203,18 +207,20 @@ public final class RegionizedWorldData {
+                     into.misplacedConnections.add(conn);
+                 }
+                 // LightCone end - 找不到歸屬時不可以拋例外
+-            }
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", conn, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
+             final it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap<Entity, RegionizedWorldData> lightcone$owners = new it.unimi.dsi.fastutil.objects.Reference2ReferenceOpenHashMap<>(from.allEntities.size()); // LightCone - 分割後維持執行順序
+             // entities
+-            for (final ServerPlayer player : from.localPlayers) {
++            for (final ServerPlayer player : from.localPlayers) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, player, "玩家"); // LightCone - 找不到歸屬時不可以拋例外
+                 into.localPlayers.add(player);
++                into.nearbyPlayers.addPlayer(player); // LightCone - 合併與分割碰到錯誤時仍要做完 - 沒有登記的話之後移動會出錯，不可以排在別的步驟後面
+                 player.getBukkitEntity().updateRegion(into);
+-                into.nearbyPlayers.addPlayer(player);
+                 keepSpawnRange(from, into, player); // LightCone - 沒有移動的玩家也要保留生怪範圍
+-            }
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", player, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
++            try { // LightCone - 合併與分割碰到錯誤時仍要做完
+             lightcone.region.RiderRegions.separate(regionToData, chunkToRegionShift, from.allEntities); // LightCone - 互相乘坐的實體一定在同一個區域
+-            for (final Entity entity : from.allEntities) {
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", from.allEntities, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
++            for (final Entity entity : from.allEntities) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 final RegionizedWorldData into = lightcone.region.SplitFallback.forEntity(regionToData, chunkToRegionShift, entity, "實體"); // LightCone - 找不到歸屬時不可以拋例外
+                 into.allEntities.add(entity);
+                 // LightCone start - 座標不屬於所在區域的實體
+@@ -236,7 +242,7 @@ public final class RegionizedWorldData {
+                     into.trackerEntities.add(entity);
+                 }
+                 entity.getBukkitEntity().taskScheduler.registerTo(into.entitySchedulerTickList);
+-            }
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", entity, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
+             // LightCone start - 分割後維持執行順序
+             for (final Iterator<Entity> iterator = from.entityTickList.unsafeIterator(); iterator.hasNext();) {
+                 final Entity entity = iterator.next();
+@@ -273,11 +279,15 @@ public final class RegionizedWorldData {
+                 levelTicksFluidRegionData.put(key, worldData.fluidLevelTicks);
+             }
+ 
++            try { // LightCone - 合併與分割碰到錯誤時仍要做完
+             from.blockLevelTicks.split(chunkToRegionShift, levelTicksBlockRegionData);
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", from.blockLevelTicks, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
++            try { // LightCone - 合併與分割碰到錯誤時仍要做完
+             from.fluidLevelTicks.split(chunkToRegionShift, levelTicksFluidRegionData);
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", from.fluidLevelTicks, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
+ 
+             // tile entity ticking
+-            for (final TickingBlockEntity tileEntity : from.pendingBlockEntityTickers) {
++            for (final TickingBlockEntity tileEntity : from.pendingBlockEntityTickers) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 final BlockPos pos = tileEntity.getPos();
+                 final int chunkX = pos.getX() >> 4;
+                 final int chunkZ = pos.getZ() >> 4;
+@@ -287,8 +297,8 @@ public final class RegionizedWorldData {
+                     into.pendingBlockEntityTickers.add(tileEntity);
+                 } // else: when a chunk unloads, it does not actually _remove_ the tile entity from the list, it just gets
+                   //       marked as removed. So if there is no section, it's probably removed!
+-            }
+-            for (final TickingBlockEntity tileEntity : from.blockEntityTickers) {
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", tileEntity, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
++            for (final TickingBlockEntity tileEntity : from.blockEntityTickers) { try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 final BlockPos pos = tileEntity.getPos();
+                 final int chunkX = pos.getX() >> 4;
+                 final int chunkZ = pos.getZ() >> 4;
+@@ -298,7 +308,7 @@ public final class RegionizedWorldData {
+                     into.blockEntityTickers.add(tileEntity);
+                 } // else: when a chunk unloads, it does not actually _remove_ the tile entity from the list, it just gets
+                   //       marked as removed. So if there is no section, it's probably removed!
+-            }
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", tileEntity, thrown); } } // LightCone - 合併與分割碰到錯誤時仍要做完
+             // time
+             for (final RegionizedWorldData regionizedWorldData : dataSet) {
+                 regionizedWorldData.redstoneTime = from.redstoneTime;
+diff --git a/io/papermc/paper/threadedregions/ThreadedRegionizer.java b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+index 132dff4ae108854320bb2151b768239ef2c55551..b23073f5ae6adec52ca03f2cd892ebd5e759aa54 100644
+--- a/io/papermc/paper/threadedregions/ThreadedRegionizer.java
++++ b/io/papermc/paper/threadedregions/ThreadedRegionizer.java
+@@ -225,7 +225,9 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+     private void onRegionDestroy(final ThreadedRegion<R, S> region) {
+         final ThreadedRegion<R, S> removed = this.regionsById.remove(region.id);
+         if (removed != region) {
++            if (!lightcone.region.RegionBookkeeping.continuesWithout(region, removed)) // LightCone - 合併與分割碰到錯誤時仍要做完
+             throw new IllegalStateException("Expected to remove " + region + ", but removed " + removed);
++            if (removed != null) this.regionsById.put(removed.id, removed); // LightCone - 合併與分割碰到錯誤時仍要做完
+         }
+     }
+ 
+@@ -1110,7 +1112,9 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+ 
+         private void split(final Long2ReferenceOpenHashMap<ThreadedRegion<R, S>> into, final ReferenceOpenHashSet<ThreadedRegion<R, S>> regions) {
+             if (this.data != null) {
++                try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 this.data.split(this.regioniser, into, regions);
++                } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", this.data, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
+             }
+         }
+ 
+@@ -1173,7 +1177,9 @@ public final class ThreadedRegionizer<R extends ThreadedRegionizer.ThreadedRegio
+ 
+             // finally, merge data
+             if (this.data != null) {
++                try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 this.data.mergeInto(mergeTarget);
++                } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", this.data, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
+             }
+         }
+ 
+diff --git a/io/papermc/paper/threadedregions/TickRegions.java b/io/papermc/paper/threadedregions/TickRegions.java
+index 8cf8252d33fb7c7a25c2ce37e8d9863952132069..469f3fdaf214e35635f283d3097357a79a03f694 100644
+--- a/io/papermc/paper/threadedregions/TickRegions.java
++++ b/io/papermc/paper/threadedregions/TickRegions.java
+@@ -415,7 +415,9 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+                     regionToData.put(entry.getLongKey(), to);
+                 }
+ 
++                try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 ((RegionizedData<Object>)data).getCallback().split(from, shift, regionToData, dataSet);
++                } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", from, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
+             }
+ 
+             // LightCone start - Canvas 的外掛 API
+@@ -448,7 +450,9 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+                     regionToData.put(entry.getLongKey(), to);
+                 }
+ 
++                try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 this.holderManagerRegionData.split(shift, regionToData, dataSet);
++                } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("分割", this.holderManagerRegionData, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
+             }
+ 
+             // task queue
+@@ -483,14 +487,18 @@ public final class TickRegions implements ThreadedRegionizer.RegionCallbacks<Tic
+                 final Object from = entry.getValue();
+                 final Object to = into.getData().getOrCreateRegionizedData(regionizedData);
+ 
++                try { // LightCone - 合併與分割碰到錯誤時仍要做完
+                 ((RegionizedData<Object>)regionizedData).getCallback().merge(from, to, fromTickOffset);
++                } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", from, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
+             }
+ 
+             this.lightcone$pluginData.mergeInto(data.lightcone$pluginData, fromTickOffset); // LightCone - Canvas 的外掛 API
+             data.tickHandle.lightcone$pace().takeRequests(this.tickHandle.lightcone$pace()); // LightCone - Canvas 的外掛 API
+ 
+             // chunk holder manager data
++            try { // LightCone - 合併與分割碰到錯誤時仍要做完
+             this.holderManagerRegionData.merge(into.getData().holderManagerRegionData, fromTickOffset);
++            } catch (final Throwable thrown) { lightcone.region.RegionBookkeeping.failed("合併", this.holderManagerRegionData, thrown); } // LightCone - 合併與分割碰到錯誤時仍要做完
+ 
+             // task queue
+             this.taskQueueData.mergeInto(data.taskQueueData);

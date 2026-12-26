@@ -353,7 +353,7 @@ public final class RespawnEvents {
             return;
         }
         EndCredits.begin(player);
-        origin.removePlayerImmediately(player, Entity.RemovalReason.CHANGED_DIMENSION);
+        player.lightcone$leave(origin);
         respawn(player, target, target.clone(), spot, PlayerRespawnEvent.RespawnReason.END_PORTAL, 0L, false, null);
     }
 

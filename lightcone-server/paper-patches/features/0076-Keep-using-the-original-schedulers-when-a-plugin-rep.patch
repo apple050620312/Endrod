@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:24:11 +0800
+Subject: [PATCH] Keep using the original schedulers when a plugin replaces
+ them
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Folia For All 這類外掛會改寫 CraftServer 的欄位，把排程器換成自己的類別。核心再拿來轉型時丟出例外，全域執行緒停止，關閉
+伺服器的流程也中斷，世界來不及存檔。
+
+- 核心保留建立伺服器時的 CraftScheduler、全域排程器與區域排程器，心跳、tick 與關閉流程都用它們。外掛從 API 拿到的仍是
+  換上去的那一份；停用外掛時兩邊的工作都取消。
+- 載入 Folia For All 或 UniversalFolia 時，在主控台說明這個功能已經內建，可以拿掉。
+- 新增 crash-protection.keep-core-parts，預設 true；關閉時和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+index e5404fc77c9aba707a4f212c3cb50be13ef4f7fe..2ef3a206df37e8f927652be8ba5db94d94962ddb 100644
+--- a/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
++++ b/src/main/java/io/papermc/paper/plugin/manager/PaperPluginInstanceManager.java
+@@ -279,7 +279,7 @@ class PaperPluginInstanceManager {
+         // LightCone start - 恢復同步排程器
+         if (lightcone.plugin.PluginTiers.mayUseScheduler(plugin)) {
+             try {
+-                this.server.getScheduler().cancelTasks(plugin);
++                lightcone.plugin.CoreParts.cancelTasks(plugin); // LightCone - 核心零件被外掛換掉時繼續執行
+             } catch (Throwable ex) {
+                 this.handlePluginException("Error occurred (in the plugin loader) while cancelling tasks for "
+                     + pluginName + " (Is it up to date?)", ex, plugin);
+diff --git a/src/main/java/org/bukkit/craftbukkit/CraftServer.java b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+index beebc1c1693549ce79455063f8db486208c91da6..887f2c02e2f7dce1ca51e6a34d254ef1a982f0d5 100644
+--- a/src/main/java/org/bukkit/craftbukkit/CraftServer.java
++++ b/src/main/java/org/bukkit/craftbukkit/CraftServer.java
+@@ -411,6 +411,7 @@ public final class CraftServer implements Server {
+         this.pluginManager = new SimplePluginManager(this, commandMap);
+         this.paperPluginManager = new io.papermc.paper.plugin.manager.PaperPluginManagerImpl(this, this.commandMap, pluginManager);
+         this.pluginManager.paperPluginManager = this.paperPluginManager;
++        lightcone.plugin.CoreParts.remember(this.scheduler, this.globalRegionScheduler, this.regionizedScheduler); // LightCone - 核心零件被外掛換掉時繼續執行
+          // Paper end
+ 
+         CraftRegistry.setMinecraftRegistry(console.registryAccess());
+@@ -1069,14 +1070,14 @@ public final class CraftServer implements Server {
+         int pollCount = 0;
+ 
+         // Wait for at most 2.5 seconds for plugins to close their threads
+-        while (pollCount < 50 && this.getScheduler().getActiveWorkers().size() > 0) {
++        while (pollCount < 50 && lightcone.plugin.CoreParts.activeWorkers().size() > 0) { // LightCone - 核心零件被外掛換掉時繼續執行
+             try {
+                 Thread.sleep(50);
+             } catch (InterruptedException e) {}
+             pollCount++;
+         }
+ 
+-        List<BukkitWorker> overdueWorkers = this.getScheduler().getActiveWorkers();
++        List<BukkitWorker> overdueWorkers = lightcone.plugin.CoreParts.activeWorkers(); // LightCone - 核心零件被外掛換掉時繼續執行
+         for (BukkitWorker worker : overdueWorkers) {
+             Plugin plugin = worker.getOwner();
+             this.getLogger().log(Level.SEVERE, String.format(
+@@ -1107,14 +1108,14 @@ public final class CraftServer implements Server {
+         int pollCount = 0;
+ 
+         // Wait for at most 5 seconds for plugins to close their threads
+-        while (pollCount < 10*5 && getScheduler().getActiveWorkers().size() > 0) {
++        while (pollCount < 10*5 && lightcone.plugin.CoreParts.activeWorkers().size() > 0) { // LightCone - 核心零件被外掛換掉時繼續執行
+             try {
+                 Thread.sleep(100);
+             } catch (InterruptedException e) {}
+             pollCount++;
+         }
+ 
+-        List<BukkitWorker> overdueWorkers = getScheduler().getActiveWorkers();
++        List<BukkitWorker> overdueWorkers = lightcone.plugin.CoreParts.activeWorkers(); // LightCone - 核心零件被外掛換掉時繼續執行
+         for (BukkitWorker worker : overdueWorkers) {
+             Plugin plugin = worker.getOwner();
+             getLogger().log(Level.SEVERE, String.format(
+diff --git a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftTask.java b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftTask.java
+index 1abfe327346afe65a4d156f156f8798ca352f378..54f416d8c5d231644e7453e292c3ae744260ce35 100644
+--- a/src/main/java/org/bukkit/craftbukkit/scheduler/CraftTask.java
++++ b/src/main/java/org/bukkit/craftbukkit/scheduler/CraftTask.java
+@@ -122,7 +122,7 @@ public class CraftTask implements BukkitTask, Runnable { // Spigot
+ 
+     @Override
+     public void cancel() {
+-        Bukkit.getScheduler().cancelTask(this.id);
++        lightcone.plugin.CoreParts.scheduler().cancelTask(this.id); // LightCone - 核心零件被外掛換掉時繼續執行
+     }
+ 
+     /**

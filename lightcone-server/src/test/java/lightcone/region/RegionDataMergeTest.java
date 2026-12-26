@@ -1,6 +1,7 @@
 package lightcone.region;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import ca.spottedleaf.moonrise.common.list.IteratorSafeOrderedReferenceSet;
 import ca.spottedleaf.moonrise.common.list.ReferenceList;
@@ -42,6 +43,8 @@ class RegionDataMergeTest {
     private static final sun.misc.Unsafe UNSAFE = unsafe();
     /** 一個 section 一個區塊，區塊 0～9 屬於左邊，其餘屬於右邊。 */
     private static final int SHIFT = 0;
+    /** 查詢位置時會丟出例外的方塊實體。 */
+    private static final int BROKEN = Integer.MIN_VALUE;
 
     private final Map<Object, String> names = new IdentityHashMap<>();
     private int lastId;
@@ -199,7 +202,78 @@ class RegionDataMergeTest {
         assertEquals(1011L, parts[0].getRedstoneGameTime() + offset.getLong(far));
     }
 
+    /** 一筆資料搬不過去時，只有它留下錯誤。同一區的連線、玩家與其他實體都沒有搬的話，整個區域會停住不動。 */
+    @Test
+    void 分割與合併時一筆資料出錯不影響其他的() throws Exception {
+        final RegionizedWorldData all = data();
+        track(all, entity("1", 1));
+        track(all, broken("壞掉的實體", 2));
+        track(all, entity("2", 3));
+        addTicker(all, "3", 1);
+        addTicker(all, "壞掉的方塊實體", BROKEN);
+        addTicker(all, "4", 20);
+        final RegionizedWorldData[] parts = split(all);
+        assertEquals(List.of("1", "2"), entities(parts[0]).stream().filter(name -> !name.startsWith("壞")).toList());
+        assertEquals(List.of("3"), tickers(parts[0]));
+        assertEquals(List.of("4"), tickers(parts[1]));
+
+        track(parts[0], broken("壞掉的實體", 4));
+        track(parts[0], entity("5", 5));
+        merge(parts[0], parts[1]);
+        assertEquals(List.of("1", "2", "5"), entities(parts[1]).stream().filter(name -> !name.startsWith("壞")).toList());
+        assertEquals(List.of("3", "4"), tickers(parts[1]));
+    }
+
+    /** 沒有登記排程的話，外掛排給它的工作會留在已經結束的區域，再也不執行。 */
+    @Test
+    void 合併時調整時間失敗的實體仍登記到新的區域() throws Exception {
+        final RegionizedWorldData from = data();
+        final RegionizedWorldData into = data();
+        final Entity entity = entity(BrokenClock.class, "調整時間會出錯", 1);
+        track(from, entity);
+        track(from, entity("1", 2));
+        merge(from, into);
+        assertEquals(List.of("調整時間會出錯", "1"), entities(into));
+        assertSame(RegionDataMergeTest.<Object>get(into, "entitySchedulerTickList"),
+            RegionDataMergeTest.<Object>get(entity.getBukkitEntity().taskScheduler, "scheduledList"));
+    }
+
+    @Test
+    void 關閉時和Folia相同_出錯就丟出例外(@org.junit.jupiter.api.io.TempDir final java.nio.file.Path dir) throws Exception {
+        final java.nio.file.Path file = dir.resolve("lightcone.yml");
+        java.nio.file.Files.writeString(file, "crash-protection:\n  finish-region-changes: false\n");
+        lightcone.config.LightConeConfig.load(file);
+        try {
+            final RegionizedWorldData all = data();
+            track(all, broken("壞掉的實體", 2));
+            org.junit.jupiter.api.Assertions.assertThrows(NullPointerException.class, () -> split(all));
+            org.junit.jupiter.api.Assertions.assertThrows(NullPointerException.class, () -> merge(all, data()));
+        } finally {
+            lightcone.config.LightConeConfig.load(dir.resolve("defaults.yml"));
+        }
+    }
+
     // ---------------------------------------------------------------- 準備資料
+
+    /** 合併時調整時間會丟出例外。 */
+    private static final class BrokenClock extends Marker {
+
+        private BrokenClock() {
+            super(null, null);
+        }
+
+        @Override
+        public void updateTicks(final long fromTickOffset, final long fromRedstoneTimeOffset) {
+            throw new IllegalStateException("測試");
+        }
+    }
+
+    /** 查詢 Bukkit 實體時會丟出 NullPointerException。 */
+    private Entity broken(final String name, final int chunkX) throws Exception {
+        final Entity entity = entity(name, chunkX);
+        set(entity, "bukkitEntity", null);
+        return entity;
+    }
 
     private static void merge(final RegionizedWorldData from, final RegionizedWorldData into) {
         RegionizedWorldData.REGION_CALLBACK.merge(from, into, 0L);
@@ -216,7 +290,11 @@ class RegionDataMergeTest {
     }
 
     private Entity entity(final String name, final int chunkX) throws Exception {
-        final Marker entity = (Marker)UNSAFE.allocateInstance(Marker.class);
+        return entity(Marker.class, name, chunkX);
+    }
+
+    private Entity entity(final Class<? extends Marker> type, final String name, final int chunkX) throws Exception {
+        final Marker entity = (Marker)UNSAFE.allocateInstance(type);
         final CraftMarker bukkit = (CraftMarker)UNSAFE.allocateInstance(CraftMarker.class);
         set(bukkit, "taskScheduler", new EntityScheduler(bukkit));
         set(entity, "id", ++this.lastId);
@@ -244,7 +322,8 @@ class RegionDataMergeTest {
         final Class<?> type = Class.forName("net.minecraft.world.level.chunk.LevelChunk$RebindableTickingBlockEntityWrapper");
         final var constructor = type.getDeclaredConstructor(TickingBlockEntity.class);
         constructor.setAccessible(true);
-        final TickingBlockEntity ticker = (TickingBlockEntity)constructor.newInstance(new FakeTicker(new BlockPos(chunkX << 4, 0, 0)));
+        final TickingBlockEntity ticker = (TickingBlockEntity)constructor.newInstance(
+            new FakeTicker(chunkX == BROKEN ? null : new BlockPos(chunkX << 4, 0, 0)));
         final boolean ticking = RegionDataMergeTest.<Boolean>get(data, "tickingBlockEntities");
         RegionDataMergeTest.<List<TickingBlockEntity>>get(data, ticking ? "pendingBlockEntityTickers" : "blockEntityTickers").add(ticker);
         TickOrder.stamp(ticker);

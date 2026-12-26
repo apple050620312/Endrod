@@ -9,8 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ca.spottedleaf.moonrise.common.list.ReferenceList;
 import ca.spottedleaf.moonrise.common.util.TickThread;
+import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.ChunkEntitySlices;
+import ca.spottedleaf.moonrise.patches.chunk_system.level.entity.EntityLookup;
 import com.google.common.collect.ImmutableList;
 import lightcone.config.LightConeConfig;
+import lightcone.region.ForeignMoves;
 import lightcone.region.NotOwnedException;
 import lightcone.tracker.ConnectionBatchTest;
 import lightcone.tracker.TrackerPass;
@@ -32,6 +35,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -68,6 +72,7 @@ import sun.misc.Unsafe;
 class NativeMoveTest {
 
     private static final int FAR = 100;
+    private static final int GLOBAL = Integer.MIN_VALUE;
     private static final Vec3 HERE = new Vec3(8.0, 64.0, 8.0);
     private static Unsafe unsafe;
 
@@ -144,7 +149,7 @@ class NativeMoveTest {
         this.regions = new ThreadedRegionizer<>(8, 0.0, 1, 1, 1, 1, this.world, new Callbacks());
         put(this.world, ServerLevel.class, "regioniser", this.regions);
         put(this.world, Level.class, "dimension", ResourceKey.create(Registries.DIMENSION, Identifier.withDefaultNamespace("test")));
-        put(this.world, Level.class, "worldRegionData", new RegionizedData<>(null, region -> this.data(false), new Keep()));
+        put(this.world, Level.class, "worldRegionData", new RegionizedData<>(null, region -> this.data(this.isHome(region)), new Keep()));
         this.regions.addChunk(0, 0);
         this.regions.addChunk(FAR, 0);
         this.entity = (Entity)unsafe.allocateInstance(ArmorStand.class);
@@ -180,6 +185,11 @@ class NativeMoveTest {
         LightConeConfig.load(this.dir.resolve("defaults.yml"));
     }
 
+    /** 實體登記在這個區域。 */
+    private boolean isHome(final TickRegionData region) {
+        return this.entity != null && region == this.regions.getRegionAtUnsynchronised(this.entity.moonrise$getSectionX(), 0).getData();
+    }
+
     private RegionizedWorldData data(final boolean here) {
         try {
             final RegionizedWorldData data = (RegionizedWorldData)unsafe.allocateInstance(RegionizedWorldData.class);
@@ -211,14 +221,15 @@ class NativeMoveTest {
         void run() throws Exception;
     }
 
-    /** 在實體所在的區域裡執行。 */
+    /** 在 chunkX 所在的區域裡執行，實體登記在 0。{@link #GLOBAL} 是全域執行緒，沒有目前區域。 */
     private void inRegion(final int chunkX, final Body body) throws Exception {
         final Throwable[] failure = {null};
-        final ThreadedRegion<TickRegionData, TickRegionSectionData> region = this.regions.getRegionAtUnsynchronised(chunkX, 0);
+        final ThreadedRegion<TickRegionData, TickRegionSectionData> region =
+            chunkX == GLOBAL ? null : this.regions.getRegionAtUnsynchronised(chunkX, 0);
         final TickThread thread = new TickThread(() -> {
-            RegionAccess.beginRegion(region, region);
+            RegionAccess.beginRegion(region, region == null ? "全域" : region);
             PluginContext.current().region = region;
-            PluginContext.current().worldData = this.data(chunkX == 0);
+            PluginContext.current().worldData = region == null ? null : this.data(chunkX == 0);
             try {
                 body.run();
             } catch (final Throwable thrown) {
@@ -298,7 +309,7 @@ class NativeMoveTest {
     @Test
     void 核心自己移動或關閉開關時照原本的流程() throws Exception {
         this.inRegion(0, () -> {
-            assertFalse(DirectMoves.before(this.entity, FAR * 16 + 8.0, 64.0, 8.0));
+            assertEquals(DirectMoves.Next.CHECK, DirectMoves.before(this.entity, FAR * 16 + 8.0, 64.0, 8.0));
             assertFalse(PluginCalls.GATE.hasToken());
         });
         this.configure(false);
@@ -354,6 +365,110 @@ class NativeMoveTest {
         });
         this.configure(false);
         this.inRegion(0, () -> assertEquals(false, plugin.apply((Supplier<Object>)() -> RegionAccess.mustVisit(this.world, FAR, 0))));
+    }
+
+    /** 目的地沒有實體，也不需要真的建立區塊。 */
+    private static final class NoChunks extends EntityLookup {
+        private NoChunks() {
+            super(null, null);
+        }
+
+        @Override public ChunkEntitySlices getChunk(final int chunkX, final int chunkZ) { return null; }
+        @Override public ChunkEntitySlices getOrCreateChunk(final int chunkX, final int chunkZ) { return null; }
+        @Override public boolean canRemoveEntity(final Entity entity) { return true; }
+        @Override protected Boolean blockTicketUpdates() { return null; }
+        @Override protected void setBlockTicketUpdates(final Boolean value) {}
+        @Override protected void checkThread(final int chunkX, final int chunkZ, final String reason) {}
+        @Override protected void checkThread(final Entity entity, final String reason) {}
+        @Override protected ChunkEntitySlices createEntityChunk(final int chunkX, final int chunkZ, final boolean transientChunk) { return null; }
+        @Override protected void onEmptySlices(final int chunkX, final int chunkZ) {}
+        @Override protected void entitySectionChangeCallback(final Entity entity, final int oldSectionX, final int oldSectionY, final int oldSectionZ,
+            final int newSectionX, final int newSectionY, final int newSectionZ) {}
+        @Override protected void addEntityCallback(final Entity entity) {}
+        @Override protected void removeEntityCallback(final Entity entity) {}
+        @Override protected void entityStartLoaded(final Entity entity) {}
+        @Override protected void entityEndLoaded(final Entity entity) {}
+        @Override protected void entityStartTicking(final Entity entity) {}
+        @Override protected void entityEndTicking(final Entity entity) {}
+        @Override protected boolean screenEntity(final Entity entity, final boolean fromDisk, final boolean event) { return true; }
+    }
+
+    /** 和實體登記相同的檢查。記下寫入座標時的目前區域。 */
+    private final class Registered implements EntityInLevelCallback {
+        private final List<ThreadedRegion<TickRegionData, TickRegionSectionData>> written = new ArrayList<>();
+
+        @Override
+        public int lightcone$beforeMove() {
+            final Entity entity = NativeMoveTest.this.entity;
+            if (TickThread.isTickThreadFor(entity)) {
+                return ForeignMoves.ALLOW;
+            }
+            TickThread.ensureTickThread(entity, "Cannot move entity off-main");
+            return ForeignMoves.acquired(entity, this);
+        }
+
+        @Override
+        public void onMove() {
+            this.written.add(TickRegionScheduler.getCurrentRegion());
+        }
+
+        @Override
+        public void onRemove(final Entity.RemovalReason reason) {}
+    }
+
+    private Registered register() throws Exception {
+        put(this.world, Level.class, "entityLookup", unsafe.allocateInstance(NoChunks.class));
+        put(this.entity, Entity.class, "dimensions", EntityTypes.ARMOR_STAND.getDimensions());
+        this.regions.addChunk(-FAR, 0);
+        final Registered registered = new Registered();
+        this.entity.setLevelCallback(registered);
+        return registered;
+    }
+
+    /** 取得兩邊之後，目前區域是目的地。這時再確認一次擁有權會換回出發的那一邊，換來換去永遠不會寫入。 */
+    @Test
+    void 借到兩邊的區域後直接寫入座標() throws Exception {
+        final UnaryOperator<Object> plugin = plugin();
+        for (final int home : new int[] {-FAR, 0, FAR}) {
+            this.start();
+            final Registered registered = this.register();
+            this.inRegion(home, () -> plugin.apply(this.entity));
+            assertEquals(new Vec3(FAR * 16 + 8.0, 64.0, 8.0), this.entity.position());
+            assertEquals(List.of(this.regions.getRegionAtUnsynchronised(FAR, 0)), registered.written, "寫入時目前區域是目的地，從 " + home);
+        }
+    }
+
+    @Test
+    void 排隊的外掛把實體移到別的區域時直接寫入座標() throws Exception {
+        for (final int home : new int[] {GLOBAL, -FAR, 0, FAR}) {
+            this.start();
+            final Registered registered = this.register();
+            this.inRegion(home, () -> {
+                final PluginCalls.Scope queued = PluginCalls.begin("排隊", false);
+                this.entity.setPosRaw(FAR * 16 + 8.0, 64.0, 8.0, false);
+                PluginCalls.exit(queued);
+            });
+            assertEquals(new Vec3(FAR * 16 + 8.0, 64.0, 8.0), this.entity.position());
+            assertEquals(List.of(this.regions.getRegionAtUnsynchronised(FAR, 0)), registered.written, "寫入時目前區域是目的地，從 " + home);
+        }
+    }
+
+    /** 實體和目的地都在另一個區域，不算跨區。 */
+    @Test
+    void 在別的區域裡移動時先換到那個區域() throws Exception {
+        final Registered registered = this.register();
+        put(this.entity, Entity.class, "position", new Vec3(FAR * 16 - 8.0, 64.0, 8.0));
+        put(this.entity, Entity.class, "blockPosition", BlockPos.containing(this.entity.position()));
+        put(this.entity, Entity.class, "chunkPosition", new ChunkPos(FAR - 1, 0));
+        this.entity.moonrise$setSectionX(FAR - 1);
+        this.regions.addChunk(FAR - 1, 0);
+        this.inRegion(-FAR, () -> {
+            final PluginCalls.Scope queued = PluginCalls.begin("排隊", false);
+            this.entity.setPosRaw(FAR * 16 + 8.0, 64.0, 8.0, false);
+            PluginCalls.exit(queued);
+        });
+        assertEquals(new Vec3(FAR * 16 + 8.0, 64.0, 8.0), this.entity.position());
+        assertEquals(List.of(this.regions.getRegionAtUnsynchronised(FAR, 0)), registered.written);
     }
 
     private record Empty() implements Packet<PacketListener> {

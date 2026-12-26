@@ -1,0 +1,388 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:24:10 +0800
+Subject: [PATCH] Refuse position changes from threads that do not own the
+ entity
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+外掛每個 tick 從坐騎的區域改乘客的位置（NMS 的 setPos）時，乘客可能正在傳送，或已經在別的區域。Folia 先寫入座標才檢查
+擁有權；途中的實體不在任何世界裡，連檢查都沒有。抵達時座標不在目的地的區域，整台伺服器就會停止。
+
+- setPosRaw 在寫入之前檢查。Folia 會丟出例外的情況照樣丟出相同的例外，但座標沒有改變；途中原本不丟例外的安靜略過。
+- 傳送、換世界、傳送門、重生、看片尾與登入的途中都有標記，只有正在處理的執行緒可以改位置，登記到世界裡才清掉。所有實體
+  都適用，不只玩家。
+- 檢查途中借到別的區域，或實體剛好抵達時，從頭判斷，跨區的移動才會整組搬過去；次數有上限。
+- 主控台寫出是哪個外掛，每個外掛每分鐘最多一行，不寫玩家名稱。更新所在區塊途中被移動的訊息也一樣。
+- 抵達時的核對擴大到所有實體，被改掉就改回來。
+- 新增 crash-protection.reject-foreign-moves，預設 true；關閉時和 Folia 相同。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+index 892293d22a32bd2695232a8af95dd54307524021..cb607b3c284be57d61500e2bb5e6261cec2bc01a 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/level/entity/EntityLookup.java
+@@ -497,6 +497,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+         entity.setLevelCallback(new EntityCallback(entity));
+ 
+         this.addEntityCallback(entity);
++        lightcone.region.ForeignMoves.entered(entity); // LightCone - 別的區域不可以改實體的位置 - 已經登記在這個區域
+ 
+         this.entityStatusChange(entity, slices, Visibility.HIDDEN, getEntityStatus(entity), false, !fromDisk, false);
+ 
+@@ -750,6 +751,7 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+ 
+     protected ChunkEntitySlices moveEntity(final Entity entity) {
+         // ensure we own the entity
++        if (!lightcone.region.ForeignMoves.REJECTS) // LightCone - 別的區域不可以改實體的位置 - 改座標之前已經檢查過
+         this.checkThread(entity, "Cannot move entity off-main");
+ 
+         final int sectionX = ((ChunkSystemEntity)entity).moonrise$getSectionX();
+@@ -1197,6 +1199,22 @@ public abstract class EntityLookup implements LevelEntityGetter<Entity> {
+             this.entity = entity;
+         }
+ 
++        // LightCone start - 別的區域不可以改實體的位置
++        @Override
++        public int lightcone$beforeMove() {
++            if (ca.spottedleaf.moonrise.common.util.TickThread.isTickThreadFor(this.entity)) {
++                return this.entity.getLevelCallback() == this ? lightcone.region.ForeignMoves.ALLOW : lightcone.region.ForeignMoves.AGAIN;
++            }
++            try {
++                EntityLookup.this.checkThread(this.entity, "Cannot move entity off-main");
++            } catch (final Throwable thrown) {
++                lightcone.region.ForeignMoves.report(this.entity);
++                throw thrown;
++            }
++            return lightcone.region.ForeignMoves.acquired(this.entity, this);
++        }
++        // LightCone end - 別的區域不可以改實體的位置
++
+         @Override
+         public void onMove() {
+             final Entity entity = this.entity;
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index cd4ca1882cb737a7feaada837deff72a36ec39b5..3f2ef2e00a44acf14ab28d705d919db9fca6acbe 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -772,7 +772,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+             }
+         }
+ 
+-        for (final PendingTeleport pendingTeleport : ret) pendingTeleport.rootVehicle().lightcone$checkPlayers(); // LightCone - 抵達時核對玩家的座標與載具
++        for (final PendingTeleport pendingTeleport : ret) pendingTeleport.rootVehicle().lightcone$arrive(); // LightCone - 抵達時核對座標與載具
+         return ret;
+     }
+     // Folia end - region threading
+diff --git a/net/minecraft/server/level/ServerPlayer.java b/net/minecraft/server/level/ServerPlayer.java
+index 27cdfc354cb60020f023ac8aee4500d39f49c469..c9e0012f5ce290f72de17eb85f2ace268110781f 100644
+--- a/net/minecraft/server/level/ServerPlayer.java
++++ b/net/minecraft/server/level/ServerPlayer.java
+@@ -1862,7 +1862,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+     public void showEndCredits() {
+         this.unRide();
+         lightcone.world.EndCredits.begin(this); // LightCone - 恢復終界片尾
+-        this.level().removePlayerImmediately(this, Entity.RemovalReason.CHANGED_DIMENSION);
++        this.lightcone$leave(this.level()); // LightCone - 別的區域不可以改實體的位置
+         if (!this.wonGame) {
+             this.wonGame = true;
+             this.connection.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.WIN_GAME, 0.0F));
+@@ -1937,7 +1937,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+         this.isChangingDimension = true;
+         if (!alive) { this.lightcone$endEffects(); this.lightcone$leaveAfterDeath(origin); } else // LightCone - 重生事件
+-        if (!credits) origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION); // LightCone - 播放片尾時已經離開世界
++        if (!credits) this.lightcone$leave(origin); // LightCone - 播放片尾時已經離開世界；別的區域不可以改實體的位置
+         // must be manually removed from connections, delay until after reset() so that we do not trip any thread checks
+         this.level().getCurrentWorldData().removeConnection(this);
+         this.lightcone$endCredits(credits); // LightCone - 恢復終界片尾
+@@ -1955,6 +1955,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+             final org.bukkit.Location spawnLoc = canvas == null ? lightcone$planned : canvas.choose(this, lightcone$planned);
+             // LightCone end - Canvas 的外掛 API
+             // update pos and velocity
++            lightcone.region.ForeignMoves.takeOver(this); // LightCone - 別的區域不可以改實體的位置
+             ServerPlayer.this.setPosRaw(spawnLoc.getX(), spawnLoc.getY(), spawnLoc.getZ());
+             ServerPlayer.this.setYRot(spawnLoc.getYaw());
+             ServerPlayer.this.setYHeadRot(spawnLoc.getYaw());
+@@ -2053,11 +2054,20 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+     }
+ 
++    // LightCone start - 別的區域不可以改實體的位置
++    /** 離開世界，還沒決定要去哪裡。放進目的地之前，別的執行緒都不可以改位置。 */
++    public void lightcone$leave(final ServerLevel origin) {
++        lightcone.region.ForeignMoves.hold(this);
++        origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);
++        lightcone.region.ForeignMoves.depart(this);
++    }
++    // LightCone end - 別的區域不可以改實體的位置
++
+     /** 死亡後移出世界並重設狀態。 */
+     private void lightcone$leaveAfterDeath(final ServerLevel origin) {
+         this.lightcone$leavingDead = lightcone.config.LightConeConfig.get().travel.paperRespawn();
+         try {
+-            origin.removePlayerImmediately(this, RemovalReason.CHANGED_DIMENSION);
++            this.lightcone$leave(origin);
+             if (this.lightcone$leavingDead) {
+                 this.gameMode.lightcone$resetAbilities();
+             }
+@@ -2169,6 +2179,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         this.lightcone$movingInWorld = destination == this.level(); // LightCone - 定位列
+         lightcone.plugin.SharedInventories.beforeLeaving(this, this.lightcone$movingInWorld); // LightCone - 傳送時保留畫面
+         this.lightcone$keepsScreen = this.lightcone$movingInWorld && lightcone.plugin.SharedInventories.staysOpen(this); // LightCone - 傳送時保留畫面
++        lightcone.region.ForeignMoves.hold(this); // LightCone - 別的區域不可以改實體的位置
+         try { // LightCone - 定位列
+         this.level().removePlayerImmediately(this, Entity.RemovalReason.CHANGED_DIMENSION);
+         } finally { this.lightcone$movingInWorld = this.lightcone$keepsScreen = false; } // LightCone - 定位列
+@@ -2176,6 +2187,7 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+ 
+         this.setServerLevel(destination);
+         this.transform(pos, yaw, pitch, velocity);
++        lightcone.region.ForeignMoves.depart(this); // LightCone - 別的區域不可以改實體的位置
+         lightcone.compat.CanvasTravel.left(this); // LightCone - 從 CanvasMC 換過來時照它的做法
+ 
+         return this;
+@@ -3037,25 +3049,6 @@ public class ServerPlayer extends Player implements ca.spottedleaf.moonrise.patc
+         }
+     }
+ 
+-    /** 途中的座標與載具應該和離開時一樣；被改掉就改回來，否則目的地的區域會停止運作。 */
+-    public void lightcone$checkArrival(final Vec3 expected) {
+-        final Vec3 found = this.position();
+-        final Entity ridden = this.getVehicle();
+-        if (ridden == null && found.equals(expected)) {
+-            return;
+-        }
+-        this.setPos(expected);
+-        this.setOldPosAndRot();
+-        if (ridden != null) {
+-            this.lightcone$forgetVehicle();
+-            // 載具屬於別的區域，由它自己移除乘客
+-            ridden.getBukkitEntity().taskScheduler.schedule((Entity vehicle) -> vehicle.lightcone$forgetPassenger(this), null, 1L);
+-        }
+-        final int skipped = lightcone$mayReport();
+-        if (skipped >= 0) {
+-            LOGGER.warn("{} was changed while being teleported: expected {}, found {}, vehicle {}; restored ({} similar reports skipped)", this.getPlainTextName(), expected, found, ridden == null ? "none" : ridden.getType(), skipped);
+-        }
+-    }
+     // LightCone end - 還有漏掉的地方時，不可以停止區域或踢掉玩家
+ 
+     // LightCone start - 處理函式把玩家傳走後就不可以再動他
+diff --git a/net/minecraft/server/network/config/PrepareSpawnTask.java b/net/minecraft/server/network/config/PrepareSpawnTask.java
+index e1513ab952291480b44079c5e3edf333ae6aa6c5..c9fbf28706d519a7fd444dd0b0a00acf13b2071b 100644
+--- a/net/minecraft/server/network/config/PrepareSpawnTask.java
++++ b/net/minecraft/server/network/config/PrepareSpawnTask.java
+@@ -360,6 +360,7 @@ public class PrepareSpawnTask implements ConfigurationTask {
+             // Folia end - region threading - split out createPlayer and spawn
+             // 從讀取存檔到觸發加入事件之間，別的外掛不可以看到還沒完成加入的玩家
+             lightcone.plugin.ActionHold.beforeUnit(lightcone.plugin.ActionHold.ANY); // LightCone - 等外掛時狀態不可以被改掉
++            lightcone.region.ForeignMoves.hold(player); // LightCone - 別的區域不可以改實體的位置 - 加入世界之前就會出現在線上名單
+ 
+             player.lightcone$pearlList = lightcone.world.CanvasPearls.Login.WITHOUT_LIST; // LightCone - 讀取 CanvasMC 存的終界珍珠；沒有存檔的玩家不會走到下面的 restore
+             try (ProblemReporter.ScopedCollector reporter = new ProblemReporter.ScopedCollector(player.problemPath(), PrepareSpawnTask.LOGGER)) {
+diff --git a/net/minecraft/world/entity/Entity.java b/net/minecraft/world/entity/Entity.java
+index 101bb2e58b086a42a59a4a5dbf7471d45953e1d7..bf757d75aaea49aec880b9f93f20f1b872a9cd6b 100644
+--- a/net/minecraft/world/entity/Entity.java
++++ b/net/minecraft/world/entity/Entity.java
+@@ -345,6 +345,7 @@ public abstract class Entity
+     public volatile @Nullable Runnable lightcone$arrive;
+     // LightCone end - 排隊執行的外掛可以同步傳送
+     public @Nullable Object lightcone$travel; // LightCone - 還在找目的地的傳送門或重生流程
++    public volatile @Nullable Object lightcone$mover; // LightCone - 別的區域不可以改實體的位置 - 傳送途中不是 null，只有這條執行緒可以改
+     private int portalCooldown;
+     private boolean permanentlyInvulnerable;
+     protected UUID uuid = Mth.createInsecureUUID(this.random);
+@@ -4448,7 +4449,7 @@ public abstract class Entity
+         public Entity root;
+         @Nullable
+         public EntityTreeNode[] passengers;
+-        private Vec3 lightcone$expected; // LightCone - 抵達時核對玩家的座標與載具
++        private Vec3 lightcone$expected; // LightCone - 抵達時核對座標與載具
+ 
+         public EntityTreeNode(EntityTreeNode parent, Entity root) {
+             this.parent = parent;
+@@ -4461,23 +4462,36 @@ public abstract class Entity
+             this.passengers = passengers;
+         }
+ 
+-        // LightCone start - 抵達時核對玩家的座標與載具
+-        /** 離開時記下每個玩家的座標。其他實體傳送時會換成新的物件，不會被舊的流程改到。 */
+-        void lightcone$rememberPlayers() {
++        // LightCone start - 抵達時核對座標與載具
++        /**
++         * 已經離開世界。記下每個實體的座標，輪到 {@link #lightcone$arrive} 之前誰都不可以改。
++         *
++         * @param at 最外層實體的座標，之後由這個位置所在的區域處理
++         */
++        public void lightcone$depart(final Vec3 at) {
+             for (final EntityTreeNode node : this.getFullTree()) {
+-                node.lightcone$expected = ServerPlayer.LIGHTCONE$VERIFY_ARRIVALS && node.root instanceof ServerPlayer ? node.root.position() : null;
++                lightcone.region.ForeignMoves.depart(node.root);
++                node.lightcone$expected = !ServerPlayer.LIGHTCONE$VERIFY_ARRIVALS ? null : node == this ? at : node.root.position();
+             }
+         }
+ 
+-        /** 放進世界之前呼叫。 */
+-        public void lightcone$checkPlayers() {
++        /** 放進世界之前呼叫。之後只有目前的執行緒可以改，放好之後要呼叫 {@link #lightcone$settle}。 */
++        public void lightcone$arrive() {
+             for (final EntityTreeNode node : this.getFullTree()) {
+-                if (node.lightcone$expected != null && node.root instanceof ServerPlayer player) {
+-                    player.lightcone$checkArrival(node.lightcone$expected);
++                lightcone.region.ForeignMoves.hold(node.root);
++                if (node.lightcone$expected != null) {
++                    node.root.lightcone$checkArrival(node.lightcone$expected);
+                 }
+             }
+         }
+-        // LightCone end - 抵達時核對玩家的座標與載具
++
++        /** 整組都已經在世界裡，由所在的區域管理。 */
++        void lightcone$settle() {
++            for (final EntityTreeNode node : this.getFullTree()) {
++                lightcone.region.ForeignMoves.settle(node.root);
++            }
++        }
++        // LightCone end - 抵達時核對座標與載具
+ 
+         public List<EntityTreeNode> getFullTree() {
+             List<EntityTreeNode> ret = new java.util.ArrayList<>();
+@@ -4692,6 +4706,23 @@ public abstract class Entity
+         this.vehicle = null;
+     }
+ 
++    /** 途中的座標與載具應該和離開時一樣；被改掉就改回來，否則目的地的區域會停止運作。 */
++    private void lightcone$checkArrival(final Vec3 expected) {
++        final Vec3 found = this.position();
++        final Entity ridden = this.getVehicle();
++        if (ridden == null && found.equals(expected)) {
++            return;
++        }
++        this.setPos(expected);
++        this.setOldPosAndRot();
++        if (ridden != null) {
++            this.lightcone$forgetVehicle();
++            // 載具屬於別的區域，由它自己移除乘客
++            ridden.getBukkitEntity().taskScheduler.schedule((Entity vehicle) -> vehicle.lightcone$forgetPassenger(this), null, 1L);
++        }
++        lightcone.region.ForeignMoves.reportRestored(this, expected, found, ridden);
++    }
++
+     /** 玩家已經傳走，載具卻還列著他；跟著載具同步的話會動到別的區域的玩家。 */
+     private void lightcone$forgetLeftPlayers() {
+         for (final Entity passenger : this.passengers) {
+@@ -4724,7 +4755,7 @@ public abstract class Entity
+             ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.MAX_TICKET_LEVEL,
+             teleportHoldId
+         );
+-        passengerTree.lightcone$rememberPlayers(); // LightCone - 抵達時核對玩家的座標與載具
++        passengerTree.lightcone$depart(pos); // LightCone - 抵達時核對座標與載具
+         final ServerLevel.PendingTeleport pendingTeleport = new ServerLevel.PendingTeleport(passengerTree, pos);
+         destination.pushPendingTeleport(pendingTeleport);
+ 
+@@ -4742,12 +4773,13 @@ public abstract class Entity
+                         ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.MAX_TICKET_LEVEL,
+                         teleportHoldId
+                     );
+-                    passengerTree.lightcone$checkPlayers(); // LightCone - 抵達時核對玩家的座標與載具
++                    passengerTree.lightcone$arrive(); // LightCone - 抵達時核對座標與載具
+                     List<EntityTreeNode> fullTree = passengerTree.getFullTree();
+                     lightcone.plugin.PluginTeleports.arrived(fullTree); // LightCone - 排隊執行的外掛可以同步傳送
+                     for (EntityTreeNode node : fullTree) {
+                         node.root.placeSingleSync(originWorld, destination, node, teleportFlags);
+                     }
++                    passengerTree.lightcone$settle(); // LightCone - 抵達時核對座標與載具
+ 
+                     // restore passenger tree
+                     lightcone.plugin.DirectMoves.dropMissing(passengerTree); // LightCone - 外掛直接把實體移到別的區域
+@@ -4861,6 +4893,7 @@ public abstract class Entity
+             this.setDeltaMovement(velocity);
+         }
+         if (pos != null) {
++            lightcone.region.ForeignMoves.takeOver(this); // LightCone - 別的區域不可以改實體的位置
+             this.setPosRaw(pos.x, pos.y, pos.z);
+         }
+         this.setOldPosAndRot();
+@@ -4876,14 +4909,17 @@ public abstract class Entity
+     }
+ 
+     protected Entity transformForAsyncTeleport(ServerLevel destination, Vec3 pos, Float yaw, Float pitch, Vec3 velocity) {
++        lightcone.region.ForeignMoves.hold(this); // LightCone - 別的區域不可以改實體的位置 - 下面會抄這個實體的座標
+         this.removeAfterChangingDimensions(); // remove before so that any CBEntity#getHandle call affects this entity before copying
+ 
+         Entity copy = this.getType().create(destination, EntitySpawnReason.DIMENSION_TRAVEL);
++        lightcone.region.ForeignMoves.hold(copy); // LightCone - 別的區域不可以改實體的位置
+         copy.restoreFrom(this);
+         copy.transform(pos, yaw, pitch, velocity);
+         // vanilla code used to call remove _after_ copying, and some stuff is required to be after copy - so add hook here
+         // for example, clearing of inventory after switching dimensions
+         this.postRemoveAfterChangingDimensions();
++        lightcone.region.ForeignMoves.depart(copy); // LightCone - 別的區域不可以改實體的位置
+ 
+         return copy;
+     }
+@@ -5400,6 +5436,7 @@ public abstract class Entity
+         );
+ 
+         ServerLevel.PendingTeleport beforeFindDestination = new ServerLevel.PendingTeleport(passengerTree, initialPosition);
++        passengerTree.lightcone$depart(initialPosition); // LightCone - 抵達時核對座標與載具
+         originWorld.pushPendingTeleport(beforeFindDestination);
+ 
+         ca.spottedleaf.concurrentutil.completable.CallbackCompletable<TeleportTransition> portalInfoCompletable
+@@ -5418,6 +5455,7 @@ public abstract class Entity
+                         ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.MAX_TICKET_LEVEL,
+                         teleportHoldId
+                     );
++                    passengerTree.lightcone$arrive(); // LightCone - 抵達時核對座標與載具
+                     for (EntityTreeNode node : fullPassengerTree) {
+                         if (node.root instanceof ServerPlayer player) {
+                             player.setServerLevel(originWorld);
+@@ -5442,6 +5480,7 @@ public abstract class Entity
+                 ca.spottedleaf.moonrise.patches.chunk_system.scheduling.ChunkHolderManager.MAX_TICKET_LEVEL,
+                 teleportHoldId
+             );
++            passengerTree.lightcone$arrive(); // LightCone - 抵達時核對座標與載具
+             // adjust passenger tree to final pos/rot/speed
+             for (EntityTreeNode node : fullPassengerTree) {
+                 node.root.transform(info);
+@@ -6547,6 +6586,7 @@ public abstract class Entity
+     public final void setPosRaw(double x, double y, double z, boolean forceBoundingBoxUpdate) {
+         // Paper start - rewrite chunk system
+         if (this.updatingSectionStatus) {
++            if (lightcone.region.ForeignMoves.omitsReport(this)) return; // LightCone - 別的區域不可以改實體的位置 - 同樣的訊息不可以塞滿記錄檔
+             LOGGER.error(
+                 "Refusing to update position for entity " + this + " to position " + new Vec3(x, y, z)
+                     + " since it is processing a section status update", new Throwable()
+@@ -6559,7 +6599,7 @@ public abstract class Entity
+         }
+         // Paper end - Block invalid positions and bounding box
+         boolean posChanged = this.position.x != x || this.position.y != y || this.position.z != z;
+-        if (posChanged && lightcone.plugin.DirectMoves.mayCross(this, x, z) && lightcone.plugin.DirectMoves.before(this, x, y, z)) return; // LightCone - 外掛直接把實體移到別的區域
++        if (posChanged && !lightcone.region.ForeignMoves.prepare(this, x, y, z)) return; // LightCone - 外掛直接把實體移到別的區域；別的區域不可以改實體的位置
+         if (posChanged) { // Folia - region threading
+             synchronized (this.posLock) { // Paper - detailed watchdog information
+             this.position = new Vec3(x, y, z);
+diff --git a/net/minecraft/world/level/entity/EntityInLevelCallback.java b/net/minecraft/world/level/entity/EntityInLevelCallback.java
+index 5ef81075799c588648b7b34082564d3df20ebbcb..6e6f8a21f001d3cf17624b770db38abd02f274c3 100644
+--- a/net/minecraft/world/level/entity/EntityInLevelCallback.java
++++ b/net/minecraft/world/level/entity/EntityInLevelCallback.java
+@@ -13,6 +13,17 @@ public interface EntityInLevelCallback {
+         }
+     };
+ 
++    // LightCone start - 別的區域不可以改實體的位置
++    /**
++     * 改座標之前呼叫。不可以由目前的執行緒移動時丟出例外，這時座標還沒有改變。
++     *
++     * @return {@link lightcone.region.ForeignMoves} 的其中一種結果
++     */
++    default int lightcone$beforeMove() {
++        return lightcone.region.ForeignMoves.ABSENT;
++    }
++    // LightCone end - 別的區域不可以改實體的位置
++
+     void onMove();
+ 
+     void onRemove(final Entity.RemovalReason reason);

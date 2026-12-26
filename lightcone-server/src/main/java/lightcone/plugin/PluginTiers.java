@@ -27,6 +27,8 @@ public final class PluginTiers {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final ClassLoader CORE = Entity.class.getClassLoader();
     private static final Set<String> QUEUED = ConcurrentHashMap.newKeySet();
+    /** 已經說明過可以拿掉的外掛。 */
+    private static final Set<String> ANNOUNCED = ConcurrentHashMap.newKeySet();
     /** 沒有排隊、但用過 {@code BukkitScheduler} 的外掛，只用來避免重複記錄。 */
     private static final Set<String> SCHEDULED = ConcurrentHashMap.newKeySet();
     private static final Set<String> SUGGESTED = ConcurrentHashMap.newKeySet();
@@ -63,6 +65,10 @@ public final class PluginTiers {
         final boolean supported = meta.isFoliaSupported();
         if (!config.allowUnsupported()) {
             return supported;
+        }
+        if (KnownPlugins.isBuiltIn(meta.getName()) && ANNOUNCED.add(meta.getName())) {
+            LOGGER.warn("外掛 {} 的用途是讓沒有標示支援 Folia 的外掛也能執行，LightCone 已經內建這個功能，可以拿掉它。"
+                + "它會換掉伺服器的排程器或改寫其他外掛，留著的話，內建的輪流執行對那些外掛不一定有效", meta.getName());
         }
         final String key = meta.getName().toLowerCase(Locale.ROOT);
         String missing = null;

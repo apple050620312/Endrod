@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 import lightcone.config.LightConeConfig;
 import lightcone.event.CanvasEvents;
 import lightcone.event.TravelEvents;
+import lightcone.region.ForeignMoves;
 import lightcone.region.RiderRegions;
 import lightcone.world.WorldUnloadedException;
 import net.minecraft.core.BlockPos;
@@ -510,9 +511,11 @@ public final class PluginTeleports {
             final ServerPlayer player = entity instanceof final ServerPlayer found ? found : null;
             if (entity.isRemoved() ? player == null || entity.getRemovalReason() != Entity.RemovalReason.CHANGED_DIMENSION
                 : player == null && !entity.hasNullCallback()) {
+                ForeignMoves.settle(entity);
                 continue; // 已經放好，或途中被外掛移除
             }
             try {
+                ForeignMoves.hold(entity); // 不一定做到開始抵達的那一步
                 world.moonrise$getEntityLookup().abandonForPlacement(entity, pos);
                 entity.unsetRemoved();
                 world.addDuringTeleport(entity);
