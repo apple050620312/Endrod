@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 08:08:47 +0800
+Subject: [PATCH] Announce world saves only where the previous server did
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Folia 自動存檔時不觸發 WorldSaveEvent；CanvasMC 執行 /save-all 與外掛呼叫 World.save() 時也不觸發。
+從 CanvasMC 換過來時，標示支援區域執行緒的外掛同樣收不到，排隊執行的外掛照舊收得到。
+
+自動存檔時要不要通知標示支援的外掛，由 events.native-plugins 決定。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/net/minecraft/server/level/ServerLevel.java b/net/minecraft/server/level/ServerLevel.java
+index f464bb1325b1850d78a60b608eadae0c379d7f6f..cd4ca1882cb737a7feaada837deff72a36ec39b5 100644
+--- a/net/minecraft/server/level/ServerLevel.java
++++ b/net/minecraft/server/level/ServerLevel.java
+@@ -1662,7 +1662,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+     // Paper start - Incremental chunk and player saving
+     public void saveIncrementally(final boolean doFull) {
+         if (doFull) {
+-            org.bukkit.Bukkit.getPluginManager().callEvent(new org.bukkit.event.world.WorldSaveEvent(this.getWorld()));
++            lightcone.event.CanvasEvents.call(new org.bukkit.event.world.WorldSaveEvent(this.getWorld()), lightcone.event.CanvasEvents.NONE); // LightCone - Folia 自動存檔時不通知外掛
+             this.saveLevelData(false);
+             lightcone.world.SharedDataSaver.saveRegionOwned(this); // LightCone - 突襲與龍戰由所在的區域編碼
+         }
+@@ -1678,7 +1678,7 @@ public class ServerLevel extends Level implements WorldGenLevel, ServerEntityGet
+         // Paper end - add close param
+         ServerChunkCache chunkSource = this.getChunkSource();
+         if (!noSave) {
+-            new org.bukkit.event.world.WorldSaveEvent(this.getWorld()).callEvent(); // CraftBukkit
++            lightcone.event.CanvasEvents.call(new org.bukkit.event.world.WorldSaveEvent(this.getWorld()), lightcone.event.CanvasEvents.saving()); // CraftBukkit // LightCone - CanvasMC 不通知外掛
+             if (progressListener != null) {
+                 progressListener.progressStartNoAbort(Component.translatable("menu.savingLevel"));
+             }

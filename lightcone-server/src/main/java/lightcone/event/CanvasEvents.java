@@ -53,6 +53,8 @@ public final class CanvasEvents {
     private static final int ON_FOLIA = 16;
     /** 吃下歌萊果的隨機傳送。 */
     public static final int RANDOM_TELEPORT = ON_FOLIA | TELEPORT;
+    /** {@code /save-all} 與外掛呼叫 {@code World.save()} 時的 {@code WorldSaveEvent}。自動存檔時 Folia 也不觸發，屬於 {@link #NONE}。 */
+    public static final int SAVE = ON_FOLIA;
     /** Folia 和 CanvasMC 都做不到的事情，所有外掛都要通知。 */
     public static final int EVERYONE = 32;
 
@@ -129,6 +131,25 @@ public final class CanvasEvents {
                 if (any(handlers)) {
                     return true;
                 }
+            }
+        }
+        return false;
+    }
+
+    /** 儲存世界時的 {@code WorldSaveEvent} 屬於哪一組。伺服器啟動時的那一次，CanvasMC 也會通知。 */
+    public static int saving() {
+        return PluginTiers.isSealed() ? SAVE : EVERYONE;
+    }
+
+    /** 這一組的事件現在有沒有人收得到。沒有時不必為它取得執行權。 */
+    public static boolean isHeard(final HandlerList handlers, final int groups) {
+        if (!any(handlers)) {
+            return false;
+        }
+        final Filter filter = new Filter(null, groups, null);
+        for (final RegisteredListener listener : handlers.getRegisteredListeners()) {
+            if (filter.admits(listener.getPlugin())) {
+                return true;
             }
         }
         return false;

@@ -12,6 +12,7 @@ import io.papermc.paper.threadedregions.RegionizedServer;
 import java.util.List;
 import java.util.Set;
 import lightcone.region.CompactRegions;
+import lightcone.world.FullSave;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.coordinates.Coordinates;
 import net.minecraft.commands.arguments.coordinates.RotationArgument;
@@ -63,7 +64,7 @@ public final class CommandTargets {
     /** @param root {@link #root} 的回傳值 */
     public static boolean needsExclusive(final String root, final CommandContext<?> command, final CommandSourceStack source) {
         if (SHARED.contains(root)) {
-            return true;
+            return !root.equals("save-all") || !FullSave.isByRegion();
         }
         if (GLOBAL.contains(root)) {
             return !RegionizedServer.isGlobalTickThread();

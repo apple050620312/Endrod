@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 @Timeout(30)
@@ -32,10 +33,11 @@ class SaveStepsTest {
         final BlockingQueue<String> asked = new LinkedBlockingQueue<>();
         final AtomicBoolean closed = new AtomicBoolean();
         LongArrayList current;
+        int parallel = 4;
 
         CompletableFuture<List<String>> start(final long limit) {
             final CompletableFuture<List<String>> result = new CompletableFuture<>();
-            new Thread(() -> result.complete(new SaveSteps<>(this, this.closed::get, limit).run(List.of(this)))).start();
+            new Thread(() -> result.complete(new SaveSteps<>(this, this.closed::get, this.parallel, limit).run(List.of(this)))).start();
             return result;
         }
 
@@ -189,6 +191,39 @@ class SaveStepsTest {
         server.waiting.get("離線")[1].run();
         assertEquals(List.of("沒有出現"), result.get(5L, TimeUnit.SECONDS));
         assertEquals(List.of(), server.saved);
+    }
+
+    @Test
+    void 同時存檔的區域不超過上限() throws Exception {
+        final Server server = new Server();
+        server.parallel = 2;
+        server.region(1L);
+        server.region(2L);
+        server.region(3L);
+        final CompletableFuture<List<String>> result = server.start(5000L);
+        final Runnable first = server.next();
+        final Runnable second = server.next();
+        assertNull(server.tasks.poll(300L, TimeUnit.MILLISECONDS), "還沒有區域存完，第三個不可以開始");
+        second.run();
+        final Runnable third = server.next();
+        assertEquals(1, server.savedRegions.size());
+        third.run();
+        assertFalse(result.isDone(), "第一個還沒存完");
+        first.run();
+        assertEquals(List.of(), result.get(5L, TimeUnit.SECONDS));
+        assertEquals(3, server.savedRegions.size());
+    }
+
+    @Test
+    void 等前面的區域時關閉伺服器也立刻放行() throws Exception {
+        final Server server = new Server();
+        server.parallel = 1;
+        server.region(1L);
+        server.region(2L);
+        final CompletableFuture<List<String>> result = server.start(5000L);
+        server.next();
+        server.closed.set(true);
+        assertNull(result.get(5L, TimeUnit.SECONDS));
     }
 
     @Test

@@ -1,0 +1,177 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: apple050620312 <apple050620312@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 06:48:57 +0800
+Subject: [PATCH] Let each region save itself for /save-all
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+`/save-all` 先前停住所有區域，由一條執行緒依序存完，載入的區塊越多停越久。
+改成各區域在自己的 tick 存檔，另一條執行緒等到全部存完才回報。`flush` 只等當時已經排入的寫入，
+伺服器執行中一直有新的讀寫時也會結束，而且不佔用任何 tick 執行緒。RCON 等到存完才回覆。
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+
+diff --git a/ca/spottedleaf/moonrise/patches/chunk_system/io/MoonriseRegionFileIO.java b/ca/spottedleaf/moonrise/patches/chunk_system/io/MoonriseRegionFileIO.java
+index e9dc38d934ede23f17e18893ee207d9fbbd26449..3ecf3540e1f8ed50e5eff2eab52fd66c3c772925 100644
+--- a/ca/spottedleaf/moonrise/patches/chunk_system/io/MoonriseRegionFileIO.java
++++ b/ca/spottedleaf/moonrise/patches/chunk_system/io/MoonriseRegionFileIO.java
+@@ -186,6 +186,15 @@ public final class MoonriseRegionFileIO {
+         }
+     }
+ 
++    // LightCone start - save-all
++    /** 等到目前已經排入的讀寫全部完成。和 {@link #flush(ServerLevel)} 不同，之後才排入的不等，所以伺服器執行中也會結束。 */
++    public static void lightcone$awaitQueued(final ServerLevel world) {
++        for (final RegionFileType regionFileType : CACHED_REGIONFILE_TYPES) {
++            getControllerFor(world, regionFileType).lightcone$awaitQueued();
++        }
++    }
++    // LightCone end - save-all
++
+     public static void partialFlush(final ServerLevel world, final int tasksRemaining) {
+         for (long failures = 1L;;) { // start at 0.13ms
+             long totalTasks = 0L;
+@@ -1534,6 +1543,23 @@ public final class MoonriseRegionFileIO {
+             return this.inProgressTasks.get();
+         }
+ 
++        // LightCone start - save-all
++        void lightcone$awaitQueued() {
++            final java.util.List<ChunkIOTask> queued = new java.util.ArrayList<>();
++            for (final java.util.Iterator<ChunkIOTask> iterator = this.chunkTasks.valueIterator(); iterator.hasNext();) {
++                queued.add(iterator.next());
++            }
++            for (final ChunkIOTask task : queued) {
++                final long key = CoordinateUtils.getChunkKey(task.chunkX, task.chunkZ);
++                // 寫入失敗的會一直留在表裡，等下一次存檔
++                for (long failures = 1L; this.chunkTasks.get(key) == task && !task.failedWrite;) {
++                    Thread.yield();
++                    failures = ConcurrentUtil.linearLongBackoff(failures, 125_000L, 5_000_000L); // 125us, 5ms
++                }
++            }
++        }
++        // LightCone end - save-all
++
+         public abstract RegionFileStorage getCache();
+ 
+         public static record WriteData(CompoundTag input, WriteResult result, DataOutputStream output, IORunnable write) {
+diff --git a/net/minecraft/server/commands/SaveAllCommand.java b/net/minecraft/server/commands/SaveAllCommand.java
+index 299991905c24a7018f8ac60d0c16e56fa43cd710..6bb47b2708d40ebd682655945d5f39414816ef4b 100644
+--- a/net/minecraft/server/commands/SaveAllCommand.java
++++ b/net/minecraft/server/commands/SaveAllCommand.java
+@@ -24,6 +24,7 @@ public class SaveAllCommand {
+     private static int saveAll(final CommandSourceStack source, final boolean flush) throws CommandSyntaxException {
+         source.sendSuccess(() -> Component.translatable("commands.save.saving"), false);
+         MinecraftServer server = source.getServer();
++        if (lightcone.world.FullSave.start(source, flush)) return Command.SINGLE_SUCCESS; // LightCone - 各區域自己存檔，全部存完才回報
+         boolean success = server.saveEverything(true, flush, true);
+         if (!success) {
+             throw ERROR_FAILED.create();
+diff --git a/net/minecraft/server/dedicated/DedicatedServer.java b/net/minecraft/server/dedicated/DedicatedServer.java
+index 38b1c63d1eef4e463f7bd8480cae79124f66f800..c45b08bfd81e6840c4d48ff5ddc135e61bc79bdc 100644
+--- a/net/minecraft/server/dedicated/DedicatedServer.java
++++ b/net/minecraft/server/dedicated/DedicatedServer.java
+@@ -913,6 +913,7 @@ public class DedicatedServer extends MinecraftServer implements ServerInterface
+             })
+             .join();
+         // Folia end - region threading
++        lightcone.world.FullSave.await(rconConsoleSource); // LightCone - save-all 存完才回覆，和原版相同
+         return rconConsoleSource.getCommandResponse();
+         // CraftBukkit end
+     }
+diff --git a/net/minecraft/server/rcon/RconConsoleSource.java b/net/minecraft/server/rcon/RconConsoleSource.java
+index 1df41d0c6fafc3f65544b60a2ce84a3f2a16b3fc..ac5b3fea7cd576c109df4be51e9d493c0ca25cf5 100644
+--- a/net/minecraft/server/rcon/RconConsoleSource.java
++++ b/net/minecraft/server/rcon/RconConsoleSource.java
+@@ -13,6 +13,7 @@ public class RconConsoleSource implements CommandSource {
+     private static final Component RCON_COMPONENT = Component.literal("Rcon");
+     private final StringBuffer buffer = new StringBuffer();
+     private final MinecraftServer server;
++    public java.util.concurrent.@org.jspecify.annotations.Nullable CompletableFuture<?> lightcone$saving; // LightCone - 這個連線要求的 save-all
+     // CraftBukkit start
+     public final java.net.SocketAddress socketAddress;
+     private final org.bukkit.craftbukkit.command.CraftRemoteConsoleCommandSender remoteConsole = new org.bukkit.craftbukkit.command.CraftRemoteConsoleCommandSender(this);
+diff --git a/net/minecraft/world/entity/raid/Raids.java b/net/minecraft/world/entity/raid/Raids.java
+index 824e94f8484b20df9c4d7dcb61b8173fdef528ad..ad741ff101df375dc711f191ee4e509c8432573b 100644
+--- a/net/minecraft/world/entity/raid/Raids.java
++++ b/net/minecraft/world/entity/raid/Raids.java
+@@ -181,6 +181,23 @@ public class Raids extends SavedData {
+     }
+ 
+     // LightCone start - 定期儲存共用資料
++    private long lightcone$saves;
++    private long lightcone$newest;
++
++    /** 開始存檔時取得編號。各場突襲在自己的區域編碼，先開始的存檔不一定先完成。 */
++    public synchronized long lightcone$beginSave() {
++        return ++this.lightcone$saves;
++    }
++
++    /** @return false 代表較晚開始的存檔已經排入寫入，這一份是舊的，不可以再寫 */
++    public synchronized boolean lightcone$endSave(final long save) {
++        if (save < this.lightcone$newest) {
++            return false;
++        }
++        this.lightcone$newest = save;
++        return true;
++    }
++
+     /** 只由突襲所在的區域呼叫。已經結束的突襲回傳 null。 */
+     public net.minecraft.nbt.@Nullable Tag lightcone$pack(final Raid raid, final net.minecraft.resources.RegistryOps<net.minecraft.nbt.Tag> ops) {
+         final OptionalInt id = this.getId(raid);
+diff --git a/net/minecraft/world/level/storage/SavedDataStorage.java b/net/minecraft/world/level/storage/SavedDataStorage.java
+index ca31145da1127351cfd83bc23c3b68d3fc11eac6..6523aba93c72adc97048fe5df6e3b8e93b68e1f4 100644
+--- a/net/minecraft/world/level/storage/SavedDataStorage.java
++++ b/net/minecraft/world/level/storage/SavedDataStorage.java
+@@ -339,14 +339,26 @@ public class SavedDataStorage implements AutoCloseable {
+         }
+     }
+ 
+-    /** 寫入已經編碼好的內容，任何執行緒都可以呼叫。 */
+-    public void lightcone$write(final SavedDataType<?> type, final CompoundTag data) {
++    /**
++     * 寫入已經編碼好的內容，任何執行緒都可以呼叫。
++     *
++     * @param newest 排入寫入前檢查，回傳 false 時放棄。和排入寫入在同一個鎖內，才不會蓋掉剛排入的新內容
++     */
++    public synchronized void lightcone$write(final SavedDataType<?> type, final CompoundTag data, final java.util.function.BooleanSupplier newest) {
++        if (!newest.getAsBoolean()) {
++            return;
++        }
+         final CompoundTag tag = new CompoundTag();
+         tag.put("data", data);
+         NbtUtils.addCurrentDataVersion(tag);
+         this.lightcone$append(Map.of(type, tag));
+     }
+ 
++    /** 等到目前已經排入的寫入全部完成。tick 執行緒只可以在本來就要等寫入時呼叫。寫入失敗時已經印出原因。 */
++    public void lightcone$awaitWrites() {
++        this.pendingWriteFuture.handle((ignored, failure) -> null).join();
++    }
++
+     // 各區域都可能排入寫入，要一個接一個，同一個檔案才不會被舊內容蓋掉
+     private synchronized CompletableFuture<?> lightcone$append(final Map<SavedDataType<?>, CompoundTag> tags) {
+         this.pendingWriteFuture = (lightcone.world.SafeFiles.PROTECT_SHARED ? this.pendingWriteFuture.handle((ignored, failure) -> null) : this.pendingWriteFuture).thenCompose(ignored -> CompletableFuture.allOf( // LightCone - 讀不出來的檔案先備份，寫入失敗時下次再試
+@@ -362,11 +374,12 @@ public class SavedDataStorage implements AutoCloseable {
+         Map<SavedDataType<?>, CompoundTag> tagsToSave = new Object2ObjectArrayMap<>();
+         RegistryOps<Tag> ops = this.registries.createSerializationContext(NbtOps.INSTANCE);
+         this.cache.forEach((type, optional) -> optional.filter(SavedData::isDirty).ifPresent(data -> {
+-            if (!this.lightcone$closing && lightcone.world.SharedDataSaver.isRegionOwned(data) && !ca.spottedleaf.moonrise.common.util.TickThread.isShutdownThread()) return; // LightCone - 由所在的區域編碼
++            if (!this.lightcone$closing && lightcone.world.SharedDataSaver.isRegionOwned(data)) return; // LightCone - 由所在的區域編碼
+             data.setDirty(false); // Folia - region threading - moved up
+             // LightCone start - 編碼失敗時留到下次再存，不可以遺失
+             try {
+             tagsToSave.put(type, this.encodeUnchecked(type, data, ops));
++            if (data instanceof final net.minecraft.world.entity.raid.Raids raids) raids.lightcone$endSave(raids.lightcone$beginSave()); // 先前送到各區域的就不必再寫
+             } catch (final RuntimeException ex) {
+                 if (!lightcone.world.SafeFiles.PROTECT_SHARED) throw ex;
+                 data.setDirty();
+@@ -428,6 +441,7 @@ public class SavedDataStorage implements AutoCloseable {
+ 
+     public void saveAndJoin() {
+         this.scheduleSave().join();
++        if (lightcone.world.SafeFiles.PROTECT_SHARED) this.lightcone$awaitWrites(); // LightCone - 沒有新的資料時，先前排入的寫入也要等
+     }
+ 
+     @Override

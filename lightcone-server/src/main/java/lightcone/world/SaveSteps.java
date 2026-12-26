@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Phaser;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
@@ -55,22 +56,34 @@ final class SaveSteps<P> {
 
     private final Players<P> players;
     private final BooleanSupplier closed;
+    private final int parallel;
     private final long playerLimit;
 
-    /** @param playerLimit 等待補存玩家的上限（毫秒）。玩家可能停在兩個世界之間，不可以一直等 */
-    SaveSteps(final Players<P> players, final BooleanSupplier closed, final long playerLimit) {
+    /**
+     * @param parallel 同時存檔的區域數。全部的執行緒都在存檔時，其他區域會一起停住
+     * @param playerLimit 等待補存玩家的上限（毫秒）。玩家可能停在兩個世界之間，不可以一直等
+     */
+    SaveSteps(final Players<P> players, final BooleanSupplier closed, final int parallel, final long playerLimit) {
         this.players = players;
         this.closed = closed;
+        this.parallel = parallel;
         this.playerLimit = playerLimit;
     }
 
     /** @return 時間內沒有存到的玩家；關閉伺服器時沒有做完時是 null */
     @Nullable List<P> run(final List<? extends World> worlds) {
-        final Phaser pending = new Phaser(1);
+        final Semaphore slots = new Semaphore(this.parallel);
         for (final World world : worlds) {
-            new Sweep(world, pending).start();
+            final List<LongArrayList> regions = world.regions();
+            final Sweep sweep = new Sweep(world, slots, regions);
+            for (final LongArrayList sections : regions) {
+                if (!this.acquire(slots, 1)) {
+                    return null;
+                }
+                sweep.next(sections.iterator());
+            }
         }
-        if (!this.await(pending, Long.MAX_VALUE)) {
+        if (!this.acquire(slots, this.parallel)) { // 全部歸還就代表都存完了
             return null;
         }
         // 途中換到已經存過的區域，或正在兩個區域、兩個世界之間的玩家，上面都不會存到
@@ -103,6 +116,21 @@ final class SaveSteps<P> {
         return this.await(moving, this.playerLimit) ? List.copyOf(missed) : null;
     }
 
+    /** @return 關閉伺服器時沒有等到時是 false：區域不會再執行 */
+    private boolean acquire(final Semaphore slots, final int count) {
+        try {
+            while (!slots.tryAcquire(count, 100L, TimeUnit.MILLISECONDS)) {
+                if (this.closed.getAsBoolean()) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (final InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
     private boolean await(final Phaser pending, final long limit) {
         final long start = System.nanoTime();
         final int phase = pending.arrive();
@@ -127,22 +155,14 @@ final class SaveSteps<P> {
     private static final class Sweep {
 
         private final World world;
-        private final Phaser pending;
+        private final Semaphore slots;
         /** 還沒儲存的區段。區域可能在途中合併或分割，所以記的是區段，不是區域。 */
         private final LongOpenHashSet remaining = new LongOpenHashSet();
 
-        private Sweep(final World world, final Phaser pending) {
+        private Sweep(final World world, final Semaphore slots, final List<LongArrayList> regions) {
             this.world = world;
-            this.pending = pending;
-        }
-
-        private void start() {
-            final List<LongArrayList> regions = this.world.regions();
+            this.slots = slots;
             regions.forEach(this.remaining::addAll);
-            for (final LongArrayList sections : regions) {
-                this.pending.register();
-                this.next(sections.iterator());
-            }
         }
 
         /** 每個區域各自往下做。通常第一次就存完整個區域，只有途中分割時才需要再去其他地方。 */
@@ -166,7 +186,7 @@ final class SaveSteps<P> {
                 }, () -> this.next(sections));
                 return;
             }
-            this.pending.arriveAndDeregister();
+            this.slots.release();
         }
 
         private boolean isRemaining(final long section) {

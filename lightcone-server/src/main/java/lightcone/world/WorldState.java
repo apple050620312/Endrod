@@ -2,6 +2,7 @@ package lightcone.world;
 
 import com.mojang.logging.LogUtils;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -18,6 +19,7 @@ public final class WorldState {
     private final Set<Waiting> waiting = ConcurrentHashMap.newKeySet();
     private volatile boolean closed;
     private volatile boolean gone;
+    private CompletableFuture<?> encoding = CompletableFuture.completedFuture(null);
 
     /** 用物件本身識別，同一個工作可以登記好幾次。 */
     private final AtomicBoolean unloading = new AtomicBoolean();
@@ -37,6 +39,16 @@ public final class WorldState {
 
     void close() {
         this.closed = true;
+    }
+
+    /** 登記一份已經送到所在區域、還沒排入寫入的共用資料。{@code next} 一定要會完成，失敗與世界卸載時也是。 */
+    synchronized void encode(final CompletableFuture<?> next) {
+        this.encoding = CompletableFuture.allOf(this.encoding, next);
+    }
+
+    /** 到目前為止登記的共用資料都排入寫入時完成。關閉伺服器之後沒有區域在執行，可能不會完成。 */
+    synchronized CompletableFuture<?> encoding() {
+        return this.encoding;
     }
 
     /** 已經從世界清單移除。 */

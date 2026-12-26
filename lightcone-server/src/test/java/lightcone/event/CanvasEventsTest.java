@@ -7,11 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import lightcone.config.LightConeConfig;
+import lightcone.plugin.PluginTiers;
 import io.canvasmc.canvas.event.EntityPortalAsyncEvent;
 import io.canvasmc.canvas.event.PlayerRespawnAsyncEvent;
 import io.canvasmc.canvas.event.world.WorldUnloadAsyncEvent;
 import io.canvasmc.canvas.event.EntityPostTeleportAsyncEvent;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +25,7 @@ import org.bukkit.event.EventPriority;
 import org.bukkit.event.HandlerList;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerTeleportEvent;
+import org.bukkit.event.world.WorldSaveEvent;
 import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.RegisteredListener;
 import org.junit.jupiter.api.AfterEach;
@@ -166,7 +169,7 @@ class CanvasEventsTest {
     @Test
     void 從CanvasMC換過來時標示支援的外掛收不到Paper的事件() throws IOException {
         this.load("swap", true, "");
-        for (final int groups : new int[] {CanvasEvents.NONE, CanvasEvents.TELEPORT, CanvasEvents.PORTAL, CanvasEvents.RESPAWN, CanvasEvents.UNLOAD, CanvasEvents.RANDOM_TELEPORT}) {
+        for (final int groups : new int[] {CanvasEvents.NONE, CanvasEvents.TELEPORT, CanvasEvents.PORTAL, CanvasEvents.RESPAWN, CanvasEvents.UNLOAD, CanvasEvents.RANDOM_TELEPORT, CanvasEvents.SAVE}) {
             assertEquals(0, this.during(groups, teleport()).length);
         }
         assertSame(this.all, CanvasEvents.select(teleport(), this.all)); // 兩邊都會觸發的事件不受影響
@@ -204,6 +207,7 @@ class CanvasEventsTest {
         assertSame(this.all, this.during(CanvasEvents.RANDOM_TELEPORT, teleport()));
         this.listenToCanvas();
         assertArrayEquals(new RegisteredListener[] {this.onlyPaper}, this.during(CanvasEvents.RANDOM_TELEPORT, teleport()));
+        assertSame(this.all, this.during(CanvasEvents.SAVE, teleport())); // 儲存世界也是，而且不屬於 Canvas 外掛 API 的任何一組
     }
 
     @Test
@@ -217,6 +221,40 @@ class CanvasEventsTest {
             assertTrue(TravelEvents.heard(PlayerTeleportEvent.getHandlerList()));
         } finally {
             PlayerTeleportEvent.getHandlerList().unregister(this.onlyPaper);
+        }
+    }
+
+    /** 只剩收不到通知的外掛在監聽時，不必先取得執行權。 */
+    @Test
+    void 收不到通知的外掛不算有人要聽() throws IOException {
+        final HandlerList handlers = WorldSaveEvent.getHandlerList();
+        assertFalse(CanvasEvents.isHeard(handlers, CanvasEvents.EVERYONE));
+        handlers.register(this.onlyPaper);
+        try {
+            assertTrue(CanvasEvents.isHeard(handlers, CanvasEvents.NONE));
+            assertTrue(CanvasEvents.isHeard(handlers, CanvasEvents.SAVE));
+            this.load("swap", true, "");
+            assertFalse(CanvasEvents.isHeard(handlers, CanvasEvents.NONE));
+            assertFalse(CanvasEvents.isHeard(handlers, CanvasEvents.SAVE));
+            assertTrue(CanvasEvents.isHeard(handlers, CanvasEvents.EVERYONE));
+        } finally {
+            handlers.unregister(this.onlyPaper);
+        }
+    }
+
+    /** 啟動時的那一次存檔，CanvasMC 也會通知標示支援的外掛。 */
+    @Test
+    void 啟動時的存檔照常通知() throws ReflectiveOperationException {
+        final Field sealed = PluginTiers.class.getDeclaredField("sealed");
+        sealed.setAccessible(true);
+        final boolean before = sealed.getBoolean(null);
+        try {
+            sealed.setBoolean(null, false);
+            assertEquals(CanvasEvents.EVERYONE, CanvasEvents.saving());
+            PluginTiers.seal();
+            assertEquals(CanvasEvents.SAVE, CanvasEvents.saving());
+        } finally {
+            sealed.setBoolean(null, before);
         }
     }
 

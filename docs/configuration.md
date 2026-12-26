@@ -87,7 +87,7 @@ Under `events` in the file.
 | `spawn-location` | `true` | Fires `PlayerSpawnLocationEvent` when a player joins, so a plugin can decide where the player appears. When off, it does not fire, as in Folia. |
 | `conversations` | `true` | Plugins can ask a player questions in chat and read the answers (the Conversation API). When off, an error occurs when the player answers, as in Folia. |
 | `sync-chat` | `true` | Fires the old `PlayerChatEvent` and `ChatEvent` when a player chats. When off, they do not fire, as in Folia, and chat filter plugins that use only these events have no effect. |
-| `native-plugins` | `auto` | Plugins that declare support for region threads also receive the events that Folia does not fire: teleports, world changes, respawns, portals, the join position, unloading a world with `unloadWorldAsync`, and the old events above. When off, only queued plugins receive them. `auto` is normally `true`; when you come from CanvasMC it is `false`, the same as before, so that handlers that have never run do not suddenly start running. |
+| `native-plugins` | `auto` | Plugins that declare support for region threads also receive the events that Folia does not fire: teleports, world changes, respawns, portals, the join position, autosaves, unloading a world with `unloadWorldAsync`, and the old events above. When off, only queued plugins receive them. `auto` is normally `true`; when you come from CanvasMC it is `false`, the same as before, so that handlers that have never run do not suddenly start running. In that case the `WorldSaveEvent` of `/save-all` and of plugins calling `World.save()` also goes to queued plugins only. |
 
 ## Commands
 
@@ -220,6 +220,7 @@ Under `saving` in the file.
 | `load-without-lock` | `true` | While shared data is being read for the first time, a plugin can read other data at the same time. When off, this works as in Folia: such a plugin gets a Recursive update exception or makes the server hang. |
 | `fast-shutdown` | `true` | On shutdown, once all regions have stopped, every core is used to compress chunks, and all files are waited for at the same time while they are written to disk. The saved content is the same as with this off. When off, this works as in Folia: chunks are compressed with the number of threads set in `paper-global.yml` and files are waited for one by one, which takes long when players are spread out. |
 | `players-first-on-shutdown` | `true` | On shutdown, players are saved before chunks, as on Paper. If a panel kills the server before all chunks are saved, the inventories and positions of the players are already stored. The inventories are then newer than the world, so an item may exist twice or be missing. When off, this works as in Folia: players are saved last, and a forced stop may leave all of them unsaved. |
+| `save-all-by-region` | `true` | With `/save-all`, each region saves its own chunks and players on its own tick while the others keep running. The command reports success once everything is saved, and RCON waits for that before it answers. When off, all regions stop and one thread saves everything in turn, which takes longer the more chunks are loaded. When a queued plugin runs the command, all regions always stop and the save is finished on the spot. Folia does not have this command. |
 
 ## Coming from CanvasMC
 

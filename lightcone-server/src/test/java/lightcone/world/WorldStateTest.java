@@ -2,6 +2,7 @@ package lightcone.world;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
 
@@ -54,6 +55,22 @@ class WorldStateTest {
         this.state.close();
         this.state.gone();
         assertEquals(List.of("a", "a"), this.abandoned);
+    }
+
+    /** 存檔要等到每一份都排入寫入，先登記的也算。 */
+    @Test
+    void encodingWaitsForEveryRegion() {
+        assertTrue(this.state.encoding().isDone());
+        final CompletableFuture<Void> raids = new CompletableFuture<>();
+        final CompletableFuture<Void> fight = new CompletableFuture<>();
+        this.state.encode(raids);
+        this.state.encode(fight);
+        final CompletableFuture<?> encoding = this.state.encoding();
+        fight.complete(null);
+        assertFalse(encoding.isDone());
+        raids.complete(null);
+        assertTrue(encoding.isDone());
+        assertTrue(this.state.encoding().isDone());
     }
 
     @Test

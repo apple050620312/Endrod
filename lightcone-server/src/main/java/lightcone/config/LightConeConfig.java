@@ -178,7 +178,7 @@ public final class LightConeConfig {
      * @param playersFirst 關閉伺服器時先存玩家再存區塊
      */
     public record Saving(boolean autosaveSharedData, boolean protectSharedData, boolean protectPlayerData, boolean loadWithoutLock,
-                         boolean fastShutdown, boolean playersFirst) {}
+                         boolean fastShutdown, boolean playersFirst, boolean saveAllByRegion) {}
 
     /**
      * 執行區域的執行緒。
@@ -377,7 +377,8 @@ public final class LightConeConfig {
             bool(yaml, "saving.protect-player-data", true, "玩家的資料檔讀不出來時拒絕登入，檔案保持原樣；進度與統計讀不出來時先備份。關閉時與 Folia 相同，會當成新玩家登入，離線時用空的背包蓋掉原本的資料。"),
             bool(yaml, "saving.load-without-lock", true, "第一次讀取共用資料時，外掛可以同時讀取別的資料。關閉時與 Folia 相同，這種外掛會遇到 Recursive update 例外，或讓伺服器卡住。"),
             bool(yaml, "saving.fast-shutdown", true, "停止伺服器時，等所有區域都停住，就用全部的核心壓縮區塊，並同時等待全部的檔案寫入硬碟。存檔內容不受影響。停用這項設定時與 Folia 相同，依 paper-global.yml 的執行緒數壓縮，檔案一次等一個，玩家很分散時會停很久。"),
-            bool(yaml, "saving.players-first-on-shutdown", true, "停止伺服器時先存玩家再存區塊，和 Paper 相同。區塊還沒存完就被面板強制結束時，玩家的背包與位置已經存好。停用這項設定時與 Folia 相同，玩家最後才存。")
+            bool(yaml, "saving.players-first-on-shutdown", true, "停止伺服器時先存玩家再存區塊，和 Paper 相同。區塊還沒存完就被面板強制結束時，玩家的背包與位置已經存好。停用這項設定時與 Folia 相同，玩家最後才存。"),
+            bool(yaml, "saving.save-all-by-region", true, "/save-all 由各區域在自己的 tick 存檔，其他區域照常執行，全部存完才回報。關閉時所有區域都停下來，由一條執行緒依序存完，載入的區塊越多停越久。外掛代為執行時一律停下來，當場存完。Folia 沒有這個指令。")
         );
         this.threads = new Threads(
             bool(yaml, "threads.use-more-cores", true, "paper-global.yml 的 threaded-regions.threads 是自動（-1）時，用四分之三的核心執行區域。關閉時照 Folia 的方式計算，16 個邏輯核心只開 2 條。"),
@@ -399,7 +400,7 @@ public final class LightConeConfig {
             bool(yaml, "events.spawn-location", true, "玩家加入時觸發 PlayerSpawnLocationEvent，外掛可以決定出現的位置。關閉時與 Folia 相同，不觸發。"),
             bool(yaml, "events.conversations", true, "外掛可以在聊天欄向玩家提問並讀取回答（Conversation API）。關閉時與 Folia 相同，玩家回答時會出錯。"),
             bool(yaml, "events.sync-chat", true, "玩家聊天時觸發舊的 PlayerChatEvent 與 ChatEvent。關閉時與 Folia 相同，不觸發；只用這些事件的聊天過濾外掛沒有作用。"),
-            auto.read("events.native-plugins", "標示支援區域執行緒的外掛，也收得到 Folia 不觸發的事件：傳送、換世界、重生、傳送門、進服位置、用 unloadWorldAsync 卸載世界，以及上面幾項舊事件。關閉時只有排隊執行的外掛收得到。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同，從來沒有執行過的處理函式才不會突然開始執行。")
+            auto.read("events.native-plugins", "標示支援區域執行緒的外掛，也收得到 Folia 不觸發的事件：傳送、換世界、重生、傳送門、進服位置、自動存檔、用 unloadWorldAsync 卸載世界，以及上面幾項舊事件。關閉時只有排隊執行的外掛收得到。auto 平常是 true；從 CanvasMC 換過來時是 false，和原本相同，從來沒有執行過的處理函式才不會突然開始執行；這時 /save-all 與 World.save() 的 WorldSaveEvent 也只通知排隊執行的外掛。")
         );
         this.managementServer = new ManagementServer(
             bool(yaml, "management-server.run-requests", true, "執行伺服器管理協定（server.properties 的 management-server-enabled）收到的請求。關閉時與 Folia 相同，幾乎所有請求都會失敗。")

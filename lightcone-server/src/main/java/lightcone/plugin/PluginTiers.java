@@ -112,6 +112,11 @@ public final class PluginTiers {
         sealed = true;
     }
 
+    /** 區域已經開始執行；false 代表伺服器還在啟動。 */
+    public static boolean isSealed() {
+        return sealed;
+    }
+
     public static boolean isQueued(final Plugin plugin) {
         return active && plugin != null && QUEUED.contains(plugin.getName());
     }
